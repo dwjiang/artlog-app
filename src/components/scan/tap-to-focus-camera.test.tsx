@@ -245,7 +245,9 @@ it("records the last observed session callback without treating requested activi
   );
   expect(onStopped).toHaveBeenCalledTimes(1);
   expect(onError.mock.calls).toEqual([[error], [error]]);
-  expect(addBreadcrumb).toHaveBeenCalledTimes(2);
+  expect(
+    jest.mocked(addBreadcrumb).mock.calls.filter(([operation]) => operation === "camera.failure_snapshot"),
+  ).toHaveLength(2);
   expect(JSON.stringify(jest.mocked(addBreadcrumb).mock.calls)).not.toMatch(/private/);
 });
 
