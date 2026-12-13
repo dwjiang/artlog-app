@@ -1,8 +1,4 @@
-const models = new Set([
-  "nvidia/Nemotron-3.5-Super-VL",
-  "nvidia/Nemotron-3_5-Lightning",
-  "nvidia/Nemotron-3-Ultra-550b-a55b",
-]);
+const models = new Set(["nvidia/Nemotron-3.5-Super-VL", "nvidia/Nemotron-3_5-Lightning"]);
 const stages = new Set(["fetch", "http", "response", "completion", "json", "schema"]);
 const finishReasons = new Set(["stop", "length", "content_filter", "tool_calls", "function_call"]);
 const numericLimits: Record<string, number> = {

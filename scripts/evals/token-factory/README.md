@@ -31,8 +31,8 @@ From this directory:
 ```sh
 uv run --env-file ../../../.env.local python list-models.py --results-dir results/run-001
 uv run --env-file ../../../.env.local python label-eval.py --results-dir results/run-001 --model kimi --limit 1
-uv run --env-file ../../../.env.local python label-ocr-eval.py --results-dir results/run-001 --model super
-uv run --env-file ../../../.env.local python factsheet-eval.py --results-dir results/run-001 --model super
+uv run --env-file ../../../.env.local python label-ocr-eval.py --results-dir results/run-001 --model super-vl
+uv run --env-file ../../../.env.local python factsheet-eval.py --results-dir results/run-001 --model super-vl
 uv run --env-file ../../../.env.local python docent-eval.py --results-dir results/run-001 --model lightning
 uv run --env-file ../../../.env.local python moderation-eval.py --results-dir results/run-001 --model lightning
 ```
@@ -62,10 +62,14 @@ Rescoring requires no key and makes no provider calls:
 
 ```sh
 uv run python label-eval.py --results-dir results/run-001 --model kimi --score-only
-uv run python factsheet-eval.py --results-dir results/run-001 --model super --score-only
+uv run python factsheet-eval.py --results-dir results/run-001 --model super-vl --score-only
 uv run python docent-eval.py --results-dir results/run-001 --model lightning --score-only
 uv run python moderation-eval.py --results-dir results/run-001 --model lightning --score-only
 ```
+
+For older reports, use `--model super --score-only` for label OCR or fact sheets
+and `--model nano --score-only` for docent prose. These models require an
+explicit selection and are unavailable for live runs.
 
 The report must already exist and its protocol must match the configuration,
 prompts and fixtures. Use the original `--mode`, `--tag` and thinking setting

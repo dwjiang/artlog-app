@@ -177,6 +177,27 @@ def test_named_run_resumes_without_duplicate_calls_and_rescores_without_a_key(
     assert json.loads(report_path.read_text()) == report
 
 
+@pytest.mark.parametrize(
+    "suite,model",
+    [("label-ocr", "super"), ("factsheet", "super"), ("docent", "nano")],
+)
+def test_retired_models_are_only_available_for_offline_rescoring(
+    tmp_path, monkeypatch, capsys, suite, model
+):
+    argv = [f"{suite}-eval.py", "--results-dir", str(tmp_path), "--model", model]
+    monkeypatch.setattr(evaluation, "client", lambda: pytest.fail("Unexpected API client"))
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as rejected:
+        evaluation.run(suite)
+    assert rejected.value.code == 2
+    assert f"--model {model} requires --score-only" in capsys.readouterr().err
+
+    monkeypatch.setattr(sys, "argv", argv + ["--score-only"])
+    with pytest.raises(SystemExit, match=f"No saved evaluation .*{suite}-{model}-"):
+        evaluation.run(suite)
+    assert not list(tmp_path.glob("*.json"))
+
+
 def test_rescoring_missing_reports_fails_without_creating_an_empty_result(
     tmp_path, monkeypatch
 ):

@@ -52,20 +52,23 @@
       "max_tokens": 2048
     },
     "label-ocr": {
-      "models": ["super", "super-vl", "lightning"],
+      "models": ["super-vl", "lightning"],
+      "score_only_models": ["super"],
       "manifest": "labels/manifest.json",
       "ocr": "labels/ocr-lines.jsonl",
       "repeats": 1,
       "max_tokens": 2048
     },
     "docent": {
-      "models": ["lightning", "nano"],
+      "models": ["lightning"],
+      "score_only_models": ["nano"],
       "manifest": "fixtures/docent.json",
       "repeats": 3,
       "max_tokens": 1024
     },
     "factsheet": {
-      "models": ["super", "super-vl"],
+      "models": ["super-vl"],
+      "score_only_models": ["super"],
       "manifest": "fixtures/factsheet.json",
       "repeats": 1,
       "max_tokens": 4096
