@@ -72,7 +72,9 @@ A push to `main` that changes the backend runs
 [the deploy workflow](../../.github/workflows/convex-deploy.yml): typecheck and
 Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
 `convex-production` GitHub environment, which admits only `main`. Pull requests
-run the same checks without deploying. A deploy replaces every function, so do
+run the same checks without deploying. The checks include
+[compatibility with installed builds](app-updates.md#breaking-backend-changes).
+A deploy replaces every function, so do
 not deploy a branch to production; the next merge would revert it. A deploy does
 not run the data jobs below. When schema validation rejects production data, fix
 the data, then re-run the workflow. A manual deploy of `main` needs explicit

@@ -48,3 +48,20 @@ Both update prompts use Artlog's App Store listing by default. Set
 `EXPO_PUBLIC_APP_STORE_URL` at build time to override the destination, for example
 `itms-beta://` for TestFlight. A failed link leaves the update action available
 for retry.
+
+## Breaking backend changes
+
+Merging to `main` deploys the backend at once, while installed builds keep calling
+the API they shipped with. The deploy workflow runs `npm run convex:compat` and
+fails when a change removes a public function or HTTP route, rejects arguments
+the previous version accepted, or can return values it never returned. Ship such a
+change in steps:
+
+1. Add the new function or optional argument next to the old one, and move the
+   app to it.
+2. Release that build.
+3. Once it is downloadable, raise the minimum to it.
+4. Remove the old version in a pull request labeled `breaking-api`.
+
+The label also covers functions that no released build calls. After labeling a
+merged pull request, re-run its failed workflow.
