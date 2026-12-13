@@ -1,4 +1,11 @@
-import { BottomSheet, RNHostView } from "@expo/ui";
+import { BottomSheet, Group, Host, RNHostView } from "@expo/ui/swift-ui";
+import {
+  frame,
+  padding,
+  presentationBackground,
+  presentationDetents,
+  presentationDragIndicator,
+} from "@expo/ui/swift-ui/modifiers";
 import { useAction, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { setStringAsync } from "expo-clipboard";
@@ -72,14 +79,22 @@ export function VisitReactionsSheet({
   visit,
   summary,
   session,
+  presented,
   onDismiss,
+  onDismissed,
+  onLeave,
   onJoin,
 }: {
   kind: "comments" | "likes";
   visit: ReactionVisit;
   summary?: ReactionSummary;
   session: SocialSession;
+  /** `false` animates the sheet out while it stays mounted; `onDismissed` fires once it has fully closed. */
+  presented: boolean;
   onDismiss: () => void;
+  onDismissed: () => void;
+  /** Closes the sheet, then calls `open` once it has fully closed. */
+  onLeave: (open: () => void) => void;
   onJoin: () => void;
 }) {
   const title = kind === "comments" ? "Comments" : "Likes";
@@ -90,34 +105,53 @@ export function VisitReactionsSheet({
   const listSpace = sheetHeight === undefined ? undefined : sheetHeight - headingHeight;
   const background = kind === "likes" ? Gallery.groupedBackground : Gallery.paper;
   return (
-    <BottomSheet
-      isPresented
-      onDismiss={onDismiss}
-      snapPoints={[{ fraction: 0.78 }, "full"]}
-      containerColor={background}
-      contentPadding={{ top: 16, left: 0, right: 0, bottom: 0 }}
-    >
-      <RNHostView onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}>
-        <View style={{ backgroundColor: background }}>
-          <View style={styles.heading} onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}>
-            <View style={{ width: 44 }} />
-            <Text accessibilityRole="header" style={styles.title}>
-              {title}{" "}
-              <Text style={styles.total}>
-                {summary ? (kind === "comments" ? summary.commentCount : summary.likeCount) : ""}
-              </Text>
-            </Text>
-            <CloseButton label={`Close ${kind}`} onPress={onDismiss} />
-          </View>
-          {kind === "comments" ? (
-            <Comments visit={visit} session={session} height={listSpace} onJoin={onJoin} onDismiss={onDismiss} />
-          ) : (
-            <Likes postId={visit.postId} session={session} height={listSpace} onDismiss={onDismiss} />
-          )}
-          <ToastLayer offset={0} />
-        </View>
-      </RNHostView>
-    </BottomSheet>
+    <Host style={{ position: "absolute" }} pointerEvents="none">
+      <BottomSheet
+        isPresented={presented}
+        onIsPresentedChange={(value) => {
+          if (!value) onDismiss();
+        }}
+        onDismiss={onDismissed}
+      >
+        <Group
+          modifiers={[
+            frame({ maxWidth: Infinity, alignment: "topLeading" }),
+            padding({ top: 16 }),
+            presentationDragIndicator("visible"),
+            presentationDetents([{ fraction: 0.78 }, "large"]),
+            presentationBackground(background),
+          ]}
+        >
+          <RNHostView onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}>
+            <View style={{ backgroundColor: background }}>
+              <View style={styles.heading} onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}>
+                <View style={{ width: 44 }} />
+                <Text accessibilityRole="header" style={styles.title}>
+                  {title}{" "}
+                  <Text style={styles.total}>
+                    {summary ? (kind === "comments" ? summary.commentCount : summary.likeCount) : ""}
+                  </Text>
+                </Text>
+                <CloseButton label={`Close ${kind}`} onPress={onDismiss} />
+              </View>
+              {kind === "comments" ? (
+                <Comments
+                  visit={visit}
+                  session={session}
+                  height={listSpace}
+                  onJoin={onJoin}
+                  onDismiss={onDismiss}
+                  onLeave={onLeave}
+                />
+              ) : (
+                <Likes postId={visit.postId} session={session} height={listSpace} onDismiss={onDismiss} />
+              )}
+              <ToastLayer offset={0} />
+            </View>
+          </RNHostView>
+        </Group>
+      </BottomSheet>
+    </Host>
   );
 }
 
@@ -160,12 +194,14 @@ function Comments({
   height,
   onJoin,
   onDismiss,
+  onLeave,
 }: {
   visit: ReactionVisit;
   session: SocialSession;
   height?: number;
   onJoin: () => void;
   onDismiss: () => void;
+  onLeave: (open: () => void) => void;
 }) {
   const router = useRouter();
   const comments = useCursorPages(
@@ -335,11 +371,7 @@ function Comments({
             {
               name: "report",
               label: "Report Comment",
-              run: () => {
-                // A route sheet can’t present over this native sheet, so this one closes first.
-                onDismiss();
-                router.push(reportHref("comment", item.commentId));
-              },
+              run: () => onLeave(() => router.push(reportHref("comment", item.commentId))),
             },
             ...(session.status === "ready"
               ? [

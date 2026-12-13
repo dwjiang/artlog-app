@@ -46,11 +46,27 @@ function LiveReactions({
   const summary = useSocialQuery(api.visitReactions.getSummary, ready ? { postId: visit.postId } : "skip", session.key);
   const setLike = useMutation(api.visitReactions.setLike);
   const [sheet, setSheet] = useState<"comments" | "likes" | null>(openComments ? "comments" : null);
+  const [leaving, setLeaving] = useState(false);
+  // A modal route presented while the native sheet is still closing can't be dismissed afterwards, so it waits.
+  const afterSheet = useRef<() => void>(undefined);
   const [likeTarget, setLikeTarget] = useState<boolean>();
   const pending = useRef(false);
-  const join = () => {
+  const leaveSheet = (open: () => void) => {
+    afterSheet.current = open;
+    setLeaving(true);
+  };
+  const sheetClosed = () => {
+    const open = afterSheet.current;
+    afterSheet.current = undefined;
+    setLeaving(false);
     setSheet(null);
-    router.push(session.status === "profile-required" ? "/create-profile" : signInRoute("reactions"));
+    open?.();
+  };
+  const join = () => {
+    const open = () =>
+      router.push(session.status === "profile-required" ? "/create-profile" : signInRoute("reactions"));
+    if (sheet) leaveSheet(open);
+    else open();
   };
   const like = async () => {
     if (session.status === "signed-out" || session.status === "profile-required") {
@@ -99,7 +115,10 @@ function LiveReactions({
           visit={visit}
           summary={summary.data}
           session={session}
+          presented={!leaving}
           onDismiss={() => setSheet(null)}
+          onDismissed={sheetClosed}
+          onLeave={leaveSheet}
           onJoin={join}
         />
       )}

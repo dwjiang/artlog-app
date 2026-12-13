@@ -217,6 +217,27 @@ it("lets guests read comments and asks them to sign in before reacting", async (
   expect(mockMutate).not.toHaveBeenCalled();
 });
 
+// A modal route presented while the native sheet is still closing can't be dismissed afterwards.
+function sheetShownAtPush() {
+  const shown: boolean[] = [];
+  mockPush.mockImplementationOnce(() => {
+    shown.push(screen.queryByRole("header", { name: /^Comments/ }) !== null);
+  });
+  return shown;
+}
+
+it.each([
+  ["Create profile", "profile-required", "/create-profile"],
+  ["Sign in", "signed-out", { pathname: "/sign-in", params: { context: "reactions" } }],
+] as const)("opens %s from the comments only after the sheet has closed", async (label, status, route) => {
+  mockSession = { ...mockSession, status, profileId: undefined };
+  const shown = sheetShownAtPush();
+  await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent.press(screen.getByRole("button", { name: label }));
+  expect(mockPush).toHaveBeenCalledWith(route);
+  expect(shown).toEqual([false]);
+});
+
 it("preserves a failed comment draft and reuses its request ID on retry", async () => {
   mockMutate.mockRejectedValueOnce(new Error("Network"));
   await render(<VisitReactions visit={visit} />);
@@ -372,6 +393,7 @@ function chooseAction(label: string) {
 it("reports someone else’s comment from its touch-and-hold menu after closing the sheet", async () => {
   mockComments = [comment("theirs", "Rude words.", theirs)];
   const sheet = chooseAction("Report Comment");
+  const shown = sheetShownAtPush();
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent(screen.getByLabelText(/Rude words\.$/), "longPress");
   expect(sheet.mock.calls[0][0]).toMatchObject({
@@ -380,6 +402,7 @@ it("reports someone else’s comment from its touch-and-hold menu after closing 
   });
   expect(screen.queryByText("Rude words.")).toBeNull();
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/report", params: { kind: "comment", id: "theirs" } });
+  expect(shown).toEqual([false]);
   sheet.mockRestore();
 });
 
