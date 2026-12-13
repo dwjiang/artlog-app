@@ -1,7 +1,7 @@
 import type { MenuProps } from "@expo/ui/swift-ui";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import * as Notifications from "expo-notifications";
-import { AppState, Linking } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 
 import { chooseCity } from "@/lib/explore/use-explore";
 import { offerNotifications } from "@/lib/notifications/offer";
@@ -251,6 +251,8 @@ const onViewOrder = () =>
   screen
     .getAllByRole("button", { name: /^(Tides of Memory|Fog Studies|Signal and Noise|Collection in Focus), / })
     .map((show) => String(show.props.accessibilityLabel).split(", ")[0]);
+/** A native toolbar menu's title, which the mock draws as its first text. */
+const menuTitle = (menu: ReturnType<typeof screen.getByRole>) => within(menu).getAllByText(/./)[0];
 /** The city menu's location row, named by its title and then any subtitle. */
 const locationRow = (title: string) => screen.getByRole("checkbox", { name: new RegExp(`^${title}( |$)`) });
 
@@ -266,6 +268,7 @@ const neighborVenue = ({ museumId, name, city, lat, lng }: (typeof centralCalifo
 });
 
 beforeEach(() => {
+  jest.spyOn(Platform, "Version", "get").mockReturnValue("26.5");
   mockPush.mockClear();
   mockRefresh.mockClear();
   mockSavedRefresh.mockClear();
@@ -590,6 +593,43 @@ describe("Explore", () => {
     expect(screen.getByLabelText("City, United Kingdom")).toBeOnTheScreen();
     expect(locationRow("Use My Location")).toHaveAccessibleName("Use My Location Turn on in Settings");
     expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  it.each(["17.7", "18.7"])("picks a city or follows the phone from a native city menu on iOS %s", async (version) => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+    mockFix = { lat: 37.870804, lng: -122.26634 };
+    mockHome = "sf-bay-area";
+    await render(<ExploreScreen />);
+    expect(menuTitle(await screen.findByLabelText("City, San Francisco Bay Area, My Location"))).toHaveTextContent(
+      "San Francisco Bay Area",
+    );
+    const myLocation = screen.getByRole("button", { name: "My Location" });
+    expect(myLocation).toBeSelected();
+    expect(myLocation).toHaveProp("accessibilityHint", "San Francisco Bay Area");
+    expect(screen.getByRole("button", { name: "San Francisco Bay Area" })).not.toBeSelected();
+
+    await fireEvent.press(screen.getByRole("button", { name: "United Kingdom" }));
+    expect(menuTitle(screen.getByLabelText("City, United Kingdom"))).toHaveTextContent("United Kingdom");
+    expect(screen.getByRole("button", { name: "United Kingdom" })).toBeSelected();
+    expect(screen.getByRole("button", { name: "My Location" })).not.toBeSelected();
+
+    await fireEvent.press(screen.getByRole("button", { name: "My Location" }));
+    expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
+  });
+
+  it.each(["17.7", "18.7"])("asks for location from the native city menu on iOS %s", async (version) => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+    mockPermission = { granted: false, canAskAgain: false };
+    const openSettings = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
+    // React Native's Linking mock keeps its calls from earlier tests.
+    openSettings.mockClear();
+    await render(<ExploreScreen />);
+    const useMyLocation = screen.getByRole("button", { name: "Use My Location" });
+    expect(useMyLocation).toHaveProp("accessibilityHint", "Turn on in Settings");
+
+    await fireEvent.press(useMyLocation);
+
+    expect(openSettings).toHaveBeenCalledTimes(1);
   });
 
   it("opens on every show on view, not only those ending soon", async () => {
