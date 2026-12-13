@@ -1,14 +1,21 @@
-import { Link } from "expo-router";
+import { Link, router } from "expo-router";
 import { useRef, type ReactElement, type Ref } from "react";
 import { type FlatList, StyleSheet, View, useWindowDimensions } from "react-native";
 
+import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
 import { MotionPressable } from "@/components/motion-pressable";
-import { usePaneRoom, usePaneSwitch, type PaneRoom } from "@/components/pane-scroll";
+import { usePaneRoom, type PaneRoom } from "@/components/pane-scroll";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { countryName, formatVisitDate, formatVisitStart, groupHistoryByMonth } from "@/lib/journal/history";
+import {
+  countryName,
+  formatVisitDate,
+  formatVisitStart,
+  groupHistoryByMonth,
+  placeIdentity,
+} from "@/lib/journal/history";
 import { isVisitNew, useSeenVisits } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { useSocialQuery } from "@/lib/social/use-social-query";
@@ -37,30 +44,39 @@ export function VisitRow({
       : formatVisitDate(visit.visitedOn);
   const meta = `${when} · ${place} · ${artworks}${shared ? " · Shared ✓" : ""}`;
   return (
-    <Link
-      href={{
-        pathname: "/journal/[visitId]",
-        params: { visitId: visit.localId },
-      }}
-      asChild
-    >
-      <MotionPressable
-        accessibilityRole="button"
-        accessibilityLabel={`${visit.venueName}, ${formatVisitDate(visit.visitedOn)}, ${artworks}${isOpen ? ", visiting now" : isNew ? ", new" : ""}`}
-        style={styles.visit}
+    <View style={styles.row}>
+      <GalleryIconButton
+        label={`View visits to ${visit.venueName}`}
+        icon="building.columns"
+        tone="accent"
+        onPress={() =>
+          router.push({
+            pathname: "/visit-place",
+            params: { placeKey: placeIdentity(visit).key, name: visit.venueName, venueId: visit.venueId },
+          })
+        }
+      />
+      <Link
+        href={{
+          pathname: "/journal/[visitId]",
+          params: { visitId: visit.localId },
+        }}
+        asChild
       >
-        <View style={styles.row}>
-          <View style={styles.content}>
-            <View style={styles.titleRow}>
-              <Text style={styles.name}>{visit.venueName}</Text>
-              <View style={styles.spacer} />
-              <VisitSymbol name="chevron.right" size={13} color={Gallery.muted} />
-            </View>
-            <Text style={styles.meta}>{meta}</Text>
+        <MotionPressable
+          accessibilityRole="button"
+          accessibilityLabel={`${visit.venueName}, ${formatVisitDate(visit.visitedOn)}, ${artworks}${isOpen ? ", visiting now" : isNew ? ", new" : ""}`}
+          style={styles.visit}
+        >
+          <View style={styles.titleRow}>
+            <Text style={styles.name}>{visit.venueName}</Text>
+            <View style={styles.spacer} />
+            <VisitSymbol name="chevron.right" size={13} color={Gallery.muted} />
           </View>
-        </View>
-      </MotionPressable>
-    </Link>
+          <Text style={styles.meta}>{meta}</Text>
+        </MotionPressable>
+      </Link>
+    </View>
   );
 }
 export function VisitTimeline({
@@ -69,7 +85,6 @@ export function VisitTimeline({
   controls,
   footer,
   groupByMuseum = false,
-  pane,
   paneRef,
   empty = false,
 }: {
@@ -78,8 +93,6 @@ export function VisitTimeline({
   controls?: ReactElement;
   footer?: ReactElement;
   groupByMuseum?: boolean;
-  /** The view shown below the controls; changing it keeps the header still. */
-  pane?: string;
   paneRef?: Ref<PaneRoom>;
   /** The footer shows only an empty state. */
   empty?: boolean;
@@ -87,7 +100,6 @@ export function VisitTimeline({
   const { fontScale } = useWindowDimensions();
   const list = useRef<FlatList<Row>>(null);
   const room = usePaneRoom(list, { handle: paneRef, empty });
-  usePaneSwitch(pane ?? "", () => room);
   const session = useSocialSession();
   const sharing = useSocialQuery(api.sharedVisits.listShared, session.status === "ready" ? {} : "skip", session.key);
   const shared = new Set(sharing.data);
@@ -153,14 +165,14 @@ export function VisitTimeline({
   );
 }
 const styles = StyleSheet.create({
-  visit: {
-    paddingVertical: 16,
-    paddingHorizontal: 20,
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: Gallery.separator,
   },
-  row: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
-  content: { flex: 1, alignSelf: "stretch" },
+  visit: { flex: 1, paddingVertical: 16, paddingRight: 20, paddingLeft: 4 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   name: {
     flexShrink: 1,
