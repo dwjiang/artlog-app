@@ -179,10 +179,14 @@ jest.mock("convex/react", () => ({
             ),
           };
         } else {
-          const exhibitions = [...bayArea.exhibitions, ...cornwall.exhibitions].filter((show) =>
+          const exhibitions = [
+            ...bayArea.exhibitions,
+            ...cornwall.exhibitions,
+            ...mockNeighborCatalog.exhibitions,
+          ].filter((show) =>
             args.museumId ? show.museumId === args.museumId : args.exhibitionIds?.includes(show.exhibitionId),
           );
-          const museums = [...bayArea.museums, ...cornwall.museums].filter(
+          const museums = [...bayArea.museums, ...cornwall.museums, ...mockNeighborCatalog.museums].filter(
             (museum) =>
               museum.museumId === args.museumId || exhibitions.some((show) => show.museumId === museum.museumId),
           );
@@ -651,6 +655,21 @@ describe("Explore", () => {
     expect(card("River Rooms")).toBeOnTheScreen();
   });
 
+  it("says when a timing lists no shows and offers the one that does", async () => {
+    mockRegions = [...regions, { region: "london", lat: 51.5, lng: -0.12 }];
+    await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "London" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Open now" }));
+
+    expect(screen.getByRole("header", { name: "No exhibitions on view." })).toBeOnTheScreen();
+    expect(card("River Rooms")).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "See what’s opening soon" }));
+
+    expect(card("River Rooms")).toBeOnTheScreen();
+    expect(screen.queryByRole("header", { name: "No exhibitions on view." })).toBeNull();
+  });
+
   it("leads with the shows nearest the phone across its own country, and with those closing soonest in a metro", async () => {
     mockFix = SF_MOMA;
     mockHome = "country:US";
@@ -739,6 +758,18 @@ describe("Exhibitions list", () => {
 
     expect(screen.getByRole("button", { name: /^Tides of Memory, Ends in 8 days/ })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: /^Orchard Light/ })).toBeNull();
+  });
+
+  it("offers the timing with shows when the chosen one lists none", async () => {
+    mockRegions = [...regions, { region: "london", lat: 51.5, lng: -0.12 }];
+    mockParams = { timing: "opened" };
+    await act(() => chooseCity("london"));
+    await render(<ExhibitionListScreen />);
+
+    expect(screen.getByRole("header", { name: "No exhibitions opened in the last 30 days." })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "See what’s opening soon" }));
+
+    expect(screen.getByRole("button", { name: /^River Rooms, Opens/ })).toBeOnTheScreen();
   });
 
   it("opens on every show on view without a timing from Explore", async () => {
@@ -896,6 +927,17 @@ describe("museum pictures", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Look Around · Apple Maps" }));
 
     expect(mockOpenLookAround).toHaveBeenCalledWith(37.870804, -122.26634);
+  });
+
+  it("says a museum lists no exhibitions yet", async () => {
+    mockNeighborCatalog = {
+      museums: [{ museumId: "quiet", name: "Quiet Gallery", city: "Berkeley", lat: 37.87, lng: -122.27 }],
+      exhibitions: [],
+    };
+    await render(<MuseumScreen museumId="quiet" />);
+
+    expect(screen.getByRole("header", { name: "Exhibitions" })).toBeOnTheScreen();
+    expect(screen.getByRole("header", { name: "No exhibitions listed yet." })).toBeOnTheScreen();
   });
 
   it("leaves a show's artwork in its row instead of heading the museum page with it", async () => {

@@ -5,6 +5,7 @@ import {
   exhibitionsByTiming,
   friendNames,
   isEndingSoon,
+  timingWithShows,
 } from "./exhibition-timing";
 import type { Exhibition, ExploreFriend } from "./types";
 
@@ -132,6 +133,14 @@ describe("exhibitions by timing", () => {
     expect(defaultTiming([closed, longRunning, opensFirst], TODAY)).toBe("now");
     expect(defaultTiming([closed, opensFirst], TODAY)).toBe("upcoming");
     expect(defaultTiming([closed], TODAY)).toBe("now");
+  });
+
+  it("points an empty timing at what is on view, else what opens next, and nowhere when nothing is listed", () => {
+    expect(timingWithShows([closed, opensFirst], TODAY, "opened")).toBe("upcoming");
+    expect(timingWithShows([longRunning, opensFirst], TODAY, "opened")).toBe("now");
+    expect(timingWithShows([longRunning], TODAY, "upcoming")).toBe("now");
+    expect(timingWithShows([opensFirst], TODAY, "upcoming")).toBeUndefined();
+    expect(timingWithShows([closed], TODAY, "now")).toBeUndefined();
   });
 });
 
