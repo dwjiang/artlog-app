@@ -12,6 +12,11 @@ const MAX_THUMBNAILS = 4;
 /** Home's card for today's saves that missed a visit, with "Make it a visit" and "Not a visit". */
 export function VisitlessSavesCard() {
   const owner = useLocalOwner();
+  // Drizzle retains a failed live query's error until its reader remounts.
+  return <OwnerVisitlessSavesCard key={owner} owner={owner} />;
+}
+
+function OwnerVisitlessSavesCard({ owner }: { owner: string }) {
   const { saves, dismiss } = useVisitlessSavesToday(owner);
   const { busy, make } = useMakeVisit();
   if (saves.length === 0) return null;
