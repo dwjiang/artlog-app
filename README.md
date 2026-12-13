@@ -75,7 +75,7 @@ what you saw.
 | Sort wall-label text into fields              | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
 | Pull cited facts from museum pages and others | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
 | Write the short "About this work"             | **Nemotron 3.5 Lightning** (`nvidia/Nemotron-3_5-Lightning`) | Nebius Token Factory          |
-| Write the audio guide                         | **Nemotron 3 Ultra** (`nvidia/Nemotron-3-Ultra-550b-a55b`)   | Nebius Token Factory          |
+| Write the audio guide                         | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
 | Screen label text and contributions           | **Nemotron 3.5 Lightning** (`nvidia/Nemotron-3_5-Lightning`) | Nebius Token Factory          |
 | List museums' current exhibitions             | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
 
@@ -86,9 +86,9 @@ against fingerprints taken on a real iPhone.
 ### Where Token Factory helped
 
 - **The right model size for each job.** Token Factory serves every Nemotron size behind one
-  OpenAI-compatible API. Artlog uses Ultra for the audio guide, the hardest writing job, Super
-  for reading labels, research pages and exhibition listings, and Lightning for quick writing
-  and screening. Moving a job to another model means changing one model ID.
+  OpenAI-compatible API. Artlog uses Super VL for reading labels, research pages and exhibition
+  listings and for writing the audio guide, and Lightning for quick writing and screening.
+  Moving a job to another model means changing one model ID.
 - **Answers the app can check.** Strict JSON-schema output means every answer arrives in a fixed
   shape. Artlog drops any story sentence that doesn't cite a real fact and retries an audio guide
   whose evidence doesn't match the research.

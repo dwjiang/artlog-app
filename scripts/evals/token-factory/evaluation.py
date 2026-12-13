@@ -303,7 +303,8 @@ def run(suite):
     parser = argparse.ArgumentParser(
         description=f"Run the {suite} Token Factory evaluation"
     )
-    parser.add_argument("--model", choices=settings["models"])
+    score_only_models = settings.get("score_only_models", [])
+    parser.add_argument("--model", choices=settings["models"] + score_only_models)
     parser.add_argument(
         "--results-dir",
         type=Path,
@@ -322,6 +323,8 @@ def run(suite):
         help="Omit the optional chat-template override",
     )
     args = parser.parse_args()
+    if args.model in score_only_models and not args.score_only:
+        parser.error(f"--model {args.model} requires --score-only")
     if args.limit is not None and args.limit < 1:
         parser.error("limit must be positive")
     if not args.tag.replace("-", "").isalnum():
