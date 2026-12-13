@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { guideShape } from "../shared/audio/guide";
+import { GUIDE_MODEL, guideShape } from "../shared/audio/guide";
 import { guideBodyFixture, guideFixture, researchFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
 import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
 import { api, internal } from "./_generated/api";
@@ -232,7 +232,7 @@ it("starts writing the guide once the research is saved, while the written docen
       await docentHeld;
       drafting = false;
     }
-    if (model === "nvidia/Nemotron-3-Ultra-550b-a55b") {
+    if (model === GUIDE_MODEL) {
       guideWhileDrafting = drafting;
       releaseDocent();
     }
@@ -342,7 +342,7 @@ it("streams Shimmer with the museum instructions as a live playlist, then shares
   });
   expect(JSON.parse(options.body as string).instructions).toContain("museum guide");
   const authoring = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-  expect(authoring.model).toBe("nvidia/Nemotron-3-Ultra-550b-a55b");
+  expect(authoring.model).toBe(GUIDE_MODEL);
   // Source names and URLs never reach the writer.
   expect(JSON.parse(authoring.messages[1].content).research).toEqual(
     researchFixture.map(({ id, text }) => ({ id, text })),

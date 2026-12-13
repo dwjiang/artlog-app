@@ -70,10 +70,14 @@ function parseCompletion<T>(
       choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
     }
   ).choices?.[0];
-  if (choice?.finish_reason === "length") {
-    throw modelError("truncated", calls, schema, { ...diagnostics, stage: "completion" });
-  }
   const content = choice?.message?.content;
+  if (choice?.finish_reason === "length") {
+    throw modelError("truncated", calls, schema, {
+      ...diagnostics,
+      stage: "completion",
+      trailingWhitespaceChars: typeof content === "string" ? content.length - content.trimEnd().length : undefined,
+    });
+  }
   if (typeof content !== "string") {
     throw modelError("bad_response", calls, schema, { ...diagnostics, stage: "completion" });
   }
@@ -120,6 +124,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
     }),
   };
   let calls = 0;
+  let previousHttpStatus: number | undefined;
   for (;;) {
     calls++;
     const started = Date.now();
@@ -130,6 +135,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
       timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       elapsedMs: Date.now() - started,
       stage,
+      previousHttpStatus,
     });
     let page;
     try {
@@ -137,11 +143,15 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
         timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBytes: MAX_RESPONSE_BYTES,
       });
-    } catch {
-      throw modelError("fetch_failed", calls, request.schemaName, diagnostics("fetch"));
+    } catch (error) {
+      throw modelError("fetch_failed", calls, request.schemaName, {
+        ...diagnostics("fetch"),
+        fetchErrorName: error instanceof Error ? error.name : "other",
+      });
     }
     if (page.status === 429 || page.status >= 500) {
       if (calls < 2) {
+        previousHttpStatus = page.status;
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs(page.headers.get("retry-after"))));
         continue;
       }
