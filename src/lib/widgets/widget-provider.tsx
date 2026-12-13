@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { createContext, use, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 
 import { db } from "@/db/client";
@@ -8,7 +8,7 @@ import { selectAllArtworkPhotos, selectArtworkEncounters } from "@/db/repos/artw
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { settings as settingsTable } from "@/db/schema";
-import { getLocalOwner, subscribeOwnerChange, useLocalOwner } from "@/lib/account/owner-store";
+import { getLocalOwner, subscribeOwnerChange, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
 import { widgetCollection, type PreparedWidgetArtwork, type WidgetArtwork } from "./widget-collection";
@@ -22,20 +22,51 @@ import {
   writeWidgetManifest,
 } from "./widget-storage";
 
-function useWidgetState(owner: string) {
+function readOwnerWidgetSettings(owner: string): WidgetSettings {
+  return readWidgetSettings(
+    db
+      .select()
+      .from(settingsTable)
+      .where(eq(settingsTable.key, widgetSettingsKey(owner)))
+      .get()?.value,
+  );
+}
+
+function useWidgetQueries(owner: string) {
   const works = useLiveQuery(listSavedWorks(owner), [owner]);
   const visits = useLiveQuery(listVisits(owner), [owner]);
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
   const photos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
-  const [preferences, setPreferences] = useState(() =>
-    readWidgetSettings(
-      db
-        .select()
-        .from(settingsTable)
-        .where(eq(settingsTable.key, widgetSettingsKey(owner)))
-        .get()?.value,
-    ),
-  );
+  const error = works.error ?? visits.error ?? encounters.error ?? photos.error;
+  const loading = !error && (!works.updatedAt || !visits.updatedAt || !encounters.updatedAt || !photos.updatedAt);
+  if (loading) return undefined;
+  return {
+    owner,
+    works: works.data,
+    visits: visits.data,
+    encounters: encounters.data,
+    photos: photos.data,
+    error,
+  };
+}
+
+type WidgetData = ReturnType<typeof useWidgetQueries>;
+
+// Drizzle keeps errors and timestamps until remount. Only the reader should restart on sign-in or retry.
+const WidgetDataReader = memo(function WidgetDataReader({
+  owner,
+  onData,
+}: {
+  owner: string;
+  onData: (data: WidgetData) => void;
+}) {
+  const data = useWidgetQueries(owner);
+  useEffect(() => onData(data), [data, onData]);
+  return null;
+});
+
+function useWidgetState(owner: string, data: WidgetData, retryQueries: () => void) {
+  const [preferences, setPreferences] = useState(() => readOwnerWidgetSettings(owner));
   const [prepared, setPrepared] = useState<PreparedWidgetArtwork[]>([]);
   const [error, setError] = useState<string>();
   const [settled, setSettled] = useState<{
@@ -43,6 +74,14 @@ function useWidgetState(owner: string) {
     preferences: WidgetSettings;
     revision: number;
   }>();
+  const [stateOwner, setStateOwner] = useState(owner);
+  if (stateOwner !== owner) {
+    setStateOwner(owner);
+    setPreferences(readOwnerWidgetSettings(owner));
+    setPrepared([]);
+    setError(undefined);
+    setSettled(undefined);
+  }
   const [revision, refresh] = useState(0);
   const [publisher] = useState(() =>
     createWidgetPublisher({
@@ -54,17 +93,18 @@ function useWidgetState(owner: string) {
   );
   const allArtworks = useMemo(
     () =>
-      widgetCollection(owner, works.data, visits.data, encounters.data, photos.data, {
-        kind: "collection",
-      }),
-    [owner, works.data, visits.data, encounters.data, photos.data],
+      data
+        ? widgetCollection(owner, data.works, data.visits, data.encounters, data.photos, { kind: "collection" })
+        : [],
+    [owner, data],
   );
   const artworks = useMemo(
-    () => widgetCollection(owner, works.data, visits.data, encounters.data, photos.data, preferences.source),
-    [owner, works.data, visits.data, encounters.data, photos.data, preferences.source],
+    () =>
+      data ? widgetCollection(owner, data.works, data.visits, data.encounters, data.photos, preferences.source) : [],
+    [owner, data, preferences.source],
   );
-  const queryError = works.error ?? visits.error ?? encounters.error ?? photos.error;
-  const loading = !queryError && (!works.updatedAt || !visits.updatedAt || !encounters.updatedAt || !photos.updatedAt);
+  const queryError = data?.error;
+  const loading = !data;
   const syncing =
     !loading
     && !queryError
@@ -137,23 +177,27 @@ function useWidgetState(owner: string) {
     artworks,
     allArtworks,
     prepared: ready,
-    works: works.data.filter((row) => row.owner === owner),
-    visits: visits.data.filter((row) => row.owner === owner),
-    encounters: encounters.data.filter((row) => row.owner === owner),
+    works: data?.works ?? [],
+    visits: data?.visits ?? [],
+    encounters: data?.encounters ?? [],
     loading,
     syncing,
     error: queryError ? "Your collection could not be loaded." : error,
-    retry: () => refresh((value) => value + 1),
+    retry: queryError ? retryQueries : () => refresh((value) => value + 1),
   };
 }
 
 const WidgetContext = createContext<ReturnType<typeof useWidgetState> | undefined>(undefined);
-function OwnerWidgetProvider({ owner, children }: { owner: string; children: ReactNode }) {
-  const value = useWidgetState(owner);
-  return <WidgetContext value={value}>{children}</WidgetContext>;
-}
 export function WidgetProvider({ children }: { children: ReactNode }) {
   const owner = useLocalOwner();
+  // Erasing the installation also resets preferences held by mounted screens.
+  const installation = useInstallationOwner();
+  const [data, setData] = useState<WidgetData>();
+  const [attempt, setAttempt] = useState(0);
+  const value = useWidgetState(owner, data?.owner === owner ? data : undefined, () => {
+    setData(undefined);
+    setAttempt((current) => current + 1);
+  });
   useEffect(
     () =>
       subscribeOwnerChange(() => {
@@ -166,9 +210,10 @@ export function WidgetProvider({ children }: { children: ReactNode }) {
     [],
   );
   return (
-    <OwnerWidgetProvider key={owner} owner={owner}>
+    <WidgetContext key={installation} value={value}>
+      <WidgetDataReader key={`${owner}:${attempt}`} owner={owner} onData={setData} />
       {children}
-    </OwnerWidgetProvider>
+    </WidgetContext>
   );
 }
 export function useWidgetCollection() {
