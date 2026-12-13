@@ -214,15 +214,6 @@ function AppContent() {
                 />
                 <Stack.Screen name="visit-share/[visitId]" options={{ headerShown: false }} />
                 <Stack.Screen
-                  name="visit-globe"
-                  options={{
-                    presentation: "modal",
-                    ...TransparentHeader,
-                    title: "Visited Museums",
-                    headerTintColor: Gallery.accent,
-                  }}
-                />
-                <Stack.Screen
                   name="venue-picker"
                   dangerouslySingular
                   options={{

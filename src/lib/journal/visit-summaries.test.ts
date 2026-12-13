@@ -2,7 +2,7 @@ import type { ArtworkEncounter, Visit, SavedWork } from "@/db/schema";
 import type { VenueRow } from "@/lib/venue/resolve";
 
 import { groupHistoryByMonth } from "./history";
-import { mappedMuseums, searchVisitSummaries, visitCounts, visitSummaries, visitsAtPlace } from "./visit-summaries";
+import { searchVisitSummaries, visitSummaries, visitsAtPlace } from "./visit-summaries";
 
 const visit = (localId: string, visitedOn: string, venueId = "museum"): Visit =>
   ({
@@ -65,7 +65,6 @@ it("sorts repeat and empty visits newest first and groups calendar months", () =
   expect(rows.map((row) => row.localId)).toEqual(["repeat", "new", "old"]);
   expect(rows.map((row) => row.works.length)).toEqual([0, 0, 1]);
   expect(groupHistoryByMonth(rows).map((group) => group.title)).toEqual(["February 2024", "January 2024"]);
-  expect(visitCounts(rows)).toEqual({ museums: 2, visits: 3 });
 });
 
 it("searches museum, country, place, date, and saved art while retaining whole visits", () => {
@@ -77,8 +76,7 @@ it("searches museum, country, place, date, and saved art while retaining whole v
   expect(searchVisitSummaries(summaries(), "x")).toEqual([]);
 });
 
-it("maps each museum once and keeps unmapped visits in the timeline", () => {
-  expect(mappedMuseums(summaries()).map((row) => row.localId)).toEqual(["repeat"]);
+it("finds a place's visits and keeps visits without place metadata", () => {
   expect(visitsAtPlace(summaries(), "paris")).toHaveLength(2);
   expect(summaries()).toHaveLength(3);
 });
