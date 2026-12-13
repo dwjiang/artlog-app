@@ -156,7 +156,7 @@ it("keeps device, account and catalog reads inaccessible to anonymous and unregi
   // A first launch asks for its account while it registers the device, so that answer holds nothing to read.
   await expect(t.query(api.accounts.me, {})).rejects.toMatchObject({ data: { code: "unauthenticated" } });
   expect(await user.as.query(api.accounts.me, {})).toMatchObject({ linked: false, accountId: null, scope: "" });
-}, 15_000);
+});
 
 it("never treats a bot issuer with a user's subject as that user", async () => {
   const t = harness();

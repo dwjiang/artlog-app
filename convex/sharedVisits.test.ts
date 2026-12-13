@@ -649,7 +649,7 @@ it("merges 200 friend streams under transaction limits and honors short-page cur
     cursor = result.cursor;
   } while (cursor);
   expect(seen).toEqual(expected.sort().reverse());
-}, 30_000);
+});
 
 it("publishes artworks in the chosen order and leads feed cards with the first three", async () => {
   const t = harness();
@@ -718,7 +718,7 @@ it("serves complete counts and highlights for full posts within a 1,000-document
   expect(remaining.page).toHaveLength(15);
   expect(remaining.page.some((post) => post.postId === hidden.postId)).toBe(false);
   await expect(t.query(api.sharedVisits.get, { postId: hidden.postId! })).rejects.toMatchObject(notFound);
-}, 30_000);
+});
 
 it("names the museum on a shared visit artwork's page but not on the post", async () => {
   const t = harness();
