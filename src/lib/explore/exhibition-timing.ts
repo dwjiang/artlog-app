@@ -88,11 +88,29 @@ export function exhibitionsByTiming(exhibitions: Exhibition[], timing: Exhibitio
     .sort((a, b) => byStart(b, a));
 }
 
-/** Everything on view, which already leads with what closes soonest, else what opens next. */
-export function defaultTiming(exhibitions: Exhibition[], today: string): ExhibitionTiming {
-  const timings = ["now", "upcoming"] as const;
-  return timings.find((timing) => exhibitionsByTiming(exhibitions, timing, today).length > 0) ?? "now";
+/** The timings a page can open on or point to when another has nothing; "Just opened" only narrows "Open now". */
+const BROAD_TIMINGS = ["now", "upcoming"] as const;
+type BroadTiming = (typeof BROAD_TIMINGS)[number];
+
+export const SEE_TIMING: Record<BroadTiming, string> = {
+  now: "See what’s open now",
+  upcoming: "See what’s opening soon",
+};
+
+/** What's on view, else what opens next, skipping `except`; nothing when neither lists a show. */
+export function timingWithShows(
+  exhibitions: Exhibition[],
+  today: string,
+  except?: ExhibitionTiming,
+): BroadTiming | undefined {
+  return BROAD_TIMINGS.find(
+    (timing) => timing !== except && exhibitionsByTiming(exhibitions, timing, today).length > 0,
+  );
 }
+
+/** Everything on view, which already leads with what closes soonest, else what opens next. */
+export const defaultTiming = (exhibitions: Exhibition[], today: string): ExhibitionTiming =>
+  timingWithShows(exhibitions, today) ?? "now";
 
 // Only lists of shows with opening dates sort by them.
 const byStart = (a: Exhibition, b: Exhibition) => a.startsOn!.localeCompare(b.startsOn!);

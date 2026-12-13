@@ -99,7 +99,13 @@ export function EmptyCard({
   const { fontScale } = useWindowDimensions();
   return (
     <View style={styles.card}>
-      <View style={[styles.cardHeading, fontScale > 1.3 && styles.cardHeadingStacked]}>
+      <View
+        style={[
+          styles.cardHeading,
+          !detail && styles.cardHeadingCentered,
+          fontScale > 1.3 && styles.cardHeadingStacked,
+        ]}
+      >
         <View style={styles.cardCopy}>
           <Text accessibilityRole="header" style={styles.cardTitle}>
             {title}
@@ -187,7 +193,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.card,
   },
   cardHeading: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.compact },
-  cardHeadingStacked: { flexDirection: "column" },
+  cardHeadingCentered: { alignItems: "center" },
+  cardHeadingStacked: { flexDirection: "column", alignItems: "flex-start" },
   cardCopy: { flexGrow: 1, flexShrink: 1, gap: Spacing.one },
   cardTitle: { fontSize: 17, lineHeight: 22, fontWeight: "600", color: Gallery.ink },
   cardDetail: { fontSize: 14, lineHeight: 21, color: Gallery.muted },

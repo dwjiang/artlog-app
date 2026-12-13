@@ -4,13 +4,13 @@ import { StyleSheet, View } from "react-native";
 
 import { ChoiceMenu } from "@/components/choice-menu";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
-import { ThemedText as Text } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
-import { isTiming, NO_EXHIBITIONS, TIMING_OPTIONS, type ExhibitionTiming } from "@/lib/explore/exhibition-timing";
+import { isTiming, TIMING_OPTIONS, type ExhibitionTiming } from "@/lib/explore/exhibition-timing";
 import { cityExhibitions } from "@/lib/explore/lists";
 import { museumById, useExplore } from "@/lib/explore/use-explore";
 
 import { ExhibitionRow } from "./exhibition-row";
+import { NoExhibitions } from "./explore-empty";
 import { ExploreState } from "./explore-state";
 import { listStyles } from "./list-styles";
 
@@ -44,7 +44,7 @@ export function ExhibitionListScreen() {
           separator={index < shows.length - 1}
         />
       )}
-      ListEmptyComponent={<Text style={listStyles.empty}>{NO_EXHIBITIONS[timing]}</Text>}
+      ListEmptyComponent={<NoExhibitions data={data} timing={timing} onChange={setTiming} />}
     />
   );
 }

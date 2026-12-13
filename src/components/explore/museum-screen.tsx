@@ -22,6 +22,7 @@ import { photoCredit } from "@/lib/venue/use-museum-photo";
 import { getLookAround, isExpectedLookAroundError } from "../../../modules/look-around/src";
 import { DetailActions, LocationPreview, openSourcePage } from "./detail-parts";
 import { ExhibitionRow } from "./exhibition-row";
+import { ExploreEmptyCard } from "./explore-empty";
 import { HeaderPhoto } from "./explore-image";
 import { ExploreState } from "./explore-state";
 
@@ -104,7 +105,7 @@ export function MuseumScreen({ museumId }: { museumId: string }) {
             />
           ))
         ) : (
-          <Text style={styles.empty}>No exhibitions listed.</Text>
+          <ExploreEmptyCard title="No exhibitions listed yet." />
         )}
       </View>
     </SafeAreaScrollView>
@@ -179,5 +180,4 @@ const styles = StyleSheet.create({
   location: { paddingTop: Spacing.four, paddingHorizontal: Spacing.content, gap: Spacing.compact },
   section: { paddingTop: Spacing.four, gap: Spacing.one },
   sectionTitle: { paddingHorizontal: Spacing.content },
-  empty: { ...Typography.secondary, color: Gallery.muted, paddingHorizontal: Spacing.content },
 });
