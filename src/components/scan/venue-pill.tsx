@@ -13,7 +13,7 @@ import { useVenue, type VenueView } from "@/lib/venue/use-venue";
 import { activeVisit } from "@/lib/venue/venue-reducer";
 
 export function venuePillLabel(
-  { status, venue, failure }: Pick<VenueView, "status" | "venue" | "failure">,
+  { status, venue, failure, options }: Pick<VenueView, "status" | "venue" | "failure" | "options">,
   canAskLocation: boolean,
 ): string {
   if (venue) return venue.name;
@@ -21,10 +21,10 @@ export function venuePillLabel(
     case "choose":
       return "Which museum?";
     case "none":
-      // A failed fix doesn't know whether a museum is nearby.
+      // A failed fix doesn't know whether a museum is nearby, and the chooser still lists Apple Maps places and museums
+      // turned down with "Not here".
       if (failure === "location") return "Location unavailable";
-      if (failure === "lookup") return "Choose museum";
-      return "No museum nearby";
+      return failure === "lookup" || options.length > 0 ? "Choose museum" : "No museum nearby";
     case "denied":
       // Any access short of granted reads as denied, including a location prompt nobody has answered yet.
       return canAskLocation ? "Find your museum" : "Location is off";

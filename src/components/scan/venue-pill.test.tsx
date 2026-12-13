@@ -142,6 +142,17 @@ it.each([
   expect(mockPush).toHaveBeenCalledWith("/venue-picker");
 });
 
+it.each([
+  ["an Apple Maps place", { kind: "poi", name: "Gallery 16", lat: 37.78, lng: -122.4, category: "museum" }],
+  ["a museum turned down with Not here", legion],
+] as const)("doesn’t claim no museum is nearby while the chooser lists %s", async (_, option) => {
+  mockView = { ...view("none"), options: [option] };
+  await render(<VenuePill />);
+  expect(screen.queryByText("No museum nearby")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Choose museum" }));
+  expect(mockPush).toHaveBeenCalledWith("/venue-picker");
+});
+
 it("keeps naming the last museum when a later fix fails", async () => {
   mockView = { ...view("resolved", legion), failure: "location" };
   await render(<VenuePill />);
