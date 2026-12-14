@@ -3,9 +3,11 @@ import { test } from "node:test";
 
 import {
   parseEnvList,
+  parseRelease,
   production,
   productionEnvProblems,
   releaseTag,
+  releaseTagMessage,
   venueProblems,
   type VenueBundle,
 } from "./checks.mts";
@@ -66,7 +68,14 @@ await test("rejects an empty bundle", () => {
   assert.deepEqual(venueProblems({ ...bundle, rows: [] }, new Map(), 12), ["assets/venues.db has no venues"]);
 });
 
-await test("names release tags by build number", () => {
+await test("names release tags by build number and reads the version back from the message", () => {
   assert.equal(releaseTag("31"), "ios-build-31");
   assert.throws(() => releaseTag("1.0.4"));
+  assert.deepEqual(parseRelease("ios-build-31", releaseTagMessage("1.0.4", "31")), {
+    tag: "ios-build-31",
+    version: "1.0.4",
+    build: "31",
+  });
+  assert.throws(() => parseRelease("ios-build-32", releaseTagMessage("1.0.4", "31")), /does not name a build/);
+  assert.throws(() => parseRelease("ios-build-31", "1.0.4"), /does not name a build/);
 });

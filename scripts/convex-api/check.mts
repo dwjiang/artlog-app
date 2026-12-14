@@ -1,13 +1,18 @@
-// Fails when the working tree's Convex API would break app builds made from <base-ref>.
+// Fails when the working tree's Convex API would break a released app build that production still supports, and
+// prints the minimum iOS build that makes the change safe when raising it can. See docs/operations/app-updates.md.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { ConvexHttpClient } from "convex/browser";
+import { anyApi } from "convex/server";
 import { build } from "esbuild";
 
-import { breakingChanges, type FunctionSpec } from "./compatibility.mts";
+import { parseRelease, production, releaseTagPattern, type Release } from "../release/checks.mts";
+import type { FunctionSpec } from "./compatibility.mts";
+import { functionReferences, outcome, protection, releaseProblems, type Finding, type Raise } from "./policy.mts";
 
 type Registered = {
   isQuery?: boolean;
@@ -21,18 +26,21 @@ type Registered = {
 const root = fileURLToPath(new URL("../../", import.meta.url));
 // Bundles stay inside the repository so their external imports resolve from its node_modules.
 const cache = join(root, "node_modules/.cache/convex-api");
+const appStoreLookup = "https://itunes.apple.com/lookup?bundleId=app.artlog.ios&country=us";
 
-function moduleFiles(dir: string): string[] {
+const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+
+function sourceFiles(dir: string, include: (name: string) => boolean): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === "_generated" ? [] : moduleFiles(path);
-    // Convex skips files with extra dots, such as tests and convex.config.ts.
-    return name.endsWith(".ts") && name.split(".").length === 2 ? [path] : [];
+    if (statSync(path).isDirectory()) return name === "_generated" ? [] : sourceFiles(path, include);
+    return include(name) ? [path] : [];
   });
 }
 
 async function functionSpec(convexDir: string, outDir: string): Promise<FunctionSpec[]> {
-  const entryPoints = moduleFiles(convexDir);
+  // Convex skips files with extra dots, such as tests and convex.config.ts.
+  const entryPoints = sourceFiles(convexDir, (name) => name.endsWith(".ts") && name.split(".").length === 2);
   await build({
     entryPoints,
     outdir: outDir,
@@ -72,29 +80,93 @@ async function functionSpec(convexDir: string, outDir: string): Promise<Function
   return specs;
 }
 
-const base = process.argv[2];
-if (!base) {
-  console.error("Usage: npm run convex:compat -- <base-ref>");
-  process.exit(2);
+function releases(): Release[] {
+  const shallow = git(["rev-parse", "--is-shallow-repository"]).trim() === "true";
+  const refspec = `+refs/tags/${releaseTagPattern}:refs/tags/${releaseTagPattern}`;
+  git(["fetch", "--quiet", ...(shallow ? ["--depth=1"] : []), "origin", refspec]);
+  return git(["for-each-ref", "--format=%(refname:lstrip=2)%09%(contents:subject)", `refs/tags/${releaseTagPattern}`])
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [tag, message] = line.split("\t");
+      return parseRelease(tag, message);
+    });
 }
 
-rmSync(cache, { recursive: true, force: true });
-const baseSource = join(cache, "base-source");
-mkdirSync(baseSource, { recursive: true });
-const archive = join(cache, "base.tar");
-execFileSync("git", ["archive", "--format=tar", `--output=${archive}`, base, "convex", "shared"], { cwd: root });
-execFileSync("tar", ["-xf", archive, "-C", baseSource]);
+async function withRetries<T>(read: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2_000));
+    }
+  }
+}
 
-const before = await functionSpec(join(baseSource, "convex"), join(cache, "base"));
-const after = await functionSpec(join(root, "convex"), join(cache, "head"));
-const problems = breakingChanges(before, after);
-if (problems.length === 0) {
-  console.log(`Convex API is compatible with ${base} (${before.length} functions and routes checked).`);
+async function appStoreVersion(): Promise<string> {
+  const response = await fetch(appStoreLookup, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`App Store lookup answered ${response.status}`);
+  const { results } = (await response.json()) as { results: { version?: string }[] };
+  if (!results[0]?.version) throw new Error("App Store lookup did not find Artlog");
+  return results[0].version;
+}
+
+async function productionRaises(): Promise<Raise[]> {
+  const client = new ConvexHttpClient(production.convexUrl, { logger: false });
+  // Before the first raise there is nothing to read, including on deployments that predate the raise history.
+  if ((await client.query(anyApi.appCompatibility.get, {})) === null) return [];
+  return client.query(anyApi.appCompatibility.raises, {});
+}
+
+async function releaseSpec(release: Release): Promise<{ spec: FunctionSpec[]; references: Set<string> }> {
+  const source = join(cache, release.tag);
+  mkdirSync(source, { recursive: true });
+  const archive = `${source}.tar`;
+  git(["archive", "--format=tar", `--output=${archive}`, release.tag, "convex", "shared", "src"]);
+  execFileSync("tar", ["-xf", archive, "-C", source]);
+  const appFiles = sourceFiles(join(source, "src"), (name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name));
+  return {
+    spec: await functionSpec(join(source, "convex"), join(source, "bundle")),
+    references: functionReferences(appFiles.map((file) => readFileSync(file, "utf8"))),
+  };
+}
+
+const name = (release: Release) => `Artlog ${release.version} (${release.build})`;
+
+rmSync(cache, { recursive: true, force: true });
+const tagged = releases();
+const [version, raises] = await Promise.all([withRetries(appStoreVersion), withRetries(productionRaises)]);
+const now = Date.now();
+const supported = tagged.flatMap((release) => {
+  const level = protection(release.build, raises, now);
+  return level ? [{ release, protection: level }] : [];
+});
+const current = await functionSpec(join(root, "convex"), join(cache, "current"));
+const findings: Finding[] = [];
+for (const { release, protection: level } of supported) {
+  const { spec, references } = await releaseSpec(release);
+  findings.push({ release, protection: level, problems: releaseProblems(level.level, spec, references, current) });
+}
+
+for (const { release, problems } of findings) {
+  if (problems.length === 0) continue;
+  console.log(`${name(release)} would break:`);
+  for (const problem of problems) console.log(`  ${problem}`);
+}
+const result = outcome(findings, tagged, version);
+if (result.kind === "pass") {
+  console.log(`Convex API keeps working for ${supported.map(({ release }) => name(release)).join(", ")}.`);
+} else if (result.kind === "raise") {
+  console.log(
+    `The deploy first raises the minimum iOS build to ${result.build}; App Store version ${version} meets it.`,
+  );
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `raise-to=${result.build}\n`);
 } else {
-  console.error(`Convex API changes that break app builds made from ${base}:`);
-  for (const problem of problems) console.error(`  ${problem}`);
+  for (const reason of result.reasons) console.error(reason);
   console.error(
-    "Keep the old version until the minimum iOS build no longer uses it; see docs/operations/app-updates.md.",
+    "Keep the old API until those builds are unsupported; see docs/operations/app-updates.md. "
+      + "Only the user applies the breaking-api label.",
   );
   process.exitCode = 1;
 }

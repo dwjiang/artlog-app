@@ -61,3 +61,17 @@ export function releaseTag(build: string) {
   if (!/^\d+$/.test(build)) throw new Error(`Build number ${build} is not an integer`);
   return `ios-build-${build}`;
 }
+
+export const releaseTagPattern = "ios-build-*";
+
+export type Release = { tag: string; version: string; build: string };
+
+export const releaseTagMessage = (version: string, build: string) => `Artlog ${version} (${build})`;
+
+export function parseRelease(tag: string, message: string): Release {
+  const match = /^Artlog (\S+) \((\d+)\)$/.exec(message);
+  if (!match || releaseTag(match[2]) !== tag) {
+    throw new Error(`${tag} does not name a build as npm run release:ios does`);
+  }
+  return { tag, version: match[1], build: match[2] };
+}

@@ -73,7 +73,8 @@ A push to `main` that changes the backend runs
 Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
 `convex-production` GitHub environment, which admits only `main`. Pull requests
 run the same checks without deploying. The checks include
-[compatibility with installed builds](app-updates.md#breaking-backend-changes).
+[compatibility with installed builds](app-updates.md#breaking-backend-changes),
+which can make the deploy raise the minimum iOS build first.
 A deploy replaces every function, so do
 not deploy a branch to production; the next merge would revert it. A deploy does
 not run the data jobs below. When schema validation rejects production data, fix

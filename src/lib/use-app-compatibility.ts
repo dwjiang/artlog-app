@@ -5,14 +5,17 @@ import { AppState } from "react-native";
 
 import { isIosBuildSupported, parseIosBuild } from "@/shared/app-compatibility";
 
+import { api } from "../../convex/_generated/api";
 import { cacheMinimum, fetchMinimum, readCachedMinimum } from "./app-compatibility";
+import { convex } from "./convex-client";
 import { hasInternetSignal } from "./network-state";
 import { reportError } from "./observability";
 
 const checkTimeoutMs = 4_000;
 const checkIntervalMs = 60_000;
 
-export function useAppCompatibility() {
+/** `waitForCheck` keeps `loading` until the server answers or the check times out, even with a saved answer. */
+export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: boolean } = {}) {
   const [minimum, setMinimum] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const build = Constants.platform?.ios?.buildNumber ?? null;
@@ -20,6 +23,7 @@ export function useAppCompatibility() {
   useEffect(() => {
     let disposed = false;
     let initialized = false;
+    let pushed = false;
     let request: AbortController | null = null;
     let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -53,13 +57,33 @@ export function useAppCompatibility() {
     void readCachedMinimum().then((cached) => {
       if (disposed) return;
       // A saved answer opens the app at once; the check below still shows the update screen if the minimum rose.
-      if (cached !== undefined) {
+      if (cached !== undefined && !pushed) {
         setMinimum(cached);
-        setLoading(false);
+        if (!waitForCheck) setLoading(false);
       }
       initialized = true;
       void refresh();
     });
+    // The deploy workflow raises the minimum before deploying, so open apps switch to the update screen first.
+    const watch = convex.watchQuery(api.appCompatibility.get, {});
+    const applyWatched = () => {
+      let next: string | null | undefined;
+      try {
+        next = watch.localQueryResult();
+      } catch (cause) {
+        reportError(cause, "app-update.watch");
+        return;
+      }
+      if (disposed || next === undefined) return;
+      // A pushed answer is newer than the saved one and any check still in flight.
+      pushed = true;
+      cancel();
+      setMinimum(next);
+      setLoading(false);
+      void cacheMinimum(next);
+    };
+    const unwatch = watch.onUpdate(applyWatched);
+    applyWatched();
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") void refresh();
       else cancel();
@@ -71,11 +95,12 @@ export function useAppCompatibility() {
     return () => {
       disposed = true;
       cancel();
+      unwatch();
       appState.remove();
       network.remove();
       clearInterval(interval);
     };
-  }, []);
+  }, [waitForCheck]);
 
   useEffect(() => {
     if (build === null || !parseIosBuild(build)) {

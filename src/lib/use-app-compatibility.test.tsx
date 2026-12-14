@@ -13,6 +13,24 @@ jest.mock("./app-compatibility", () => ({
   cacheMinimum: jest.fn(),
 }));
 jest.mock("./observability", () => ({ reportError: jest.fn() }));
+let mockWatched: string | null | undefined;
+let mockWatchError: Error | undefined;
+let mockPushed: () => void;
+const mockUnwatch = jest.fn();
+jest.mock("./convex-client", () => ({
+  convex: {
+    watchQuery: () => ({
+      onUpdate: (callback: () => void) => {
+        mockPushed = callback;
+        return mockUnwatch;
+      },
+      localQueryResult: () => {
+        if (mockWatchError) throw mockWatchError;
+        return mockWatched;
+      },
+    }),
+  },
+}));
 const mockNetworkRemove = jest.fn();
 let mockNetworkChanged: (state: { isConnected: boolean }) => void;
 jest.mock("expo-network", () => ({
@@ -36,6 +54,13 @@ function pendingRequest() {
   );
 }
 
+async function push(minimum: string | null) {
+  await act(() => {
+    mockWatched = minimum;
+    mockPushed();
+  });
+}
+
 async function backgroundThenReturn() {
   await act(() => {
     AppState.currentState = "background";
@@ -53,6 +78,8 @@ beforeEach(() => {
   AppState.currentState = "active";
   Constants.platform!.ios!.buildNumber = "10";
   readCacheMock.mockResolvedValue(undefined);
+  mockWatched = undefined;
+  mockWatchError = undefined;
   fetchMinimumMock.mockReset().mockResolvedValue(null);
   jest.mocked(cacheMinimum).mockResolvedValue();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
@@ -181,6 +208,65 @@ it("cancels its request and removes listeners on unmount", async () => {
   const signal = fetchMinimumMock.mock.calls[0][0];
   await unmount();
   expect(signal.aborted).toBe(true);
+  expect(mockUnwatch).toHaveBeenCalled();
   expect(mockNetworkRemove).toHaveBeenCalled();
   expect(appStateRemove).toHaveBeenCalled();
+});
+
+it("blocks an open app as soon as a raised minimum is pushed, before the next check", async () => {
+  const { result } = await renderHook(useAppCompatibility);
+  expect(result.current.updateRequired).toBe(false);
+  await push("11");
+  expect(result.current).toEqual({ loading: false, updateRequired: true });
+  expect(cacheMinimum).toHaveBeenLastCalledWith("11");
+  expect(fetchMinimumMock).toHaveBeenCalledTimes(1);
+});
+
+it("lets a pushed answer replace a check still in flight", async () => {
+  fetchMinimumMock.mockImplementation(pendingRequest());
+  const { result } = await renderHook(useAppCompatibility);
+  expect(result.current.loading).toBe(true);
+  await push("11");
+  expect(result.current).toEqual({ loading: false, updateRequired: true });
+  expect(fetchMinimumMock.mock.calls[0][0].aborted).toBe(true);
+  expect(reportError).not.toHaveBeenCalled();
+});
+
+it("keeps a pushed answer over a saved one that loads later", async () => {
+  let loadCache!: (minimum: null) => void;
+  readCacheMock.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        loadCache = resolve;
+      }),
+  );
+  fetchMinimumMock.mockImplementation(pendingRequest());
+  const { result } = await renderHook(useAppCompatibility);
+  await push("11");
+  await act(() => loadCache(null));
+  expect(result.current.updateRequired).toBe(true);
+});
+
+it("can wait for the server even with a saved answer", async () => {
+  readCacheMock.mockResolvedValue(null);
+  let finish!: (minimum: string) => void;
+  fetchMinimumMock.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const { result } = await renderHook(() => useAppCompatibility({ waitForCheck: true }));
+  expect(result.current).toEqual({ loading: true, updateRequired: false });
+  await act(() => finish("11"));
+  expect(result.current).toEqual({ loading: false, updateRequired: true });
+});
+
+it("reports a failed subscription and keeps the last answer", async () => {
+  fetchMinimumMock.mockResolvedValue("11");
+  const { result } = await renderHook(useAppCompatibility);
+  mockWatchError = new Error("Server error");
+  await act(() => mockPushed());
+  expect(reportError).toHaveBeenCalledWith(mockWatchError, "app-update.watch");
+  expect(result.current).toEqual({ loading: false, updateRequired: true });
 });
