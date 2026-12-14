@@ -295,7 +295,7 @@ it("tallies a long tail of saved works across bounded transactions without dropp
     done = page.isDone;
   }
   expect(await t.run((ctx) => ctx.db.query("artistCovers").collect())).toHaveLength(500);
-}, 30_000);
+});
 
 it("carries save counts across tally pages and excludes deleted saves", async () => {
   const t = harness({ transactionLimits: true });

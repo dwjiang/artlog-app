@@ -507,7 +507,7 @@ it("keeps approval within transaction limits after 2100 repeat scans", async () 
     reviewer: "curator",
   });
   expect((await proposal())!.status).toBe("promoted");
-}, 20000);
+});
 
 it("device reversion restores the home placement without changing the saved snapshot", async () => {
   vi.useFakeTimers();
