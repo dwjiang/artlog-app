@@ -250,7 +250,7 @@ describe("verified shows", () => {
     ]);
   });
 
-  it("gives a show the medium any of its runs names", async () => {
+  it("gives a show the category any of its runs names", async () => {
     const pages = await capturePages([{ url: PAGE, text }], NOW);
     const paperDates = "January 10 – March 1, 2027 and April 5 – May 30, 2027";
     const shows = verifiedShows({
@@ -258,20 +258,20 @@ describe("verified shows", () => {
       pages,
       candidates: [
         candidate("Paper Worlds", paperDates, "2027-01-10", "2027-03-01"),
-        { ...candidate("Paper Worlds", paperDates, "2027-04-05", "2027-05-30"), medium: "drawing_prints" },
+        { ...candidate("Paper Worlds", paperDates, "2027-04-05", "2027-05-30"), category: "drawing_prints" },
         candidate("Tides of Light", "October 1 – October 31, 2026", "2026-10-01", "2026-10-31"),
       ],
       asOfDate: "2026-10-09",
     });
-    expect(shows.map(({ title, medium }) => ({ title, medium }))).toEqual([
-      { title: "Paper Worlds", medium: "drawing_prints" },
-      { title: "Tides of Light", medium: undefined },
+    expect(shows.map(({ title, category }) => ({ title, category }))).toEqual([
+      { title: "Paper Worlds", category: "drawing_prints" },
+      { title: "Tides of Light", category: undefined },
     ]);
   });
 });
 
 describe("model answers", () => {
-  const answer = (medium?: unknown) => ({
+  const answer = (category?: unknown) => ({
     title: "Tides of Light",
     url: PAGE,
     startDate: "2026-10-01",
@@ -283,15 +283,15 @@ describe("model answers", () => {
     kind: "temporary_exhibition",
     venueMatch: true,
     datePrecision: "day",
-    ...(medium === undefined ? {} : { medium }),
+    ...(category === undefined ? {} : { category }),
   });
 
-  it("keeps a named medium and leaves the show generic when the medium is unknown, unlisted or missing", () => {
+  it("keeps a named category and leaves the show generic when the category is unknown, unlisted or missing", () => {
     const parsed = parseExtraction({
       candidates: [answer("photography"), answer("unknown"), answer("tapestry"), answer(42), answer()],
       outcomeReason: "",
     });
-    expect(parsed?.map((candidate) => candidate.medium)).toEqual([
+    expect(parsed?.map((candidate) => candidate.category)).toEqual([
       "photography",
       undefined,
       undefined,

@@ -37,7 +37,7 @@ export function ExhibitionCard({
       >
         <ExploreImage
           image={exhibition.image}
-          subject={exhibition.medium}
+          subject={exhibition.category}
           seed={exhibition.title}
           style={styles.image}
         />

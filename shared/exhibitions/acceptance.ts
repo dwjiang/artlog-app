@@ -1,4 +1,4 @@
-import type { ExhibitionMedium } from "./medium";
+import type { ExhibitionCategory } from "./category";
 
 export type ExhibitionMuseum = {
   museumId: string;
@@ -37,8 +37,8 @@ export type ExhibitionCandidate = {
   kind: "temporary_exhibition" | "permanent" | "event" | "unknown";
   venueMatch: boolean;
   datePrecision: "day" | "month" | "season" | "unknown";
-  /** Kept only when it names a medium; "unknown" and unlisted answers are dropped while parsing. */
-  medium?: ExhibitionMedium;
+  /** Kept only when it names a category; "unknown" and unlisted answers are dropped while parsing. */
+  category?: ExhibitionCategory;
   intervals?: ExhibitionInterval[];
 };
 

@@ -3,10 +3,10 @@ import { useState, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { Gallery } from "@/constants/theme";
-import type { ExhibitionMedium } from "@/shared/exhibitions/medium";
+import type { ExhibitionCategory } from "@/shared/exhibitions/category";
 
-/** What a missing picture showed: a museum, an artwork, or a show's main medium. */
-export type PlaceholderSubject = "museum" | "artwork" | ExhibitionMedium;
+/** What a missing picture showed: a museum, an artwork, or what a show mainly displays. */
+export type PlaceholderSubject = "museum" | "artwork" | ExhibitionCategory;
 
 const SYMBOLS: Record<PlaceholderSubject, string> = {
   museum: "building.columns.fill",

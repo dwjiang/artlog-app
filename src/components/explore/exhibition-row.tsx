@@ -44,7 +44,7 @@ export function ExhibitionRow({
         <View style={[styles.thumbnail, { width: thumbnail, height: thumbnail }, closed && styles.closedImage]}>
           <ExploreImage
             image={exhibition.image}
-            subject={exhibition.medium}
+            subject={exhibition.category}
             seed={exhibition.title}
             style={StyleSheet.absoluteFill}
           />

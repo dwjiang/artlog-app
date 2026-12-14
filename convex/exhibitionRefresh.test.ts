@@ -218,7 +218,7 @@ describe("exhibition listing refresh", () => {
     expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 1, tavilyCredits: 0 });
   });
 
-  it("saves the medium the model reads for a show, and leaves the show generic when it cannot tell", async () => {
+  it("saves the category the model reads for a show, and leaves the show generic when it cannot tell", async () => {
     const t = harness();
     const { museumId, url } = await listedMuseum(t, "museum.example");
     web[url] = { body: listing(`${TIDES.html}<p>Paper Worlds, November 1 – November 30, 2026.</p>`) };
@@ -235,15 +235,15 @@ describe("exhibition listing refresh", () => {
     answer = (request) => {
       expect(request.messages[0].content).toContain("Choose the medium over the subject");
       return modelAnswer([
-        { ...TIDES.candidate(url), medium: "photography" },
-        { ...paper, medium: "unknown" },
+        { ...TIDES.candidate(url), category: "photography" },
+        { ...paper, category: "unknown" },
       ]);
     };
 
     await readDue(t);
 
     const catalog = await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW });
-    expect(catalog.exhibitions.map((row) => [row.title, row.medium])).toEqual([
+    expect(catalog.exhibitions.map((row) => [row.title, row.category])).toEqual([
       ["Tides of Light", "photography"],
       ["Paper Worlds", undefined],
     ]);

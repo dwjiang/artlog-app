@@ -196,20 +196,20 @@ await test("maps production museum IDs to stable venue keys and preserves all 53
   assert.ok(!("museumId" in prepared.records[0]));
 });
 
-await test("checks a supplied medium on import and readback while allowing older files to omit it", () => {
-  const withMedium = (medium: unknown) => ({
+await test("checks a supplied category on import and readback while allowing older files to omit it", () => {
+  const withCategory = (category: unknown) => ({
     ...input,
-    exhibitions: [{ ...input.exhibitions[0], medium }, ...input.exhibitions.slice(1)],
+    exhibitions: [{ ...input.exhibitions[0], category }, ...input.exhibitions.slice(1)],
   });
-  const rows = prepareImport(withMedium("photography"), museums).records;
-  assert.equal(rows[0].medium, "photography");
-  assert.ok(!("medium" in rows[1]));
+  const rows = prepareImport(withCategory("photography"), museums).records;
+  assert.equal(rows[0].category, "photography");
+  assert.ok(!("category" in rows[1]));
   verifyReadback(rows, rows);
   const older = prepareImport(input, museums).records;
   verifyReadback(older, rows);
   assert.throws(() => verifyReadback(rows, older), /differs/);
-  assert.throws(() => verifyReadback(rows, [{ ...rows[0], medium: "painting" }, ...rows.slice(1)]), /differs/);
-  assert.throws(() => prepareImport(withMedium("unknown"), museums), /medium/);
+  assert.throws(() => verifyReadback(rows, [{ ...rows[0], category: "painting" }, ...rows.slice(1)]), /differs/);
+  assert.throws(() => prepareImport(withCategory("unknown"), museums), /category/);
 });
 
 await test("carries a show's preview image through import and requires it back exactly", () => {

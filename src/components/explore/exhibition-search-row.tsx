@@ -29,7 +29,7 @@ export function ExhibitionSearchRow({
       title={exhibition.title}
       query={query}
       subtitle={<ExhibitionStatusLine status={status} detail={museum?.name} />}
-      leading={<CatalogThumbnail uri={exhibition.image?.uri} title={exhibition.title} subject={exhibition.medium} />}
+      leading={<CatalogThumbnail uri={exhibition.image?.uri} title={exhibition.title} subject={exhibition.category} />}
       accessory="chevron"
       accessibilityLabel={[exhibition.title, status.label, museum?.name].filter(Boolean).join(", ")}
       first={first}

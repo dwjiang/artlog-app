@@ -15,7 +15,7 @@ import {
   exhibitionBatchResult,
   exhibitionExport,
   exhibitionImport,
-  exhibitionMedium,
+  exhibitionCategory,
   exploreRegion,
   exploreRegionCatalog,
 } from "./lib/exhibitionValidators";
@@ -197,16 +197,16 @@ export async function saveExhibition(
     return "inserted";
   }
   const { _id, _creationTime, imagePending, searchText: storedSearchText, ...prior } = existing;
-  const { imageUrl: priorImage, imageCheckedAt: priorImageAt, medium: priorMedium, ...priorEvidence } = prior;
-  const { imageUrl, imageCheckedAt, medium, ...evidence } = saved;
+  const { imageUrl: priorImage, imageCheckedAt: priorImageAt, category: priorCategory, ...priorEvidence } = prior;
+  const { imageUrl, imageCheckedAt, category, ...evidence } = saved;
   if (existing.checkedAt > record.checkedAt) {
     throw new ConvexError({ code: "conflict", reason: "stale_exhibition" });
   }
   if (existing.checkedAt === record.checkedAt && stableStringify(priorEvidence) !== stableStringify(evidence)) {
     throw new ConvexError({ code: "conflict", reason: "timestamp_collision" });
   }
-  // A read that names no medium, or an import from before media were read, keeps the one an earlier read gave.
-  if (medium === undefined && priorMedium !== undefined) saved.medium = priorMedium;
+  // A read that names no category, or an import from before categories were read, keeps the one an earlier read gave.
+  if (category === undefined && priorCategory !== undefined) saved.category = priorCategory;
   if (imageUrl === undefined && imageCheckedAt === undefined) {
     // A metadata-only import must not erase a separately checked image.
     if (priorImage !== undefined) saved.imageUrl = priorImage;
@@ -324,7 +324,7 @@ async function buildCatalog(
       title: row.title,
       sourceUrl: row.sourceUrl,
       ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl }),
-      ...(row.medium === undefined ? {} : { medium: row.medium }),
+      ...(row.category === undefined ? {} : { category: row.category }),
       viewingPeriods: row.viewingPeriods,
     });
   }
@@ -466,22 +466,22 @@ export const backfillSearchText = internalMutation({
   },
 });
 
-const MAX_MEDIA = 500;
+const MAX_CATEGORIES = 500;
 
 /**
- * Gives shows read before the listing model named media the ones judged for them by hand. A show that has a medium
- * already, from a later read, keeps it.
+ * Gives shows read before the listing model named categories the ones judged for them by hand. A show that has a
+ * category already, from a later read, keeps it.
  */
-export const fillMedia = internalMutation({
-  args: { media: v.array(v.object({ exhibitionId: v.id("exhibitions"), medium: exhibitionMedium })) },
+export const fillCategories = internalMutation({
+  args: { categories: v.array(v.object({ exhibitionId: v.id("exhibitions"), category: exhibitionCategory })) },
   returns: v.object({ filled: v.number() }),
-  handler: async (ctx, { media }) => {
-    if (media.length > MAX_MEDIA) throw new ConvexError({ code: "batch_too_large" });
+  handler: async (ctx, { categories }) => {
+    if (categories.length > MAX_CATEGORIES) throw new ConvexError({ code: "batch_too_large" });
     let filled = 0;
-    for (const { exhibitionId, medium } of media) {
+    for (const { exhibitionId, category } of categories) {
       const show = await ctx.db.get("exhibitions", exhibitionId);
-      if (!show || show.medium !== undefined) continue;
-      await ctx.db.patch("exhibitions", exhibitionId, { medium });
+      if (!show || show.category !== undefined) continue;
+      await ctx.db.patch("exhibitions", exhibitionId, { category });
       filled++;
     }
     return { filled };
