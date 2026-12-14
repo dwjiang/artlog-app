@@ -45,6 +45,12 @@ await test("reports a removed public function or one made internal", () => {
   assert.deepEqual(changes(query(noArgs), query(noArgs, undefined, { visibility: { kind: "internal" } })), removed);
 });
 
+await test("lets a removable function go but still reports a reshaped one", () => {
+  const removable = new Set(["scans.js:confirm"]);
+  assert.deepEqual(breakingChanges([query(noArgs)], [], removable), []);
+  assert.deepEqual(breakingChanges([query(noArgs, string)], [query(noArgs, number)], removable), returnsNew);
+});
+
 await test("reports a changed function type", () => {
   assert.deepEqual(changes(query(noArgs), query(noArgs, undefined, { functionType: "Mutation" })), [
     "scans:confirm: changed from Query to Mutation",

@@ -61,6 +61,8 @@ tied to an event or release phase.
   Confirm APIs against installed package types; add packages with `npx expo install`.
 - Commit generated Convex output under `convex/_generated/`. Run `npx convex codegen`
   after a Convex schema or backend function-signature change.
+- When `npm run convex:compat` fails, keep the old API as
+  `docs/operations/app-updates.md` describes; only the user applies `breaking-api`.
 - New source filenames use kebab case; Convex modules use camel case. Keep
   framework-reserved filenames and platform-specific suffixes.
 - When adding a variable to `.env.local`, document it in `.env.example` using

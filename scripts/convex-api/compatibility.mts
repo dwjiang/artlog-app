@@ -23,8 +23,12 @@ export type FunctionSpec =
 
 type Direction = "args" | "returns";
 
-/** Lists changes that would break a client built against `before`. */
-export function breakingChanges(before: FunctionSpec[], after: FunctionSpec[]): string[] {
+/** Lists changes that would break a client built against `before`; `removable` functions may go but not change. */
+export function breakingChanges(
+  before: FunctionSpec[],
+  after: FunctionSpec[],
+  removable: ReadonlySet<string> = new Set(),
+): string[] {
   const functions = new Map(after.flatMap((spec) => ("identifier" in spec ? [[spec.identifier, spec]] : [])));
   const routes = new Set(after.flatMap((spec) => ("identifier" in spec ? [] : [routeName(spec)])));
   const problems: string[] = [];
@@ -37,7 +41,7 @@ export function breakingChanges(before: FunctionSpec[], after: FunctionSpec[]): 
     const name = old.identifier.replace(/\.js:/, ":");
     const current = functions.get(old.identifier);
     if (!current || current.visibility.kind !== "public") {
-      problems.push(`${name}: removed or made internal`);
+      if (!removable.has(old.identifier)) problems.push(`${name}: removed or made internal`);
       continue;
     }
     if (current.functionType !== old.functionType) {

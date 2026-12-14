@@ -481,6 +481,9 @@ export default defineSchema({
     osVersion: v.string(),
   }).index("by_owner", ["owner"]),
 
+  // One row per raise; the newest row is the minimum.
+  minimumIosBuilds: defineTable({ build: v.string() }),
+
   contributions: defineTable({
     deviceId: v.id("devices"),
     venueId: v.id("museums"),

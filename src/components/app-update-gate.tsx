@@ -6,8 +6,8 @@ import { LoadingRing } from "@/components/loading-ring";
 import { Gallery } from "@/constants/theme";
 import { useAppCompatibility } from "@/lib/use-app-compatibility";
 
-export function AppUpdateGate({ children }: PropsWithChildren) {
-  const { loading, updateRequired } = useAppCompatibility();
+export function AppUpdateGate({ children, waitForCheck }: PropsWithChildren<{ waitForCheck?: boolean }>) {
+  const { loading, updateRequired } = useAppCompatibility({ waitForCheck });
   if (updateRequired) return <AppUpdateScreen />;
   if (loading) {
     return (

@@ -2,13 +2,23 @@ import type { ErrorBoundaryProps } from "expo-router";
 import { useEffect } from "react";
 import { StyleSheet } from "react-native";
 
+import { AppUpdateGate } from "@/components/app-update-gate";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 
-export function AppErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+export function AppErrorBoundary(props: ErrorBoundaryProps) {
+  // A build below a newly raised minimum can fail here before its own update check answers.
+  return (
+    <AppUpdateGate waitForCheck>
+      <ErrorPage {...props} />
+    </AppUpdateGate>
+  );
+}
+
+function ErrorPage({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => {
     // The screen is gone whatever the cause, so even an offline or "not found" error that reached it is a bug.
     reportError(error, "app.render", { alwaysReport: "all" });

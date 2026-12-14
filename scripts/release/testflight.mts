@@ -15,6 +15,7 @@ import {
   production,
   productionEnvProblems,
   releaseTag,
+  releaseTagMessage,
   venueProblems,
   type VenueBundle,
 } from "./checks.mts";
@@ -218,7 +219,7 @@ async function main() {
   const tag = releaseTag(buildNumber);
   console.log(`7. Tag ${tag} (Artlog ${version}) on ${sha.slice(0, 8)}`);
   // Tag before submitting, so every submitted build is traceable to its commit.
-  pushReleaseTag({ cwd: root, sha, tag, message: `Artlog ${version} (${buildNumber})` });
+  pushReleaseTag({ cwd: root, sha, tag, message: releaseTagMessage(version, buildNumber) });
   console.log("8. Submit to TestFlight");
   const submission = await submit(ipa, sha);
   const megabytes = ((await stat(ipa)).size / 1024 / 1024).toFixed(0);
