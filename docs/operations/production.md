@@ -152,7 +152,9 @@ Give App Review the username in the review notes.
 Production builds need the production Convex URL, a venue asset exported from
 that deployment, the bundled model asset, Apple signing, and App Store Connect
 configuration. Build and submission commands require explicit authorization.
-Verify the selected installed build on an iPhone in light mode: sign-in,
+Ship with `npm run release:ios`, which checks these, builds `origin/main`, tags
+the commit `ios-build-<build number>`, and submits to TestFlight. Every
+distributed build needs that tag. Verify the selected installed build on an iPhone in light mode: sign-in,
 production App Attest, scanning, saving, sharing, and deletion. Backend import
 readback does not establish device capture or attestation behavior.
 
