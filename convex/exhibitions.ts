@@ -15,6 +15,7 @@ import {
   exhibitionBatchResult,
   exhibitionExport,
   exhibitionImport,
+  exhibitionMedium,
   exploreRegion,
   exploreRegionCatalog,
 } from "./lib/exhibitionValidators";
@@ -196,14 +197,16 @@ export async function saveExhibition(
     return "inserted";
   }
   const { _id, _creationTime, imagePending, searchText: storedSearchText, ...prior } = existing;
-  const { imageUrl: priorImage, imageCheckedAt: priorImageAt, ...priorEvidence } = prior;
-  const { imageUrl, imageCheckedAt, ...evidence } = saved;
+  const { imageUrl: priorImage, imageCheckedAt: priorImageAt, medium: priorMedium, ...priorEvidence } = prior;
+  const { imageUrl, imageCheckedAt, medium, ...evidence } = saved;
   if (existing.checkedAt > record.checkedAt) {
     throw new ConvexError({ code: "conflict", reason: "stale_exhibition" });
   }
   if (existing.checkedAt === record.checkedAt && stableStringify(priorEvidence) !== stableStringify(evidence)) {
     throw new ConvexError({ code: "conflict", reason: "timestamp_collision" });
   }
+  // A read that names no medium, or an import from before media were read, keeps the one an earlier read gave.
+  if (medium === undefined && priorMedium !== undefined) saved.medium = priorMedium;
   if (imageUrl === undefined && imageCheckedAt === undefined) {
     // A metadata-only import must not erase a separately checked image.
     if (priorImage !== undefined) saved.imageUrl = priorImage;
@@ -321,6 +324,7 @@ async function buildCatalog(
       title: row.title,
       sourceUrl: row.sourceUrl,
       ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl }),
+      ...(row.medium === undefined ? {} : { medium: row.medium }),
       viewingPeriods: row.viewingPeriods,
     });
   }
@@ -459,6 +463,28 @@ export const backfillSearchText = internalMutation({
       await ctx.scheduler.runAfter(0, internal.exhibitions.backfillSearchText, { cursor: page.continueCursor });
     }
     return null;
+  },
+});
+
+const MAX_MEDIA = 500;
+
+/**
+ * Gives shows read before the listing model named media the ones judged for them by hand. A show that has a medium
+ * already, from a later read, keeps it.
+ */
+export const fillMedia = internalMutation({
+  args: { media: v.array(v.object({ exhibitionId: v.id("exhibitions"), medium: exhibitionMedium })) },
+  returns: v.object({ filled: v.number() }),
+  handler: async (ctx, { media }) => {
+    if (media.length > MAX_MEDIA) throw new ConvexError({ code: "batch_too_large" });
+    let filled = 0;
+    for (const { exhibitionId, medium } of media) {
+      const show = await ctx.db.get("exhibitions", exhibitionId);
+      if (!show || show.medium !== undefined) continue;
+      await ctx.db.patch("exhibitions", exhibitionId, { medium });
+      filled++;
+    }
+    return { filled };
   },
 });
 

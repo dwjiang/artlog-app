@@ -109,6 +109,7 @@ function PublishedArtworkGallery({
         renderPhoto={({ media }, index, size) => (
           <DisplayMedia
             media={media}
+            title={title}
             label={`${title}, photo ${index + 1}`}
             width={size.width}
             height={size.height}
@@ -118,6 +119,7 @@ function PublishedArtworkGallery({
         renderThumbnail={({ media }, index) => (
           <DisplayMedia
             media={media}
+            title={title}
             label={`${title}, thumbnail ${index + 1}`}
             width={36}
             height={44}

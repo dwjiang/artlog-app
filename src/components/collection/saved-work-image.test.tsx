@@ -28,32 +28,26 @@ it("shows a ghost while an account photo is awaiting download", async () => {
   expect(screen.queryByLabelText("Your photo of Water Lilies")).toBeNull();
 });
 
-it("uses a labeled neutral icon in a compact thumbnail without clipping status text", async () => {
-  await render(<SavedWorkImage path={null} title="Water Lilies" style={{ width: 56, height: 48 }} />);
-  expect(screen.getByRole("image", { name: "Water Lilies: no photo" })).toBeOnTheScreen();
-  expect(screen.queryByText("No photo")).toBeNull();
-  expect(screen.queryByText("Photo syncing…")).toBeNull();
-});
-
-it("shows a readable no-photo message on a large surface instead of implying a transfer", async () => {
+it("shows a labeled artwork placeholder, not a transfer, for a work without a photo", async () => {
   await render(<SavedWorkImage path={null} title="Water Lilies" style={{ width: 240, height: 240 }} />);
-  expect(screen.getByText("No photo")).toBeOnTheScreen();
-  expect(screen.queryByText("Photo syncing…")).toBeNull();
+  expect(screen.getByRole("image", { name: "Water Lilies: no photo" })).toBeOnTheScreen();
+  expect(screen.queryByRole("progressbar")).toBeNull();
 });
 
-it("measures percentage-sized thumbnails before deciding whether status text fits", async () => {
-  await render(<SavedWorkImage path={null} title="Water Lilies" style={{ width: "100%", height: "100%" }} />);
-  const placeholder = screen.getByRole("image", {
-    name: "Water Lilies: no photo",
+it("measures percentage-sized thumbnails before deciding whether failure text fits", async () => {
+  await render(<SavedWorkImage path="broken.jpg" title="Water Lilies" style={{ width: "100%", height: "100%" }} />);
+  await fireEvent(screen.getByLabelText("Your photo of Water Lilies"), "error", {
+    nativeEvent: { error: "Image could not load" },
   });
+  const placeholder = screen.getByRole("image", { name: "Water Lilies: image unavailable" });
   await fireEvent(placeholder, "layout", {
     nativeEvent: { layout: { width: 32, height: 32 } },
   });
-  expect(screen.queryByText("No photo")).toBeNull();
+  expect(screen.queryByText("Image unavailable")).toBeNull();
   await fireEvent(placeholder, "layout", {
     nativeEvent: { layout: { width: 240, height: 240 } },
   });
-  expect(screen.getByText("No photo")).toBeOnTheScreen();
+  expect(screen.getByText("Image unavailable")).toBeOnTheScreen();
 });
 
 it("keeps artwork identity visible when an image fails and tries a changed photo path", async () => {

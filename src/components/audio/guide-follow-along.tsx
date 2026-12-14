@@ -42,7 +42,7 @@ export function GuideFollowAlong() {
           maxFontSizeMultiplier={CompactBarMaxTextScale}
         >
           <View style={styles.heading}>
-            <ArtworkThumbnail uri={work.imageUri} size={52} />
+            <ArtworkThumbnail uri={work.imageUri} title={work.title} size={52} />
             <View style={styles.headingText}>
               <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={CompactBarMaxTextScale}>
                 {work.title}

@@ -1,8 +1,9 @@
 import type { FunctionReturnType } from "convex/server";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet } from "react-native";
 
+import { ImagePlaceholder, type PlaceholderSubject } from "@/components/image-placeholder";
 import { ListRow } from "@/components/list-row";
 import { ProfileAvatar } from "@/components/social/profile-avatar";
 import { ThemedText as Text } from "@/components/themed-text";
@@ -34,7 +35,15 @@ export function catalogArtworkImage(thumbnailUrl: string | undefined, saved: Sav
   return saved?.cropPath ? captureFileUri(saved.cropPath) : thumbnailUrl;
 }
 
-export function CatalogThumbnail({ uri }: { uri?: string }) {
+export function CatalogThumbnail({
+  uri,
+  title,
+  subject = "artwork",
+}: {
+  uri?: string;
+  title: string;
+  subject?: PlaceholderSubject;
+}) {
   return uri ? (
     <Image
       source={uri}
@@ -44,7 +53,7 @@ export function CatalogThumbnail({ uri }: { uri?: string }) {
       style={styles.thumbnail}
     />
   ) : (
-    <View style={[styles.thumbnail, styles.empty]} />
+    <ImagePlaceholder subject={subject} seed={title} style={styles.thumbnail} />
   );
 }
 
@@ -76,7 +85,7 @@ export function CatalogArtworkRow({
           {saved ? artwork.date || artwork.artist : details}
         </Text>
       }
-      leading={<CatalogThumbnail uri={catalogArtworkImage(artwork.thumbnailUrl, saved)} />}
+      leading={<CatalogThumbnail uri={catalogArtworkImage(artwork.thumbnailUrl, saved)} title={artwork.title} />}
       accessory="chevron"
       accessibilityLabel={[artwork.title, details, saved && "Saved"].filter(Boolean).join(", ")}
       first={first}
@@ -124,7 +133,6 @@ export function ArtistRow({
 
 const styles = StyleSheet.create({
   thumbnail: { width: THUMBNAIL, height: THUMBNAIL, borderRadius: Radius.thumbnail },
-  empty: { backgroundColor: Gallery.fill },
   subtitle: { ...Typography.secondary, color: Gallery.muted },
   saved: { color: Gallery.accent, fontWeight: "600" },
 });

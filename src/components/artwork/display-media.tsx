@@ -3,9 +3,8 @@ import { Image } from "expo-image";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ImageSkeleton } from "@/components/loading-skeleton";
-import { ThemedText } from "@/components/themed-text";
-import { useTheme } from "@/hooks/use-theme";
 import { reportError } from "@/lib/observability";
 
 import type { api } from "../../../convex/_generated/api";
@@ -14,6 +13,8 @@ type Media = NonNullable<FunctionReturnType<typeof api.walls.getArtwork>>["artwo
 type Props = {
   media: Media;
   label: string;
+  /** Stable across photos and thumbnails when the accessibility label includes a position. */
+  title?: string;
   width: number;
   height?: number;
   token?: string | null;
@@ -56,8 +57,16 @@ export function DisplayMedia(props: Props) {
   return <MediaImage key={`${uri ?? "missing"}:${token ?? ""}`} {...props} uri={uri} />;
 }
 
-function MediaImage({ media, label, width, height, token, uri, fit = "contain" }: Props & { uri?: string }) {
-  const theme = useTheme();
+function MediaImage({
+  media,
+  label,
+  title = label,
+  width,
+  height,
+  token,
+  uri,
+  fit = "contain",
+}: Props & { uri?: string }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const validDimensions =
@@ -68,26 +77,7 @@ function MediaImage({ media, label, width, height, token, uri, fit = "contain" }
     height: height ?? (missing ? width : (width * media.height) / media.width),
   };
   if (missing) {
-    return (
-      <View
-        accessible
-        accessibilityRole="image"
-        accessibilityLabel={`${label}: image unavailable`}
-        style={{
-          ...size,
-          backgroundColor: theme.backgroundElement,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: width >= 64 ? 12 : 0,
-        }}
-      >
-        {width >= 64 && (
-          <ThemedText type="small" themeColor="textSecondary">
-            Image unavailable
-          </ThemedText>
-        )}
-      </View>
-    );
+    return <ImagePlaceholder subject="artwork" seed={title} label={`${label}: image unavailable`} style={size} />;
   }
   return (
     <View style={size}>

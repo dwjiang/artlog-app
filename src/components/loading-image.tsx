@@ -1,5 +1,5 @@
 import { Image, type ImageProps } from "expo-image";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { Gallery, Motion } from "@/constants/theme";
@@ -11,32 +11,46 @@ type Props = Pick<ImageProps, "contentFit" | "contentPosition" | "onLoad" | "onD
   uri: string;
   label: string;
   style: StyleProp<ViewStyle>;
+  /** Drawn in place of the default unavailable view when the image fails. */
+  fallback?: ReactNode;
 };
 
 export function LoadingImage(props: Props) {
   return <ImageContent key={props.uri} {...props} />;
 }
 
-function ImageContent({ uri, label, style, contentFit = "cover", contentPosition, onLoad, onDisplay, onError }: Props) {
+function ImageContent({
+  uri,
+  label,
+  style,
+  contentFit = "cover",
+  contentPosition,
+  onLoad,
+  onDisplay,
+  onError,
+  fallback,
+}: Props) {
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   return (
     <View style={[{ overflow: "hidden" }, style]}>
       {state === "failed" ? (
-        <View
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel={`${label}: image unavailable`}
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: Gallery.fill,
-            },
-          ]}
-        >
-          <Image source="sf:photo" accessible={false} tintColor={Gallery.muted} style={{ width: 24, height: 24 }} />
-        </View>
+        (fallback ?? (
+          <View
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={`${label}: image unavailable`}
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: Gallery.fill,
+              },
+            ]}
+          >
+            <Image source="sf:photo" accessible={false} tintColor={Gallery.muted} style={{ width: 24, height: 24 }} />
+          </View>
+        ))
       ) : (
         <Image
           source={uri}

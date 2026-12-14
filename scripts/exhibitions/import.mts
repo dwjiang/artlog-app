@@ -5,6 +5,8 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { isExhibitionMedium, type ExhibitionMedium } from "../../shared/exhibitions/medium.ts";
+
 type ViewingPeriod = { startDate: string | null; endDate: string };
 export type ImportRecord = {
   venueKey: string;
@@ -14,6 +16,7 @@ export type ImportRecord = {
   checkedAt: number;
   timeZone: string;
   viewingPeriods: ViewingPeriod[];
+  medium?: ExhibitionMedium;
   imageUrl?: string;
   imageCheckedAt?: number;
 };
@@ -155,6 +158,9 @@ export function prepareImport(inputValue: unknown, directoryValue: unknown, now 
     if (!/^[a-f0-9]{64}$/.test(sourceSha256)) throw new Error(`${label}.sourceSha256 must be a lowercase SHA-256`);
     const checkedAt = integer(row.checkedAt, `${label}.checkedAt`, 1);
     if (checkedAt > now + 60_000) throw new Error(`${label}.checkedAt cannot be in the future`);
+    if (row.medium !== undefined && !isExhibitionMedium(row.medium)) {
+      throw new Error(`${label}.medium must be a recognized exhibition medium`);
+    }
     const imageCheckedAt =
       row.imageCheckedAt === undefined ? undefined : integer(row.imageCheckedAt, `${label}.imageCheckedAt`, 1);
     if (imageCheckedAt !== undefined && imageCheckedAt > now + 60_000) {
@@ -191,6 +197,7 @@ export function prepareImport(inputValue: unknown, directoryValue: unknown, now 
       checkedAt,
       timeZone,
       viewingPeriods,
+      ...(row.medium === undefined ? {} : { medium: row.medium }),
       ...(row.imageUrl === undefined ? {} : { imageUrl: url(row.imageUrl, `${label}.imageUrl`) }),
       ...(imageCheckedAt === undefined ? {} : { imageCheckedAt }),
     };
@@ -373,6 +380,7 @@ function fields(value: unknown): ImportRecord {
       const period = object(value, "readback viewing period");
       return { startDate: period.startDate as string | null, endDate: period.endDate as string };
     }),
+    ...(row.medium === undefined ? {} : { medium: row.medium as ExhibitionMedium }),
     ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl as string }),
     ...(row.imageCheckedAt === undefined ? {} : { imageCheckedAt: row.imageCheckedAt as number }),
   };
@@ -386,6 +394,7 @@ export function verifyReadback(records: ImportRecord[], value: unknown): void {
     const key = identity(row);
     const imported = expected.get(key);
     if (!imported) continue;
+    if (imported.medium === undefined) delete row.medium;
     if (imported.imageUrl === undefined && imported.imageCheckedAt === undefined) {
       delete row.imageUrl;
       delete row.imageCheckedAt;

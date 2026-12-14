@@ -14,7 +14,9 @@ const boxOf = (label: string) => drawnOf(label)?.parent;
 
 it("gives a show's page the shape its picture had in the list it was opened from", async () => {
   const uri = "https://museum.example/garuda.jpg";
-  await render(<ExploreImage image={{ uri, label: "Garuda in Bali" }} style={{ width: 80, height: 80 }} />);
+  await render(
+    <ExploreImage image={{ uri, label: "Garuda in Bali" }} seed="Garuda in Bali" style={{ width: 80, height: 80 }} />,
+  );
   await load("Garuda in Bali", 1800, 1000);
 
   await render(<HeaderPhoto uri={uri} label="Garuda" width={360} fallbackAspect={LINK_PREVIEW_ASPECT} />);

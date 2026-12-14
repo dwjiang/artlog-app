@@ -4,6 +4,7 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, FadeIn, ReduceMotion } from "react-native-reanimated";
 
 import { GlassSurface } from "@/components/glass-surface";
+import { ImagePlaceholder, type PlaceholderSubject } from "@/components/image-placeholder";
 import { LoadingImage } from "@/components/loading-image";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Motion, Radius } from "@/constants/theme";
@@ -19,15 +20,20 @@ const REVEAL = FadeIn.duration(Motion.state)
   .easing(Easing.bezier(...Motion.easeOut))
   .reduceMotion(ReduceMotion.Never);
 
-/** A show's artwork, or a neutral tile with `icon` when none is listed. A `credit` sits in a pill in its lower corner. */
+/**
+ * A show's artwork, or `subject`'s placeholder when none is listed or it fails to load; `seed`, the show's title or
+ * museum's name, picks the placeholder's color. A `credit` sits in a pill in its lower corner.
+ */
 export function ExploreImage({
   image,
-  icon = "photo.artframe",
+  subject = "artwork",
+  seed,
   credit = "",
   style,
 }: {
   image: (Exhibition["image"] & { contentPosition?: ImageContentPosition }) | undefined;
-  icon?: string;
+  subject?: PlaceholderSubject;
+  seed: string;
   credit?: string;
   style: StyleProp<ViewStyle>;
 }) {
@@ -39,6 +45,7 @@ export function ExploreImage({
           uri={image.uri}
           label={image.label}
           contentPosition={image.contentPosition}
+          fallback={<ImagePlaceholder subject={subject} seed={seed} style={StyleSheet.absoluteFill} />}
           onLoad={({ source }) => {
             // A show's page sizes its picture from this before loading it again.
             rememberImageSize(image.uri, source);
@@ -60,11 +67,7 @@ export function ExploreImage({
       </View>
     );
   }
-  return (
-    <View style={[styles.placeholder, style]}>
-      <Image source={`sf:${icon}`} tintColor={Gallery.muted} accessible={false} style={styles.icon} />
-    </View>
-  );
+  return <ImagePlaceholder subject={subject} seed={seed} style={style} />;
 }
 
 type HeaderPhotoProps = { uri: string; label: string; width: number; fallbackAspect: number };
@@ -129,6 +132,4 @@ const styles = StyleSheet.create({
   },
   camera: { width: 11, height: 9 },
   creditText: { flexShrink: 1, fontSize: 11, lineHeight: 14, fontWeight: "500", color: Gallery.paper },
-  placeholder: { backgroundColor: Gallery.fill, alignItems: "center", justifyContent: "center" },
-  icon: { width: 28, height: 28 },
 });

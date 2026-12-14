@@ -42,7 +42,12 @@ export function ExhibitionRow({
         style={styles.content}
       >
         <View style={[styles.thumbnail, { width: thumbnail, height: thumbnail }, closed && styles.closedImage]}>
-          <ExploreImage image={exhibition.image} style={StyleSheet.absoluteFill} />
+          <ExploreImage
+            image={exhibition.image}
+            subject={exhibition.medium}
+            seed={exhibition.title}
+            style={StyleSheet.absoluteFill}
+          />
           {closed && <View style={styles.grayscale} />}
         </View>
         <View style={[styles.text, separator && styles.separator]}>

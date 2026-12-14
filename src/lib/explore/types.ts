@@ -1,3 +1,4 @@
+import type { ExhibitionMedium } from "@/shared/exhibitions/medium";
 import type { AvatarId } from "@/shared/social/avatars";
 
 export type ExploreFriend = { profileId: string; name: string; avatar: AvatarId; photoUrl?: string };
@@ -28,6 +29,8 @@ export type Exhibition = {
   sourceUrl: string;
   /** The page's link-preview image, when it has one. */
   image?: { uri: string; label: string };
+  /** The main medium of the works, when the listing read could tell. */
+  medium?: ExhibitionMedium;
   /** Friends who want to see it, most recent first. */
   friends: ExploreFriend[];
 };

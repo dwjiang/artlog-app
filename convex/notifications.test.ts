@@ -72,7 +72,13 @@ describe("notifications", () => {
       ["visitLike", "Ben"],
       ["visitLike", "Ana"],
     ]);
-    expect(items[0]).toMatchObject({ postId, venue: expect.any(String), media: { kind: "placeholder" } });
+    expect(items[0]).toMatchObject({
+      postId,
+      venue: "Test Museum",
+      artworkTitle: "Work 0",
+      media: { kind: "placeholder" },
+    });
+    expect((await author.as.query(api.notifications.unseen, {})).page[0]).not.toHaveProperty("artworkTitle");
     expect(await unseenCount(author)).toBe(1);
 
     await author.as.mutation(api.notifications.markSeen, { through: items[0].createdAt });

@@ -1,6 +1,7 @@
 import { Image } from "expo-image";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet } from "react-native";
 
+import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ListRow, ListSection } from "@/components/list-row";
 import { ThemedText } from "@/components/themed-text";
 import { Colors, Gallery, Radius, Typography } from "@/constants/theme";
@@ -46,7 +47,7 @@ export function RunnerUps({ candidates, onOpen, busyObjectId, disabled = false }
                   style={styles.thumbnail}
                 />
               ) : (
-                <View style={[styles.thumbnail, styles.placeholder]} />
+                <ImagePlaceholder subject="artwork" seed={candidate.title} style={styles.thumbnail} />
               )
             }
             accessibilityLabel={[candidate.title, candidate.artist, candidate.date, confidence]
@@ -72,10 +73,6 @@ const styles = StyleSheet.create({
     height: 56,
     borderRadius: Radius.thumbnail,
     backgroundColor: Colors.light.backgroundElement,
-  },
-  placeholder: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.separator,
   },
   subtitle: { ...Typography.secondary, color: Gallery.muted },
   confidence: { fontVariant: ["tabular-nums"] },

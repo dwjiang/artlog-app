@@ -34,9 +34,12 @@ this document explains how to apply them. Dimensions are logical points.
   bar actions, the tab bar, and focus borders. Filled buttons carry white labels.
 - **Highlight (pale blue)**: selected items, status and step chips, and completion
   marks. Segmented controls use white selections and ultramarine labels on a cool gray track.
+- **Placeholder pastels**: a missing picture is a flat pastel tile with its subject's
+  symbol large and centered in a deeper tone of the same hue. The item's name picks the
+  pastel, so neighbors differ and an item keeps its color on every screen.
 - **Neutral (dark ink on white)**: ink for text, other bar items, and
   structural symbols; muted ink for metadata; white for inputs and cards; fill
-  for placeholders, never behind a shown photo; separators and soft borders for
+  for loading ghosts, never behind a shown photo; separators and soft borders for
   structure.
 - **Status**: success, warning, and destructive tones pair with a word or
   symbol; badges stay system red. Uncertain, queued, and rejected identification
@@ -137,5 +140,5 @@ Behavior and privacy:
 - Don't let private notes, reflections, or unselected photos enter a sharing
   preview; publish and update stay explicit actions.
 - Don't replace native permission, consent, confirmation, or sharing dialogs.
-- Don't substitute a portrait or a private photo for unavailable artwork; use a
-  neutral placeholder.
+- Don't substitute a portrait or a private photo for unavailable artwork; use the
+  placeholder tile.
