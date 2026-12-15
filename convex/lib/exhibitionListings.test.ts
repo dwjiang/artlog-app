@@ -7,6 +7,7 @@ import {
   listingLinks,
   listingText,
   nextDueAt,
+  parseDescriptions,
   parseExtraction,
   retryAt,
   showPage,
@@ -298,6 +299,26 @@ describe("model answers", () => {
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("model descriptions", () => {
+  it("keeps one trimmed line per title asked about, by title key, and drops empty or overlong ones", () => {
+    const parsed = parseDescriptions(
+      {
+        descriptions: [
+          { title: "tides of  light", description: "  Photographs of\n coastal light. " },
+          { title: "Tides of Light", description: "A second answer." },
+          { title: "Paper Worlds", description: "" },
+          { title: "Long Show", description: "x".repeat(301) },
+          { title: "Ghost Show", description: "Not asked about." },
+          { title: 42, description: "Not a title." },
+        ],
+      },
+      ["Tides of Light", "Paper Worlds", "Long Show"],
+    );
+    expect(parsed && Object.fromEntries(parsed)).toEqual({ "tides of light": "Photographs of coastal light." });
+    expect(parseDescriptions({ candidates: [] }, ["Tides of Light"])).toBeNull();
   });
 });
 

@@ -133,6 +133,47 @@ describe("verified exhibition import", () => {
     });
   });
 
+  it("keeps a show's description through a read that writes none and takes the next one written", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition({ description: "Photographs of coastal light." })],
+    });
+    const reread = exhibition({ checkedAt: NOW, sourceSha256: "b".repeat(64) });
+    await t.action(internal.exhibitions.upsertBatch, { records: [reread] });
+    const read = async () =>
+      (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page[0];
+    expect((await read()).description).toBe("Photographs of coastal light.");
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [{ ...reread, checkedAt: NOW + 1, description: "Paintings of the sea." }],
+    });
+    expect((await read()).description).toBe("Paintings of the sea.");
+    await expect(
+      t.action(internal.exhibitions.upsertBatch, {
+        records: [{ ...reread, checkedAt: NOW + 2, description: " Padded." }],
+      }),
+    ).rejects.toThrow("invalid_import_file");
+  });
+
+  it("fills in hand-written descriptions only for shows without one and rejects untrimmed or overlong text", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition(), exhibition({ title: "Read Later", description: "Paintings of the sea." })],
+    });
+    const rows = await t.run((ctx) => ctx.db.query("exhibitions").collect());
+    const fill = (description: string) =>
+      t.mutation(internal.exhibitions.fillDescriptions, {
+        descriptions: rows.map((row) => ({ exhibitionId: row._id, description })),
+      });
+    await expect(fill("Two\nlines.")).rejects.toThrow("invalid_import_file");
+    await expect(fill("x".repeat(301))).rejects.toThrow("invalid_import_file");
+    expect(await fill("Photographs of coastal light.")).toEqual({ filled: 1 });
+    const after = await t.run((ctx) => ctx.db.query("exhibitions").collect());
+    expect(Object.fromEntries(after.map((row) => [row.title, row.description]))).toEqual({
+      "Between Worlds": "Photographs of coastal light.",
+      "Read Later": "Paintings of the sea.",
+    });
+  });
+
   it("rolls back all rows when any venue is missing", async () => {
     const { t } = await fixture();
     await expect(
@@ -529,6 +570,25 @@ describe("Explore region catalog", () => {
     const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
     expect(exhibitions.map((row) => [row.title, row.category])).toEqual([
       ["Between Worlds", "ceramics_craft"],
+      ["Unread", undefined],
+    ]);
+  });
+
+  it("returns a show's description when looked up by ID but leaves it out of region and museum lists", async () => {
+    const { t, museumId } = await fixture({ region: REGION });
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [lookedUp({ description: "Photographs of coastal light." }), lookedUp({ title: "Unread" })],
+    });
+    const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
+    expect(exhibitions.some((row) => "description" in row)).toBe(false);
+    const atMuseum = await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW });
+    expect(atMuseum.exhibitions.some((row) => "description" in row)).toBe(false);
+    const byIds = await t.query(api.exhibitions.byIds, {
+      exhibitionIds: exhibitions.map((row) => row.exhibitionId),
+      asOf: NOW,
+    });
+    expect(byIds.exhibitions.map((row) => [row.title, row.description])).toEqual([
+      ["Between Worlds", "Photographs of coastal light."],
       ["Unread", undefined],
     ]);
   });

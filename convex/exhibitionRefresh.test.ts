@@ -40,7 +40,9 @@ type Reply = { status?: number; type?: string; body?: string };
 let web: Record<string, Reply>;
 let tavilyPages: Record<string, string>;
 let wikidataNames: Record<string, { labels?: Record<string, string>; aliases?: Record<string, string[]> }> | null;
-let answer: (request: { messages: { content: string }[] }) => Response;
+type ModelRequest = { messages: { content: string }[] };
+let answer: (request: ModelRequest) => Response;
+let describeReply: (request: ModelRequest) => Response;
 const fetchMock = vi.fn<typeof fetch>();
 
 const listing = (shows: string) =>
@@ -61,6 +63,13 @@ const undatedShow = (url: string, title = "Tides of Light") => ({
 const showDetail = ({ title, dateText }: { title: string; dateText: string }) =>
   `<html><head><title>${title} | Verified Museum</title></head><body><main><h1>${title}</h1><p>Verified Museum presents ${title}, ${dateText}.</p><p>${VISIT_TEXT}</p></main></body></html>`;
 
+function describeAnswer(descriptions: { title: string; description: string }[]): Response {
+  return jsonResponse({
+    choices: [{ message: { content: JSON.stringify({ descriptions }) }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 2000, completion_tokens: 100 },
+  });
+}
+
 function modelAnswer(candidates: unknown[]): Response {
   return jsonResponse({
     choices: [
@@ -80,10 +89,16 @@ beforeEach(() => {
   tavilyPages = {};
   wikidataNames = {};
   answer = () => modelAnswer([]);
+  describeReply = () => describeAnswer([]);
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url === MODEL) return answer(JSON.parse(String(init?.body)));
+    if (url === MODEL) {
+      const request = JSON.parse(String(init?.body));
+      return request.response_format.json_schema.name === "exhibitionDescriptions"
+        ? describeReply(request)
+        : answer(request);
+    }
     if (url.startsWith(`${WIKIDATA}?`)) {
       if (!wikidataNames) return new Response("", { status: 503 });
       const names = wikidataNames;
@@ -179,6 +194,8 @@ async function refreshRow(t: Harness, museumId: Id<"museums">): Promise<Doc<"exh
 }
 
 const requested = (url: string) => fetchMock.mock.calls.filter(([input]) => String(input) === url);
+const modelReads = (schema = "exhibitions") =>
+  requested(MODEL).filter(([, init]) => JSON.parse(String(init?.body)).response_format.json_schema.name === schema);
 
 describe("exhibition listing refresh", () => {
   it("reads a new listing, keeps only quoted shows and reads it again after its next show closes", async () => {
@@ -215,7 +232,8 @@ describe("exhibition listing refresh", () => {
     expect(
       pageRequests.every(([, init]) => new Headers(init?.headers).get("User-Agent")?.startsWith("artlog-bot/")),
     ).toBe(true);
-    expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 1, tavilyCredits: 0 });
+    // One read of the listing and one request describing its show.
+    expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 2, tavilyCredits: 0 });
   });
 
   it("saves the category the model reads for a show, and leaves the show generic when it cannot tell", async () => {
@@ -249,19 +267,80 @@ describe("exhibition listing refresh", () => {
     ]);
   });
 
+  it("describes new shows from the pages they were read on, once, and saves them without when that fails", async () => {
+    const t = harness();
+    const { museumId, url } = await listedMuseum(t, "museum.example");
+    web[url] = { body: listing(`${TIDES.html}<p>Paper Worlds, November 1 – November 30, 2026.</p>`) };
+    const paper = {
+      ...TIDES.candidate(url),
+      title: "Paper Worlds",
+      startDate: "2026-11-01",
+      endDate: "2026-11-30",
+      dateText: "November 1 – November 30, 2026",
+      titleEvidence: "Paper Worlds",
+      venueEvidence: "Exhibitions | Verified Museum",
+      dateEvidence: "Paper Worlds, November 1 – November 30, 2026",
+    };
+    answer = () => modelAnswer([TIDES.candidate(url), paper]);
+    const asked: string[][] = [];
+    describeReply = (request) => {
+      expect(request.messages[0].content).toContain("do not repeat the title, museum or dates");
+      const data = JSON.parse(request.messages[1].content.replace(/^DATA:\n/, ""));
+      expect(data.pages).toEqual([{ url, text: expect.stringContaining("Paper Worlds, November 1") }]);
+      asked.push(data.titles);
+      return describeAnswer([
+        { title: "Tides of Light", description: "  Photographs of\n coastal light. " },
+        { title: "Paper Worlds", description: "" },
+        { title: "Ghost Show", description: "Not on the listing." },
+      ]);
+    };
+    const described = async () => {
+      const { exhibitions } = await t.query(api.exhibitions.atMuseum, { museumId, asOf: Date.now() });
+      const catalog = await t.query(api.exhibitions.byIds, {
+        exhibitionIds: exhibitions.map((row) => row.exhibitionId),
+        asOf: Date.now(),
+      });
+      return Object.fromEntries(catalog.exhibitions.map((row) => [row.title, row.description]));
+    };
+
+    await readDue(t);
+
+    expect(asked).toEqual([["Tides of Light", "Paper Worlds"]]);
+    expect(await described()).toEqual({ "Tides of Light": "Photographs of coastal light.", "Paper Worlds": undefined });
+
+    // The listing changes before Paper Worlds closes: only shows still without a description are asked about.
+    vi.setSystemTime(NOW + 26 * DAY);
+    web[url] = {
+      body: listing(
+        `${TIDES.html}<p>Paper Worlds, November 1 – November 30, 2026.</p><p>Paper Worlds is folded paper.</p>`,
+      ),
+    };
+    describeReply = (request) => {
+      asked.push(JSON.parse(request.messages[1].content.replace(/^DATA:\n/, "")).titles);
+      return new Response("unavailable", { status: 503 });
+    };
+    answer = () => modelAnswer([paper]);
+    await readDue(t);
+
+    expect(asked.at(-1)).toEqual(["Paper Worlds"]);
+    expect(modelReads("exhibitionDescriptions")).toHaveLength(3);
+    expect(await described()).toEqual({ "Paper Worlds": undefined });
+    expect(await refreshRow(t, museumId)).toMatchObject({ failures: 0 });
+  });
+
   it("re-reads listings on the daily run once they are due, skipping the model for unchanged pages", async () => {
     const t = harness();
     const { museumId, url } = await listedMuseum(t, "museum.example");
     web[url] = { body: listing(TIDES.html) };
     answer = () => modelAnswer([TIDES.candidate(url)]);
     await readDue(t);
-    expect(requested(MODEL)).toHaveLength(1);
+    expect(modelReads()).toHaveLength(1);
 
     const later = NOW + 26 * DAY;
     vi.setSystemTime(later);
     await readDue(t);
     expect(requested(url)).toHaveLength(2);
-    expect(requested(MODEL)).toHaveLength(1);
+    expect(modelReads()).toHaveLength(1);
     const checked = (await refreshRow(t, museumId))!;
     expect(checked.checkedAt).toBeGreaterThanOrEqual(later);
     expect(checked.dueAt).toBe(checked.checkedAt! + 30 * DAY);
@@ -273,7 +352,7 @@ describe("exhibition listing refresh", () => {
     web[url] = { body: listing(`${TIDES.html}<p>Paper Worlds opens soon.</p>`) };
     await readDue(t);
     expect(requested(url)).toHaveLength(3);
-    expect(requested(MODEL)).toHaveLength(2);
+    expect(modelReads()).toHaveLength(2);
   });
 
   it("reads numeric dates in the order of the museum's country", async () => {
@@ -442,7 +521,7 @@ describe("exhibition listing refresh", () => {
       }),
     ]);
     expect(requested(showUrl)).toHaveLength(1);
-    expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 2, tavilyCredits: 0 });
+    expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 3, tavilyCredits: 0 });
   });
 
   it("refreshes an extended exhibition when only its linked detail page changes", async () => {
@@ -738,7 +817,7 @@ describe("exhibition listing refresh", () => {
     expect(row.dueAt).toBe(row.checkedAt! + 30 * DAY);
     expect(requested(showUrl)).toHaveLength(refusal === "robots" ? 0 : 1);
     expect(requested(TAVILY)).toHaveLength(0);
-    expect(requested(MODEL)).toHaveLength(1);
+    expect(modelReads()).toHaveLength(1);
   });
 
   it("honours robots.txt and refusals without asking Tavily to read the page", async () => {
@@ -756,7 +835,7 @@ describe("exhibition listing refresh", () => {
 
     expect(requested(disallowed.url)).toHaveLength(0);
     expect(requested(TAVILY)).toHaveLength(0);
-    expect(requested(MODEL)).toHaveLength(0);
+    expect(modelReads()).toHaveLength(0);
     for (const { museumId } of [disallowed, refusing]) {
       const row = (await refreshRow(t, museumId))!;
       expect(row).toMatchObject({ checkedAt: expect.any(Number), failures: 0 });
@@ -795,7 +874,7 @@ describe("exhibition listing refresh", () => {
     for (const { museumId } of [first, second, short]) {
       expect((await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW })).exhibitions).toHaveLength(1);
     }
-    expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 3, tavilyCredits: 1 });
+    expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 6, tavilyCredits: 1 });
   });
 
   it("backs off a failed read and runs the model on the next read", async () => {
@@ -806,7 +885,7 @@ describe("exhibition listing refresh", () => {
 
     await readDue(t);
 
-    expect(requested(MODEL)).toHaveLength(2);
+    expect(modelReads()).toHaveLength(2);
     const row = await refreshRow(t, museumId);
     expect(row).toMatchObject({ failures: 1 });
     expect(row?.dueAt).toBeGreaterThanOrEqual(NOW + DAY);
@@ -831,7 +910,7 @@ describe("exhibition listing refresh", () => {
     const checkedAt = (await rows()).map((row) => row.checkedAt);
     expect(checkedAt.every((at) => at !== undefined)).toBe(true);
     expect(Math.max(...(checkedAt as number[]))).toBeGreaterThanOrEqual(NOW + 24_000);
-    expect(requested(MODEL)).toHaveLength(21);
+    expect(modelReads()).toHaveLength(21);
   });
 
   it("retries a failed read on the first daily run after its backoff, without a job of its own", async () => {
@@ -872,7 +951,7 @@ describe("exhibition listing refresh", () => {
     const rows = await t.run((ctx) => ctx.db.query("exhibitionRefreshes").collect());
     expect(rows.filter((row) => row.checkedAt !== undefined)).toHaveLength(41);
     expect(Date.now()).toBeLessThan(NOW + 10 * 60_000);
-    expect(requested(MODEL)).toHaveLength(41);
+    expect(modelReads()).toHaveLength(41);
   });
 
   it("stops when the day's background budget is spent and resumes on the next day's run", async () => {

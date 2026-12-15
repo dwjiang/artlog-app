@@ -819,6 +819,12 @@ describe("Exhibition", () => {
 
     expect(mockOpenBrowser).toHaveBeenCalledWith("https://www.sfmoma.org/exhibitions/signal");
   });
+
+  it("describes the show when its pages did", async () => {
+    await render(<ExhibitionScreen exhibitionId="signal" />);
+
+    expect(screen.getByText("Paintings and video that turn radio static into images.")).toBeOnTheScreen();
+  });
 });
 
 describe("museum pictures", () => {

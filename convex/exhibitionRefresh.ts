@@ -11,6 +11,7 @@ import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type Q
 import { saveExhibition } from "./exhibitions";
 import { internalMutation, mutation } from "./functions";
 import {
+  DESCRIPTION_SYSTEM,
   EXHIBITION_MODEL,
   EXTRACTION_SYSTEM,
   SHOW_PAGE_SYSTEM,
@@ -19,6 +20,8 @@ import {
   MIN_LISTING_CHARS,
   THIN_LISTING_CHARS,
   capturePages,
+  descriptionPrompt,
+  descriptionSchema,
   documentTitle,
   extractionPrompt,
   extractionSchema,
@@ -26,6 +29,7 @@ import {
   listingLinks,
   listingText,
   nextDueAt,
+  parseDescriptions,
   parseExtraction,
   retryAt,
   showPage,
@@ -45,7 +49,7 @@ import { userAgent } from "./lib/politeFetch";
 import { dailyCap, reserveSpend, spentToday } from "./lib/spend";
 import { MAX_EXTRACT_URLS } from "./lib/tavily";
 import { extractWithCredit } from "./lib/tavilySpend";
-import { chatJson } from "./lib/tokenFactory";
+import { chatJson, type ChatJsonRequest } from "./lib/tokenFactory";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { entityNames, getEntities } from "./lib/wikidata";
 
@@ -68,6 +72,10 @@ const MODEL_READERS = 4;
 // chatJson retries once, so a read can send two requests.
 const MODEL_CALLS_RESERVED = 2;
 const MAX_OUTPUT_TOKENS = 12_000;
+// About 100 tokens a show with its title echoed back; a longer answer leaves the shows undescribed, not unsaved.
+const DESCRIPTION_OUTPUT_TOKENS = 8_000;
+// Shows past this many are described again on a later read, which only replaces their description.
+const MAX_DESCRIBED = 100;
 const MODEL_TIMEOUT_MS = 120_000;
 
 const checkOutcome = v.union(
@@ -95,6 +103,8 @@ const listingMuseum = v.object({
   wikidataId: v.optional(v.string()),
   pageHash: v.optional(v.string()),
   listings: v.array(v.object({ url: v.string(), venueSpecific: v.boolean() })),
+  /** Title keys of the museum's open shows that have a description already. */
+  described: v.array(v.string()),
 });
 type ListingMuseum = Infer<typeof listingMuseum>;
 
@@ -220,6 +230,10 @@ export const loadBatch = internalQuery({
         .unique();
       const readable =
         source?.status === "validated" && listedInExplore(museum) && !(await isVenueOptedOut(ctx, museum));
+      const open = await ctx.db
+        .query("exhibitions")
+        .withIndex("by_museum_finalEndAt", (q) => q.eq("museumId", museum._id).gt("finalEndAt", Date.now()))
+        .take(MAX_DESCRIBED);
       museums.push({
         refreshId,
         museumId: museum._id,
@@ -235,6 +249,7 @@ export const loadBatch = internalQuery({
               venueSpecific: listing.venueAssociation === "venue_specific",
             }))
           : [],
+        described: open.flatMap((show) => (show.description === undefined ? [] : [show.titleKey])),
       });
     }
     return museums;
@@ -404,13 +419,13 @@ type ReadContext = {
   checkedAt: number;
 };
 
-/** One model read of the pages, with the shows those pages quote. */
-async function readShows(
+/** One model request within the day's background budget, its calls reconciled whatever its outcome. */
+async function modelRequest<T, R>(
   ctx: ActionCtx,
-  { museum, siteNames, otherNames, checkedAt }: ReadContext,
-  pages: ListingPage[],
-  singleShow = false,
-): Promise<ShowsRead | "deferred" | "failed"> {
+  reportAs: string,
+  request: ChatJsonRequest<T>,
+  settle: (value: T) => Promise<R>,
+): Promise<R | "deferred" | "failed"> {
   if (!(await ctx.runQuery(internal.exhibitionRefresh.remainingBudget, {}))) return "deferred";
   let day: string;
   try {
@@ -419,39 +434,15 @@ async function readShows(
     if (error instanceof ConvexError && error.data.code === "spend_cap") return "deferred";
     throw error;
   }
-  const asOfDate = calendarDate(checkedAt, museum.timeZone);
-  const venueNames = [...new Set([...siteNames, ...otherNames])];
   let calls = MODEL_CALLS_RESERVED;
   try {
-    const response = await chatJson({
-      model: EXHIBITION_MODEL,
-      system: singleShow ? SHOW_PAGE_SYSTEM : EXTRACTION_SYSTEM,
-      user: extractionPrompt({ name: museum.name, venueNames }, pages, asOfDate),
-      schemaName: "exhibitions",
-      schema: extractionSchema,
-      maxTokens: MAX_OUTPUT_TOKENS,
-      parse: parseExtraction,
-      timeoutMs: MODEL_TIMEOUT_MS,
-    });
+    const response = await chatJson(request);
     calls = response.calls;
-    const shows = verifiedShows({
-      museum: {
-        museumId: museum.museumId,
-        name: museum.name,
-        timeZone: museum.timeZone,
-        country: museum.country,
-        sourceUrls: pages.map((page) => page.url),
-        venueNames,
-      },
-      pages: await capturePages(pages, checkedAt),
-      candidates: response.value,
-      asOfDate,
-    });
-    return { candidates: response.value, shows };
+    return await settle(response.value);
   } catch (error) {
     const sent = error instanceof ConvexError ? (error.data as { calls?: unknown }).calls : undefined;
     if (typeof sent === "number") calls = sent;
-    await reportBackendError(error, "exhibitionRefresh.extract");
+    await reportBackendError(error, reportAs);
     return "failed";
   } finally {
     await ctx.runMutation(internal.spend.reconcile, {
@@ -461,6 +452,86 @@ async function readShows(
       actual: calls,
     });
   }
+}
+
+/** One model read of the pages, with the shows those pages quote. */
+async function readShows(
+  ctx: ActionCtx,
+  { museum, siteNames, otherNames, checkedAt }: ReadContext,
+  pages: ListingPage[],
+  singleShow = false,
+): Promise<ShowsRead | "deferred" | "failed"> {
+  const asOfDate = calendarDate(checkedAt, museum.timeZone);
+  const venueNames = [...new Set([...siteNames, ...otherNames])];
+  return modelRequest(
+    ctx,
+    "exhibitionRefresh.extract",
+    {
+      model: EXHIBITION_MODEL,
+      system: singleShow ? SHOW_PAGE_SYSTEM : EXTRACTION_SYSTEM,
+      user: extractionPrompt({ name: museum.name, venueNames }, pages, asOfDate),
+      schemaName: "exhibitions",
+      schema: extractionSchema,
+      maxTokens: MAX_OUTPUT_TOKENS,
+      parse: parseExtraction,
+      timeoutMs: MODEL_TIMEOUT_MS,
+    },
+    async (candidates) => ({
+      candidates,
+      shows: verifiedShows({
+        museum: {
+          museumId: museum.museumId,
+          name: museum.name,
+          timeZone: museum.timeZone,
+          country: museum.country,
+          sourceUrls: pages.map((page) => page.url),
+          venueNames,
+        },
+        pages: await capturePages(pages, checkedAt),
+        candidates,
+        asOfDate,
+      }),
+    }),
+  );
+}
+
+/** Describes the shows the museum has no description for yet from the pages they were read on. */
+async function describeShows(
+  ctx: ActionCtx,
+  museum: ListingMuseum,
+  shows: VerifiedShow[],
+  pages: ListingPage[],
+): Promise<VerifiedShow[]> {
+  const described = new Set(museum.described);
+  const undescribed = shows.filter((show) => !described.has(titleKey(show.title)));
+  if (undescribed.length === 0) return shows;
+  const titles = undescribed.map((show) => show.title);
+  const sources = new Set(undescribed.map((show) => show.sourceUrl));
+  const descriptions = await modelRequest(
+    ctx,
+    "exhibitionRefresh.describe",
+    {
+      model: EXHIBITION_MODEL,
+      system: DESCRIPTION_SYSTEM,
+      user: descriptionPrompt(
+        museum.name,
+        titles,
+        pages.filter((page) => sources.has(page.url)),
+      ),
+      schemaName: "exhibitionDescriptions",
+      schema: descriptionSchema,
+      maxTokens: DESCRIPTION_OUTPUT_TOKENS,
+      parse: (value) => parseDescriptions(value, titles),
+      timeoutMs: MODEL_TIMEOUT_MS,
+    },
+    async (value) => value,
+  );
+  // Shows are saved without descriptions when the request fails or waits for budget; a later read may add them.
+  if (typeof descriptions === "string") return shows;
+  return shows.map((show) => {
+    const description = descriptions.get(titleKey(show.title));
+    return description ? { ...show, description } : show;
+  });
 }
 
 async function readShowPage(client: PoliteClient, url: string): Promise<ListingPage | "blocked" | "failed"> {
@@ -512,7 +583,7 @@ async function readOwnPages(
   context: ReadContext,
   links: PageLink[],
   listed: ShowsRead,
-): Promise<{ shows: VerifiedShow[]; complete: boolean; cacheable: boolean }> {
+): Promise<{ shows: VerifiedShow[]; pages: ListingPage[]; complete: boolean; cacheable: boolean }> {
   const dated = new Set(listed.shows.map((show) => titleKey(show.title)));
   const undated = listed.candidates.filter(
     (candidate) =>
@@ -523,14 +594,14 @@ async function readOwnPages(
     links,
     MAX_SHOW_PAGES,
   );
-  if (urls.length === 0) return { shows: [], complete: true, cacheable: true };
+  if (urls.length === 0) return { shows: [], pages: [], complete: true, cacheable: true };
   const results = await Promise.all(urls.map((url) => readShowPage(client, url)));
   const complete = !results.includes("failed");
   const pages = withinBudget(results.flatMap((page) => (typeof page === "string" ? [] : [page])));
-  if (pages.length === 0) return { shows: [], complete, cacheable: false };
+  if (pages.length === 0) return { shows: [], pages, complete, cacheable: false };
   const read = await readShows(ctx, context, pages, true);
-  if (typeof read === "string") return { shows: [], complete: false, cacheable: false };
-  return { shows: read.shows.filter((show) => !dated.has(titleKey(show.title))), complete, cacheable: false };
+  if (typeof read === "string") return { shows: [], pages, complete: false, cacheable: false };
+  return { shows: read.shows.filter((show) => !dated.has(titleKey(show.title))), pages, complete, cacheable: false };
 }
 
 async function extractShows(
@@ -558,7 +629,7 @@ async function extractShows(
   if (listed === "deferred") return { kind: "deferred" };
   if (listed === "failed") return { kind: "unavailable" };
   const own = await readOwnPages(ctx, client, context, read.links, listed);
-  const shows = [...listed.shows, ...own.shows];
+  const shows = await describeShows(ctx, museum, [...listed.shows, ...own.shows], [...pages, ...own.pages]);
   if (incomplete || !own.complete) return { kind: "partial", shows };
   // Detail-page dates can change independently of the listing, so only self-contained listings may skip a read.
   return { kind: "changed", checkedAt, ...(own.cacheable ? { pageHash } : {}), shows };

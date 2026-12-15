@@ -5,6 +5,7 @@ import moment from "moment-timezone";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { catalogSearchText, normalizeText } from "../shared/catalog/text";
+import { exhibitionDescription } from "../shared/exhibitions/description";
 import { isCalendarDate, isTimeZone, isTimestamp, utf8Bytes } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -87,6 +88,7 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
     || record.timeZone !== tzLookup(venue.lat, venue.lng)
     || record.viewingPeriods.length === 0
     || record.viewingPeriods.length > 20
+    || (record.description !== undefined && exhibitionDescription(record.description) !== record.description)
   ) {
     invalidMetadata();
   }
@@ -197,16 +199,23 @@ export async function saveExhibition(
     return "inserted";
   }
   const { _id, _creationTime, imagePending, searchText: storedSearchText, ...prior } = existing;
-  const { imageUrl: priorImage, imageCheckedAt: priorImageAt, category: priorCategory, ...priorEvidence } = prior;
-  const { imageUrl, imageCheckedAt, category, ...evidence } = saved;
+  const {
+    imageUrl: priorImage,
+    imageCheckedAt: priorImageAt,
+    category: priorCategory,
+    description: priorDescription,
+    ...priorEvidence
+  } = prior;
+  const { imageUrl, imageCheckedAt, category, description, ...evidence } = saved;
   if (existing.checkedAt > record.checkedAt) {
     throw new ConvexError({ code: "conflict", reason: "stale_exhibition" });
   }
   if (existing.checkedAt === record.checkedAt && stableStringify(priorEvidence) !== stableStringify(evidence)) {
     throw new ConvexError({ code: "conflict", reason: "timestamp_collision" });
   }
-  // A read that names no category, or an import from before categories were read, keeps the one an earlier read gave.
+  // A read that names no category or description, or an import from before they were read, keeps the earlier one.
   if (category === undefined && priorCategory !== undefined) saved.category = priorCategory;
+  if (description === undefined && priorDescription !== undefined) saved.description = priorDescription;
   if (imageUrl === undefined && imageCheckedAt === undefined) {
     // A metadata-only import must not erase a separately checked image.
     if (priorImage !== undefined) saved.imageUrl = priorImage;
@@ -297,7 +306,11 @@ async function visibleMuseum(
 async function buildCatalog(
   ctx: QueryCtx,
   rows: Doc<"exhibitions">[],
-  { museumIds = [], includeExcluded = false }: { museumIds?: Id<"museums">[]; includeExcluded?: boolean } = {},
+  {
+    museumIds = [],
+    includeExcluded = false,
+    withDescriptions = false,
+  }: { museumIds?: Id<"museums">[]; includeExcluded?: boolean; withDescriptions?: boolean } = {},
 ) {
   const cache = new Map<Id<"museums">, Doc<"museums"> | null>();
   const catalog: Infer<typeof exploreRegionCatalog> = { museums: [], exhibitions: [] };
@@ -325,6 +338,7 @@ async function buildCatalog(
       sourceUrl: row.sourceUrl,
       ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl }),
       ...(row.category === undefined ? {} : { category: row.category }),
+      ...(withDescriptions && row.description !== undefined ? { description: row.description } : {}),
       viewingPeriods: row.viewingPeriods,
     });
   }
@@ -398,7 +412,7 @@ export const byIds = query({
     return buildCatalog(
       ctx,
       rows.filter((row): row is Doc<"exhibitions"> => row !== null && row.finalEndAt >= asOf),
-      { includeExcluded: true },
+      { includeExcluded: true, withDescriptions: true },
     );
   },
 });
@@ -482,6 +496,29 @@ export const fillCategories = internalMutation({
       const show = await ctx.db.get("exhibitions", exhibitionId);
       if (!show || show.category !== undefined) continue;
       await ctx.db.patch("exhibitions", exhibitionId, { category });
+      filled++;
+    }
+    return { filled };
+  },
+});
+
+const MAX_DESCRIPTIONS = 500;
+
+/**
+ * Gives shows read before the listing model wrote descriptions ones written by hand from their pages. A show that has a
+ * description already, from a later read, keeps it.
+ */
+export const fillDescriptions = internalMutation({
+  args: { descriptions: v.array(v.object({ exhibitionId: v.id("exhibitions"), description: v.string() })) },
+  returns: v.object({ filled: v.number() }),
+  handler: async (ctx, { descriptions }) => {
+    if (descriptions.length > MAX_DESCRIPTIONS) throw new ConvexError({ code: "batch_too_large" });
+    if (descriptions.some(({ description }) => exhibitionDescription(description) !== description)) invalidMetadata();
+    let filled = 0;
+    for (const { exhibitionId, description } of descriptions) {
+      const show = await ctx.db.get("exhibitions", exhibitionId);
+      if (!show || show.description !== undefined) continue;
+      await ctx.db.patch("exhibitions", exhibitionId, { description });
       filled++;
     }
     return { filled };
