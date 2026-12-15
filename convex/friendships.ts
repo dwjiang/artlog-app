@@ -52,8 +52,8 @@ function transition(operation: "request" | "accept" | "decline" | "cancel" | "re
       if (!isRevision(revision)) {
         throw new ConvexError({ code: "invalid_relationship" });
       }
-      // Repeating a completed revocation cannot restore access or consume a quota.
-      if (["decline", "cancel", "remove"].includes(operation) && edge?.state === "none") {
+      // Repeating a completed revocation cannot restore access or consume a quota; a pair with no edge has none to undo.
+      if (["decline", "cancel", "remove"].includes(operation) && (edge?.state ?? "none") === "none") {
         return snapshot.state;
       }
       checkRevision(revision, edge?.revision ?? 0);

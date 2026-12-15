@@ -46,7 +46,7 @@ export function recognizeEntries(
     query: decodeOrbFeatures(payload.descriptors, payload.keypoints),
     candidates: entries.map((entry) => entry.candidate),
     venueId: payload.venueId,
-    now: Date.now(),
+    capturedAt: Date.now(),
     inputSize: model.inputSize,
   });
   if (decision.outcome !== "confident" || !decision.best) return;

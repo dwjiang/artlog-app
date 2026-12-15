@@ -37,7 +37,9 @@ function useWidgetState(owner: string) {
     ),
   );
   const [prepared, setPrepared] = useState<PreparedWidgetArtwork[]>([]);
-  const [error, setError] = useState<string>();
+  const [publishFailed, setPublishFailed] = useState(false);
+  // A choice that could not be saved stays until a save succeeds; Retry saves it again.
+  const [unsaved, setUnsaved] = useState<WidgetSettings>();
   const [settled, setSettled] = useState<{
     artworks: WidgetArtwork[];
     preferences: WidgetSettings;
@@ -59,10 +61,14 @@ function useWidgetState(owner: string) {
       }),
     [owner, works.data, visits.data, encounters.data, photos.data],
   );
-  const artworks = useMemo(
+  const chosen = useMemo(
     () => widgetCollection(owner, works.data, visits.data, encounters.data, photos.data, preferences.source),
     [owner, works.data, visits.data, encounters.data, photos.data, preferences.source],
   );
+  // A chosen visit or artwork that is gone shows the whole collection; the stored choice stays, so a relinked visit
+  // comes back.
+  const sourceUnavailable = preferences.source.kind !== "collection" && chosen.length === 0;
+  const artworks = sourceUnavailable ? allArtworks : chosen;
   const queryError = works.error ?? visits.error ?? encounters.error ?? photos.error;
   const loading = !queryError && (!works.updatedAt || !visits.updatedAt || !encounters.updatedAt || !photos.updatedAt);
   const syncing =
@@ -90,7 +96,7 @@ function useWidgetState(owner: string) {
         const result = await publisher.publish(owner, artworks, preferences);
         if (!cancelled && result) {
           setPrepared(result);
-          setError(undefined);
+          setPublishFailed(false);
         }
       } catch (error) {
         if (cancelled) return;
@@ -98,7 +104,7 @@ function useWidgetState(owner: string) {
           level: "warning",
           data: { stage, source: preferences.source.kind, artwork_count: artworks.length },
         });
-        setError("Your widget could not update. Try again.");
+        setPublishFailed(true);
       } finally {
         if (!cancelled) setSettled({ artworks, preferences, revision });
       }
@@ -109,9 +115,8 @@ function useWidgetState(owner: string) {
     };
   }, [owner, artworks, preferences, loading, queryError, revision, publisher]);
 
-  function update(patch: Partial<WidgetSettings>) {
+  const save = (next: WidgetSettings) => {
     if (getLocalOwner() !== owner) return;
-    const next = { ...preferences, ...patch };
     try {
       db.insert(settingsTable)
         .values({ key: widgetSettingsKey(owner), value: JSON.stringify(next) })
@@ -121,11 +126,12 @@ function useWidgetState(owner: string) {
         })
         .run();
       setPreferences(next);
-      setError(undefined);
+      setUnsaved(undefined);
     } catch {
-      setError("Your widget settings could not be saved. Try again.");
+      setUnsaved(next);
     }
-  }
+  };
+  const update = (patch: Partial<WidgetSettings>) => save({ ...preferences, ...patch });
   const ready = prepared.flatMap((artwork) => {
     const current = artworks.find((row) => row.id === artwork.id);
     return current ? [{ ...artwork, ...current }] : [];
@@ -133,6 +139,7 @@ function useWidgetState(owner: string) {
   return {
     owner,
     preferences,
+    sourceUnavailable,
     update,
     artworks,
     allArtworks,
@@ -142,8 +149,14 @@ function useWidgetState(owner: string) {
     encounters: encounters.data.filter((row) => row.owner === owner),
     loading,
     syncing,
-    error: queryError ? "Your collection could not be loaded." : error,
-    retry: () => refresh((value) => value + 1),
+    error: queryError
+      ? "Your collection could not be loaded."
+      : unsaved
+        ? "Your widget settings could not be saved. Try again."
+        : publishFailed
+          ? "Your widget could not update. Try again."
+          : undefined,
+    retry: () => (unsaved ? save(unsaved) : refresh((value) => value + 1)),
   };
 }
 

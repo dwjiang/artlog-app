@@ -25,6 +25,7 @@ function fakeLimrun(existing: FakeInstance[] = []) {
   // What the phone's app container holds; an Error is a read that fails.
   const files = new Map<string, string | Error>();
   let failSimctl = false;
+  let failPush = false;
   const api = {
     list: ({ state }: { labelSelector?: string; state?: string } = {}) =>
       (async function* () {
@@ -67,6 +68,10 @@ function fakeLimrun(existing: FakeInstance[] = []) {
   };
   const connect = async () => ({
     pushFile: async (path: string, name: string, opts?: { bundleId: string; containerType?: string }) => {
+      if (failPush) {
+        failPush = false;
+        throw new Error("Push failed");
+      }
       calls.pushed.push({ name, ...opts, bytes: await readFile(path, "latin1") });
       return `/remote/${name}`;
     },
@@ -86,7 +91,15 @@ function fakeLimrun(existing: FakeInstance[] = []) {
     },
     disconnect: () => void calls.disconnects++,
   });
-  return { api, connect, calls, files, instances, failNextPrepare: () => (failSimctl = true) };
+  return {
+    api,
+    connect,
+    calls,
+    files,
+    instances,
+    failNextPrepare: () => (failSimctl = true),
+    failNextPush: () => (failPush = true),
+  };
 }
 
 const live = (id: string, createdAt = new Date().toISOString()): FakeInstance => ({
@@ -244,6 +257,20 @@ await test("stops a phone whose preparation fails", async () => {
   assert.deepEqual(fake.calls.deleted, ["ios_0"]);
 });
 
+await test("stops a phone that has no stream for the page, without preparing it", async () => {
+  const fake = fakeLimrun();
+  const { create } = fake.api;
+  fake.api.create = async (params) => {
+    const instance = await create(params);
+    delete instance.status.endpointWebSocketUrl;
+    return instance;
+  };
+
+  await assert.rejects(sessionsFor(fake).start({}), /missing its stream endpoint/);
+  assert.deepEqual(fake.calls.deleted, ["ios_0"]);
+  assert.deepEqual(fake.calls.launched, []);
+});
+
 await test("stops only demo phones", async () => {
   const other: FakeInstance = { metadata: { id: "other", createdAt: "", labels: {} }, status: { state: "ready" } };
   const fake = fakeLimrun([live("mine"), other]);
@@ -279,6 +306,20 @@ await test("refuses uploads that are not photos, past the session's cap, or for 
   await sessions.upload(id, JPEG);
   await sessions.upload(id, JPEG);
   await assert.rejects(sessions.upload(id, JPEG), (error: DemoError) => error.code === "upload_cap");
+});
+
+await test("counts only uploads that reached the phone against the session's cap", async () => {
+  const fake = fakeLimrun();
+  const sessions = sessionsFor(fake);
+  const { id } = await sessions.start({});
+  fake.calls.pushed.length = 0;
+
+  fake.failNextPush();
+  await assert.rejects(sessions.upload(id, JPEG), /Push failed/);
+  await sessions.upload(id, JPEG);
+  await sessions.upload(id, JPEG);
+  await assert.rejects(sessions.upload(id, JPEG), (error: DemoError) => error.code === "upload_cap");
+  assert.equal(fake.calls.pushed.length, 2);
 });
 
 await test("points a phone's viewfinder at a picked painting", async () => {

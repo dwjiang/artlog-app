@@ -5,10 +5,8 @@ import { internal } from "./_generated/api";
 import { query } from "./_generated/server";
 import { feedbackChanged } from "./feedbackReplay";
 import { mutation } from "./functions";
-import { upsertJournalSave } from "./lib/journal";
-import { recordArtworkScore } from "./lib/leaderboard";
-import { requireJournalOwner, findOwnedSave, nextChangeVersion } from "./lib/ownership";
-import { invalidateDeletedSave } from "./lib/publicationAccess";
+import { deleteSave, upsertJournalSave } from "./lib/journal";
+import { requireJournalOwner, findOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { eligibleObject } from "./lib/recognitionEligibility";
 import { snapshotFields } from "./lib/validators";
@@ -72,6 +70,7 @@ export const saveToCollection = mutation({
     const { objectId } = saved;
     const object = objectId ? await ctx.db.get("objects", objectId) : null;
     const { updatedAt, updatedBy, _id: collectionId } = saved;
+    // The latch records that this save's one confirmation was processed, kept or not, so a retry never re-scores it.
     await ctx.db.patch("collections", collectionId, {
       confirmationRecorded: true,
       ...(scanId ? { scanId } : {}),
@@ -159,17 +158,7 @@ export const remove = mutation({
     const { device, owner } = await requireJournalOwner(ctx, scope);
     const row = await findOwnedSave(ctx, owner, localId);
     if (!row) throw new ConvexError({ code: "not_found" });
-    if (row.deletedAt === undefined) {
-      await ctx.db.patch("collections", row._id, {
-        deletedAt: Date.now(),
-        updatedAt: Date.now(),
-        updatedBy: device._id,
-        changeVersion: await nextChangeVersion(ctx, owner),
-      });
-      const deleted = (await ctx.db.get("collections", row._id))!;
-      await recordArtworkScore(ctx, owner, deleted, row);
-      await invalidateDeletedSave(ctx, deleted);
-    }
+    await deleteSave(ctx, owner, device._id, row);
     return null;
   },
 });

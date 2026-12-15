@@ -62,9 +62,11 @@ export function useQueryBatchRefresh<Q extends FunctionReference<"query", "publi
       }
       error = cause instanceof Error ? cause : new Error("Couldn’t refresh. Try again.", { cause });
     } finally {
-      if (session.isOwnerCurrent() && !controller.signal.aborted) {
+      // A key change has already settled and replaced this read; an owner change under the same key has not, so the
+      // read still settles, but the previous owner's failure isn't shown.
+      if (request.current === controller) {
         request.current = null;
-        setState({ key, busy: false, error });
+        setState({ key, busy: false, error: session.isOwnerCurrent() ? error : undefined });
       }
     }
   }

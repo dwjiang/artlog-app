@@ -1,3 +1,4 @@
+import type { FunctionArgs } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
@@ -5,7 +6,7 @@ import { encodeOrbFeatures } from "../shared/orb/features";
 import { makeSyntheticPair } from "../shared/orb/test-fixtures";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { readArtworkContent } from "./lib/artworkContent";
 import { fileStorage } from "./lib/fileStorage";
 import { newObjectCounters } from "./lib/objectCounters";
@@ -22,6 +23,7 @@ import {
   testVector,
   seedVector,
 } from "./lib/testFactories";
+import { revertRightsObjects } from "./revert";
 import { harness, promoteGroup } from "./test.helpers";
 
 afterEach(() => {
@@ -111,9 +113,21 @@ async function fixture() {
   ) => t.run((ctx) => ctx.db.get(table, id)) as Promise<Doc<T> | null>;
   const all = <T extends "objects" | "vectors" | "placements" | "contributions">(table: T) =>
     t.run((ctx) => ctx.db.query(table).collect()) as Promise<Doc<T>[]>;
-  const finish = () => t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  // Small steps let an object pass's cleanup polls run without jumping the clock to the rights watchdog.
+  const finish = () => t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(50));
   const scheduled = () => t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   return { t, alice, bob, venueId, get, all, finish, scheduled };
+}
+
+// revertObjectById waits on the scheduled cleanup chain, so fake time has to keep moving until it settles.
+async function whileAdvancing<T>(promise: Promise<T>): Promise<T> {
+  let settled = false;
+  const done = () => {
+    settled = true;
+  };
+  promise.then(done, done);
+  while (!settled) await vi.advanceTimersByTimeAsync(50);
+  return promise;
 }
 
 describe("revertObject", () => {
@@ -175,10 +189,12 @@ describe("revertObject", () => {
         })
       ).best?.objectId,
     ).toBe(object._id);
-    await t.action(internal.revert.revertObjectById, {
-      objectId: object._id,
-      reason: "mislabeled",
-    });
+    await whileAdvancing(
+      t.action(internal.revert.revertObjectById, {
+        objectId: object._id,
+        reason: "mislabeled",
+      }),
+    );
     expect(await get("objects", object._id)).toMatchObject({
       reverted: true,
       revertedReason: "mislabeled",
@@ -189,7 +205,7 @@ describe("revertObject", () => {
     ).toBeUndefined();
     expect(await all("vectors")).toEqual([]);
     expect((await t.run((ctx) => ctx.db.query("objectDetails").collect())).every((row) => !row.orb)).toBe(true);
-    expect(await all("placements")).toMatchObject([{ objectId: object._id, closedAt: Date.now() }]);
+    expect(await all("placements")).toMatchObject([{ objectId: object._id, closedAt: expect.any(Number) }]);
     expect(await t.run((ctx) => fileStorage.getMetadata(ctx, cropStorageId))).toBeNull();
     expect(await get("contributions", contributionId)).toMatchObject({
       status: "rejected",
@@ -249,7 +265,7 @@ describe("applyOptOut", () => {
     expect((await get("optOuts", optOutId))?.appliedAt).toBeUndefined();
     expect(await t.query(internal.museums.getForProbe, { venueId })).toBeNull();
     await finish();
-    expect((await get("optOuts", optOutId))?.appliedAt).toBe(Date.now());
+    expect((await get("optOuts", optOutId))?.appliedAt).toEqual(expect.any(Number));
     for (const objectId of seeded.mine) {
       expect(await get("objects", objectId)).toMatchObject({
         reverted: true,
@@ -320,7 +336,7 @@ describe("applyTakedown", () => {
     expect(await get("takedowns", takedownId)).toMatchObject({
       target: { kind: "artwork", artworkId: seeded.corpus.artworkId },
       requester: "estate@example.org",
-      appliedAt: Date.now(),
+      appliedAt: expect.any(Number),
     });
     expect(await get("objects", seeded.corpus.objectId)).toMatchObject({
       reverted: true,
@@ -355,7 +371,7 @@ describe("applyTakedown", () => {
     await finish();
     expect(await get("takedowns", takedownId)).toMatchObject({
       target: { kind: "object", objectId },
-      appliedAt: Date.now(),
+      appliedAt: expect.any(Number),
     });
     expect((await get("artworks", artworkId))?.factSheetNeedsReview).toBeUndefined();
     await expect(
@@ -400,7 +416,7 @@ describe("cascade transaction limits", () => {
       venueId,
       requester: "museum",
     });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await t.run((ctx) => ctx.db.get("optOuts", optOutId))).toMatchObject({
       appliedAt: expect.any(Number),
     });
@@ -410,7 +426,44 @@ describe("cascade transaction limits", () => {
 });
 
 describe("object cleanup resumption", () => {
-  it("drains child pages and can restart without changing counters or rejection reasons twice", async () => {
+  it("reports a revert whose cleanup chain stopped instead of waiting for it forever", async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const work = await t.run((ctx) => seedArtworkWithObject(ctx));
+    await t.run((ctx) =>
+      ctx.db.patch("objects", work.objectId, {
+        reverted: true,
+        revertedReason: "mislabeled",
+        revertCleanup: { phase: "vectors", cursor: null },
+      }),
+    );
+    await expect(
+      whileAdvancing(t.action(internal.revert.revertObjectById, { objectId: work.objectId, reason: "retry" })),
+    ).rejects.toThrow("object_revert_stalled");
+    expect((await t.run((ctx) => ctx.db.get("objects", work.objectId)))?.revertCompletedAt).toBeUndefined();
+  });
+
+  it("finishes cleanup on its own once a revert begins, even if the caller stops there", async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const device = await seedDevice(t);
+    const venueId = await t.run((ctx) => seedMuseum(ctx));
+    const work = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [device.deviceId] }));
+    await t.mutation(internal.revert.beginObjectRevert, { objectId: work.objectId, reason: "mislabeled" });
+    expect(await t.run((ctx) => ctx.db.get("objects", work.objectId))).toMatchObject({
+      reverted: true,
+      revertCleanup: { phase: "vectors", cursor: null },
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const object = await t.run((ctx) => ctx.db.get("objects", work.objectId));
+    expect(object?.revertCompletedAt).toBe(Date.now());
+    expect(object?.revertCleanup).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query("vectors").first())).toBeNull();
+    expect(await t.run((ctx) => ctx.db.query("placements").collect())).toMatchObject([{ closedAt: Date.now() }]);
+  });
+
+  it("drains child pages through its chain and can restart without changing counters or rejection reasons twice", async () => {
+    vi.useFakeTimers();
     const t = harness({ transactionLimits: true });
     const device = await seedDevice(t);
     const venueId = await t.run((ctx) => seedMuseum(ctx));
@@ -456,17 +509,18 @@ describe("object cleanup resumption", () => {
       objectId: work.objectId,
       reason: "mislabeled",
     });
-    expect(
-      await t.mutation(internal.revert.cleanupObjectPage, {
-        objectId: work.objectId,
-        phase: "vectors",
-        cursor: null,
-      }),
-    ).toEqual(expect.any(String));
-    await t.action(internal.revert.revertObjectById, {
+    await t.mutation(internal.revert.cleanupObjectPage, { objectId: work.objectId });
+    expect((await t.run((ctx) => ctx.db.get("objects", work.objectId)))?.revertCleanup).toEqual({
+      phase: "vectors",
+      cursor: expect.any(String),
+    });
+    // A revert from before cleanup positions were persisted restarts from the first phase beside the running chain.
+    await t.run((ctx) => ctx.db.patch("objects", work.objectId, { revertCleanup: undefined }));
+    await t.mutation(internal.revert.beginObjectRevert, {
       objectId: work.objectId,
       reason: "retry",
     });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     await t.action(internal.revert.revertObjectById, {
       objectId: work.objectId,
       reason: "retry",
@@ -612,15 +666,16 @@ it("removes a taken-down object from a previously identified scan card", async (
     requester: "owner",
   });
   expect((await user.as.query(api.scans.get, { scanId }))?.best).toBeUndefined();
-  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await t.run((ctx) => ctx.db.get("takedowns", requestId)))?.appliedAt).toEqual(expect.any(Number));
   expect((await user.as.query(api.scans.get, { scanId }))?.best).toBeUndefined();
+  const scan = (await t.run((ctx) => ctx.db.get("scans", scanId)))!;
   const cached = await user.as.action(api.identify.identify, {
-    localId: (await t.run((ctx) => ctx.db.get("scans", scanId)))!.localId,
+    localId: scan.localId,
     vector: testVector(),
     ...features,
     modelVersion: model.modelVersion,
-    capturedAt: Date.now(),
+    capturedAt: scan.capturedAt,
     scope: (await user.as.query(api.accounts.me, {})).scope,
   });
   expect(cached.best).toBeUndefined();
@@ -731,7 +786,8 @@ it.each(["ban", "opt_out", "duplicate_opt_out"] as const)(
         requester: "museum",
       });
     }
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    // One promotion chain re-checks the venue's 36 requeued views one at a time.
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0), 200);
     const rows = await t.run((ctx) =>
       ctx.db
         .query("vectors")
@@ -750,10 +806,10 @@ it("backs off while a dependency waits, parks a ban that never settles, and resu
   const t = harness();
   const alice = await seedDevice(t);
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await t.mutation(internal.revert.beginObjectRevert, {
-    objectId: work.objectId,
-    reason: "no_eligible_contributions",
-  });
+  // A revert whose cleanup driver was lost before cleanup progress was persisted.
+  await t.run((ctx) =>
+    ctx.db.patch("objects", work.objectId, { reverted: true, revertedReason: "no_eligible_contributions" }),
+  );
   const jobId = await t.run(async (ctx) => {
     await ctx.db.patch("devices", alice.deviceId, { banned: true });
     const jobId = await ctx.db.insert("deviceRemovals", {
@@ -939,5 +995,252 @@ it("re-schedules parked rebuilds and scan cleanup when a stalled ban is resumed"
   expect(await t.run((ctx) => ctx.db.get("objects", objectId))).toMatchObject({
     reverted: false,
     sourceContributionId: contributionId,
+  });
+});
+
+describe("device removal job chain", () => {
+  async function waitingRemoval(settleAttempts = 0) {
+    vi.useFakeTimers();
+    const t = harness();
+    const alice = await seedDevice(t);
+    const work = await t.run((ctx) => seedArtworkWithObject(ctx));
+    await t.mutation(internal.revert.beginObjectRevert, {
+      objectId: work.objectId,
+      reason: "no_eligible_contributions",
+    });
+    const jobId = await t.run(async (ctx) => {
+      await ctx.db.patch("devices", alice.deviceId, { banned: true });
+      const jobId = await ctx.db.insert("deviceRemovals", {
+        deviceId: alice.deviceId,
+        reason: "abuse",
+        phase: "settling",
+        cursor: null,
+        processed: 1,
+        settled: 0,
+        settleAttempts,
+        resumeRevision: 0,
+        startedAt: Date.now(),
+      });
+      // The interrupted object revert keeps this dependency waiting until a resume reschedules it.
+      await ctx.db.insert("removalDependencies", { jobId, objectId: work.objectId });
+      return jobId;
+    });
+    const progress = () => t.query(internal.revert.removalProgress, { deviceId: alice.deviceId });
+    return { t, alice, jobId, progress };
+  }
+
+  it("lets only the chain started by the latest resume advance the job", async () => {
+    const { t, alice, jobId, progress } = await waitingRemoval();
+    await t.mutation(internal.revert.revertDevice, { deviceId: alice.deviceId, reason: "abuse" });
+    await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
+    expect(await progress()).toMatchObject({ phase: "settling", settleAttempts: 0, resumeRevision: 1 });
+    await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 1 });
+    expect(await progress()).toMatchObject({ phase: "settling", settleAttempts: 1, resumeRevision: 1 });
+  });
+
+  it("keeps a parked job parked until an operator resumes it", async () => {
+    const { t, jobId, progress } = await waitingRemoval(29);
+    await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
+    expect(await progress()).toMatchObject({ phase: "stalled", settleAttempts: 30 });
+    await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+    expect(await progress()).toMatchObject({ phase: "stalled", settleAttempts: 30 });
+  });
+
+  it("reports a job that parks without naming the device", async () => {
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", sentry);
+    try {
+      const { t, alice, jobId, progress } = await waitingRemoval(29);
+      await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+      await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+      expect(await progress()).toMatchObject({ phase: "stalled" });
+      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+      expect(events.filter((event) => event.includes("revert.removalStalled"))).toHaveLength(1);
+      for (const event of events) expect(event).not.toContain(alice.deviceId);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("rights request cascade", () => {
+  const scheduledRuns = (t: Awaited<ReturnType<typeof fixture>>["t"], name: string) =>
+    t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).filter((row) => row.name === name),
+    );
+
+  it("records each step on the request and clears it once applied", async () => {
+    const { t, alice, venueId, get, finish } = await fixture();
+    await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+    const optOutId = await t.mutation(internal.revert.applyOptOut, { venueId, requester: "museum" });
+    expect(await get("optOuts", optOutId)).toMatchObject({ progress: { step: "feedback", cursor: null, revision: 0 } });
+    await finish();
+    const applied = await get("optOuts", optOutId);
+    expect(applied?.appliedAt).toEqual(expect.any(Number));
+    expect(applied?.progress).toBeUndefined();
+  });
+
+  it("resumes a request from its recorded step and retires the chain it replaces", async () => {
+    const { t, alice, venueId, get, all, finish } = await fixture();
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 30; i++) {
+        await seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId], title: `Study ${i}` });
+      }
+    });
+    const optOutId = await t.mutation(internal.revert.applyOptOut, { venueId, requester: "museum" });
+    await t.mutation(internal.revert.resumeRightsRequest, { requestId: optOutId });
+    expect(await get("optOuts", optOutId)).toMatchObject({ progress: { step: "feedback", revision: 1 } });
+    await finish();
+    expect((await get("optOuts", optOutId))?.appliedAt).toEqual(expect.any(Number));
+    expect((await all("objects")).every((row) => row.reverted && row.revertCompletedAt !== undefined)).toBe(true);
+    // Two pages of placements, each reverted by one object pass rather than one per chain.
+    expect(await scheduledRuns(t, "revert:revertRightsObjects")).toHaveLength(2);
+    const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    await t.mutation(internal.revert.resumeRightsRequest, { requestId: optOutId });
+    expect(await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toHaveLength(scheduled.length);
+  });
+
+  // A timed-out action leaves no trace, so dropping the pass before it runs stands in for one.
+  const dropObjectPasses = (t: Awaited<ReturnType<typeof fixture>>["t"]) =>
+    t.run(async (ctx) => {
+      for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (row.name === "revert:revertRightsObjects" && row.state.kind === "pending") {
+          await ctx.scheduler.cancel(row._id);
+        }
+      }
+    });
+
+  it("re-runs an object pass that never finished and applies the takedown", async () => {
+    const { t, alice, venueId, get, finish } = await fixture();
+    const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+    const takedownId = await t.mutation(internal.revert.applyTakedown, {
+      target: { kind: "object", objectId },
+      requester: "estate@example.org",
+    });
+    await dropObjectPasses(t);
+    vi.advanceTimersByTime(15 * 60_000);
+    await finish();
+    const applied = await get("takedowns", takedownId);
+    expect(applied?.appliedAt).toEqual(expect.any(Number));
+    expect(applied?.progress).toBeUndefined();
+    expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
+  });
+
+  it.each(["watchdog", "manual"])("resumes a lost child cleanup from its saved position on %s retry", async (retry) => {
+    const { t, alice, venueId, get, finish } = await fixture();
+    const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+    const requestId = await t.mutation(internal.revert.applyTakedown, {
+      target: { kind: "object", objectId },
+      requester: "estate@example.org",
+    });
+    await dropObjectPasses(t);
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (row.name === "revert:cleanupObjectPage" && row.state.kind === "pending") {
+          await ctx.scheduler.cancel(row._id);
+        }
+      }
+    });
+    expect((await get("objects", objectId))?.revertCleanup).toBeDefined();
+    if (retry === "manual") await t.mutation(internal.revert.resumeRightsRequest, { requestId });
+    else vi.advanceTimersByTime(15 * 60_000);
+    await finish();
+    expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
+    expect((await get("takedowns", requestId))?.appliedAt).toEqual(expect.any(Number));
+  });
+
+  it("parks and reports a takedown whose object pass keeps stalling", async () => {
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", sentry);
+    try {
+      const { t, alice, venueId, get, finish } = await fixture();
+      const { artworkId, objectId } = await t.run((ctx) =>
+        seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }),
+      );
+      const takedownId = await t.mutation(internal.revert.applyTakedown, {
+        target: { kind: "artwork", artworkId },
+        requester: "estate@example.org",
+      });
+      for (let pass = 0; pass < 4; pass++) {
+        vi.advanceTimersByTime(0);
+        await t.finishInProgressScheduledFunctions();
+        await dropObjectPasses(t);
+        vi.advanceTimersByTime(15 * 60_000);
+        await t.finishInProgressScheduledFunctions();
+      }
+      await finish();
+      const parked = await get("takedowns", takedownId);
+      expect(parked).toMatchObject({ progress: { step: "objects", cursor: null, revision: 3, redrives: 3 } });
+      expect(parked?.appliedAt).toBeUndefined();
+      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+      expect(events.filter((event) => event.includes("revert.rightsStalled"))).toHaveLength(1);
+      for (const event of events) {
+        expect(event).not.toContain(takedownId);
+        expect(event).not.toContain("estate@example.org");
+      }
+      await t.mutation(internal.revert.resumeRightsRequest, { requestId: takedownId });
+      await finish();
+      expect((await get("takedowns", takedownId))?.appliedAt).toEqual(expect.any(Number));
+      expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports a failed object pass and finishes the takedown when it is resumed", async () => {
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", sentry);
+    try {
+      const { t, alice, venueId, get, finish } = await fixture();
+      const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+      const takedownId = await t.mutation(internal.revert.applyTakedown, {
+        target: { kind: "object", objectId },
+        requester: "estate@example.org",
+      });
+      // The scheduled pass is replaced by one whose nested object revert fails; the object's cleanup chain stays.
+      await t.run(async (ctx) => {
+        for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
+          if (row.state.kind === "pending" && row.name !== "revert:cleanupObjectPage") {
+            await ctx.scheduler.cancel(row._id);
+          }
+        }
+      });
+      const run = (
+        revertRightsObjects as unknown as {
+          _handler: (ctx: ActionCtx, args: FunctionArgs<typeof internal.revert.revertRightsObjects>) => Promise<null>;
+        }
+      )._handler;
+      await expect(
+        t.action(async (ctx) => {
+          vi.spyOn(ctx, "runAction").mockRejectedValueOnce(new Error("private object details"));
+          return run(ctx, {
+            objectIds: [objectId],
+            proposalIds: [],
+            target: { kind: "object", takedownId },
+            cursor: null,
+            revision: 0,
+          });
+        }),
+      ).rejects.toThrow("private object details");
+      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+      expect(events.filter((event) => event.includes("revert.revertRightsObjects"))).toHaveLength(1);
+      for (const event of events) expect(event).not.toContain("private object");
+      const stopped = await get("takedowns", takedownId);
+      expect(stopped).toMatchObject({ progress: { step: "objects", cursor: null, revision: 0 } });
+      expect(stopped?.appliedAt).toBeUndefined();
+      expect((await get("objects", objectId))?.revertCompletedAt).toBeUndefined();
+      await t.mutation(internal.revert.resumeRightsRequest, { requestId: takedownId });
+      await finish();
+      expect((await get("takedowns", takedownId))?.appliedAt).toEqual(expect.any(Number));
+      expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 });

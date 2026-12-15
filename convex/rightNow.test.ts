@@ -329,7 +329,7 @@ describe("news claim ownership", () => {
         card: null,
       }),
     ).toBe(false);
-    expect((await rows())[0].waiting).toHaveLength(2);
+    expect((await rows())[0].waiting).toHaveLength(3);
     expect(
       await t.mutation(internal.rightNow.write, {
         ...key,
@@ -337,6 +337,7 @@ describe("news claim ownership", () => {
         card: supportedCard,
       }),
     ).toBe(true);
+    expect((await scan(scanId))?.rightNow).toEqual(supportedCard);
     expect((await scan(secondScanId))?.rightNow).toEqual(supportedCard);
     expect((await scan(waitingScanId))?.rightNow).toEqual(supportedCard);
     await t.mutation(internal.rightNow.release, {
@@ -354,6 +355,36 @@ describe("news claim ownership", () => {
       ...supportedCard,
       empty: false,
     });
+  });
+
+  it("delivers the card to scans that waited on an abandoned claim once another claim takes over", async () => {
+    const { t, scanId, deviceId, venueId, scan } = await fixture();
+    const key = { artistKey: "name:yayoi kusama", region: "sf-bay-area" };
+    const claim = (id: Id<"scans">) => t.mutation(internal.rightNow.claim, { ...key, scanId: id, generation: 0 });
+    expect(await claim(scanId)).toHaveProperty("claimId");
+    const waiter = await seedScan(t, deviceId, venueId);
+    expect(await claim(waiter)).toBe("pending");
+    vi.mocked(Date.now).mockReturnValue(FIXTURE_NOW + 61_000);
+    const latest = await seedScan(t, deviceId, venueId);
+    const takeover = await claim(latest);
+    if (typeof takeover === "string") throw new Error("Expected the abandoned claim to be taken over");
+    await t.mutation(internal.rightNow.write, { ...key, claimId: takeover.claimId, card: supportedCard });
+    for (const id of [scanId, waiter, latest]) {
+      expect((await scan(id))?.rightNow).toEqual(supportedCard);
+    }
+  });
+
+  it("delivers the card to a scan restarted while its artist's search is pending", async () => {
+    const { t, scanId, scan, rows } = await fixture();
+    const key = { artistKey: "name:yayoi kusama", region: "sf-bay-area" };
+    const first = await t.mutation(internal.rightNow.claim, { ...key, scanId, generation: 0 });
+    if (typeof first === "string") throw new Error("Expected first claim");
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { generation: 1 }));
+    expect(await t.mutation(internal.rightNow.claim, { ...key, scanId, generation: 1 })).toBe("pending");
+    expect(await t.mutation(internal.rightNow.claim, { ...key, scanId, generation: 0 })).toBe("pending");
+    expect((await rows())[0].waiting).toEqual([{ scanId, generation: 1 }]);
+    await t.mutation(internal.rightNow.write, { ...key, claimId: first.claimId, card: supportedCard });
+    expect((await scan())?.rightNow).toEqual(supportedCard);
   });
 
   it("does not reuse ownership after a failed cache miss is deleted and retried at the same time", async () => {

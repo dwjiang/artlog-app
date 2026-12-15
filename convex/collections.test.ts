@@ -187,6 +187,21 @@ it("lists the caller’s saved works newest first and hides removed ones", async
   });
 });
 
+it("stamps a removal after the save's last edit, even within the same millisecond", async () => {
+  vi.useFakeTimers({ now: 1_800_000_000_000 });
+  try {
+    const { user, args, save, rows } = await fixture();
+    await save();
+    const [before] = await rows();
+    await user.as.mutation(api.collections.remove, { scope: user.scope, localId: args.localId });
+    const [removed] = await rows();
+    expect(removed).toMatchObject({ deletedAt: 1_800_000_000_000, updatedBy: user.deviceId });
+    expect(removed.updatedAt).toBeGreaterThan(before.updatedAt);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("refuses another device’s scan or visit, a missing object and a blank title or id", async () => {
   const { t, venueId, save, rows } = await fixture();
   const other = await seedDevice(t);

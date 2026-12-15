@@ -1,5 +1,5 @@
 import { useMutation } from "convex/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, type AlertButton } from "react-native";
 
 import { reportError } from "@/lib/observability";
@@ -28,6 +28,15 @@ export function confirmAlert(title: string, message: string, buttons: (AlertButt
 export function useSafetyChecks({ safetyChecks }: Pick<SocialSession, "safetyChecks">) {
   const set = useMutation(api.accounts.setSafetyChecks);
   const [busy, setBusy] = useState(false);
+  // Held from the confirmation until the save settles, so a second tap can't stack another alert or write.
+  const asking = useRef(false);
+  const confirmed = async (ask: () => Promise<boolean>) => {
+    if (asking.current) return false;
+    asking.current = true;
+    const changed = await ask();
+    asking.current = false;
+    return changed;
+  };
   const change = async (enabled: boolean) => {
     setBusy(true);
     const changed = await set({ enabled }).then(
@@ -42,24 +51,26 @@ export function useSafetyChecks({ safetyChecks }: Pick<SocialSession, "safetyChe
     return changed;
   };
   /** Shows who gets the text before anything is sent, then turns the checks on if the person agrees. */
-  const turnOn = async () => {
-    const choice = await confirmAlert("Turn on safety checks?", `${SAFETY_CHECKS_USE} ${SAFETY_CHECKS_LIMIT}`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Turn On", isPreferred: true },
-    ]);
-    return choice === "Turn On" && change(true);
-  };
-  const turnOff = async () => {
-    const choice = await confirmAlert(
-      "Turn off safety checks?",
-      "You won’t be able to post comments, visit notes or a bio until you turn them back on. What you’ve already posted stays.",
-      [
+  const turnOn = () =>
+    confirmed(async () => {
+      const choice = await confirmAlert("Turn on safety checks?", `${SAFETY_CHECKS_USE} ${SAFETY_CHECKS_LIMIT}`, [
         { text: "Cancel", style: "cancel" },
-        { text: "Turn Off", style: "destructive" },
-      ],
-    );
-    return choice === "Turn Off" && change(false);
-  };
+        { text: "Turn On", isPreferred: true },
+      ]);
+      return choice === "Turn On" && change(true);
+    });
+  const turnOff = () =>
+    confirmed(async () => {
+      const choice = await confirmAlert(
+        "Turn off safety checks?",
+        "You won’t be able to post comments, visit notes or a bio until you turn them back on. What you’ve already posted stays.",
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Turn Off", style: "destructive" },
+        ],
+      );
+      return choice === "Turn Off" && change(false);
+    });
   return { enabled: safetyChecks, busy, turnOn, turnOff };
 }
 export type SafetyChecks = ReturnType<typeof useSafetyChecks>;

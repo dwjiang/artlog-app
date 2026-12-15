@@ -547,3 +547,42 @@ it("accepts a report on a scan's private description only from the scan's own de
   expect(await owner.as.query(api.scans.get, { scanId })).toMatchObject({ docentStatus: "unavailable" });
   expect((await owner.as.query(api.scans.get, { scanId }))?.docent).toBeUndefined();
 });
+
+it("ends a run writing newer details when the scan's earlier description is removed", async () => {
+  const t = harness();
+  const owner = await seedDevice(t);
+  const fields = { title: "Water Lilies", artist: "Claude Monet" };
+  const scanId = await t.run((ctx) =>
+    seedScan(ctx, {
+      deviceId: owner.deviceId,
+      confirmed: { source: "manual", fields, confirmedAt: 1, generation: 1, docent: docentFixture },
+    }),
+  );
+  const { reportId } = await owner.as.mutation(api.reports.submit, {
+    target: { kind: "scanDocent", scanId },
+    reason: "wrongArtwork",
+  });
+  // The owner confirms changed details, whose run is still writing when the operator decides.
+  const claimedAt = Date.now();
+  await t.run((ctx) =>
+    ctx.db.patch("scans", scanId, {
+      confirmed: {
+        source: "manual",
+        fields: { ...fields, title: "Nymphéas" },
+        confirmedAt: 2,
+        generation: 2,
+        docentClaimedAt: claimedAt,
+      },
+    }),
+  );
+  await t.mutation(internal.review.decideReport, {
+    reportId,
+    operator: "ops",
+    decision: "remove",
+    reason: "Wrong work",
+  });
+  expect(
+    await t.mutation(internal.docent.writeScan, { scanId, generation: 2, claimedAt, docentEn: docentFixture }),
+  ).toBe(false);
+  expect(await owner.as.query(api.scans.get, { scanId })).toMatchObject({ docentStatus: "unavailable" });
+});

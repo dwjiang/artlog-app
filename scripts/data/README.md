@@ -281,8 +281,10 @@ source-coverage changes do not automatically erase cached descriptions.
 The batch includes contributed and currently on-view artworks with missing or
 empty descriptions, even if a previous attempt wrote a fact-sheet timestamp.
 Nonempty research is reused; empty research is fetched again. Successful
-paragraphs are skipped, and failed attempts remain retryable. Run the bounded
-batch below after changing source coverage to fill those gaps.
+paragraphs are skipped. A started work that gets no paragraphs is marked the way
+the app marks it: failed attempts remain retryable, and research that found
+nothing waits 30 days, as it does for scans. Run the bounded batch below after
+changing source coverage to fill those gaps.
 
 Set `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `FACT_SHEET_MODEL`, and `DOCENT_MODEL`
 alongside the Convex credentials. Use the same model settings as the backend;

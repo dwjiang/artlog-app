@@ -17,6 +17,7 @@ const mockArtwork = {
   visitedOn: "2026-06-14",
 };
 let mockEmpty = false;
+let mockUnavailable = false;
 
 jest.mock("@/lib/widgets/widget-provider", () => ({
   useWidgetCollection: () => {
@@ -25,6 +26,7 @@ jest.mock("@/lib/widgets/widget-provider", () => ({
     const [preferences, setPreferences] = useState<WidgetSettings>(defaultWidgetSettings);
     return {
       preferences,
+      sourceUnavailable: mockUnavailable,
       update: (patch: Partial<WidgetSettings>) => {
         mockUpdate(patch);
         setPreferences((value) => ({ ...value, ...patch }));
@@ -49,6 +51,7 @@ jest.mock("@/lib/widgets/widget-provider", () => ({
 
 beforeEach(() => {
   mockEmpty = false;
+  mockUnavailable = false;
   mockUpdate.mockClear();
 });
 
@@ -129,4 +132,16 @@ it("explains how to populate an empty widget", async () => {
   await render(<WidgetsScreen />);
   expect(screen.getByText("Save a painting to see it in your widget.")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "How to add the widget" })).toBeOnTheScreen();
+});
+
+it("names a chosen visit unavailable while the widget shows the whole collection instead", async () => {
+  const view = await render(<WidgetsScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: /^Artwork source,/ }));
+  await fireEvent.press(screen.getByRole("button", { name: /^A visit,/ }));
+  await fireEvent.press(screen.getByRole("button", { name: /^Musée de l’Orangerie,/ }));
+  expect(screen.getByRole("button", { name: "Artwork source, A visit · Musée de l’Orangerie" })).toBeOnTheScreen();
+
+  mockUnavailable = true;
+  await view.rerender(<WidgetsScreen />);
+  expect(screen.getByRole("button", { name: "Artwork source, A visit · Visit unavailable" })).toBeOnTheScreen();
 });

@@ -8,25 +8,24 @@ import { APP_STORE_URL } from "@/lib/app-update";
 import { reportError } from "@/lib/observability";
 
 export function AppUpdateButton({ label = "Update Artlog" }: { label?: string }) {
+  // The ref stops a second tap before React commits "opening".
   const opening = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [status, setStatus] = useState<"idle" | "opening" | "failed">("idle");
 
-  async function openStore() {
+  const openStore = async () => {
     if (opening.current) return;
     opening.current = true;
-    setBusy(true);
-    setError(false);
+    setStatus("opening");
+    let next: "idle" | "failed" = "idle";
     try {
       await Linking.openURL(APP_STORE_URL);
     } catch (cause) {
       reportError(cause, "app-update.open-store", { level: "warning" });
-      setError(true);
-    } finally {
-      opening.current = false;
-      setBusy(false);
+      next = "failed";
     }
-  }
+    opening.current = false;
+    setStatus(next);
+  };
 
   return (
     <View style={{ gap: Spacing.two }}>
@@ -36,11 +35,11 @@ export function AppUpdateButton({ label = "Update Artlog" }: { label?: string })
         iconPosition="trailing"
         variant="filled"
         fullWidth
-        busy={busy}
+        busy={status === "opening"}
         busyLabel="Opening the App Store"
         onPress={() => void openStore()}
       />
-      {error && (
+      {status === "failed" && (
         <ThemedText accessibilityRole="alert" themeColor="error" type="small">
           Couldn’t open the App Store. Try again.
         </ThemedText>

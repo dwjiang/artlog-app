@@ -104,8 +104,13 @@ export const commitBatch = internalMutation({
       if (existing.checkedAt === record.checkedAt) {
         throw new ConvexError({ code: "conflict", reason: "timestamp_collision" });
       }
+      // A transient discovery failure says nothing about the listings, so the validated URLs and their schedule stay.
+      if (existing.status === "validated" && record.status === "temporary_failure") {
+        result.unchanged += 1;
+        continue;
+      }
       await ctx.db.replace("exhibitionSources", _id, record);
-      await syncRefresh(ctx, museum, record);
+      await syncRefresh(ctx, museum, record, saved);
       result.updated += 1;
     }
     return result;

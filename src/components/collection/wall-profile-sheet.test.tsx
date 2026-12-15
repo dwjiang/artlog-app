@@ -29,6 +29,7 @@ it("creates a profile only after submission and normalizes the name and username
   expect(screen.getByRole("button", { name: "Create public profile" })).toBeDisabled();
   await fireEvent.changeText(screen.getByLabelText("Name"), "  Alex Chen  ");
   await fireEvent.changeText(screen.getByLabelText("Username"), " Alex_Chen ");
+  await screen.findByText("Username available");
   expect(mockCreate).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Create public profile" }));
   expect(mockCreate).toHaveBeenCalledWith({
@@ -45,6 +46,7 @@ it("keeps entered profile details when a username is taken", async () => {
   await render(<WallProfileSheet onCreated={onCreated} onDismiss={jest.fn()} />);
   await fireEvent.changeText(screen.getByLabelText("Name"), "Alex");
   await fireEvent.changeText(screen.getByLabelText("Username"), "alex");
+  await screen.findByText("Username available");
   await fireEvent.press(screen.getByRole("button", { name: "Create public profile" }));
   expect(await screen.findByText("That username is already taken.")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();

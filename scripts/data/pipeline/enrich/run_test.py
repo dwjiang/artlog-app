@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pytest
 
 from pipeline.enrich.providers import SpendCap, Usage
@@ -49,7 +50,7 @@ def rig(monkeypatch):
             return 7
         if name == "docent:writeEnrichment":
             return True
-        if name == "enrich:releaseClaim":
+        if name in ("enrich:releaseClaim", "docent:fail"):
             return None
         raise AssertionError(name)
 
@@ -116,7 +117,7 @@ def test_preview_does_not_claim_release_or_write_artwork(rig):
     assert all(row["dryRun"] and row["factSheet"] for row in rig.outputs)
 
 
-def test_failure_releases_generation_and_continues(rig):
+def test_failure_marks_the_work_failed_as_the_app_does_and_continues(rig):
     rig.gatherer.gather.side_effect = [
         ValueError("source failed"),
         [{"url": "a", "text": "Source A"}],
@@ -124,7 +125,8 @@ def test_failure_releases_generation_and_continues(rig):
     ]
     summary = execute(rig)
     assert (summary.failed, summary.written) == (1, 2)
-    assert rig.calls("enrich:releaseClaim") == [{"artworkId": "id0", "generation": 7}]
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
+    assert not rig.calls("enrich:releaseClaim")
 
 
 def test_cap_mid_batch_stops_spend_and_releases_all_remaining(rig):
@@ -145,7 +147,8 @@ def test_rejected_write_is_never_retried(rig):
     summary = execute(rig, artwork_key="met:1")
     assert summary.superseded == 1
     assert len(rig.calls("docent:writeEnrichment")) == 1
-    assert rig.calls("enrich:releaseClaim") == [{"artworkId": "id0", "generation": 7}]
+    # A newer run's generation leaves the failure mark to that run.
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
 
 
 def test_superseded_context_skips_paid_work(rig):
@@ -159,11 +162,12 @@ def test_superseded_context_skips_paid_work(rig):
     assert len(rig.calls("enrich:releaseClaim")) == 3
 
 
-def test_interrupt_releases_whole_batch(rig):
+def test_interrupt_fails_the_started_work_and_releases_the_rest(rig):
     rig.gatherer.gather.side_effect = KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt):
         execute(rig)
-    assert len(rig.calls("enrich:releaseClaim")) == 3
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
+    assert [c["artworkId"] for c in rig.calls("enrich:releaseClaim")] == ["id1", "id2"]
 
 
 def test_drop_rate_gate_stops_at_twenty(rig, monkeypatch):
@@ -190,11 +194,31 @@ def test_drop_rate_gate_stops_at_twenty(rig, monkeypatch):
     assert len(rig.calls("enrich:releaseClaim")) == 10
 
 
-def test_no_sources_or_no_facts_does_not_cache_empty_success(rig):
+def test_research_that_found_nothing_settles_without_caching_an_empty_success(rig):
     rig.gatherer.gather.return_value = []
     summary = execute(rig)
-    assert summary.failed == 3
+    assert (summary.no_sources, summary.failed) == (3, 0)
     assert not rig.calls("docent:writeEnrichment")
+    assert [c["noSources"] for c in rig.calls("docent:fail")] == [True, True, True]
+    assert rig.outputs[0]["unwritten"] == "no_sources"
+
+
+def test_research_left_empty_by_an_unread_source_stays_retryable(rig):
+    def gather(artwork, context, *, unavailable):
+        unavailable(httpx.ConnectError("search unavailable"))
+        return []
+
+    rig.gatherer.gather.side_effect = gather
+    summary = execute(rig, artwork_key="art:0")
+    assert (summary.no_sources, summary.failed) == (0, 1)
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
+
+
+def test_no_grounded_facts_stays_retryable(rig, monkeypatch):
+    monkeypatch.setattr("pipeline.enrich.run.factsheet.generate", Mock(return_value=[]))
+    summary = execute(rig, artwork_key="art:0")
+    assert summary.failed == 1
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
 
 
 def test_required_models_have_no_defaults():
@@ -211,7 +235,7 @@ def test_release_failure_does_not_abandon_remaining_claims(rig):
         return original(name, args)
 
     rig.writer.mutation.side_effect = mutation
-    rig.gatherer.gather.side_effect = ValueError("source failed")
+    rig.provider.check_budget.side_effect = [None, None, SpendCap("cap")]
     summary = execute(rig)
     assert summary.release_failures == 1
     assert len(rig.calls("enrich:releaseClaim")) == 3
@@ -310,14 +334,49 @@ def test_fact_sheet_budget_applies_after_reference_review(rig, monkeypatch, rela
         assert sum(len(s["text"]) for s in sources) == 40_000
 
 
-def test_all_references_rejected_releases_claim_without_a_fact_sheet_call(rig, monkeypatch):
+def test_all_references_rejected_settle_as_finding_nothing_without_a_fact_sheet_call(
+    rig, monkeypatch
+):
     monkeypatch.setattr("pipeline.enrich.run.review_references", Mock(return_value=([], [])))
     sheet = Mock()
     monkeypatch.setattr("pipeline.enrich.run.factsheet.generate", sheet)
     summary = execute(rig, artwork_key="art:0")
-    assert (summary.failed, summary.written) == (1, 0)
+    assert (summary.no_sources, summary.failed, summary.written) == (1, 0, 0)
     sheet.assert_not_called()
-    assert rig.calls("enrich:releaseClaim") == [{"artworkId": "id0", "generation": 7}]
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": True}]
+
+
+@pytest.mark.parametrize(
+    "review",
+    [
+        httpx.ConnectError("model unavailable"),
+        {"reviews": []},
+        {
+            "reviews": [
+                {
+                    "source": "s1",
+                    "relation": "same_artwork",
+                    "evidence": "Invented",
+                    "conflicts": [],
+                }
+            ]
+        },
+    ],
+)
+def test_an_incomplete_reference_review_leaves_empty_research_retryable(rig, review):
+    rig.gatherer.gather.return_value = [
+        {
+            "url": "https://auction.example/1",
+            "label": "Auction",
+            "score": 0.8,
+            "referenceUrl": "https://www.wikidata.org/wiki/Q1",
+            "text": "A cited lot description.",
+        }
+    ]
+    rig.provider.chat.side_effect = [review]
+    summary = execute(rig, artwork_key="art:0")
+    assert (summary.no_sources, summary.failed) == (0, 1)
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
 
 
 def test_catalogue_lines_alone_write_no_docent_and_are_not_a_failure(rig, monkeypatch):
@@ -328,8 +387,21 @@ def test_catalogue_lines_alone_write_no_docent_and_are_not_a_failure(rig, monkey
     summary = execute(rig, artwork_key="art:0")
     assert (summary.no_prose, summary.failed, summary.written) == (1, 0, 0)
     assert not rig.calls("docent:writeEnrichment")
-    assert rig.calls("enrich:releaseClaim") == [{"artworkId": "id0", "generation": 7}]
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": True}]
     assert rig.outputs[0]["unwritten"] == "no_prose"
+
+
+def test_catalogue_lines_left_by_a_failed_source_stay_retryable(rig, monkeypatch):
+    label = [{"id": "f1", "text": "Inception: 1889"}]
+
+    def sheet(provider, sources, artwork, *, unavailable):
+        unavailable(ValueError("Invalid or truncated model JSON"))
+        return label
+
+    monkeypatch.setattr("pipeline.enrich.run.factsheet.generate", sheet)
+    summary = execute(rig, artwork_key="art:0")
+    assert (summary.no_prose, summary.failed) == (0, 1)
+    assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
 
 
 def test_accepted_references_follow_the_museums_own_text_in_the_budget(rig, monkeypatch):

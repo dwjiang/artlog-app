@@ -7,13 +7,14 @@ import { isLabelCapture } from "@/lib/capture/photo-draft";
 import { convex } from "@/lib/convex-client";
 import { captureFileUri } from "@/lib/files/photos";
 import { errorMessage, isNetworkError } from "@/lib/network-error";
+import { reportError } from "@/lib/observability";
 import { resolveWithLabel } from "@/lib/result/feedback";
 import { contributionPayload } from "@/shared/attestation/attested-payloads";
 
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { removeFile, resizeCropForContribution } from "./crop";
-import { saveLabelDraft } from "./draft";
+import { clearLabelDraft, saveLabelDraft } from "./draft";
 import { differsFromFlow, toSubmittedFields, toVerifyInput, type LabelFormState } from "./fields";
 import { labelApi } from "./label-deps";
 
@@ -67,6 +68,10 @@ export async function contributeLabel({ scanId, capture, state }: ContributeInpu
       assertionBase64: signed.assertionBase64,
     });
     resolveWithLabel(convex, scanId, result.contributionId);
+    // The shared index has answered, so no later attempt needs the edits recovered.
+    await clearLabelDraft(scanId).catch((error: unknown) =>
+      reportError(error, "label.clear_draft", { level: "warning" }),
+    );
     return result;
   } finally {
     removeFile(crop.uri);

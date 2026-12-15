@@ -17,6 +17,8 @@ import {
   seedVector,
 } from "./lib/testFactories";
 import { readVector } from "./lib/vectorStore";
+import { queueMultiView } from "./promotion";
+import { resetMultiView } from "./revert";
 import { harness, promoteGroup } from "./test.helpers";
 
 beforeEach(() => {
@@ -465,5 +467,167 @@ describe("multi-view paginated validation", () => {
       testVector(0.9),
       testVector(0.7),
     ]);
+  });
+});
+
+describe("multi-view chain lifecycle", () => {
+  async function groupFixture() {
+    const base = await fixture();
+    const carol = await seedDevice(base.t);
+    const [work, wrong] = await base.t.run(async (ctx) =>
+      Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
+    );
+    const add = (deviceId: Id<"devices">, vector: number[]) =>
+      base.t.run((ctx) =>
+        seedFeedback(ctx, {
+          deviceId,
+          venueId: base.venueId,
+          objectId: work.objectId,
+          rejectedObjectId: wrong.objectId,
+          vector,
+        }),
+      );
+    const views = async () => (await base.all("vectors")).filter((row) => row.source === "user_scan");
+    const finish = () => base.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    return { ...base, carol, work, add, views, finish };
+  }
+
+  it("runs one chain per group when resolutions arrive together, rescanning for late arrivals", async () => {
+    const { t, alice, bob, carol, add, views, finish } = await groupFixture();
+    const queue = (id: Id<"feedback">) =>
+      t.run(async (ctx) => queueMultiView(ctx, [(await ctx.db.get("feedback", id))!]));
+    await queue(await add(alice.deviceId, testVector(0.9)));
+    await queue(await add(bob.deviceId, testVector(0.7)));
+    await queue(await add(carol.deviceId, testVector(0.5)));
+    await finish();
+    expect(await views()).toHaveLength(3);
+    const checks = await t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+        (row) => row.name === "promotion:checkNextView",
+      ),
+    );
+    expect(checks).toHaveLength(3);
+    expect(await t.run((ctx) => ctx.db.query("multiViewChains").collect())).toEqual([]);
+  });
+
+  it("closes a view whose own archive stays damaged and moves on to the rest of the group", async () => {
+    const { t, alice, bob, get, add, views, work, venueId } = await groupFixture();
+    const broken = await add(alice.deviceId, testVector(0.9));
+    const healthy = await add(bob.deviceId, testVector(0.7));
+    const archiveId = await t.run(
+      async (ctx) =>
+        (await ctx.db.get("scanEmbeddings", (await ctx.db.get("feedback", broken))!.embeddingId))!.archiveId,
+    );
+    const read = vi.mocked(r2.get).getMockImplementation()!;
+    vi.mocked(r2.get).mockImplementation(async (key) => (key === archiveId ? new Blob(["damaged"]) : read(key)));
+    try {
+      await promoteGroup(t, work.objectId, venueId);
+      for (let retry = 1; retry < 6; retry++) {
+        vi.advanceTimersByTime(31 * 60_000);
+        await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+        expect((await get(broken))?.multiViewAt).toBeUndefined();
+      }
+      vi.advanceTimersByTime(31 * 60_000);
+      await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    } finally {
+      vi.mocked(r2.get).mockImplementation(read);
+    }
+    expect(await get(broken)).toMatchObject({ multiViewAt: expect.any(Number), multiViewClosedReason: "check_failed" });
+    expect((await get(broken))?.multiViewVectorId).toBeUndefined();
+    expect(await get(healthy)).toMatchObject({ multiViewVectorId: (await views())[0]._id });
+    expect(await views()).toHaveLength(1);
+    expect(
+      await t.run(async (ctx) =>
+        (await ctx.db.system.query("_scheduled_functions").collect()).filter((row) => row.state.kind === "pending"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps retrying a view through a storage outage longer than the damage limit", async () => {
+    const { t, alice, bob, get, add, views, work, venueId } = await groupFixture();
+    const first = await add(alice.deviceId, testVector(0.9));
+    await add(bob.deviceId, testVector(0.7));
+    await vi.mocked(r2.get).withImplementation(
+      async () => {
+        throw new Error("R2 unavailable");
+      },
+      async () => {
+        await promoteGroup(t, work.objectId, venueId);
+        for (let retry = 0; retry < 8; retry++) {
+          vi.advanceTimersByTime(31 * 60_000);
+          await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+        }
+      },
+    );
+    expect((await get(first))?.multiViewAt).toBeUndefined();
+    vi.advanceTimersByTime(31 * 60_000);
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    expect(await views()).toHaveLength(2);
+    expect((await get(first))?.multiViewClosedReason).toBeUndefined();
+  });
+
+  it("compares around a damaged existing view so the views resolved after it are still promoted", async () => {
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", sentry);
+    const read = vi.mocked(r2.get).getMockImplementation()!;
+    try {
+      const { t, alice, bob, get, add, views, work, venueId } = await groupFixture();
+      const damagedId = await t.run((ctx) =>
+        seedVector(ctx, {
+          objectId: work.objectId,
+          modelVersion: model.modelVersion,
+          source: "user_scan",
+          vector: testVector(0.3),
+          partition: JSON.stringify([model.modelVersion, "established"]),
+        }),
+      );
+      const { archiveId } = (await t.run((ctx) => ctx.db.get("vectors", damagedId)))!;
+      vi.mocked(r2.get).mockImplementation(async (key) => (key === archiveId ? new Blob(["damaged"]) : read(key)));
+      const first = await add(alice.deviceId, testVector(0.9));
+      const second = await add(bob.deviceId, testVector(0.7));
+      await promoteGroup(t, work.objectId, venueId);
+      for (const id of [first, second]) {
+        expect(await get(id)).toMatchObject({ multiViewAt: expect.any(Number), multiViewVectorId: expect.any(String) });
+        expect((await get(id))?.multiViewClosedReason).toBeUndefined();
+      }
+      expect(await views()).toHaveLength(3);
+      // One report per check, each naming neither the view nor the device.
+      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+      expect(events.filter((event) => event.includes("promotion.damagedView"))).toHaveLength(2);
+      for (const event of events) {
+        expect(event).not.toContain(first);
+        expect(event).not.toContain(alice.deviceId);
+      }
+    } finally {
+      vi.mocked(r2.get).mockImplementation(read);
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reloads witnesses only for promoted views and never gives a waiting view an agreement", async () => {
+    const { t, alice, bob, get, add, finish } = await groupFixture();
+    const first = await add(alice.deviceId, testVector(0.9));
+    const second = await add(bob.deviceId, testVector(0.7));
+    await t.mutation(internal.promotion.replaceWitnesses, { feedbackId: first, agreementIds: [first, second] });
+    expect((await get(first))?.multiViewAgreement).toBeUndefined();
+    await finish();
+    expect(await get(first)).toMatchObject({
+      multiViewVectorId: expect.any(String),
+      multiViewAgreement: { firstDeviceId: alice.deviceId, secondDeviceId: bob.deviceId },
+    });
+  });
+
+  it("records why a view closed and clears the reason when the view is reset", async () => {
+    const { t, alice, bob, get, add, work, venueId } = await groupFixture();
+    await t.run((ctx) => ctx.db.patch("objects", work.objectId, { reverted: true }));
+    const first = await add(alice.deviceId, testVector(0.9));
+    await add(bob.deviceId, testVector(0.7));
+    await promoteGroup(t, work.objectId, venueId);
+    expect(await get(first)).toMatchObject({ multiViewClosedReason: "object_ineligible" });
+    await t.run(async (ctx) => resetMultiView(ctx, (await ctx.db.get("feedback", first))!));
+    expect((await get(first))?.multiViewAt).toBeUndefined();
+    expect((await get(first))?.multiViewClosedReason).toBeUndefined();
   });
 });

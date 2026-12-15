@@ -13,17 +13,19 @@ import type { SocialSession } from "./use-social-session";
 
 type Person = Pick<PublicProfile, "profileId" | "name">;
 type Change = { action: "block" } | { action: "unblock"; blockRevision: number };
+type Phase = { kind: "idle" } | { kind: "confirming" } | { kind: "in-flight"; controller: AbortController };
 
 /** Confirms, then blocks or unblocks someone; screens update from their live queries once the change lands. */
 export function useBlock(session: SocialSession) {
   const [pending, setPending] = useState<Person["profileId"]>();
-  const request = useRef<AbortController | null>(null);
+  // One confirmation or write at a time, read synchronously so a second tap before the alert appears is ignored.
+  const phase = useRef<Phase>({ kind: "idle" });
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     const cancel = () => {
-      request.current?.abort();
-      request.current = null;
+      if (phase.current.kind === "in-flight") phase.current.controller.abort();
+      phase.current = { kind: "idle" };
     };
     const unsubscribe = subscribeOwnerChange(() => {
       cancel();
@@ -36,12 +38,12 @@ export function useBlock(session: SocialSession) {
     };
   }, []);
 
-  async function run(change: Change, person: Person, owner: ReturnType<typeof captureOwner>) {
+  const run = async (change: Change, person: Person, owner: ReturnType<typeof captureOwner>) => {
     if (
       !mounted.current
       || !owner.isOwnerCurrent()
       || !session.scope
-      || request.current
+      || phase.current.kind !== "idle"
       || session.status !== "ready"
       || !session.token
     ) {
@@ -49,7 +51,8 @@ export function useBlock(session: SocialSession) {
     }
     const { action } = change;
     const controller = new AbortController();
-    request.current = controller;
+    const flight: Phase = { kind: "in-flight", controller };
+    phase.current = flight;
     const current = () => owner.isOwnerCurrent() && !controller.signal.aborted;
     setPending(person.profileId);
     try {
@@ -74,15 +77,23 @@ export function useBlock(session: SocialSession) {
         showErrorToast(`Couldn’t ${action} ${person.name}.`, () => void run(change, person, owner));
       }
     } finally {
-      if (request.current === controller) {
-        request.current = null;
+      if (phase.current === flight) {
+        phase.current = { kind: "idle" };
         setPending(undefined);
       }
     }
-  }
+  };
 
-  function confirm(change: Change, person: Person) {
-    if (!mounted.current || request.current || session.status !== "ready" || !session.token) return;
+  const confirm = (change: Change, person: Person) => {
+    if (!mounted.current || phase.current.kind !== "idle" || session.status !== "ready" || !session.token) return;
+    const confirming: Phase = { kind: "confirming" };
+    phase.current = confirming;
+    // Each button ends only its own confirmation; an owner change or unmount may already have ended it.
+    const answer = () => {
+      const open = phase.current === confirming;
+      if (open) phase.current = { kind: "idle" };
+      return open;
+    };
     const { action } = change;
     const owner = captureOwner();
     const label = action === "block" ? "Block" : "Unblock";
@@ -92,15 +103,17 @@ export function useBlock(session: SocialSession) {
         ? "You’ll stop seeing each other’s walls, visits, and comments, and you’ll no longer be friends. Artlog won’t tell them, but we’ll review their profile."
         : "You’ll see each other’s walls and visits again. Your friendship won’t be restored.",
       [
-        { text: "Cancel", style: "cancel" },
+        { text: "Cancel", style: "cancel", onPress: answer },
         {
           text: label,
           style: action === "block" ? "destructive" : "default",
-          onPress: () => void run(change, person, owner),
+          onPress: () => {
+            if (answer()) void run(change, person, owner);
+          },
         },
       ],
     );
-  }
+  };
 
   return {
     pending,

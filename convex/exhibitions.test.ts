@@ -152,6 +152,28 @@ describe("verified exhibition import", () => {
     await expect(t.action(internal.exhibitions.upsertBatch, { records: [enriched] })).rejects.toThrow("stale_image");
   });
 
+  it("keeps a checked picture but looks the show up again once a later import cites another page", async () => {
+    const { t, museumId } = await fixture();
+    const picture = { imageUrl: "https://museum.example/show.jpg", imageCheckedAt: NOW - 500 };
+    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition(picture)] });
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition({ checkedAt: NOW - 100, sourceSha256: "b".repeat(64) })],
+    });
+    expect((await t.query(internal.exhibitions.exportByVenueKeys, { venueKeys: [VENUE_KEY] }))[0]).toMatchObject(
+      picture,
+    );
+
+    const moved = "https://museum.example/whats-on";
+    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition({ checkedAt: NOW, sourceUrl: moved })] });
+
+    const [stored] = await t.query(internal.exhibitions.exportByVenueKeys, { venueKeys: [VENUE_KEY] });
+    expect(stored).toMatchObject({ sourceUrl: moved, imageUrl: picture.imageUrl });
+    expect(stored).not.toHaveProperty("imageCheckedAt");
+    expect((await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW })).exhibitions).toEqual([
+      expect.objectContaining({ sourceUrl: moved, imageUrl: picture.imageUrl }),
+    ]);
+  });
+
   it.each(["flag", "registry"] as const)("refuses opted-out venues via %s", async (kind) => {
     const { t, museumId } = await fixture({ optOut: kind === "flag" });
     if (kind === "registry") {
@@ -586,7 +608,9 @@ describe("Explore region catalog", () => {
       const moved = await seedMuseum(ctx, { key: "moved", region: "london" });
       const deleted = await seedMuseum(ctx, { key: "deleted", region: REGION });
       await ctx.db.delete("museums", deleted);
-      return [museumId, flagged, registered, excluded, moved, deleted, museumId];
+      // The audit always hides merged aliases, but the schema allows a merge without the flag.
+      const merged = await seedMuseum(ctx, { key: "merged", region: REGION, mergedInto: museumId });
+      return [museumId, flagged, registered, excluded, moved, deleted, merged, museumId];
     });
     expect(await t.query(api.exhibitions.discoverableMuseumIds, { region: REGION, museumIds: ids })).toEqual([
       museumId,

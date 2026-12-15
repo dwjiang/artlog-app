@@ -12,7 +12,7 @@ import { requireDevice } from "./lib/auth";
 import { patchContributionState } from "./lib/objectContributionState";
 import { loadCurrentPlacement } from "./lib/placements";
 import { limitDevice } from "./lib/rateLimits";
-import { eligibleObject } from "./lib/recognitionEligibility";
+import { eligibleObject, isLiveObject } from "./lib/recognitionEligibility";
 import { FLAG_MIN_REJECTIONS, FLAG_REJECT_RATIO, PENALTY_STEP } from "./lib/rejectionPenalty";
 import { personMatches } from "./lib/textMatch";
 import type { LabelFlow } from "./lib/validators";
@@ -126,7 +126,9 @@ export const resolveRejection = mutation({
         && (resolution.kind === "runner_up"
           ? feedback.resolution.objectId === resolution.objectId
           : feedback.resolution.contributionId === resolution.contributionId);
-      if (!same) throw new ConvexError({ code: "invalid_resolution" });
+      // A contribution follows the verified label that already marked this rejection a misread.
+      const sharedMisread = feedback.resolution.kind === "false_rejection" && resolution.kind === "label";
+      if (!same && !sharedMisread) throw new ConvexError({ code: "invalid_resolution" });
       return null;
     }
     const scan = await ctx.db.get("scans", feedback.scanId);
@@ -137,8 +139,7 @@ export const resolveRejection = mutation({
         resolution.objectId === feedback.rejectedObjectId
         || !candidateIds(scan).includes(resolution.objectId)
         || !object
-        || object.reverted
-        || object.mergedInto
+        || !isLiveObject(object)
       ) {
         throw new ConvexError({ code: "invalid_resolution" });
       }
@@ -157,11 +158,23 @@ export const resolveRejection = mutation({
       if (!contribution || contribution.deviceId !== device._id || contribution.scanId !== scan._id) {
         throw new ConvexError({ code: "invalid_resolution" });
       }
-      await ctx.db.patch("feedback", feedbackId, { resolution });
+      await resolveWithContribution(ctx, scan._id, contribution._id);
     }
     return null;
   },
 });
+
+// A scan's label contribution answers its open rejections; the phone's hand-off does not survive a relaunch.
+export async function resolveWithContribution(
+  ctx: MutationCtx,
+  scanId: Id<"scans">,
+  contributionId: Id<"contributions">,
+): Promise<void> {
+  for await (const row of ctx.db.query("feedback").withIndex("by_scan_object", (q) => q.eq("scanId", scanId))) {
+    if (row.resolution.kind !== "unresolved") continue;
+    await ctx.db.patch("feedback", row._id, { resolution: { kind: "label", contributionId } });
+  }
+}
 
 // A label naming the rejected work means the user misread; the rejection stops counting.
 export async function resolveFalseRejections(ctx: MutationCtx, scan: Doc<"scans">, flow: LabelFlow): Promise<void> {

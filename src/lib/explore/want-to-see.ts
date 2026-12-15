@@ -61,9 +61,22 @@ const toggled = <T extends string>(ids: T[], id: T, saved: boolean) => {
   return saved ? [id, ...others] : others;
 };
 
-function updateFailed(cause: unknown, retry: () => void) {
+// Each item's newest tap, across every bookmark that shows the item.
+const newestTaps = new Map<string, symbol>();
+
+/** Records a tap on `id`; the returned check says whether no later tap on the item has replaced it. */
+function startTap(id: string) {
+  const tap = Symbol(id);
+  newestTaps.set(id, tap);
+  return () => newestTaps.get(id) === tap;
+}
+
+/** Retry replays the failed tap only while it is still the item's newest, so it never undoes a later choice. */
+function updateFailed(cause: unknown, newest: () => boolean, retry: () => void) {
   if (!isNetworkError(cause)) reportError(cause, "explore.want_to_see");
-  showErrorToast("Couldn’t update Want to see.", retry);
+  showErrorToast("Couldn’t update Want to see.", () => {
+    if (newest()) retry();
+  });
 }
 
 /** Shows saved to Want to see, kept with the account or, before sign-in, this iPhone's install. */
@@ -75,11 +88,12 @@ export function useWantToSee(): SavedList<Exhibition> {
   });
   const saved = useMemo(() => new Set<string>(mine.data), [mine.data]);
 
-  async function apply(exhibition: Exhibition, on: boolean) {
+  const apply = async (exhibition: Exhibition, on: boolean) => {
+    const newest = startTap(exhibition.id);
     try {
       await set({ exhibitionId: exhibition.id as Id<"exhibitions">, saved: on });
     } catch (cause) {
-      updateFailed(cause, () => void apply(exhibition, on));
+      updateFailed(cause, newest, () => void apply(exhibition, on));
       return;
     }
     if (on) {
@@ -87,7 +101,7 @@ export function useWantToSee(): SavedList<Exhibition> {
         reportError(cause, "explore.want_to_see.confirm", { level: "warning" }),
       );
     }
-  }
+  };
 
   return {
     saved,
@@ -112,13 +126,14 @@ export function useWantToSeeMuseums(): SavedList<ExploreMuseum> {
   });
   const saved = useMemo(() => new Set<string>(mine.data), [mine.data]);
 
-  async function apply(museum: ExploreMuseum, on: boolean) {
+  const apply = async (museum: ExploreMuseum, on: boolean) => {
+    const newest = startTap(museum.id);
     try {
       await set({ museumId: museum.id as Id<"museums">, saved: on });
     } catch (cause) {
-      updateFailed(cause, () => void apply(museum, on));
+      updateFailed(cause, newest, () => void apply(museum, on));
     }
-  }
+  };
 
   return {
     saved,

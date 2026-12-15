@@ -1,11 +1,12 @@
 import { type Infer, v } from "convex/values";
 
-import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalQuery, type QueryCtx } from "./_generated/server";
+import { claimable as researchClaimable, researchRun, startResearchRun } from "./docent";
 import { internalMutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { currentPlacement } from "./lib/placements";
+import { isLiveObject } from "./lib/recognitionEligibility";
 import schema from "./schema";
 
 const STALE_CLAIM_MS = 60 * 60 * 1000;
@@ -16,19 +17,18 @@ const batchCursor = v.object({
 });
 export type BatchCursor = Infer<typeof batchCursor>;
 
+// The batch claims what a scan would: it retries failures but leaves research that found nothing for the app's
+// waiting period. Only claims older than its own hour count as stale.
 async function claimable(ctx: QueryCtx, artwork: Doc<"artworks">, now: number): Promise<boolean> {
   return (
-    artwork.identityStatus === "established"
-    && artwork.retiredAt === undefined
-    && !artwork.factSheetNeedsReview
-    && (artwork.enrichClaimedAt === undefined || artwork.enrichClaimedAt < now - STALE_CLAIM_MS)
+    researchClaimable(researchRun(artwork, now, STALE_CLAIM_MS), now)
     && !(await readArtworkContent(ctx, artwork))?.docent?.en?.length
   );
 }
 
 async function onView(ctx: QueryCtx, artworkId: Id<"artworks">, now: number): Promise<boolean> {
   for await (const object of ctx.db.query("objects").withIndex("by_artworkId", (q) => q.eq("artworkId", artworkId))) {
-    if (object.reverted || object.mergedInto) continue;
+    if (!isLiveObject(object)) continue;
     let current: Doc<"placements"> | null = null;
     for await (const placement of ctx.db
       .query("placements")
@@ -67,7 +67,7 @@ async function pendingPage(
     for (const state of page.page) {
       const object = await ctx.db.get("objects", state.objectId);
       if (!object) continue;
-      if (object.reverted || object.mergedInto || seen.has(object.artworkId)) {
+      if (!isLiveObject(object) || seen.has(object.artworkId)) {
         continue;
       }
       seen.add(object.artworkId);
@@ -107,18 +107,17 @@ export const claimBatch = internalMutation({
   handler: async (ctx, args) => {
     const page = await pendingPage(ctx, args);
     const artworks: Doc<"artworks">[] = [];
+    const now = Date.now();
     for (const artwork of page.artworks) {
-      const fields = {
-        enrichClaimedAt: Date.now(),
-        enrichGeneration: artwork.enrichGeneration + 1,
-      };
-      await ctx.db.patch("artworks", artwork._id, fields);
-      // The batch reclaims its own stale claims after an hour; readers stop showing a dead run as writing then too.
-      await ctx.scheduler.runAfter(STALE_CLAIM_MS, internal.docent.expireClaim, {
-        artworkId: artwork._id,
-        generation: fields.enrichGeneration,
+      // A page is claimed for the hour the driver may take to reach its last work. The run keeps the previous
+      // outcome, which `releaseClaim` restores for a work the driver never starts; a started run that writes
+      // nothing ends through `docent.fail`, as the app's runs do.
+      const enrichGeneration = await startResearchRun(ctx, artwork, {
+        now,
+        expireAfterMs: STALE_CLAIM_MS,
+        keepOutcome: true,
       });
-      artworks.push({ ...artwork, ...fields });
+      artworks.push({ ...artwork, enrichClaimedAt: now, enrichGeneration });
     }
     return { artworks, after: page.after };
   },
@@ -146,7 +145,7 @@ export const lookup = internalQuery({
       .query("objects")
       .withIndex("by_key", (q) => q.eq("key", key))
       .unique();
-    return object?.identityStatus === "established" && !object.reverted && !object.mergedInto
+    return object?.identityStatus === "established" && isLiveObject(object)
       ? ctx.db.get("artworks", object.artworkId)
       : null;
   },

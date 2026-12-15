@@ -27,20 +27,42 @@ function Status({ children }: { children: string }) {
   );
 }
 
+type Diagnostic = { status: "idle" } | { status: "running"; progress?: string } | { status: "done"; text: string };
+
+function useDiagnostic(operation: string) {
+  const [state, setState] = useState<Diagnostic>({ status: "idle" });
+  const inFlight = useRef(false);
+  const run = (task: (onProgress: (progress: string) => void) => Promise<string>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setState({ status: "running" });
+    void task((progress) => setState({ status: "running", progress }))
+      .catch((error: unknown) => {
+        reportError(error, operation);
+        return message(error);
+      })
+      .then((text) => {
+        inFlight.current = false;
+        setState({ status: "done", text });
+      });
+  };
+  return { state, run };
+}
+
+function DiagnosticStatus({ state }: { state: Diagnostic }) {
+  if (state.status === "done") return <Status>{state.text}</Status>;
+  return state.status === "running" && state.progress ? <Status>{state.progress}</Status> : null;
+}
+
 export function DevTools({ attested }: { attested: boolean }) {
   const timings = useDevTimings();
+  const [timingsError, setTimingsError] = useState<string>();
   const assertSmoke = useMutation(api.devices.assertSmoke);
-  const [result, setResult] = useState<string>();
-  const [running, setRunning] = useState(false);
-  const inFlight = useRef(false);
+  const attestation = useDiagnostic("diagnostics.attestation");
   const supported = getAppAttest() !== null;
   const [modelStatus, setModelStatus] = useState<string>();
-  const [calibration, setCalibration] = useState<string>();
-  const [progress, setProgress] = useState<string>();
-  const exporting = useRef(false);
-  const [orbParity, setOrbParity] = useState<string>();
-  const [checkingOrb, setCheckingOrb] = useState(false);
-  const orbInFlight = useRef(false);
+  const calibration = useDiagnostic("diagnostics.calibration");
+  const orbParity = useDiagnostic("diagnostics.orb-parity");
 
   useEffect(() => {
     let active = true;
@@ -62,69 +84,32 @@ export function DevTools({ attested }: { attested: boolean }) {
     };
   }, []);
 
-  async function checkAssertion() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setRunning(true);
-    setResult(undefined);
-    try {
+  const checkAssertion = () =>
+    attestation.run(async () => {
       const signed = await signPayload({ action: "assertSmoke" });
-      if (!signed) {
-        setResult("App Attest is unsupported on this device.");
-        return;
-      }
+      if (!signed) return "App Attest is unsupported on this device.";
       const first = await assertSmoke(signed);
       const replay = await assertSmoke(signed);
-      setResult(`Assertion: ${first.ok ? "accepted" : "rejected"} · Replay: ${replay.ok ? "accepted" : "rejected"}`);
-    } catch (error) {
-      reportError(error, "diagnostics.attestation");
-      setResult(message(error));
-    } finally {
-      inFlight.current = false;
-      setRunning(false);
-    }
-  }
+      return `Assertion: ${first.ok ? "accepted" : "rejected"} · Replay: ${replay.ok ? "accepted" : "rejected"}`;
+    });
 
-  async function exportCalibration() {
-    if (exporting.current) return;
-    exporting.current = true;
-    setCalibration(undefined);
-    setProgress("");
-    try {
-      const { report } = await runCalibrationExport((done, total) => setProgress(`${done}/${total} embeddings`));
-      setCalibration(
-        `Calibration: ${report.count} embeddings · median ${report.embedMedianMs.toFixed(1)} ms · ${report.device}`,
-      );
-    } catch (error) {
-      reportError(error, "diagnostics.calibration");
-      setCalibration(message(error));
-    } finally {
-      exporting.current = false;
-      setProgress(undefined);
-    }
-  }
+  const exportCalibration = () =>
+    calibration.run(async (onProgress) => {
+      const { report } = await runCalibrationExport((done, total) => onProgress(`${done}/${total} embeddings`));
+      return `Calibration: ${report.count} embeddings · median ${report.embedMedianMs.toFixed(1)} ms · ${report.device}`;
+    });
 
-  async function checkOrbParity() {
-    if (orbInFlight.current) return;
-    orbInFlight.current = true;
-    setCheckingOrb(true);
-    setOrbParity(undefined);
-    try {
+  const checkOrbParity = () =>
+    orbParity.run(async () => {
       const report = await runOrbParityCheck();
-      setOrbParity(
+      return (
         `ORB: ${report.count}/${report.expectedCount} keypoints · ${report.rowsAnywhere} rows match (${report.rowsInOrder} in order)`
-          + ` · extract ${report.extractMs.toFixed(1)} ms · blur ${Math.round(report.blurVariance)} · glare ${(report.glareFraction * 100).toFixed(1)}%`
-          + ` · triage ${report.triageMs.toFixed(1)} ms · ${report.device}`,
+        + ` · extract ${report.extractMs.toFixed(1)} ms · blur ${Math.round(report.blurVariance)} · glare ${(report.glareFraction * 100).toFixed(1)}%`
+        + ` · triage ${report.triageMs.toFixed(1)} ms · ${report.device}`
       );
-    } catch (error) {
-      reportError(error, "diagnostics.orb-parity");
-      setOrbParity(message(error));
-    } finally {
-      orbInFlight.current = false;
-      setCheckingOrb(false);
-    }
-  }
+    });
 
+  const timingsStatus = timings.failed ? "Couldn't load the timings setting." : timingsError;
   return (
     <>
       <GroupedSection title="Capture">
@@ -136,47 +121,42 @@ export function DevTools({ attested }: { attested: boolean }) {
             value={timings.enabled === true}
             disabled={timings.enabled === undefined}
             onValueChange={(value) => {
+              setTimingsError(undefined);
               void timings.change(value).catch((cause) => {
                 reportError(cause, "settings.capture-timings.save");
-                setResult("Couldn't save the timings setting. Try again.");
+                setTimingsError("Couldn't save the timings setting. Try again.");
               });
             }}
           />
         )}
+        {timingsStatus ? <Status>{timingsStatus}</Status> : null}
       </GroupedSection>
       <GroupedSection title="App Attest">
         <Status>{supported ? "App Attest: supported" : "App Attest: unsupported on this device"}</Status>
         <ActionRow
           label="Check App Attest"
-          busy={running}
-          disabled={!supported || !attested || running}
-          onPress={() => {
-            void checkAssertion();
-          }}
+          busy={attestation.state.status === "running"}
+          disabled={!supported || !attested || attestation.state.status === "running"}
+          onPress={checkAssertion}
         />
-        {result ? <Status>{result}</Status> : null}
+        <DiagnosticStatus state={attestation.state} />
       </GroupedSection>
       <GroupedSection title="Embedding">
         {modelStatus ? <Status>{modelStatus}</Status> : <ValueRow label="Embedding model" loading />}
         <ActionRow
           label="Export calibration embeddings"
-          busy={progress !== undefined}
-          disabled={progress !== undefined}
-          onPress={() => {
-            void exportCalibration();
-          }}
+          busy={calibration.state.status === "running"}
+          disabled={calibration.state.status === "running"}
+          onPress={exportCalibration}
         />
-        {progress && <Status>{progress}</Status>}
-        {calibration ? <Status>{calibration}</Status> : null}
+        <DiagnosticStatus state={calibration.state} />
         <ActionRow
           label="Check ORB parity"
-          busy={checkingOrb}
-          disabled={checkingOrb}
-          onPress={() => {
-            void checkOrbParity();
-          }}
+          busy={orbParity.state.status === "running"}
+          disabled={orbParity.state.status === "running"}
+          onPress={checkOrbParity}
         />
-        {orbParity ? <Status>{orbParity}</Status> : null}
+        <DiagnosticStatus state={orbParity.state} />
       </GroupedSection>
     </>
   );

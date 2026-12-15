@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo";
+import { optionalNativeModule } from "../../optional-native-module";
 
 export type WarmUpResult = {
   loadMs: number;
@@ -18,10 +18,10 @@ export type CoremlEmbed = {
   embed(path: string): Promise<number[]>;
 };
 
-let instance: CoremlEmbed | null | undefined;
+const lookUp = optionalNativeModule<CoremlEmbed>("CoremlEmbed");
 
 export function getCoremlEmbed(): CoremlEmbed {
-  instance ??= requireOptionalNativeModule<CoremlEmbed>("CoremlEmbed");
+  const instance = lookUp();
   if (!instance) {
     throw new Error("The CoremlEmbed native module is unavailable; rebuild the dev client");
   }

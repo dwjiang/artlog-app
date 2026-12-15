@@ -1,3 +1,5 @@
+import { ConvexError } from "convex/values";
+
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { flushCollectionMedia } from "@/lib/account/collection-sync";
@@ -7,7 +9,7 @@ import { reportError } from "@/lib/observability";
 import { publishClaimedWall } from "./claimed-wall";
 import { createLocalWallRepository } from "./local-wall-repository";
 import { createWallRepository } from "./wall-repository";
-import type { OwnerWall, WallTransport } from "./wall-transport";
+import type { LayoutInput, OwnerWall, WallTransport } from "./wall-transport";
 
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -64,15 +66,14 @@ function holdSync() {
 }
 
 let counter = 0;
-async function signIn(serverWall: OwnerWall) {
+async function guestSignsIn() {
   const owner = `account:claimed-${++counter}`;
   switchOwner(owner, "scope-a");
   await insertSavedWork({ localId: "kept", savedAt: 1, title: "Water Lilies", artist: "Claude Monet" }, owner);
   await setSetting(`wall:${owner}`, JSON.stringify(guestWall));
-  const transport = {
-    getMine: jest.fn().mockResolvedValue(serverWall),
-    setLayout: jest.fn().mockResolvedValue({ ...serverWall, revision: 2, color: guestWall.color }),
-  } satisfies WallTransport;
+  return owner;
+}
+async function openWall(transport: WallTransport) {
   const repository = createWallRepository({
     transport,
     capture: () => ({ ...captureOwner(), token: "token" }),
@@ -81,8 +82,17 @@ async function signIn(serverWall: OwnerWall) {
   });
   repository.connect();
   await repository.refresh();
-  return { owner, transport, repository };
+  return repository;
 }
+async function signIn(serverWall: OwnerWall) {
+  const owner = await guestSignsIn();
+  const transport = {
+    getMine: jest.fn().mockResolvedValue(serverWall),
+    setLayout: jest.fn().mockResolvedValue({ ...serverWall, revision: 2, color: guestWall.color }),
+  } satisfies WallTransport;
+  return { owner, transport, repository: await openWall(transport) };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -143,6 +153,101 @@ it("lets an edit during the sync replace the guest wall, even one that takes eve
   await repository.refresh();
   await publishClaimedWall(repository);
   expect(transport.setLayout).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the guest wall until an edit made during the sync is saved", async () => {
+  const { owner, transport, repository } = await signIn(emptyWall);
+  const sync = holdSync();
+  const publishing = publishClaimedWall(repository);
+  await sync.running;
+  repository.setLayoutDraft({
+    color: "#45524B",
+    items: [{ placementId: "kept-placement", saveLocalId: "kept", layout }],
+  });
+  transport.setLayout.mockRejectedValueOnce(new Error("Network request failed"));
+  await expect(repository.publishLayout()).rejects.toThrow("Network request failed");
+
+  sync.finish();
+  await settle();
+  expect(await getSetting(`wall:${owner}`)).toBe(JSON.stringify(guestWall));
+  await repository.publishLayout();
+  await publishing;
+  expect(transport.setLayout).toHaveBeenCalledTimes(2);
+  expect(transport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({ color: "#45524B" }),
+    expect.anything(),
+  );
+  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
+});
+
+it("claims the guest wall again on the next read after an edit made during the sync is discarded", async () => {
+  const { owner, transport, repository } = await signIn(emptyWall);
+  const sync = holdSync();
+  const publishing = publishClaimedWall(repository);
+  await sync.running;
+  repository.setLayoutDraft({ color: "#45524B", items: [] });
+  transport.setLayout.mockRejectedValueOnce(new Error("Network request failed"));
+  await expect(repository.publishLayout()).rejects.toThrow("Network request failed");
+  sync.finish();
+  await settle();
+  repository.discardDrafts();
+  await publishing;
+  expect(await getSetting(`wall:${owner}`)).toBe(JSON.stringify(guestWall));
+
+  await publishClaimedWall(repository);
+  expect(transport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({ color: guestWall.color, items: [expect.objectContaining({ saveLocalId: "kept" })] }),
+    expect.anything(),
+  );
+  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
+});
+
+it("shows the claimed wall on every open wall screen while only the first one's publish lands", async () => {
+  const { owner, transport, repository: first } = await signIn(emptyWall);
+  let server = emptyWall;
+  transport.getMine.mockImplementation(async () => server);
+  transport.setLayout.mockImplementation(async (input: LayoutInput) => {
+    if (input.revision !== server.revision) throw new ConvexError({ code: "conflict" });
+    server = {
+      ...server,
+      revision: server.revision + 1,
+      color: input.color,
+      items: input.items.map((item) => ({
+        ...item,
+        itemId: item.placementId as never,
+        artwork: hungWall.items[0].artwork,
+      })),
+    };
+    return server;
+  });
+  const second = await openWall(transport);
+  await Promise.all([publishClaimedWall(first), publishClaimedWall(second)]);
+  for (const repository of [first, second]) {
+    expect(repository.getSnapshot()).toMatchObject({
+      pending: false,
+      layoutDraft: null,
+      acknowledged: { revision: 2, color: guestWall.color, items: [expect.objectContaining({ saveLocalId: "kept" })] },
+    });
+  }
+  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
+});
+
+it("claims a new account's guest wall without waiting for the previous account's claim to stop", async () => {
+  const previous = await signIn(emptyWall);
+  const sync = holdSync();
+  const stale = publishClaimedWall(previous.repository);
+  await sync.running;
+
+  const owner = await guestSignsIn();
+  await previous.repository.refresh();
+  await publishClaimedWall(previous.repository);
+  expect(previous.transport.setLayout).toHaveBeenCalledTimes(1);
+  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
+
+  sync.finish();
+  await stale;
+  expect(previous.transport.setLayout).toHaveBeenCalledTimes(1);
+  expect(await getSetting(`wall:${previous.owner}`)).toBe(JSON.stringify(guestWall));
 });
 
 it("keeps the guest wall for the next read when its screen closes during the sync", async () => {

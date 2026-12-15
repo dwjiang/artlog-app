@@ -79,7 +79,7 @@ it("uses the selected encounter for both the memory and the artwork link", () =>
   expect(widgetArtworkUrl(old)).toBe("artlog://saved/painting?visitId=old");
 });
 
-it("does not replace an unavailable selected visit or painting with unrelated art", () => {
+it("yields nothing for a selected visit or painting that is unavailable", () => {
   expect(
     widgetCollection("a", works, visits, encounters, photos, {
       kind: "artwork",

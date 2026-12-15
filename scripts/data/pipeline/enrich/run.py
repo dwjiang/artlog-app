@@ -49,6 +49,7 @@ class RunSummary:
     generated_sentences: int = 0
     kept_sentences: int = 0
     no_prose: int = 0
+    no_sources: int = 0
     stopped: str | None = None
 
 
@@ -69,11 +70,17 @@ def run(
     after = None
     seen = set()
 
-    def release(artwork):
+    # A claim the driver never started is released to the outcome it held. A started run that wrote
+    # nothing ends as the app's runs do (convex/docent.ts): failed, so the work offers Try again, or
+    # settled when its research found nothing.
+    def release(artwork, started=False, settled=False):
+        name, args = (
+            ("docent:fail", {"noSources": settled}) if started else ("enrich:releaseClaim", {})
+        )
         try:
             writer.mutation(
-                "enrich:releaseClaim",
-                {"artworkId": artwork["_id"], "generation": artwork["enrichGeneration"]},
+                name,
+                {"artworkId": artwork["_id"], "generation": artwork["enrichGeneration"], **args},
             )
         except Exception:
             summary.release_failures += 1
@@ -124,6 +131,7 @@ def run(
                     break
                 seen.add(artwork["_id"])
                 before = provider.usage.report()
+                started = settled = False
                 try:
                     context = writer.query("docent:load", {"artworkId": artwork["_id"]})
                     if (
@@ -143,10 +151,16 @@ def run(
                     cached = cached and not dry_run
                     provider.check_budget(cached=cached)
                     summary.attempted += 1
-                    sources = [] if cached else gatherer.gather(current, context)
-                    if not cached and not sources:
-                        raise ValueError("No admissible source text; leaving artwork retryable")
-                    sources, conflicts = review_references(provider, sources, current)
+                    started = True
+                    unavailable = []
+                    sources = (
+                        []
+                        if cached
+                        else gatherer.gather(current, context, unavailable=unavailable.append)
+                    )
+                    sources, conflicts = review_references(
+                        provider, sources, current, unavailable=unavailable.append
+                    )
                     # The museum's own text and uncited sources come first; accepted references
                     # follow them in the same budget (convex/docent.ts).
                     catalogue = trim_sources(
@@ -156,24 +170,32 @@ def run(
                         s for s in sources if s.get("referenceUrl") and not s.get("firstParty")
                     ]
                     sources = catalogue + trim_sources(catalogue + references)[len(catalogue) :]
-                    if not cached and not sources and not conflicts:
-                        raise ValueError("No admissible source text; leaving artwork retryable")
+                    unwritten = (
+                        "no_sources" if not cached and not sources and not conflicts else None
+                    )
                     facts = (
                         []
-                        if conflicts
+                        if conflicts or unwritten
                         else (
                             (context["content"] or {}).get("factSheet", [])
                             if cached
-                            else factsheet.generate(provider, sources, current)
+                            else factsheet.generate(
+                                provider, sources, current, unavailable=unavailable.append
+                            )
                         )
                     )
-                    if not facts and not conflicts:
+                    if not facts and not conflicts and not unwritten:
                         raise ValueError("No grounded facts; leaving artwork retryable")
                     # Catalogue lines alone make a label, not a story, so the work goes without one.
-                    # The app settles such research; this job cannot, so a later run reads it again.
-                    no_prose = not conflicts and all(is_catalogue_line(f["text"]) for f in facts)
+                    if not conflicts and all(is_catalogue_line(f["text"]) for f in facts):
+                        unwritten = unwritten or "no_prose"
+                    # As in the app, research only settles as having found nothing when every source
+                    # and model call answered.
+                    if unwritten and unavailable:
+                        raise ValueError("Sources unavailable; leaving artwork retryable")
+                    settled = bool(unwritten)
                     sentences, generated = (
-                        ([], 0) if conflicts or no_prose else docent.generate(provider, facts)
+                        ([], 0) if conflicts or unwritten else docent.generate(provider, facts)
                     )
                     summary.generated_sentences += generated
                     summary.kept_sentences += len(sentences)
@@ -189,12 +211,15 @@ def run(
                         "generatedSentences": generated,
                         "dryRun": dry_run,
                     }
-                    if not sentences and not conflicts and not no_prose:
+                    if not sentences and not conflicts and not unwritten:
                         raise ValueError("All docent sentences dropped; leaving artwork retryable")
-                    if no_prose:
-                        summary.no_prose += 1
+                    if unwritten:
+                        if unwritten == "no_prose":
+                            summary.no_prose += 1
+                        else:
+                            summary.no_sources += 1
                         result["written"] = False
-                        result["unwritten"] = "no_prose"
+                        result["unwritten"] = unwritten
                     elif dry_run:
                         summary.previewed += 1
                         result["written"] = False
@@ -229,7 +254,7 @@ def run(
                     usage = {k: value - before[k] for k, value in provider.usage.report().items()}
                     log.info("%s usage=%s", artwork["key"], json.dumps(usage))
                     if artwork["_id"] in pending:
-                        release(artwork)
+                        release(artwork, started, settled)
                         pending.pop(artwork["_id"])
                 if (
                     summary.attempted >= 20

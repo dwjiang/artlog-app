@@ -18,6 +18,14 @@ export type VenueSearch = {
   failed?: "venues" | "places";
 };
 
+/** A search's answer for `query`: its matches, or which source failed (a failed search has no matches). */
+export type VenueSearchAnswer =
+  | ({ status: "answered"; query: string } & Pick<VenueSearch, "rows" | "places">)
+  | { status: "failed"; query: string; failed: NonNullable<VenueSearch["failed"]> };
+
+/** `pending` until the search for `query` answers; `previous` is the answer for an earlier query, if any. */
+export type VenueSearchState = VenueSearchAnswer | { status: "pending"; query: string; previous?: VenueSearchAnswer };
+
 async function searchPlaces(query: string, near?: Coordinate): Promise<PoiOption[]> {
   if (query.trim().length < PLACE_SEARCH_MIN) return [];
   const places = await getPoiSearch().searchByName(query, near?.lat, near?.lng);
@@ -37,17 +45,17 @@ async function searchPlaces(query: string, near?: Coordinate): Promise<PoiOption
 
 /**
  * Museums in the venue table matching `query`, searched once it has stayed for `delayMs`; with `places`, Apple Maps
- * answers when the table has none, searched around `near`. `result` is undefined until the search for the current
- * query answers, and always for a blank one; `latest` is the newest answer since the query was last blank or retried,
- * so results can stay on screen while the next query is searched.
+ * answers when the table has none, searched around `near`. `search` is undefined for a blank query. While a query is
+ * pending, `previous` is the newest answer since the query was last blank or retried, so matches can stay on screen
+ * while the next query is searched.
  */
 export function useVenueSearch(
   query: string,
   delayMs: number,
   places?: { near?: Coordinate },
-): { result?: VenueSearch; latest?: VenueSearch & { query: string }; retry: () => void } {
+): { search?: VenueSearchState; retry: () => void } {
   const [attempt, setAttempt] = useState(0);
-  const [answer, setAnswer] = useState<VenueSearch & { query: string; attempt: number }>();
+  const [answer, setAnswer] = useState<{ attempt: number; latest: VenueSearchAnswer }>();
   const blank = !query.trim();
   if (blank && answer) setAnswer(undefined);
   const withPlaces = !!places;
@@ -74,8 +82,12 @@ export function useVenueSearch(
           reportError(cause, "venue.search");
           return { rows: [], places: [], failed: "venues" };
         })
-        .then((found) => {
-          if (active) setAnswer({ query, attempt, ...found });
+        .then(({ rows, places: found, failed }) => {
+          if (!active) return;
+          setAnswer({
+            attempt,
+            latest: failed ? { status: "failed", query, failed } : { status: "answered", query, rows, places: found },
+          });
         });
     }, delayMs);
     return () => {
@@ -83,13 +95,26 @@ export function useVenueSearch(
       clearTimeout(timer);
     };
   }, [query, attempt, blank, delayMs, withPlaces, lat, lng]);
-  const current = !blank && answer?.query === query && answer.attempt === attempt ? answer : undefined;
   return {
-    result: current,
-    latest: answer,
+    search: blank
+      ? undefined
+      : answer?.latest.query === query && answer.attempt === attempt
+        ? answer.latest
+        : { status: "pending", query, previous: answer?.latest },
     retry: () => {
       setAnswer(undefined);
       setAttempt((value) => value + 1);
     },
   };
+}
+
+/**
+ * What a museum search shows: the current answer, or while the next query is searched the previous query's matches, so
+ * the list does not flash on every keystroke. An earlier query's empty answer or failure would describe the wrong
+ * query, so nothing is kept and the search reads as searching.
+ */
+export function shownVenueSearch(search: VenueSearchState | undefined): VenueSearchAnswer | undefined {
+  if (search?.status !== "pending") return search;
+  const { previous } = search;
+  return previous?.status === "answered" && previous.rows.length + previous.places.length > 0 ? previous : undefined;
 }

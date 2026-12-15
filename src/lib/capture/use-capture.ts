@@ -95,7 +95,7 @@ export function useCapture({
   const mounted = useRef(true);
   const images = useRef<PresentationImages | undefined>(undefined);
   const pendingResult = useRef<Completed | undefined>(undefined);
-  const revealFinished = useRef(false);
+  const revealed = useRef<CaptureAttempt | undefined>(undefined);
   const [presentation, setPresentation] = useState<CapturePresentation>();
   const [timings, setTimings] = useState<CaptureTimings>();
 
@@ -108,13 +108,13 @@ export function useCapture({
   const reset = useCallback(() => {
     controller.reset();
     pendingResult.current = undefined;
-    revealFinished.current = false;
+    revealed.current = undefined;
     releasePresentation();
   }, [controller, releasePresentation]);
 
   const navigate = useCallback(() => {
     const pending = pendingResult.current;
-    if (!mounted.current || !pending || !revealFinished.current || !controller.result(pending.attempt)) {
+    if (!mounted.current || !pending || revealed.current !== pending.attempt || !controller.result(pending.attempt)) {
       return;
     }
     pendingResult.current = undefined;
@@ -132,7 +132,7 @@ export function useCapture({
   const completeReveal = useCallback(
     (attempt: CaptureAttempt) => {
       if (!attempt.valid) return;
-      revealFinished.current = true;
+      revealed.current = attempt;
       navigate();
     },
     [navigate],
@@ -168,7 +168,6 @@ export function useCapture({
     const owner = captureOwner();
     const current = () => mounted.current && attempt.valid && owner.isOwnerCurrent();
     releasePresentation();
-    revealFinished.current = false;
     pendingResult.current = undefined;
     setTimings(undefined);
     let cameraPhotoUri: string | undefined;
@@ -346,8 +345,10 @@ export function useCapture({
   }
 
   function importPhoto(pick: () => Promise<PickedPhoto | null> = pickFromLibrary) {
-    const previous = state.phase === "retry" && presentation?.source === "library" ? presentation : undefined;
-    const previousMessage = state.message;
+    // The controller's state at the press, not the render's, decides what a cancelled pick restores.
+    const shown = controller.getSnapshot();
+    const previous = shown.phase === "retry" && presentation?.source === "library" ? presentation : undefined;
+    const previousMessage = shown.message;
     const attempt = controller.begin("library");
     if (!attempt) return;
     let position: { lat: number; lng: number } | undefined;

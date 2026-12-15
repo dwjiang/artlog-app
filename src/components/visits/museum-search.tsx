@@ -16,7 +16,7 @@ import { showErrorToast } from "@/lib/ui/toast";
 import type { VenueRow } from "@/lib/venue/resolve";
 import { MUSEUM_SEARCH_LIMIT } from "@/lib/venue/search-venues";
 import { confirmPlace, useVenue } from "@/lib/venue/use-venue";
-import { useVenueSearch } from "@/lib/venue/use-venue-search";
+import { shownVenueSearch, useVenueSearch } from "@/lib/venue/use-venue-search";
 import { venueOptionKey, type PoiOption } from "@/lib/venue/venue-reducer";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -33,13 +33,13 @@ export function MuseumSearch({
 }) {
   const { fix } = useVenue();
   const [query, setQuery] = useState("");
-  // A new query keeps the last answer up until its own arrives, so the list does not flash to a skeleton on every
-  // keystroke; a retry shows the skeleton.
-  const { latest: results, retry } = useVenueSearch(query, 200, { near: fix });
+  // A retry shows the skeleton, as does a new query unless earlier matches can stay up until its answer arrives.
+  const { search, retry } = useVenueSearch(query, 200, { near: fix });
+  const results = shownVenueSearch(search);
   const [adding, setAdding] = useState<string>();
   const selection = useRef<AbortController | null>(null);
   useEffect(() => () => selection.current?.abort(), []);
-  const searching = !!query.trim() && !results;
+  const searching = search?.status === "pending" && !results;
   function choose(row: VenueRow) {
     Keyboard.dismiss();
     onChoose(row);
@@ -63,7 +63,7 @@ export function MuseumSearch({
       }
     } finally {
       selection.current = null;
-      if (wanted()) setAdding(undefined);
+      setAdding(undefined);
     }
   }
   return (
@@ -79,7 +79,7 @@ export function MuseumSearch({
       />
       {searching ? (
         <ListSkeleton label="Searching museums…" rows={3} card />
-      ) : results?.failed ? (
+      ) : results?.status === "failed" ? (
         <VisitMessage action="Try again" onAction={retry}>
           {museumSearchFailure(results.failed)}
         </VisitMessage>
@@ -90,7 +90,7 @@ export function MuseumSearch({
           onClear={() => setQuery("")}
         />
       ) : null}
-      {results && (
+      {results?.status === "answered" && (
         <MuseumSearchResults
           query={results.query}
           search={results}
@@ -102,7 +102,7 @@ export function MuseumSearch({
           }}
         />
       )}
-      {results?.rows.length === MUSEUM_SEARCH_LIMIT && (
+      {results?.status === "answered" && results.rows.length === MUSEUM_SEARCH_LIMIT && (
         <Text style={styles.caption}>
           Showing the first {MUSEUM_SEARCH_LIMIT} museums. Add a city or more of the name to narrow your search.
         </Text>

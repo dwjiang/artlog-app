@@ -17,7 +17,10 @@ const PAINTINGS = viewfinder.paintings.map(({ title, artist, thumbnail }) => ({
 
 type Walk = { kind: "idle" } | { kind: "sending"; painting: number } | { kind: "error"; message: string };
 
-/** Stands in for walking up to a painting: the phone's Scan viewfinder plays its walk and scans it. */
+/**
+ * Stands in for walking up to a painting: the phone's Scan viewfinder plays its walk and scans it. Key it by session, so
+ * its status never outlives the phone it is for.
+ */
 export function PaintingPicker({ sessionId }: { sessionId: string | undefined }) {
   const [walk, setWalk] = useState<Walk>({ kind: "idle" });
   const labelId = useId();

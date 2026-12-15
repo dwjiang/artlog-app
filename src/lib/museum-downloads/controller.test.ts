@@ -134,6 +134,61 @@ it("failed updates keep the complete package usable; cancelling the update resto
   expect(deps.remove).not.toHaveBeenCalledWith("museum-1-v1");
 });
 
+it("drops an interrupted update's package when the published version is the complete one again", async () => {
+  const { controller, deps } = fixture();
+  await controller.start(pack);
+  deps.manifest.mockResolvedValue({ ...pack, version: "v2" });
+  deps.download.mockRejectedValueOnce(new Error("Connection lost"));
+  await controller.checkForUpdate(pack);
+  deps.manifest.mockResolvedValue(pack);
+  deps.remove.mockImplementation(() => {
+    expect(controller.getSnapshot().downloads[pack.id].pending).toBeUndefined();
+  });
+  await controller.start(pack);
+  expect(controller.getSnapshot().downloads[pack.id]).toEqual({
+    museum: expect.objectContaining({ id: pack.id }),
+    status: "ready",
+    active: { manifest: pack, folder: "museum-1-v1" },
+    completed: 3,
+  });
+  expect(deps.remove.mock.calls).toEqual([["museum-1-v2"]]);
+});
+
+it("a pause reaches a start that is still checking connectivity", async () => {
+  const { controller, deps } = fixture();
+  const network = deferred();
+  deps.online.mockImplementation(async () => {
+    await network.promise;
+    return true;
+  });
+  const running = controller.start(pack);
+  await controller.pauseAll();
+  network.resolve();
+  await running;
+  expect(deps.manifest).not.toHaveBeenCalled();
+  expect(deps.download).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().downloads[pack.id]).toBeUndefined();
+  await controller.start(pack);
+  expect(controller.getSnapshot().downloads[pack.id].status).toBe("ready");
+});
+
+it("loads the catalog once for overlapping refreshes", async () => {
+  const { controller, deps } = fixture();
+  const network = deferred();
+  deps.online.mockImplementation(async () => {
+    await network.promise;
+    return true;
+  });
+  const first = controller.refresh();
+  const second = controller.refresh();
+  network.resolve();
+  await Promise.all([first, second]);
+  expect(deps.catalog).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot()).toMatchObject({ catalog: [pack], loading: false, error: undefined });
+  await controller.refresh();
+  expect(deps.catalog).toHaveBeenCalledTimes(2);
+});
+
 it("a completed update swaps packages before cleaning up the previous version", async () => {
   const { controller, deps } = fixture();
   await controller.start(pack);

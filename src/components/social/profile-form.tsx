@@ -8,13 +8,13 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { useLocalProfile } from "@/lib/account/local-profile";
-import { captureOwner } from "@/lib/account/owner-store";
+import { captureOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { profilePhotoBytes } from "@/lib/social/profile-photo";
 import { shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
 import { useSafetyChecks } from "@/lib/social/safety-checks";
 import { useSocialSession } from "@/lib/social/use-social-session";
-import { isUsernameProblem, useUsernameCheck } from "@/lib/social/use-username-check";
+import { canSubmitUsername, useUsernameCheck } from "@/lib/social/use-username-check";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
@@ -23,15 +23,25 @@ import { ProfileAvatar } from "./profile-avatar";
 import { BioField, ProfileField, UsernameField } from "./profile-fields";
 import { ProfilePicturePicker } from "./profile-picture-picker";
 
-export function ProfileForm({ onCreated, introduction }: { onCreated: () => void; introduction: string }) {
+// `created` outlives a failed photo upload, so a retry only uploads the photo.
+type Submit = { created: boolean } & ({ phase: "idle" | "saving" } | { phase: "failed"; message: string });
+
+type ProfileFormProps = { onCreated: () => void; introduction: string };
+
+export function ProfileForm(props: ProfileFormProps) {
+  // The draft and its submit belong to one account, so a switch starts the form over.
+  const identity = useOwnerIdentityGeneration();
+  return <ProfileFormFields key={identity} {...props} />;
+}
+
+function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   const create = useAction(api.profiles.create);
   const savePhoto = useAction(api.profilePhotos.save);
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
   const [picking, setPicking] = useState(false);
-  const [profileCreated, setProfileCreated] = useState(false);
+  const [state, setState] = useState<Submit>({ created: false, phase: "idle" });
   const mounted = useRef(true);
-  const created = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -44,52 +54,58 @@ export function ProfileForm({ onCreated, introduction }: { onCreated: () => void
   const [bio, setBio] = useState("");
   const checks = useSafetyChecks(session);
   const bioArgs = checks.enabled ? { bio: bio.trim() } : {};
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const submitting = useRef(false);
+  const busy = state.phase === "saving";
+  // A create can commit even when its reply is lost. Its username then reads as taken, so once the account shows the
+  // profile, its create error no longer applies and a retry skips creating it.
+  const recovered = !state.created && state.phase === "failed" && session.profileId !== undefined;
+  const profileCreated = state.created || recovered;
+  const error = state.phase === "failed" && !recovered ? state.message : undefined;
   const shown = shownPicture({ avatar: localProfile.avatar }, picture);
   const check = useUsernameCheck(username, session.key);
-  const usernameBlocked = check === "empty" || isUsernameProblem(check);
-  async function submit() {
-    if (submitting.current || !name.trim() || (!created.current && usernameBlocked)) {
-      return;
-    }
+  const usernameBlocked = !canSubmitUsername(check);
+  const submit = async () => {
+    if (busy || !name.trim() || (!profileCreated && usernameBlocked)) return;
     const owner = captureOwner();
-    submitting.current = true;
-    setBusy(true);
-    setError(undefined);
+    const current = () => owner.isOwnerCurrent() && mounted.current;
+    let created = profileCreated;
+    let step: "profile.photo.read" | "profile.create" | "profile.photo.save" = "profile.photo.read";
+    setState({ created, phase: "saving" });
     try {
       const bytes = picture?.kind === "photo" ? await profilePhotoBytes(picture.uri) : undefined;
-      if (!owner.isOwnerCurrent() || !mounted.current) return;
-      if (!created.current) {
+      if (!current()) return;
+      if (!created) {
+        step = "profile.create";
         await create({
           name: name.trim(),
           username,
           ...bioArgs,
           avatar: shown.avatar,
         });
-        created.current = true;
-        setProfileCreated(true);
+        created = true;
+        if (!current()) return;
+        setState({ created, phase: "saving" });
       }
-      if (!owner.isOwnerCurrent() || !mounted.current) return;
       if (bytes) {
+        step = "profile.photo.save";
         await savePhoto({ name: name.trim(), ...bioArgs, photo: bytes });
       }
-      if (owner.isOwnerCurrent() && mounted.current) onCreated();
+      if (!current()) return;
+      setState({ created, phase: "idle" });
+      onCreated();
     } catch (cause) {
-      reportError(cause, created.current ? "profile.photo.save" : "profile.create");
-      if (owner.isOwnerCurrent() && mounted.current) {
-        setError(
-          created.current
-            ? "Your profile is ready, but the photo could not upload. Retry or continue without it."
+      reportError(cause, step);
+      if (!current()) return;
+      setState({
+        created,
+        phase: "failed",
+        message: created
+          ? "Your profile is ready, but the photo could not upload. Retry or continue without it."
+          : step === "profile.photo.read"
+            ? "Your photo couldn’t be read. Choose another picture and try again."
             : (socialErrorMessage(cause) ?? "Your profile could not be created. Your edits are kept. Try again."),
-        );
-      }
-    } finally {
-      submitting.current = false;
-      if (owner.isOwnerCurrent() && mounted.current) setBusy(false);
+      });
     }
-  }
+  };
   return (
     <SafeAreaScrollView
       style={{ flex: 1, backgroundColor: Gallery.paper }}

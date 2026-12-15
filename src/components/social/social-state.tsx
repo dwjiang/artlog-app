@@ -10,6 +10,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { signInRoute, type SignInContext } from "@/lib/account/sign-in-context";
+import { pageStatus } from "@/lib/social/cursor-pages";
 import type { SocialSession } from "@/lib/social/use-social-session";
 import { socialErrorMessage } from "@/shared/social/errors";
 
@@ -159,17 +160,18 @@ export function loadingFirstPage(page: { loading: boolean; refreshing: boolean; 
 }
 
 export function PageFooter({
-  loading,
   error,
-  done,
+  refreshing = false,
   count,
   loadMore,
   refresh,
   noun = "visits",
-  canLoadMore,
   skeleton = "list",
+  ...pages
 }: {
+  skipped?: boolean;
   loading: boolean;
+  refreshing?: boolean;
   error?: Error;
   done: boolean;
   count: number;
@@ -181,7 +183,10 @@ export function PageFooter({
   skeleton?: "feed" | "list" | "card" | "gallery";
 }) {
   const router = useRouter();
-  if (loading && !error) {
+  const status = pageStatus({ ...pages, error });
+  // A refresh keeps the delivered pages on screen under its own spinner, so the footer adds no second one.
+  if (status === "skipped" || status === "done" || (status === "loading" && refreshing && count > 0)) return null;
+  if (status === "loading") {
     const label = `Loading ${noun}…`;
     if (count > 0) {
       return (
@@ -203,15 +208,15 @@ export function PageFooter({
     }
     return <ListSkeleton label={label} avatar={noun === "friends"} />;
   }
-  if (error && count > 0) {
+  if (status === "error" && count > 0) {
     return (
       <View style={{ padding: 20, gap: 4, alignItems: "center" }}>
         <Text style={socialStyles.caption}>Couldn’t load more {noun}.</Text>
-        <GalleryButton label="Try loading more" onPress={canLoadMore ? loadMore : refresh} />
+        <GalleryButton label="Try loading more" onPress={refresh} />
       </View>
     );
   }
-  if (error) {
+  if (status === "error") {
     return (
       <SocialState
         title={`Couldn’t load ${noun}.`}
@@ -226,9 +231,10 @@ export function PageFooter({
       />
     );
   }
-  return done ? null : (
+  const more = status === "more";
+  return (
     <View style={socialStyles.footer}>
-      <GalleryButton label={canLoadMore ? `More ${noun}` : "Try again"} onPress={canLoadMore ? loadMore : refresh} />
+      <GalleryButton label={more ? `More ${noun}` : "Try again"} onPress={more ? loadMore : refresh} />
     </View>
   );
 }

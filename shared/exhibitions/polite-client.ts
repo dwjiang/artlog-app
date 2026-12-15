@@ -20,6 +20,19 @@ const MAX_ROBOTS_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 
 /**
+ * Claims a host's request slot at `now`, or says how long until the current slot frees. A busy host never hands out a
+ * future slot, so a reader that stops waiting leaves no reservation behind.
+ */
+export function claimHostSlot(
+  nextAt: number | undefined,
+  now: number,
+  gapMs: number,
+): { nextAt: number } | { retryAfter: number } {
+  const retryAfter = (nextAt ?? 0) - now;
+  return retryAfter > 0 ? { retryAfter } : { nextAt: now + Math.max(HOST_GAP_MS, gapMs) };
+}
+
+/**
  * Fetches as artlog-bot under RFC 9309: a robots.txt that is missing (4xx) or served as an HTML page has no rules; one
  * that cannot be read (429, 5xx, network) blocks the site. Requests to a host are at least a second apart, longer when
  * its robots.txt asks; sites asking for more than `maxCrawlDelayS` between requests are skipped rather than waited on.
@@ -30,26 +43,32 @@ export function politeClient({
   sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
   now = () => Date.now(),
   maxCrawlDelayS = 120,
-  waitForHost,
+  reserveHost,
 }: {
   userAgent: string;
   fetchImpl?: Fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   maxCrawlDelayS?: number;
-  /** Resolves when a request may start, coordinating host spacing across clients. */
-  waitForHost?: (host: string, gapMs: number) => Promise<void>;
+  /** Claims a host slot shared across clients through `claimHostSlot`, resolving to 0 or the wait before retrying. */
+  reserveHost?: (host: string, gapMs: number) => Promise<number>;
 }) {
   const robots = new Map<string, Promise<Robot | undefined>>();
-  const nextAt = new Map<string, number>();
+  const slots = new Map<string, number>();
+  const reserve =
+    reserveHost
+    ?? (async (host: string, gapMs: number) => {
+      const slot = claimHostSlot(slots.get(host), now(), gapMs);
+      if ("retryAfter" in slot) return slot.retryAfter;
+      slots.set(host, slot.nextAt);
+      return 0;
+    });
 
   async function get(url: URL, accept: string, maxBytes: number, gapMs = HOST_GAP_MS): Promise<Fetched> {
-    if (waitForHost) {
-      await waitForHost(url.host, gapMs);
-    } else {
-      const at = Math.max(nextAt.get(url.host) ?? 0, now());
-      nextAt.set(url.host, at + gapMs);
-      if (at > now()) await sleep(at - now());
+    for (;;) {
+      const retryAfter = await reserve(url.host, gapMs);
+      if (retryAfter <= 0) break;
+      await sleep(retryAfter);
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -86,7 +105,8 @@ export function politeClient({
       }
       if (response.status >= 400 && response.status < 500 && response.status !== 429) return robotsParser(url.href, "");
     } catch {
-      // An unreadable policy blocks this attempt, but can be retried later.
+      // RFC 9309 treats an unreadable policy as disallowing the whole origin. It stays cached for the rest of this
+      // client rather than being asked again of a failing server; a later client reads it again.
     }
     return undefined;
   }

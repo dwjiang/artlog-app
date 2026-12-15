@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+
+import { clearCropDownloadFailure, recordCropDownloadFailure } from "@/lib/account/crop-download-failures";
 
 import { SavedWorkImage } from "./saved-work-image";
 
@@ -18,7 +20,9 @@ jest.mock("@/lib/files/photos", () => ({
 }));
 
 it("shows a ghost while an account photo is awaiting download", async () => {
-  await render(<SavedWorkImage path={null} title="Water Lilies" syncing style={{ width: 240, height: 240 }} />);
+  await render(
+    <SavedWorkImage path={null} title="Water Lilies" syncing="cloud-crop" style={{ width: 240, height: 240 }} />,
+  );
   expect(
     screen.getByRole("progressbar", {
       name: "Downloading photo: Water Lilies",
@@ -26,6 +30,18 @@ it("shows a ghost while an account photo is awaiting download", async () => {
   ).toBeOnTheScreen();
   expect(screen.queryByText("Photo syncing…")).toBeNull();
   expect(screen.queryByLabelText("Your photo of Water Lilies")).toBeNull();
+});
+
+it("shows an unavailable image instead of the download ghost after the crop download fails, until it succeeds", async () => {
+  await render(
+    <SavedWorkImage path={null} title="Water Lilies" syncing="cloud-crop" style={{ width: 240, height: 240 }} />,
+  );
+  await act(() => recordCropDownloadFailure("cloud-crop"));
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getByRole("image", { name: "Water Lilies: image unavailable" })).toBeOnTheScreen();
+  expect(screen.getByText("Image unavailable")).toBeOnTheScreen();
+  await act(() => clearCropDownloadFailure("cloud-crop"));
+  expect(screen.getByRole("progressbar", { name: "Downloading photo: Water Lilies" })).toBeOnTheScreen();
 });
 
 it("uses a labeled neutral icon in a compact thumbnail without clipping status text", async () => {
@@ -71,7 +87,9 @@ it("keeps artwork identity visible when an image fails and tries a changed photo
 
 it("shows an offline status instead of endless animation without a connection", async () => {
   mockOnline = false;
-  await render(<SavedWorkImage path={null} title="Water Lilies" syncing style={{ width: 240, height: 240 }} />);
+  await render(
+    <SavedWorkImage path={null} title="Water Lilies" syncing="cloud-crop" style={{ width: 240, height: 240 }} />,
+  );
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByText("Photo available when online")).toBeOnTheScreen();
 });

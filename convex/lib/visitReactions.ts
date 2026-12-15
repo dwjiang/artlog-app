@@ -3,7 +3,7 @@ import type { Infer } from "convex/values";
 
 import type { mention } from "../../shared/social/contracts";
 import { internal } from "../_generated/api";
-import type { DataModel, Id } from "../_generated/dataModel";
+import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { blockedEitherWay } from "./friendships";
 import { activeProfile } from "./ownership";
@@ -15,7 +15,7 @@ export function engagement(ctx: QueryCtx, publicationId: Id<"sharedVisits">) {
     .unique();
 }
 
-export async function changeEngagement(
+async function changeEngagement(
   ctx: MutationCtx,
   publicationId: Id<"sharedVisits">,
   field: "likeCount" | "commentCount",
@@ -41,6 +41,11 @@ export async function insertVisitLike(ctx: MutationCtx, publicationId: Id<"share
   await changeEngagement(ctx, publicationId, "likeCount", 1);
 }
 
+export async function deleteVisitLike(ctx: MutationCtx, like: Doc<"visitLikes">) {
+  await ctx.db.delete("visitLikes", like._id);
+  await changeEngagement(ctx, like.publicationId, "likeCount", -1);
+}
+
 export async function insertVisitComment(
   ctx: MutationCtx,
   {
@@ -59,6 +64,11 @@ export async function insertVisitComment(
   return id;
 }
 
+export async function deleteVisitComment(ctx: MutationCtx, comment: Doc<"visitComments">) {
+  await ctx.db.delete("visitComments", comment._id);
+  await changeEngagement(ctx, comment.publicationId, "commentCount", -1);
+}
+
 export function commentLikeCount(ctx: QueryCtx, commentId: Id<"visitComments">) {
   return ctx.db
     .query("commentLikeCounts")
@@ -66,13 +76,23 @@ export function commentLikeCount(ctx: QueryCtx, commentId: Id<"visitComments">) 
     .unique();
 }
 
-export async function changeCommentLikes(ctx: MutationCtx, commentId: Id<"visitComments">, delta: number) {
+async function changeCommentLikes(ctx: MutationCtx, commentId: Id<"visitComments">, delta: number) {
   const current = await commentLikeCount(ctx, commentId);
   if (current) {
     await ctx.db.patch("commentLikeCounts", current._id, { likeCount: Math.max(0, current.likeCount + delta) });
   } else if (delta > 0) {
     await ctx.db.insert("commentLikeCounts", { commentId, likeCount: delta });
   }
+}
+
+export async function insertCommentLike(ctx: MutationCtx, commentId: Id<"visitComments">, profileId: Id<"profiles">) {
+  await ctx.db.insert("commentLikes", { commentId, profileId });
+  await changeCommentLikes(ctx, commentId, 1);
+}
+
+export async function deleteCommentLike(ctx: MutationCtx, like: Doc<"commentLikes">) {
+  await ctx.db.delete("commentLikes", like._id);
+  await changeCommentLikes(ctx, like.commentId, -1);
 }
 
 // Keep comment deletion bounded even when an account purge deletes many heavily liked comments.

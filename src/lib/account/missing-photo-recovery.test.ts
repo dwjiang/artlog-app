@@ -63,7 +63,15 @@ beforeEach(() => {
 
 function savedWork(fields: Partial<typeof savedWorks.$inferInsert> = {}) {
   db.insert(savedWorks)
-    .values({ owner, localId: "water-lilies", title: "Water Lilies", artist: "Claude Monet", savedAt: 123, ...fields })
+    .values({
+      owner,
+      localId: "water-lilies",
+      title: "Water Lilies",
+      artist: "Claude Monet",
+      savedAt: 123,
+      syncedAt: 124,
+      ...fields,
+    })
     .run();
 }
 
@@ -132,10 +140,36 @@ it("keeps existing backed-up photos and preserves the only reference when no bac
 
   db.delete(savedWorks).run();
   savedWork({ cropPath: "crops/only-copy.jpg" });
-  mockUpload.mockRejectedValueOnce(new Error("File not found"));
-  await expect(syncCollectionPhotos(deps)).rejects.toThrow("File not found");
+  await syncCollectionPhotos(deps);
   expect((await saved.getSavedWork("water-lilies"))?.cropPath).toBe("crops/only-copy.jpg");
   expect(mockRemove).not.toHaveBeenCalled();
+});
+
+it("skips crops and album photos whose only copy is gone without failing the sweep, and uploads them if they return", async () => {
+  savedWork({ cropPath: "crops/gone.jpg" });
+  db.insert(artworkPhotos)
+    .values({
+      owner,
+      localId: "gone-detail",
+      savedLocalId: "water-lilies",
+      kind: "detail",
+      capturedAt: 100,
+      path: "artwork-photos/gone.jpg",
+      syncedAt: 200,
+    })
+    .run();
+  mockUpload.mockResolvedValue({ storageId: "uploaded", photoUpdatedAt: 50 });
+
+  await expect(syncCollectionPhotos(deps)).resolves.toBeUndefined();
+  await expect(syncArtworkAlbums(context, "token", () => true)).resolves.toBeUndefined();
+  expect(mockUpload).not.toHaveBeenCalled();
+
+  mockFiles.add("file:///documents/crops/gone.jpg");
+  mockFiles.add("file:///documents/artwork-photos/gone.jpg");
+  await syncCollectionPhotos(deps);
+  await syncArtworkAlbums(context, "token", () => true);
+  expect((await saved.getSavedWork("water-lilies"))?.cropStorageId).toBe("uploaded");
+  expect(findArtworkPhoto("gone-detail", owner)?.storageId).toBe("uploaded");
 });
 
 it("retains an unconfirmed cloud original without requesting an empty album, then recovers when confirmed", async () => {

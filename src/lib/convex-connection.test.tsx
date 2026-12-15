@@ -5,8 +5,11 @@ import { ConvexConnectionWatch } from "./convex-connection";
 
 const mockReportError = jest.fn();
 let mockConnected = true;
+let mockConnectionCount = 3;
 let mockOnConnection: (() => void) | undefined;
-let mockNetwork = { isConnected: true, isInternetReachable: true };
+const online = { isConnected: true, isInternetReachable: true };
+const offline = { isConnected: false, isInternetReachable: false };
+let mockNetwork = online;
 
 jest.mock("./observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("expo-network", () => ({ useNetworkState: () => mockNetwork }));
@@ -17,7 +20,7 @@ jest.mock("./convex-client", () => ({
     connectionState: () => ({
       isWebSocketConnected: mockConnected,
       hasEverConnected: true,
-      connectionCount: 3,
+      connectionCount: mockConnectionCount,
       connectionRetries: 7,
       inflightActions: 1,
       inflightMutations: 0,
@@ -40,7 +43,8 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockReportError.mockReset();
   mockConnected = true;
-  mockNetwork = { isConnected: true, isInternetReachable: true };
+  mockConnectionCount = 3;
+  mockNetwork = online;
   jest.spyOn(AppState, "addEventListener").mockImplementation((_, callback) => {
     onAppState = callback;
     return { remove: jest.fn() };
@@ -55,6 +59,11 @@ afterAll(() => Object.assign(AppState, { currentState: presetState }));
 
 const disconnect = () => {
   mockConnected = false;
+  mockOnConnection?.();
+};
+const reconnect = () => {
+  mockConnected = true;
+  mockConnectionCount += 1;
   mockOnConnection?.();
 };
 
@@ -80,8 +89,7 @@ it("reports one stall per outage once the socket stays down for 30 s while the p
   mockOnConnection?.();
   await jest.advanceTimersByTimeAsync(60_000);
   expect(mockReportError).toHaveBeenCalledTimes(1);
-  mockConnected = true;
-  mockOnConnection?.();
+  reconnect();
   disconnect();
   await jest.advanceTimersByTimeAsync(30_000);
   expect(mockReportError).toHaveBeenCalledTimes(2);
@@ -91,16 +99,36 @@ it("ignores a short reconnect, a backgrounded app and an offline phone", async (
   const screen = await render(<ConvexConnectionWatch />);
   disconnect();
   await jest.advanceTimersByTimeAsync(10_000);
-  mockConnected = true;
-  mockOnConnection?.();
+  reconnect();
   await jest.advanceTimersByTimeAsync(30_000);
   disconnect();
   Object.assign(AppState, { currentState: "background" });
   onAppState?.("background");
   await jest.advanceTimersByTimeAsync(60_000);
   Object.assign(AppState, { currentState: "active" });
-  mockNetwork = { isConnected: false, isInternetReachable: false };
+  mockNetwork = offline;
   await screen.rerender(<ConvexConnectionWatch />);
   await jest.advanceTimersByTimeAsync(60_000);
   expect(mockReportError).not.toHaveBeenCalled();
+});
+
+it("keeps one report per outage when the network drops and returns, and reports an outage that began offline", async () => {
+  const screen = await render(<ConvexConnectionWatch />);
+  disconnect();
+  await jest.advanceTimersByTimeAsync(30_000);
+  expect(mockReportError).toHaveBeenCalledTimes(1);
+  mockNetwork = offline;
+  await screen.rerender(<ConvexConnectionWatch />);
+  mockNetwork = online;
+  await screen.rerender(<ConvexConnectionWatch />);
+  await jest.advanceTimersByTimeAsync(60_000);
+  expect(mockReportError).toHaveBeenCalledTimes(1);
+  mockNetwork = offline;
+  await screen.rerender(<ConvexConnectionWatch />);
+  reconnect();
+  disconnect();
+  mockNetwork = online;
+  await screen.rerender(<ConvexConnectionWatch />);
+  await jest.advanceTimersByTimeAsync(30_000);
+  expect(mockReportError).toHaveBeenCalledTimes(2);
 });

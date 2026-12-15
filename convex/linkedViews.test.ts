@@ -133,6 +133,27 @@ it("withdraws the lent photo once the scan names another work, and never serves 
   expect((await t.query(internal.ingest.counts, {})).vectors).toBe(0);
 });
 
+it("keeps serving the lent photo when identification restarts the scan", async () => {
+  const { t, user, scanId, save, views } = await fixture();
+  await save();
+  const [view] = await views();
+  const scan = (await t.run((ctx) => ctx.db.get("scans", scanId)))!;
+  await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "failed" }));
+  await t.action(internal.scans.create, {
+    deviceId: user.deviceId,
+    localId: scan.localId,
+    modelVersion: model.modelVersion,
+    vector: testVector(0.8),
+    capturedAt: scan.capturedAt,
+  });
+  expect(await t.run((ctx) => ctx.db.get("scans", scanId))).toMatchObject({
+    generation: 1,
+    status: "pending",
+    linked: scan.linked,
+  });
+  expect(await t.run((ctx) => eligibleVector(ctx, view))).toBe(true);
+});
+
 it("refuses new learning and an in-flight commit after the scan's venue opts out", async () => {
   const { t, work, venueId, scanId, save, views } = await fixture({ atVenue: true });
   expect(await t.query(internal.linkedViews.prepare, { scanId })).not.toBeNull();

@@ -8,12 +8,14 @@ jest.mock("react-native-safe-area-context", () => ({
 const mockPush = jest.fn();
 const mockDismiss = jest.fn();
 const mockDismissAll = jest.fn();
+const mockBack = jest.fn();
 const mockLink = jest.fn();
 const mockToast = jest.fn();
 jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
 }));
-let mockEmpty = false;
+let mockWorks: object[];
+let mockVisits: object[];
 let mockParams: { savedId?: string; visitId?: string };
 jest.mock("@/lib/account/owner-store", () => ({
   useLocalOwner: () => "device:guest",
@@ -23,40 +25,11 @@ jest.mock("@/db/repos/artwork-album", () => ({
   linkArtworkVisits: (...args: unknown[]) => mockLink(...args),
   linkArtworksVisit: (...args: unknown[]) => mockLink(...args),
 }));
-jest.mock("@/db/repos/saved-works", () => ({
-  listSavedWorks: () =>
-    mockEmpty
-      ? []
-      : [
-          {
-            owner: "device:guest",
-            localId: "garden",
-            title: "Garden",
-            artist: "Monet",
-            cropPath: "garden.jpg",
-          },
-          {
-            owner: "device:guest",
-            localId: "night",
-            title: "Night",
-            artist: "Van Gogh",
-            cropPath: "night.jpg",
-          },
-        ],
-}));
-jest.mock("@/db/repos/visits", () => ({
-  listVisits: () =>
-    mockEmpty
-      ? []
-      : [
-          {
-            owner: "device:guest",
-            localId: "paris",
-            venueName: "Musée d’Orsay",
-            visitedOn: "2026-09-01",
-          },
-        ],
-}));
+jest.mock("@/db/repos/saved-works", () => ({ listSavedWorks: () => mockWorks }));
+jest.mock("@/db/repos/visits", () => ({ listVisits: () => mockVisits }));
+const garden = { owner: "device:guest", localId: "garden", title: "Garden", artist: "Monet", cropPath: "garden.jpg" };
+const night = { owner: "device:guest", localId: "night", title: "Night", artist: "Van Gogh", cropPath: "night.jpg" };
+const paris = { owner: "device:guest", localId: "paris", venueName: "Musée d’Orsay", visitedOn: "2026-09-01" };
 jest.mock("drizzle-orm/expo-sqlite", () => ({
   useLiveQuery: (data: unknown) => ({ data, updatedAt: new Date() }),
 }));
@@ -72,6 +45,7 @@ jest.mock("expo-router", () => ({
     push: (...args: unknown[]) => mockPush(...args),
     dismissTo: (...args: unknown[]) => mockDismiss(...args),
     dismissAll: () => mockDismissAll(),
+    back: () => mockBack(),
   },
   useLocalSearchParams: () => mockParams,
   Stack: {
@@ -89,7 +63,8 @@ jest.mock("expo-router", () => ({
 }));
 beforeEach(() => {
   jest.clearAllMocks();
-  mockEmpty = false;
+  mockWorks = [garden, night];
+  mockVisits = [paris];
   mockParams = { savedId: "garden" };
 });
 
@@ -122,7 +97,7 @@ it("searches artworks by artist, shows their photos, and returns in the linked v
 });
 
 it("carries the chosen visit from an empty artwork picker into Scan", async () => {
-  mockEmpty = true;
+  mockWorks = [];
   mockParams = { visitId: "paris" };
   await render(<LinkArtworkScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
@@ -135,7 +110,7 @@ it("carries the chosen visit from an empty artwork picker into Scan", async () =
 });
 
 it("creates a visit for the selected artwork when no visits exist", async () => {
-  mockEmpty = true;
+  mockVisits = [];
   await render(<LinkArtworkScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Add visit" }));
   expect(mockPush).toHaveBeenCalledWith({
@@ -165,4 +140,30 @@ it("links the selected visits to the artwork in one batch and names a single vis
     pathname: "/saved/[savedId]",
     params: { savedId: "garden" },
   });
+});
+
+it.each([
+  { case: "a removed visit", params: { visitId: "gone" } },
+  { case: "a removed artwork", params: { savedId: "gone" } },
+  { case: "no source", params: {} },
+  { case: "both sources", params: { savedId: "garden", visitId: "paris" } },
+])("offers only a way back for $case", async ({ params }) => {
+  mockParams = params;
+  await render(<LinkArtworkScreen />);
+  expect(screen.getByText("Link unavailable.")).toBeOnTheScreen();
+  expect(screen.queryByText("Opening visit…")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Go back" }));
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("links only the selected artworks still in the collection", async () => {
+  mockParams = { visitId: "paris" };
+  const view = await render(<LinkArtworkScreen />);
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Select Garden" }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Select Night" }));
+  mockWorks = [garden];
+  await view.rerender(<LinkArtworkScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Link 1 artwork" }));
+  expect(mockLink).toHaveBeenCalledWith(["garden"], "paris", "device:guest");
 });

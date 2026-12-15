@@ -98,6 +98,20 @@ it("drops the reminder when the visit ends or reminders are turned off", async (
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
+it("cancels a closed visit's reminder even while notification settings cannot load", async () => {
+  mockVisit = undefined;
+  jest.spyOn(db, "select").mockImplementation(() => {
+    throw new Error("database is locked");
+  });
+
+  await render(<VisitReminderSync />);
+
+  await waitFor(() =>
+    expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith("open-visit-reminder"),
+  );
+  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
 it("postpones repeat-visit reminders when another photo is saved, ignoring other visits and deleted photos", async () => {
   await db.update(savedWorks).set({ savedAt: at(12) - 86_400_000, visitLocalId: null });
   const photo = { savedLocalId: "art", visitLocalId: visit.localId, path: "photo.jpg", kind: "full" as const };

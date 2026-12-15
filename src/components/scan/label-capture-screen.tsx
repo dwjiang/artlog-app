@@ -31,6 +31,8 @@ import { isTransientError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { discardPendingLabel, flushQueue, retryPendingLabel } from "@/lib/queue/queue";
+import { FAILED_TITLE, failureCopy } from "@/lib/result/failure-copy";
+import { localScanStage } from "@/lib/result/local-scan-stage";
 import { useScan } from "@/lib/result/use-scan";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
@@ -42,7 +44,9 @@ import { CaptureControls, ShutterButton } from "./capture-controls";
 import { ConfirmDetailsReview } from "./label/confirm-details-review";
 import { ProgressSteps } from "./label/progress-steps";
 import { OverlayCaption } from "./overlay-caption";
+import { UpdateRequired } from "./states/unsupported-card";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
+import { useCameraSession } from "./use-camera-session";
 
 export const QR_FOUND = "Found a QR code";
 export const QUEUED_MESSAGE = "Saved — we’ll finish this when you’re back online";
@@ -53,7 +57,8 @@ export type LabelCaptureScreenProps = {
 };
 
 type Phase =
-  | { kind: "capture"; restore?: boolean }
+  /** `discarded` is the label Retake removed, which the live row still lists until its query catches up. */
+  | { kind: "capture"; restore?: boolean; discarded?: string }
   | { kind: "running"; stage: LabelStage; qr: boolean }
   /** `confirmed` reopens details the owner already confirmed from this reading; `fresh` marks one just read. */
   | { kind: "review"; flow: LabelFlowDisplay; confirmed?: ConfirmedFields; fresh?: boolean }
@@ -73,17 +78,20 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const { bottom } = useSafeAreaInsets();
   const overlayPadding = useHorizontalSafeAreaPadding(styles.cameraOverlay);
   const [appState, setAppState] = useState(AppState.currentState);
-  const [cameraReady, setCameraReady] = useState(false);
-  const [cameraError, setCameraError] = useState<string>();
+  const camera = useCameraSession();
+  const { ready: cameraReady, error: cameraError } = camera;
   const [phase, setPhase] = useState<Phase>({ kind: "capture" });
   const [busy, setBusy] = useState(false);
   const capture = useLabelCapture(scanId);
   const mounted = useRef(true);
   const inFlight = useRef(false);
 
-  // Queued captures carry a local id until identified: their label waits on the row for the queue.
+  // Queued captures carry a local id until identified: their label waits on the row for the queue. A capture queued to
+  // identify again keeps its old scan id, but identifying may restart that scan, so its label waits too.
   const localId = scanId.startsWith("local-") ? scanId.slice("local-".length) : undefined;
-  const remoteScanId = localId ? (capture?.scanId ?? undefined) : (scanId as Id<"scans">);
+  const awaitingIdentification = capture?.status === "queued" || capture?.status === "identifying";
+  const capturedScanId = awaitingIdentification ? undefined : (capture?.scanId ?? undefined);
+  const remoteScanId = localId ? capturedScanId : (scanId as Id<"scans">);
   const scan = useScan(remoteScanId);
   const storedFlow = scan && !(scan instanceof Error) ? scan.labelFlow : undefined;
   const storedConfirmed = scan && !(scan instanceof Error) ? scan.confirmed : undefined;
@@ -102,7 +110,8 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   useEffect(() => {
     if (readFormShown) playSuccessHaptic();
   }, [readFormShown]);
-  const pendingLabel = !!(capture?.labelPhotoPath || capture?.qrUrl);
+  const rowLabel = capture?.labelPhotoPath || capture?.qrUrl || undefined;
+  const pendingLabel = !!rowLabel && !(phase.kind === "capture" && phase.discarded === rowLabel);
   const offline = isOffline(network);
   const storeOnly = !remoteScanId || offline;
   const restoring = !!remoteScanId && !storeOnly && scan === undefined;
@@ -263,9 +272,10 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
+    const discarded = rowLabel;
     try {
       if (capture) await discardPendingLabel(capture.localId);
-      if (mounted.current) setPhase({ kind: "capture", restore: false });
+      if (mounted.current) setPhase({ kind: "capture", restore: false, discarded });
     } catch (error) {
       reportError(error, "label.discard");
       console.warn("Could not discard the pending label", error);
@@ -353,9 +363,28 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
         </StateCard>
       );
     }
-    if (capture?.lastError && capture.attempts >= MAX_LABEL_ATTEMPTS) {
+    const identifyFailed = pendingLabel && capture?.status === "failed";
+    if (
+      identifyFailed
+      && localScanStage(capture, { labelCapture: false }).kind === "answered"
+      && (!scan || scan instanceof Error || scan.status === "unsupported_version")
+    ) {
       return (
-        <StateCard title={new LabelFlowError(capture.lastError).message}>
+        <StateCard>
+          <UpdateRequired />
+          <GalleryButton label="Back to the scan" fullWidth onPress={() => router.back()} />
+        </StateCard>
+      );
+    }
+    // The label waits on identification, so a failed identification is what Try again resumes.
+    const stoppedTitle = identifyFailed
+      ? FAILED_TITLE
+      : capture?.lastError && capture.attempts >= MAX_LABEL_ATTEMPTS
+        ? new LabelFlowError(capture.lastError).message
+        : undefined;
+    if (stoppedTitle) {
+      return (
+        <StateCard title={stoppedTitle} detail={identifyFailed ? failureCopy(capture?.lastError) : undefined}>
           <GalleryButton
             label="Try again"
             variant="filled"
@@ -484,15 +513,11 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
             isActive={active}
             outputs={outputs}
             allowHapticsAndSystemSoundsPlayback
-            onStarted={() => {
-              setCameraReady(true);
-              setCameraError(undefined);
-            }}
-            onStopped={() => setCameraReady(false)}
+            onStarted={camera.started}
+            onStopped={camera.stopped}
             onError={(error) => {
               reportError(error, "camera.start", { data: { screen: "label" } });
-              setCameraReady(false);
-              setCameraError("Could not start the camera. You can import a label photo.");
+              camera.failed("Could not start the camera. You can import a label photo.");
             }}
           />
         </Sentry.Mask>

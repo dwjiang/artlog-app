@@ -1,6 +1,6 @@
 import type { FunctionArgs } from "convex/server";
 
-import { errorMessage, isNetworkError } from "@/lib/network-error";
+import { errorMessage, isNetworkError, isTransientError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 
 import type { api } from "../../../convex/_generated/api";
@@ -47,6 +47,10 @@ export const LABEL_ERROR_MESSAGES: Record<string, string> = {
   network: "No connection — try again when you’re back online",
 };
 const DEFAULT_MESSAGE = "Couldn’t verify the label right now";
+// Reading the same photo or QR code again ends the same way, so a queued label stops at the first of these.
+const FINAL_CODES = new Set(["nothing_read", "bad_lines", "label_flagged", "qr_host_not_allowed", "scan_not_found"]);
+
+export const isFinalLabelCode = (code: string) => FINAL_CODES.has(code);
 
 export class LabelFlowError extends Error {
   readonly code: string;
@@ -108,13 +112,16 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
         console.warn("Image check failed; keeping the text verification", error);
         return null;
       });
-      // Resending the verified values takes the server's no-search path, so this costs no credit.
+      // Resending the verified values takes the server's no-search path, so this costs no credit. The text
+      // verification is already stored, so a dropped connection here keeps it rather than reading the label again.
       if (check?.homographyValid) {
-        verified = await api.verifyLabel({
-          scanId,
-          fields: toLabelInput(verified.fields),
-          imageCheck: check,
-        });
+        const textVerified = verified;
+        verified = await api
+          .verifyLabel({ scanId, fields: toLabelInput(verified.fields), imageCheck: check })
+          .catch((error: unknown) => {
+            if (!isTransientError(error)) throw error;
+            return textVerified;
+          });
       }
     }
     if (verified.moderation !== "clear") {

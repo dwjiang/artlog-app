@@ -4,6 +4,7 @@ import { SearchEmptyState } from "@/components/empty-state";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { loadingFirstPage, PageFooter, SocialState } from "@/components/social/social-state";
 import { Gallery, Spacing } from "@/constants/theme";
+import { catalogPageState } from "@/lib/catalog/catalog-page-state";
 import { useCatalogReady } from "@/lib/catalog/use-catalog-ready";
 import { useSavedCatalogWorks } from "@/lib/catalog/use-saved-catalog-works";
 import { useCursorPages } from "@/lib/social/use-social-query";
@@ -25,7 +26,13 @@ export function ArtworkResultsScreen({ query, onOpen }: { query: string; onOpen?
     workId,
   );
   const saved = useSavedCatalogWorks();
-  const offline = !catalog.ready && catalog.offline;
+  const page = catalogPageState({ data: results.first, error: results.error }, catalog);
+  const offline = page === "offline";
+  // A failed device check skips the search, so the footer offers its retry in place of the search's own.
+  const footer =
+    page === "error" && catalog.error
+      ? { ...results, skipped: false, error: catalog.error, refresh: catalog.retry }
+      : results;
   const empty = results.done && results.items.length === 0;
   return (
     <SafeAreaScrollView
@@ -54,17 +61,7 @@ export function ArtworkResultsScreen({ query, onOpen }: { query: string; onOpen?
           ))}
         </View>
       )}
-      <PageFooter
-        loading={results.loading}
-        error={results.error}
-        done={results.done}
-        count={results.items.length}
-        loadMore={results.loadMore}
-        refresh={results.refresh}
-        canLoadMore={results.canLoadMore}
-        noun="artworks"
-        skeleton="card"
-      />
+      {!offline && <PageFooter {...footer} count={results.items.length} noun="artworks" skeleton="card" />}
     </SafeAreaScrollView>
   );
 }

@@ -12,11 +12,16 @@ import { playSuccessHaptic } from "@/lib/ui/haptics";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
 
-import { saveErrorMessage, saveResult, type SaveResultInput } from "./save";
+import { saveErrorMessage, saveResult, type SaveResultInput, type SaveResultOutcome } from "./save";
 
 export type SaveInput = Omit<SaveResultInput, "capture"> & {
   capture?: SaveResultInput["capture"];
 };
+
+type SaveState =
+  | { status: "editing"; error?: string }
+  | { status: "saving" }
+  | { status: "saved"; savedId: string; completion: CaptureCompletion };
 
 /**
  * A card's save state. A completed save returns to the camera, where a toast confirms it: View opens the artwork, or Add
@@ -26,11 +31,14 @@ export type SaveInput = Omit<SaveResultInput, "capture"> & {
 export function useSaveResult() {
   const router = useRouter();
   const { make } = useMakeVisit();
-  const inFlight = useRef(false);
-  const [completion, setCompletion] = useState<CaptureCompletion>();
-  const [saving, setSaving] = useState(false);
-  const [savedId, setSavedId] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [state, setState] = useState<SaveState>({ status: "editing" });
+  // Mirrors `state.status` at once, so a tap before the next render cannot start a second save.
+  const status = useRef<SaveState["status"]>("editing");
+  const moveTo = (next: SaveState) => {
+    status.current = next.status;
+    setState(next);
+  };
+  const completion = state.status === "saved" ? state.completion : undefined;
   const retry = useRef<{ input: ContributeInput; savedLocalId: string } | undefined>(undefined);
   const sharingNow = useRef(false);
 
@@ -83,43 +91,43 @@ export function useSaveResult() {
     await trackContribution(shareSavedLabel(retry.current.input, retry.current.savedLocalId));
   }
 
-  async function save({ capture, ...input }: SaveInput): Promise<void> {
-    if (inFlight.current) return;
+  // A card saves once: a running or completed save turns further saves away.
+  const save = async ({ capture, ...input }: SaveInput): Promise<void> => {
+    if (status.current !== "editing") return;
     if (!capture) {
-      setError("Your photo of this scan isn’t on this phone, so it can’t be saved.");
+      moveTo({ status: "editing", error: "Your photo of this scan isn’t on this phone, so it can’t be saved." });
       return;
     }
-    inFlight.current = true;
-    setSaving(true);
-    setError(undefined);
+    moveTo({ status: "saving" });
+    let saved: SaveResultOutcome | undefined;
     try {
-      const saved = await withEndVisitPrompt((withoutVisit) => saveResult({ ...input, capture }, { withoutVisit }));
-      if (!saved) return;
-      const { localId, completion, contribution } = saved;
-      addBreadcrumb("result.saved", { hasContribution: !!contribution });
-      setSavedId(localId);
-      setCompletion(completion);
-      confirmSave(completion);
-      if (contribution && input.contribution) {
-        retry.current = { input: input.contribution, savedLocalId: localId };
-        void trackContribution(contribution);
-      }
-      playSuccessHaptic();
+      saved = await withEndVisitPrompt((withoutVisit) => saveResult({ ...input, capture }, { withoutVisit }));
     } catch (cause) {
       reportError(cause, "result.save");
       console.warn("Could not save the work", cause);
-      setError(saveErrorMessage(cause));
-    } finally {
-      inFlight.current = false;
-      setSaving(false);
+      moveTo({ status: "editing", error: saveErrorMessage(cause) });
+      return;
     }
-  }
+    if (!saved) {
+      moveTo({ status: "editing" });
+      return;
+    }
+    const { localId, completion, contribution } = saved;
+    addBreadcrumb("result.saved", { hasContribution: !!contribution });
+    moveTo({ status: "saved", savedId: localId, completion });
+    confirmSave(completion);
+    if (contribution && input.contribution) {
+      retry.current = { input: input.contribution, savedLocalId: localId };
+      void trackContribution(contribution);
+    }
+    playSuccessHaptic();
+  };
 
   return {
-    saving,
-    savedId,
+    saving: state.status === "saving",
+    savedId: state.status === "saved" ? state.savedId : undefined,
     completion,
-    error,
+    error: state.status === "editing" ? state.error : undefined,
     save,
   };
 }

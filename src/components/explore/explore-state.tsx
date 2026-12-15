@@ -1,5 +1,5 @@
 import { SocialState, StateScreen } from "@/components/social/social-state";
-import type { ExploreView } from "@/lib/explore/use-explore";
+import type { ExploreView } from "@/lib/explore/explore-view";
 
 /** What an Explore page shows until its city's shows arrive. */
 export function ExploreState({ view }: { view: ExploreView }) {

@@ -10,8 +10,10 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { patchVisit } from "@/db/repos/visits";
 import type { Visit } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
 import { reportError } from "@/lib/observability";
+import { showErrorToast } from "@/lib/ui/toast";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
@@ -68,7 +70,8 @@ function persist(note: NoteDraft, sync = true) {
       return true;
     } catch (cause) {
       reportError(cause, "visit.note.save");
-      note.onResult(socialErrorMessage(cause) ?? "Your note could not be saved. Try again.");
+      // A write queued behind this one retries the newest text and reports for both.
+      if (note.pending === 1) note.onResult(socialErrorMessage(cause) ?? "Your note could not be saved. Try again.");
       return false;
     } finally {
       note.pending--;
@@ -122,7 +125,12 @@ function NoteField({
       : undefined;
     return () => {
       subscription?.remove();
-      note.onResult = () => {};
+      // With the field gone, only a toast can say the note didn't save; a note left behind by an owner change stays quiet.
+      note.onResult = (error) => {
+        if (error && getLocalOwner() === note.owner) {
+          showErrorToast("Couldn’t save your note.", () => void persist(note));
+        }
+      };
       clearTimeout(note.timer);
       if (autoSave) void persist(note);
     };

@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { useRef, useState } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -13,7 +14,7 @@ import { Colors, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { pageSizedImage } from "@/lib/catalog/catalog-image";
 import { reportError } from "@/lib/observability";
 import { formatConfidence } from "@/lib/result/confidence";
-import { getMatchPreview } from "@/lib/result/match-preview";
+import { chooseMatchPreview, getMatchPreview } from "@/lib/result/match-preview";
 import type { ResultCandidate } from "@/lib/result/state";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { useLandscape } from "@/lib/ui/use-landscape";
@@ -28,7 +29,9 @@ export function MatchPreviewScreen({ previewId }: { previewId?: string }) {
   const router = useRouter();
   const { bottom } = useSafeAreaInsets();
   const footerPadding = useHorizontalSafeAreaPadding(styles.footer);
-  const preview = getMatchPreview(previewId);
+  // Read once: choosing closes the preview while this screen is still leaving.
+  const [preview, setPreview] = useState(() => getMatchPreview(previewId));
+  const chosen = useRef(false);
   if (!preview) {
     return (
       <StateScreen>
@@ -36,7 +39,7 @@ export function MatchPreviewScreen({ previewId }: { previewId?: string }) {
       </StateScreen>
     );
   }
-  const { candidate, photoUri, onChoose } = preview;
+  const { candidate, photoUri } = preview;
   return (
     <ThemedView style={styles.page}>
       <SafeAreaScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
@@ -59,7 +62,12 @@ export function MatchPreviewScreen({ previewId }: { previewId?: string }) {
           variant="filled"
           fullWidth
           onPress={() => {
-            onChoose(candidate);
+            if (chosen.current) return;
+            if (!chooseMatchPreview(previewId)) {
+              setPreview(undefined);
+              return;
+            }
+            chosen.current = true;
             router.back();
           }}
         />

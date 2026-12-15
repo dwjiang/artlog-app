@@ -33,6 +33,7 @@ import { useOwnerGeneration } from "@/lib/account/owner-store";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { formatVisitDate } from "@/lib/journal/history";
 import { useVisits } from "@/lib/journal/use-visits";
+import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { reportError } from "@/lib/observability";
@@ -109,8 +110,9 @@ function ShareProvider({ visit }: { visit: VisitSummary }) {
   }, [controller, token, generation, visit.owner]);
   const [edited, setEdited] = useState(false);
   const edit: Sharing["controller"]["edit"] = (patch) => {
-    setEdited(true);
-    controller.edit(patch);
+    const applied = controller.edit(patch);
+    if (applied) setEdited(true);
+    return applied;
   };
   return (
     <ShareContext value={{ sharing, visit, edit, edited }}>
@@ -142,7 +144,8 @@ function GuestVisitSignIn({ visitId }: { visitId: string }) {
 }
 /**
  * Saves the notes, then publishes under `audience`. The server publishes a visit only to its own visibility, so the visit
- * takes the audience for the request and gets its previous visibility back if posting fails.
+ * takes the audience for the request and gets its previous visibility back if posting fails. While the server may hold
+ * the post, the visit keeps whichever of the two reaches fewer people, since widening a published visit asks first.
  */
 async function publishAs(
   audience: VisitVisibility,
@@ -155,8 +158,11 @@ async function publishAs(
   const previous = visit.visibility;
   const changed = previous !== audience;
   if (changed) await patchVisit(visit.localId, { visibility: audience }, visit.owner);
-  if (await controller.publish({ withoutReflection })) return true;
-  if (changed) await patchVisit(visit.localId, { visibility: previous }, visit.owner);
+  const outcome = await controller.publish({ withoutReflection });
+  if (outcome === "published") return true;
+  if (changed && (outcome === "failed" || isWiderAudience(audience, previous))) {
+    await patchVisit(visit.localId, { visibility: previous }, visit.owner);
+  }
   return false;
 }
 export function VisitShareScreen() {
@@ -191,7 +197,9 @@ export function VisitShareScreen() {
   if (!visit.owner.startsWith("account:")) {
     return <GuestVisitSignIn visitId={visit.localId} />;
   }
-  if (sharing.profileRequired) {
+  // The form stays until it reports the profile created: a background reload that settles first must not unmount it,
+  // which would drop the typed fields or skip the photo upload.
+  if (sharing.profileRequired || creatingProfile) {
     return creatingProfile ? (
       <ProfileForm
         introduction="Create a profile so people can recognize you. You choose what to share before you post."

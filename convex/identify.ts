@@ -194,6 +194,7 @@ type MatchInput = {
   venueId?: Id<"museums">;
   query: OrbFeatures;
   visit?: Pick<Doc<"visits">, "lastConfidentGallery" | "lastConfidentAt">;
+  capturedAt?: number;
 };
 
 export async function matchArtwork(ctx: ActionCtx, input: MatchInput) {
@@ -222,17 +223,24 @@ export async function matchArtworkFromSearch(
   const references = [establishedCandidates, tentativeCandidates].flatMap((group) =>
     group.filter((candidate) => candidate.orbStorageId !== undefined).slice(0, MAX_ORB_VERIFICATIONS),
   );
+  const missing: { candidate: LoadedCandidate; error: unknown }[] = [];
   await Promise.all(
     references.map(async (candidate) => {
-      Object.assign(candidate, await loadOrb(ctx, candidate.orbStorageId!, candidate.keypointCount!));
+      try {
+        Object.assign(candidate, await loadOrb(ctx, candidate.orbStorageId!, candidate.keypointCount!));
+      } catch (error) {
+        if (!(error instanceof ConvexError) || error.data.code !== "orb_file_missing") throw error;
+        missing.push({ candidate, error });
+      }
     }),
   );
+  await dropReleasedOrbs(ctx, missing);
   const { decision, verifications } = runPipeline({
     query: input.query,
     candidates,
     venueId: input.venueId,
     visit: input.visit,
-    now,
+    capturedAt: input.capturedAt ?? now,
     inputSize: model.inputSize,
   });
   const top = decision.best;
@@ -250,6 +258,31 @@ export async function matchArtworkFromSearch(
   return { decision, verifications, best };
 }
 
+// Releasing an ORB reference deletes its file at once, so a reference replaced or removed after loadCandidates read
+// it is scored without ORB. A file missing behind a reference that is still current is a dangling reference and fails.
+async function dropReleasedOrbs(ctx: ActionCtx, missing: { candidate: LoadedCandidate; error: unknown }[]) {
+  if (missing.length === 0) return;
+  const current = await ctx.runQuery(internal.identify.loadOrbReferences, {
+    objectIds: missing.map(({ candidate }) => candidate.object._id),
+  });
+  for (const [index, { candidate, error }] of missing.entries()) {
+    if (current[index] === candidate.orbStorageId) throw error;
+    Object.assign(candidate, { orbStorageId: undefined, keypointCount: null, inputSize: undefined });
+  }
+}
+
+export const loadOrbReferences = internalQuery({
+  args: { objectIds: v.array(v.id("objects")) },
+  returns: v.array(v.union(v.id("files"), v.null())),
+  handler: (ctx, { objectIds }) =>
+    Promise.all(
+      objectIds.map(async (id) => {
+        const object = await ctx.db.get("objects", id);
+        return (object && (await readObjectOrb(ctx, object))?.storageId) ?? null;
+      }),
+    ),
+});
+
 async function matchStoredScan(ctx: ActionCtx, scan: Doc<"scans">, query: OrbFeatures) {
   const { visit, archive } = await ctx.runQuery(internal.identify.loadContext, { scanId: scan._id });
   return matchArtwork(ctx, {
@@ -258,6 +291,7 @@ async function matchStoredScan(ctx: ActionCtx, scan: Doc<"scans">, query: OrbFea
     venueId: scan.venueId,
     query,
     visit: visit ?? undefined,
+    capturedAt: scan.capturedAt,
   });
 }
 
@@ -392,6 +426,7 @@ export const identify = action({
               venueId,
               query,
               visit: visit ?? undefined,
+              capturedAt: args.capturedAt,
             })),
       );
       const scanId = scan._id;

@@ -10,6 +10,8 @@ const mockRefresh = jest.fn();
 const mockMutation = jest.fn();
 const mockSettings = new Map<string, string>();
 let mockOffline = false;
+let mockDeviceError: Error | undefined;
+const mockRetryDevice = jest.fn();
 let mockSession: { status: string; key: string; profileId?: string; token?: string };
 let mockResults: Record<string, unknown>;
 let mockSaved = new Map<string, { localId: string; cropPath?: string }>();
@@ -41,7 +43,13 @@ jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => ({ ...mockSession, offline: mockOffline }),
 }));
 jest.mock("@/lib/catalog/use-catalog-ready", () => ({
-  useCatalogReady: () => ({ ready: !mockOffline, offline: mockOffline, scope: "catalog" }),
+  useCatalogReady: () => ({
+    ready: !mockDeviceError,
+    offline: mockOffline,
+    error: mockDeviceError,
+    retry: mockRetryDevice,
+    scope: "catalog",
+  }),
 }));
 jest.mock("@/lib/venue/search-venues", () => ({
   searchVenues: (query: string) => mockSearchVenues(query),
@@ -84,6 +92,8 @@ beforeEach(() => {
   mockSaved = new Map();
   mockSearchVenues.mockReset().mockResolvedValue([]);
   mockOffline = false;
+  mockDeviceError = undefined;
+  mockRetryDevice.mockClear();
   mockSession = { status: "signed-out", key: "guest" };
   mockResults = {
     "tags:popular": [
@@ -436,6 +446,19 @@ it("offers a retry when the catalog search fails", async () => {
   expect(screen.getByRole("button", { name: "#monet, 312 posts" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Retry artists and artworks" }));
   expect(mockRefresh.mock.calls).toEqual([["catalog:search"]]);
+});
+
+it("offers a retry instead of searching forever when the device check fails", async () => {
+  mockDeviceError = new Error("device_banned");
+  mockResults["tags:search"] = [];
+  mockResults["profiles:search"] = { page: [], cursor: null, isDone: true };
+  await render(<SearchScreen />);
+  await type("water lilies");
+  expect(screen.queryByRole("progressbar", { name: "Searching…" })).toBeNull();
+  expect(screen.queryByText("No results found.")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry artists and artworks" }));
+  expect(mockRetryDevice).toHaveBeenCalledTimes(1);
+  expect(mockRefresh).not.toHaveBeenCalled();
 });
 
 it("says when nothing matches and when the phone is offline", async () => {

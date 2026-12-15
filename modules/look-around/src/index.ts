@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo";
+import { optionalNativeModule } from "../../optional-native-module";
 
 export type LookAround = {
   /**
@@ -22,10 +22,9 @@ export function isExpectedLookAroundError(cause: unknown): boolean {
   return typeof code === "string" && EXPECTED_CODES.has(code);
 }
 
-let instance: LookAround | null | undefined;
+const lookUp = optionalNativeModule<LookAround>("LookAround");
 
 /** Undefined in builds without the native module, such as a dev client older than it. */
 export function getLookAround(): LookAround | undefined {
-  instance ??= requireOptionalNativeModule<LookAround>("LookAround");
-  return instance ?? undefined;
+  return lookUp() ?? undefined;
 }

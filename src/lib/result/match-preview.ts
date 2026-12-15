@@ -25,6 +25,19 @@ export function getMatchPreview(id: string | undefined): MatchPreview | undefine
   return current?.id === id ? current : undefined;
 }
 
+/** Hands the candidate to the screen that opened this preview, once; false when that preview is no longer open. */
+export function chooseMatchPreview(id: string | undefined): boolean {
+  const preview = getMatchPreview(id);
+  if (!preview) return false;
+  current = undefined;
+  preview.onChoose(preview.candidate);
+  return true;
+}
+
+function closeMatchPreview(id: string | undefined) {
+  if (id !== undefined && current?.id === id) current = undefined;
+}
+
 /** Opens a candidate's preview without choosing it; choosing happens only from the preview. */
 export function useMatchPreview({
   photo,
@@ -35,8 +48,17 @@ export function useMatchPreview({
   onChoose: (candidate: ResultCandidate) => void;
 }) {
   const router = useRouter();
+  const opened = useRef<string>(undefined);
+  // A preview outliving its opener would hand the choice to a screen that is gone.
+  useEffect(
+    () => () => {
+      closeMatchPreview(opened.current);
+    },
+    [],
+  );
   return (candidate: ResultCandidate) => {
     const id = storeMatchPreview({ candidate, photoUri: photo(), onChoose });
+    opened.current = id;
     router.push({ pathname: "/match-preview", params: { id } });
   };
 }

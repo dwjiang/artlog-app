@@ -87,8 +87,9 @@ export function DemoViewfinder({
         setReady(true);
         onReady();
       }}
-      onDetection={({ nativeEvent }) => {
-        if (walk) onDetection(nativeEvent);
+      onDetection={({ nativeEvent: { time, ...detection } }) => {
+        // Only frames of the walk count: a detection of an earlier frame can arrive after the walk starts.
+        if (walk && time >= walk.start && time < walk.end) onDetection(detection);
       }}
       onError={({ nativeEvent }) => onError(nativeEvent.message)}
     />

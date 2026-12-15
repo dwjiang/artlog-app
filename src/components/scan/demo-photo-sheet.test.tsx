@@ -11,11 +11,14 @@ jest.mock("@/lib/capture/demo-photos", () => ({
   copyForImport: (uri: string) => mockCopyForImport(uri),
 }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
+const mockRemoveCameraTempFile = jest.fn();
+jest.mock("@/lib/files/camera-temp", () => ({ removeCameraTempFile: (uri: string) => mockRemoveCameraTempFile(uri) }));
 
 beforeEach(() => {
   jest.useFakeTimers();
   mockPhotos = { gallery: ["file:///g/roses.jpg", "file:///g/bedroom.jpg"], uploads: [] };
   mockCopyForImport.mockReset().mockImplementation(async (uri: string) => ({ uri: `${uri}.copy` }));
+  mockRemoveCameraTempFile.mockReset();
 });
 afterEach(() => jest.useRealTimers());
 
@@ -27,6 +30,17 @@ async function open() {
     picked = sheet.current!.pick();
   });
   return { picked: picked! };
+}
+
+function holdNextCopy() {
+  let finish!: (photo: { uri: string }) => void;
+  mockCopyForImport.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  return (photo: { uri: string }) => act(async () => finish(photo));
 }
 
 it("offers the gallery photos and says where uploads come from", async () => {
@@ -50,4 +64,29 @@ it("picks nothing when closed", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Close" }));
   await expect(picked).resolves.toBeNull();
   expect(mockCopyForImport).not.toHaveBeenCalled();
+});
+
+it("imports only the first photo tapped while it is being copied", async () => {
+  const { picked } = await open();
+  const finishCopy = holdNextCopy();
+
+  await fireEvent.press(screen.getByRole("button", { name: "Gallery photo 1" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Gallery photo 2" }));
+  await finishCopy({ uri: "file:///cache/roses.jpg" });
+
+  await expect(picked).resolves.toEqual({ uri: "file:///cache/roses.jpg" });
+  expect(mockCopyForImport).toHaveBeenCalledTimes(1);
+  expect(mockRemoveCameraTempFile).not.toHaveBeenCalled();
+});
+
+it("deletes the copy of a photo that finishes after the sheet was closed", async () => {
+  const { picked } = await open();
+  const finishCopy = holdNextCopy();
+
+  await fireEvent.press(screen.getByRole("button", { name: "Gallery photo 1" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+  await expect(picked).resolves.toBeNull();
+  await finishCopy({ uri: "file:///cache/roses.jpg" });
+
+  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith("file:///cache/roses.jpg");
 });

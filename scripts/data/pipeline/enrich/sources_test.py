@@ -222,6 +222,22 @@ def test_failed_first_search_is_not_retried():
     search.assert_called_once()
 
 
+@pytest.mark.parametrize("answered", [True, False])
+def test_unread_sources_are_reported_so_an_outage_is_not_taken_for_finding_nothing(answered):
+    search = Mock(return_value=[]) if answered else Mock(side_effect=SpendCap("Daily cap"))
+    reported = []
+    with PoliteClient(
+        user_agent="test",
+        robots=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
+    ) as http:
+        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
+            {"title": "Harbor", "artist": "Jane Painter"}, {}, unavailable=reported.append
+        )
+    assert sources == []
+    assert len(reported) == (0 if answered else 1)
+
+
 def test_owner_text_search_filter_and_character_limits():
     def respond(request):
         return httpx.Response(
@@ -338,6 +354,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     extract = Mock(
         return_value=[{"url": "https://www.metmuseum.org/art/1", "raw_content": f"**{text}**"}]
     )
+    reported = []
     with PoliteClient(
         user_agent="test",
         robots=False,
@@ -349,11 +366,28 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
                 "pageUrl": "https://www.metmuseum.org/art/1",
                 "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
             },
+            unavailable=reported.append,
         )
     extract.assert_called_once_with(["https://www.metmuseum.org/art/1"])
     assert [(s["label"], s["score"], s["text"], s.get("firstParty")) for s in sources] == [
         ("The Met", 1.0, text, True)
     ]
+    assert reported == []
+    extract.return_value = []
+    with PoliteClient(
+        user_agent="test",
+        robots=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+    ) as http:
+        SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
+            {"title": "Test", "artist": "Artist"},
+            {
+                "pageUrl": "https://www.metmuseum.org/art/1",
+                "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
+            },
+            unavailable=reported.append,
+        )
+    assert reported == ["https://www.metmuseum.org/art/1"]
 
 
 def test_owner_redirect_is_rejected_before_fetching_another_host():

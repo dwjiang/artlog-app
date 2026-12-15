@@ -1,6 +1,8 @@
 import { act, render } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { db } from "@/db/client";
+import { settings } from "@/db/schema";
 import type { CurrentVisit } from "@/lib/venue/venue-reducer";
 
 import type { VisitActivityProps } from "./visit-activity";
@@ -11,12 +13,15 @@ let mockVisit: CurrentVisit | undefined;
 let mockLoading = false;
 let mockCount = 1;
 let mockPhotos: (string | null)[] = [];
-let mockInstances: { update: jest.Mock; end: jest.Mock }[] = [];
-const mockStart = jest.fn();
+let mockInstances: { update: jest.Mock; end: jest.Mock; getId?: () => string }[] = [];
+const mockStart = jest.fn((..._args: unknown[]) => ({ getId: () => "started" }));
 const mockReportError = jest.fn();
 const mockPrepareThumbnails = jest.fn(async (paths: string[]) => paths.map((path) => `file:///shared/${path}.jpg`));
 const mockPruneThumbnails = jest.fn();
 const mockPrepareFont = jest.fn(async () => {});
+jest.mock("@/db/client", () => ({
+  db: jest.requireActual("@/db/test-db").createTestDatabase(),
+}));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: mockVisit, hydrated: mockHydrated }) }));
 jest.mock("@/lib/journal/use-visit-works", () => ({
@@ -32,7 +37,10 @@ jest.mock("./widget-storage", () => ({
 }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("./visit-activity", () => ({
-  VisitActivity: { getInstances: () => mockInstances, start: (...args: unknown[]) => mockStart(...args) },
+  VisitActivity: {
+    getInstances: () => mockInstances.map((activity) => ({ getId: () => "restored", ...activity })),
+    start: (...args: unknown[]) => mockStart(...args),
+  },
 }));
 
 const visit: CurrentVisit = {
@@ -64,6 +72,7 @@ beforeEach(() => {
     return { remove: jest.fn() };
   });
   jest.clearAllMocks();
+  db.delete(settings).run();
   jest.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 9, 2, 18));
   mockHydrated = false;
   mockVisit = undefined;
@@ -282,4 +291,72 @@ it("discards a superseded preparation and starts only the newest visit", async (
   });
   expect(mockStart).toHaveBeenCalledTimes(1);
   expect(mockStart).toHaveBeenCalledWith(expect.objectContaining({ venueName: "Next venue" }), "artlog:///scan");
+});
+
+it("keeps a visit without its activity once the activity is dismissed, across relaunches, until the next visit", async () => {
+  mockHydrated = true;
+  mockVisit = visit;
+  const view = await render(<VisitActivitySync />);
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  const started = { update: jest.fn().mockResolvedValue(undefined), end: jest.fn(), getId: () => "started" };
+  mockInstances = [started];
+  mockCount = 2;
+  await view.rerender(<VisitActivitySync />);
+  expect(started.update).toHaveBeenCalledWith(expect.objectContaining({ count: 2 }));
+
+  mockInstances = [];
+  mockCount = 3;
+  await view.rerender(<VisitActivitySync />);
+  await view.unmount();
+  mockCount = 4;
+  const relaunched = await render(<VisitActivitySync />);
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  expect(mockReportError).not.toHaveBeenCalled();
+
+  mockVisit = { ...visit, localId: "visit-2", venueName: "Next venue" };
+  await relaunched.rerender(<VisitActivitySync />);
+  expect(mockStart).toHaveBeenCalledTimes(2);
+  expect(mockStart).toHaveBeenLastCalledWith(expect.objectContaining({ venueName: "Next venue" }), "artlog:///scan");
+});
+
+it("respects a dismissal during thumbnail preparation", async () => {
+  mockHydrated = true;
+  mockVisit = visit;
+  const view = await render(<VisitActivitySync />);
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  mockInstances = [{ getId: () => "started", update: jest.fn(), end: jest.fn() }];
+  mockPrepareThumbnails.mockImplementationOnce(async () => {
+    mockInstances = [];
+    return [];
+  });
+  mockCount = 2;
+  await view.rerender(<VisitActivitySync />);
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  expect(mockPruneThumbnails).toHaveBeenLastCalledWith([]);
+});
+
+it("stops restarting an adopted activity once it is dismissed", async () => {
+  const restored = { update: jest.fn().mockResolvedValue(undefined), end: jest.fn() };
+  mockInstances = [restored];
+  mockHydrated = true;
+  mockVisit = visit;
+  const view = await render(<VisitActivitySync />);
+  expect(restored.update).toHaveBeenCalledTimes(1);
+  mockInstances = [];
+  mockCount = 2;
+  await view.rerender(<VisitActivitySync />);
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it("tries again to start an activity that could not start", async () => {
+  mockStart.mockImplementationOnce(() => {
+    throw new Error("Live Activities are turned off");
+  });
+  mockHydrated = true;
+  mockVisit = visit;
+  const view = await render(<VisitActivitySync />);
+  mockCount = 2;
+  await view.rerender(<VisitActivitySync />);
+  expect(mockStart).toHaveBeenCalledTimes(2);
+  expect(mockStart).toHaveBeenLastCalledWith(expect.objectContaining({ count: 2 }), "artlog:///scan");
 });

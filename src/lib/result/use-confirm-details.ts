@@ -22,6 +22,8 @@ const FAILED = {
 };
 
 type Pending = { kind: "confirm" } | { kind: "link"; objectId: Id<"objects"> };
+// Unreachable offers the private save; any other failure is the action's own retry prompt.
+type Failure = "unavailable" | Pending["kind"];
 
 /** Confirms a scan's details or links the catalogue work they name, then returns to its result page, which now names the work. */
 export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: ConfirmedSource) {
@@ -29,8 +31,7 @@ export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: Confi
   const offline = isOffline(useNetworkState());
   const offlineNow = useRef(offline);
   const [busy, setBusy] = useState<Pending>();
-  const [error, setError] = useState<string>();
-  const [unavailable, setUnavailable] = useState(false);
+  const [failure, setFailure] = useState<Failure>();
   const pending = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
@@ -58,8 +59,7 @@ export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: Confi
     const current = () => pending.current === cancel && owner.isCurrent();
     const timeout = setTimeout(cancel, CONFIRM_WAIT_MS);
     setBusy(action);
-    setError(undefined);
-    setUnavailable(false);
+    setFailure(undefined);
     try {
       // Convex retains an offline mutation for reconnection. Stop waiting without letting its late reply navigate.
       await Promise.race([write(), disconnected]);
@@ -70,8 +70,7 @@ export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: Confi
       if (!networkFailure) {
         reportError(cause, action.kind === "link" ? "result.link_artwork" : "result.confirm_details");
       }
-      setUnavailable(networkFailure);
-      setError(networkFailure ? UNAVAILABLE : FAILED[action.kind]);
+      setFailure(networkFailure ? "unavailable" : action.kind);
     } finally {
       clearTimeout(timeout);
       if (pending.current === cancel) {
@@ -99,10 +98,10 @@ export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: Confi
     confirming: busy?.kind === "confirm",
     linking: busy?.kind === "link" ? busy.objectId : undefined,
     busy: !!busy,
-    error,
+    error: failure && (failure === "unavailable" ? UNAVAILABLE : FAILED[failure]),
     confirm,
     link,
     offline,
-    unavailable,
+    unavailable: failure === "unavailable",
   };
 }

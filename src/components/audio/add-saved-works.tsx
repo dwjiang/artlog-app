@@ -13,9 +13,13 @@ import { useListening } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
 import { playLightHaptic } from "@/lib/ui/haptics";
+import { withTimeout } from "@/lib/with-timeout";
 
 import { api } from "../../../convex/_generated/api";
 import { ArtworkThumbnail } from "./artwork-thumbnail";
+
+const NARRATION_LOOKUP_TIMEOUT_MS = 15_000;
+type AddRequest = { status: "idle" } | { status: "pending"; localId: string } | { status: "error"; message: string };
 
 export function AddSavedWorks() {
   const owner = useLocalOwner();
@@ -23,20 +27,28 @@ export function AddSavedWorks() {
   const works = data.filter((work) => work.owner === owner && !work.deletedAt);
   const client = useConvex();
   const audio = useListening();
-  const [pending, setPending] = useState<string>();
-  const [error, setError] = useState<string>();
-  async function add(work: SavedWork) {
+  const [request, setRequest] = useState<AddRequest>({ status: "idle" });
+  const pending = request.status === "pending" ? request.localId : undefined;
+  const add = async (work: SavedWork) => {
     if (!work.artworkId || pending) return;
     const scope = captureOwner();
-    setPending(work.localId);
-    setError(undefined);
+    setRequest({ status: "pending", localId: work.localId });
+    // Every outcome leaves pending, so no lookup keeps the list disabled; one for a replaced owner ends silently.
+    const settle = (message?: string) =>
+      setRequest(message && scope.isOwnerCurrent() ? { status: "error", message } : { status: "idle" });
     try {
-      const enriched = await client.query(api.artworks.enrichment, {
-        artworkId: work.artworkId,
-      });
-      if (!scope.isOwnerCurrent()) return;
+      // Offline, a one-shot Convex query waits for the socket to reconnect instead of failing.
+      const enriched = await withTimeout(
+        client.query(api.artworks.enrichment, { artworkId: work.artworkId }),
+        NARRATION_LOOKUP_TIMEOUT_MS,
+        "Narration lookup timed out",
+      );
+      if (!scope.isOwnerCurrent()) {
+        settle();
+        return;
+      }
       if (!enriched?.narrationAvailable) {
-        setError(`Narration isn’t available for ${work.title} yet.`);
+        settle(`Narration isn’t available for ${work.title} yet.`);
         return;
       }
       playLightHaptic();
@@ -54,19 +66,16 @@ export function AddSavedWorks() {
           renderId: enriched.narrationRenderId,
         },
       });
+      settle();
     } catch {
-      if (scope.isOwnerCurrent()) {
-        setError("Couldn’t load narration. Check your connection and try again.");
-      }
-    } finally {
-      if (scope.isOwnerCurrent()) setPending(undefined);
+      settle("Couldn’t load narration. Check your connection and try again.");
     }
-  }
+  };
   return (
     <ScrollView contentContainerStyle={{ padding: 24, gap: 12 }}>
-      {error && (
+      {request.status === "error" && (
         <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-          {error}
+          {request.message}
         </Text>
       )}
       {works.length === 0 && (

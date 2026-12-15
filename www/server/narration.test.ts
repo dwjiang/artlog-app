@@ -27,6 +27,23 @@ await test("plays the phone's stream or cached narration from this origin, moved
   );
 });
 
+await test("gives a renewed report a lease that outlasts the phone's heartbeat, the relay and a stream reconnect", () => {
+  const playing = { source: PLAYLIST, playing: true, position: 10, rate: 1, at: 1000 };
+
+  assert.equal(pageNarration({ ...playing, heartbeatMs: 3000 }, "ios_1", SITE, 1000)?.leaseMs, 13_000);
+  assert.equal(pageNarration(playing, "ios_1", SITE, 1000)?.leaseMs, undefined);
+});
+
+await test("a reconnect only gets the time left on the phone's last playing report", () => {
+  const report = { source: PLAYLIST, playing: true, position: 10, rate: 1.5, at: 1000, heartbeatMs: 3000 };
+  const replay = pageNarration(report, "ios_1", SITE, 11_000);
+  assert.equal(replay?.position, 25);
+  assert.equal(replay?.leaseMs, 3000);
+  assert.equal(pageNarration(report, "ios_1", SITE, 14_000), null);
+  assert.equal(pageNarration(report, "ios_1", SITE, 61_000), null);
+  assert.equal(pageNarration({ ...report, playing: false }, "ios_1", SITE, 61_000)?.position, 10);
+});
+
 await test("plays nothing once the guide stops or from a source outside the narration paths", () => {
   const report = { playing: true, position: 0, rate: 1, at: 0 };
 

@@ -36,6 +36,7 @@ const mockNetworkListener = jest.fn();
 const mockExtract = jest.fn();
 const mockResolveVisit = jest.fn();
 const mockFlush = jest.fn();
+const mockRetry = jest.fn();
 const mockRunLabelFlow = jest.fn();
 const mockStart = jest.fn();
 const mockStop = jest.fn();
@@ -88,13 +89,14 @@ jest.mock("./flush", () => ({
         return mockFlush();
       },
       flush: mockFlush,
+      retry: mockRetry,
       stop: mockStop,
     };
   },
 }));
 
 // Loaded after the mocks above exist: the factories hand back objects declared in this file.
-const { captureStore, discardPendingLabel, flushQueue, retryPendingScan, startQueueFlusher } =
+const { captureStore, discardPendingLabel, flushQueue, retryPendingLabel, retryPendingScan, startQueueFlusher } =
   jest.requireActual<typeof import("./queue")>("./queue");
 const { runCapture } = jest.requireActual<typeof import("@/lib/capture/pipeline")>("@/lib/capture/pipeline");
 
@@ -130,6 +132,7 @@ beforeEach(() => {
     cropPath: "crops/cap-1.jpg",
   });
   mockFlush.mockResolvedValue(undefined);
+  mockRetry.mockResolvedValue(undefined);
   mockSnap.mockReset().mockResolvedValue(undefined);
   mockNetworkListener.mockReturnValue({ remove: jest.fn() });
   jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -303,7 +306,7 @@ it("wakes the worker once an offline capture is stored, without relying on a mou
   expect(mockRepo.enqueuePendingScan.mock.invocationCallOrder[0]).toBeLessThan(mockFlush.mock.invocationCallOrder[0]);
 });
 
-it("flushes at start, on reconnect and on foreground, and stops cleanly", async () => {
+it("flushes at start, retries on reconnect and on foreground, and stops cleanly", async () => {
   const appStateListener = jest.fn();
   const removeAppState = jest.fn();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_type, listener) => {
@@ -321,14 +324,15 @@ it("flushes at start, on reconnect and on foreground, and stops cleanly", async 
     isConnected?: boolean;
   }) => void;
   networkListener({ isInternetReachable: false, isConnected: false });
-  expect(mockFlush).toHaveBeenCalledTimes(1);
+  expect(mockRetry).not.toHaveBeenCalled();
   networkListener({ isInternetReachable: true, isConnected: true });
   networkListener({ isConnected: true });
-  expect(mockFlush).toHaveBeenCalledTimes(3);
+  expect(mockRetry).toHaveBeenCalledTimes(2);
   appStateListener("background");
-  expect(mockFlush).toHaveBeenCalledTimes(3);
+  expect(mockRetry).toHaveBeenCalledTimes(2);
   appStateListener("active");
-  expect(mockFlush).toHaveBeenCalledTimes(4);
+  expect(mockRetry).toHaveBeenCalledTimes(3);
+  expect(mockFlush).toHaveBeenCalledTimes(1);
   stop();
   expect(mockNetworkListener.mock.results[0].value.remove).toHaveBeenCalled();
   expect(removeAppState).toHaveBeenCalled();
@@ -350,13 +354,17 @@ it("does not start from a pending initialization callback after cleanup", async 
   expect(mockFlush).not.toHaveBeenCalled();
 });
 
-it("resets a failed row and flushes on manual retry", async () => {
+it("resets a failed row or label and retries without waiting out a backoff pause", async () => {
   await startWorker();
   await retryPendingScan("cap-1");
   expect(mockRepo.retryPendingScan).toHaveBeenCalledWith("cap-1");
-  expect(mockFlush).toHaveBeenCalledTimes(1);
+  expect(mockRepo.retryPendingScan.mock.invocationCallOrder[0]).toBeLessThan(mockRetry.mock.invocationCallOrder[0]);
+  await retryPendingLabel("cap-1");
+  expect(mockRepo.retryPendingLabel).toHaveBeenCalledWith("cap-1");
+  expect(mockRetry).toHaveBeenCalledTimes(2);
+  expect(mockFlush).not.toHaveBeenCalled();
   await flushQueue();
-  expect(mockFlush).toHaveBeenCalledTimes(2);
+  expect(mockFlush).toHaveBeenCalledTimes(1);
 });
 
 it("wires identify, reachability and re-embedding into the flusher", async () => {
@@ -415,6 +423,25 @@ it("preserves transport errors from the label reader for queue backoff", async (
   const cause = new Error("Network request failed");
   mockRunLabelFlow.mockRejectedValue(new LabelFlowError("network", { cause }));
   await expect(flushDeps.runLabelFlow(scanId, { qrUrl: "https://museum.example/qr" })).rejects.toBe(cause);
+});
+
+it("stops a queued label on a reading that would fail the same way again", async () => {
+  await startWorker();
+  const failure = async (error: LabelFlowError) => {
+    mockRunLabelFlow.mockRejectedValueOnce(error);
+    return flushDeps.runLabelFlow(scanId, { labelPhotoPath: "labels/a.jpg" }).catch((thrown: unknown) => thrown);
+  };
+  for (const code of ["nothing_read", "label_flagged"]) {
+    expect(flushDeps.isFinalLabelError?.(await failure(new LabelFlowError(code)))).toBe(true);
+  }
+  const rejected = new LabelFlowError("qr_host_not_allowed", {
+    cause: new ConvexError({ code: "qr_host_not_allowed" }),
+  });
+  expect(flushDeps.isFinalLabelError?.(await failure(rejected))).toBe(true);
+  for (const code of ["model_error", "feature_off", "scan_restarted"]) {
+    const error = new LabelFlowError(code, { cause: new ConvexError({ code }) });
+    expect(flushDeps.isFinalLabelError?.(await failure(error))).toBe(false);
+  }
 });
 
 it("discards only the pending label and its file when the user chooses a retake", async () => {

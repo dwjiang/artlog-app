@@ -2,12 +2,7 @@ import { act, renderHook } from "@testing-library/react-native";
 
 import { confidentScan, lilies } from "@/components/scan/result/__fixtures__/scan";
 import { db } from "@/db/client";
-import {
-  pendingAlbum,
-  recoverArtworkVisits,
-  selectArtworkPhotos,
-  selectVisitArtworkPhotos,
-} from "@/db/repos/artwork-album";
+import { recoverArtworkVisits, selectArtworkPhotos, selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import { getSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit } from "@/db/repos/visits";
 import { artworkEncounters, artworkPhotos, savedWorks, settings, visits } from "@/db/schema";
@@ -93,7 +88,11 @@ it("makes a retroactively added save's photo available to its visit", async () =
   await addToMuseumVisit(venueId, [work], getLocalOwner());
   expect(selectArtworkPhotos(result.localId).all()).toHaveLength(1);
   expect(selectVisitArtworkPhotos(result.localId, visitId).all()).toHaveLength(1);
-  expect(pendingAlbum(getLocalOwner()).photos[0]).toMatchObject({ visitLocalId: visitId, revision: 1 });
+  expect(selectArtworkPhotos(result.localId).all()[0]).toMatchObject({
+    visitLocalId: visitId,
+    revision: 1,
+    syncedAt: null,
+  });
   const anotherVisit = "00000000-0000-4000-8000-000000000098";
   await upsertVisit({ localId: anotherVisit, venueId, venueName: "The Met", visitedOn: "2026-10-08", timeZone: "UTC" });
   recoverArtworkVisits([{ savedId: result.localId, visitId: anotherVisit }]);

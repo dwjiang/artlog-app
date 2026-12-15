@@ -7,19 +7,25 @@ let generation = 0;
 let ownerGeneration = 0;
 const listeners = new Set<() => void>();
 const ownerListeners = new Set<() => void>();
+const switchListeners = new Set<() => void>();
 export function initializeOwner(installationId: string, restoredOwner?: string): void {
+  const previous = activeOwner;
   installationOwner = `device:${installationId}`;
   activeOwner = restoredOwner ?? installationOwner;
-  invalidateOwnerIdentity();
+  invalidate(activeOwner !== previous);
 }
 
 // Auth transitions invalidate pending account work even before journal sync has supplied a scope.
 export function invalidateOwnerIdentity(): void {
+  invalidate(false);
+}
+function invalidate(switched: boolean): void {
   ownerGeneration++;
   serverScope = undefined;
   generation++;
   // Startup has no subscribers yet; erasing the installation does.
   for (const listener of ownerListeners) listener();
+  if (switched) for (const listener of switchListeners) listener();
   for (const listener of listeners) listener();
 }
 export function anonymousOwner(): string {
@@ -43,6 +49,7 @@ export function switchOwner(owner: string, scope?: string): void {
   if (changedOwner) {
     ownerGeneration++;
     for (const listener of ownerListeners) listener();
+    for (const listener of switchListeners) listener();
   }
   for (const listener of listeners) listener();
 }
@@ -95,5 +102,13 @@ export function subscribeOwnerChange(listener: () => void): () => void {
   ownerListeners.add(listener);
   return () => {
     ownerListeners.delete(listener);
+  };
+}
+
+/** Fires when the journal owner changes; an auth pause invalidates account work but keeps the owner's local state. */
+export function subscribeOwnerSwitch(listener: () => void): () => void {
+  switchListeners.add(listener);
+  return () => {
+    switchListeners.delete(listener);
   };
 }

@@ -2,7 +2,12 @@ import tzLookup from "@photostructure/tz-lookup";
 import { ConvexError, v, type Infer } from "convex/values";
 
 import type { ExhibitionCandidate } from "../shared/exhibitions/acceptance";
-import { politeClient, PoliteResponseTooLargeError, sameSite } from "../shared/exhibitions/polite-client";
+import {
+  claimHostSlot,
+  politeClient,
+  PoliteResponseTooLargeError,
+  sameSite,
+} from "../shared/exhibitions/polite-client";
 import { calendarDate } from "../shared/journal/limits";
 import { regionCountry } from "../shared/sources/region-country";
 import { internal } from "./_generated/api";
@@ -40,6 +45,7 @@ import {
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
 import { verifiedExhibition } from "./lib/exhibitionValidators";
 import { isEnabled } from "./lib/flags";
+import { isDiscoverable } from "./lib/museumDiscovery";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { userAgent } from "./lib/politeFetch";
 import { dailyCap, reserveSpend, spentToday } from "./lib/spend";
@@ -105,20 +111,40 @@ async function refreshRow(ctx: QueryCtx, museumId: Id<"museums">) {
     .unique();
 }
 
-// Explore never lists hidden or merged museums, so reading their listings would be paid for and never shown.
-const listedInExplore = (museum: Doc<"museums">) => !museum.excludedFromDiscovery && !museum.mergedInto;
+async function listingSource(ctx: QueryCtx, museumId: Id<"museums">) {
+  return ctx.db
+    .query("exhibitionSources")
+    .withIndex("by_museumId", (q) => q.eq("museumId", museumId))
+    .unique();
+}
 
-/** Keeps a museum's refresh schedule in step with its listing discovery; a new or changed listing is read as new. */
+type ExhibitionSource = Infer<typeof exhibitionSource>;
+
+// Explore never lists hidden, merged or opted-out museums, so reading their listings would be paid for and never shown.
+async function readsListings(ctx: QueryCtx, museum: Doc<"museums">, source: ExhibitionSource | null) {
+  return source?.status === "validated" && (await isDiscoverable(ctx, museum));
+}
+
+// What a read takes from a source; discovery's evidence and check time do not change what is read.
+const listingsRead = ({ status, urls }: ExhibitionSource) =>
+  JSON.stringify({ status, urls: urls.map(({ url, venueAssociation }) => ({ url, venueAssociation })) });
+
+/**
+ * Keeps a museum's refresh schedule in step with its listing discovery; a new or changed listing is read as new, while
+ * rediscovering the `previous` listings keeps the schedule, its backoff and its page hash.
+ */
 export async function syncRefresh(
   ctx: MutationCtx,
   museum: Doc<"museums">,
-  source: Infer<typeof exhibitionSource>,
+  source: ExhibitionSource,
+  previous?: ExhibitionSource,
 ): Promise<void> {
   const row = await refreshRow(ctx, museum._id);
-  if (source.status !== "validated" || !listedInExplore(museum)) {
+  if (!(await readsListings(ctx, museum, source))) {
     if (row) await ctx.db.delete("exhibitionRefreshes", row._id);
     return;
   }
+  if (row && previous && listingsRead(previous) === listingsRead(source)) return;
   const now = Date.now();
   // A new row identity invalidates old workers even if the replacement is leased in the same millisecond.
   if (row) await ctx.db.delete("exhibitionRefreshes", row._id);
@@ -160,11 +186,17 @@ export const readDueListings = internalMutation({
     if (!isEnabled("exhibitionRefresh") || !(await budgetLeft(ctx))) return null;
     const now = Date.now();
     const picked: Doc<"exhibitionRefreshes">[] = [];
+    const dropped: Id<"exhibitionRefreshes">[] = [];
     // Rows an earlier batch still holds sit among the due ones; a lease that outlived its worker counts as free.
     for await (const row of ctx.db.query("exhibitionRefreshes").withIndex("by_dueAt", (q) => q.lte("dueAt", now))) {
-      if ((row.leasedUntil ?? 0) <= now) picked.push(row);
+      if ((row.leasedUntil ?? 0) > now) continue;
+      // Opt-outs and deleted museums never pass through syncRefresh, so each row is checked again before it is read.
+      const museum = await ctx.db.get("museums", row.museumId);
+      if (museum && (await readsListings(ctx, museum, await listingSource(ctx, museum._id)))) picked.push(row);
+      else dropped.push(row._id);
       if (picked.length === BATCH_SIZE) break;
     }
+    for (const refreshId of dropped) await ctx.db.delete("exhibitionRefreshes", refreshId);
     await leaseAndRead(ctx, picked, now);
     if (picked.length === BATCH_SIZE) {
       await ctx.scheduler.runAfter(BATCH_GAP_MS, internal.exhibitionRefresh.readDueListings, {});
@@ -195,12 +227,10 @@ export const reserveHost = internalMutation({
       .query("exhibitionFetchHosts")
       .withIndex("by_host", (q) => q.eq("host", host))
       .unique();
-    const now = Date.now();
-    const retryAfter = (row?.nextAt ?? 0) - now;
-    if (retryAfter > 0) return retryAfter;
-    const nextAt = now + Math.max(1000, gapMs);
-    if (row) await ctx.db.patch("exhibitionFetchHosts", row._id, { nextAt });
-    else await ctx.db.insert("exhibitionFetchHosts", { host, nextAt });
+    const slot = claimHostSlot(row?.nextAt, Date.now(), gapMs);
+    if ("retryAfter" in slot) return slot.retryAfter;
+    if (row) await ctx.db.patch("exhibitionFetchHosts", row._id, { nextAt: slot.nextAt });
+    else await ctx.db.insert("exhibitionFetchHosts", { host, nextAt: slot.nextAt });
     return 0;
   },
 });
@@ -214,12 +244,8 @@ export const loadBatch = internalQuery({
       const row = await ctx.db.get("exhibitionRefreshes", refreshId);
       const museum = row && (await ctx.db.get("museums", row.museumId));
       if (!row || row.leasedUntil !== leasedUntil || !museum) continue;
-      const source = await ctx.db
-        .query("exhibitionSources")
-        .withIndex("by_museumId", (q) => q.eq("museumId", museum._id))
-        .unique();
-      const readable =
-        source?.status === "validated" && listedInExplore(museum) && !(await isVenueOptedOut(ctx, museum));
+      const source = await listingSource(ctx, museum._id);
+      const readable = source !== null && (await readsListings(ctx, museum, source));
       museums.push({
         refreshId,
         museumId: museum._id,
@@ -260,14 +286,10 @@ export function backgroundClient(ctx: ActionCtx): PoliteClient {
   return politeClient({
     userAgent: userAgent(),
     maxCrawlDelayS: MAX_CRAWL_DELAY_S,
-    waitForHost: (host, gapMs) =>
-      withErrorReporting("exhibitionRefresh.host", async () => {
-        for (;;) {
-          const retryAfter = await ctx.runMutation(internal.exhibitionRefresh.reserveHost, { host, gapMs });
-          if (retryAfter === 0) return;
-          await new Promise((resolve) => setTimeout(resolve, retryAfter));
-        }
-      }),
+    reserveHost: (host, gapMs) =>
+      withErrorReporting("exhibitionRefresh.host", () =>
+        ctx.runMutation(internal.exhibitionRefresh.reserveHost, { host, gapMs }),
+      ),
   });
 }
 

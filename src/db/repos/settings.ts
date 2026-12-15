@@ -1,4 +1,4 @@
-import { eq, like } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { settings } from "@/db/schema";
@@ -18,6 +18,23 @@ export async function listSettings(prefix: string): Promise<{ key: string; value
 
 export async function setSetting(key: string, value: string): Promise<void> {
   await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+}
+
+/** Stores `value` only while `key` still holds `expected` (`undefined`: unset), and returns what it holds afterwards. */
+export async function compareAndSetSetting(
+  key: string,
+  expected: string | undefined,
+  value: string,
+): Promise<string | undefined> {
+  if (expected === undefined) {
+    await db.insert(settings).values({ key, value }).onConflictDoNothing();
+  } else {
+    await db
+      .update(settings)
+      .set({ value })
+      .where(and(eq(settings.key, key), eq(settings.value, expected)));
+  }
+  return getSetting(key);
 }
 
 export async function removeSetting(key: string): Promise<void> {

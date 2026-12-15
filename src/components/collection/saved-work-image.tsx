@@ -6,6 +6,7 @@ import { StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle }
 import { ImageSkeleton } from "@/components/loading-skeleton";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
+import { useCropDownloadFailed } from "@/lib/account/crop-download-failures";
 import { captureFileUri } from "@/lib/files/photos";
 import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
@@ -15,7 +16,7 @@ export function SavedWorkImage({
   title,
   style,
   contain = false,
-  syncing = false,
+  syncing,
   blurRadius,
   onLoad,
 }: {
@@ -23,10 +24,12 @@ export function SavedWorkImage({
   title: string;
   style: StyleProp<ViewStyle>;
   contain?: boolean;
-  syncing?: boolean;
+  /** The server crop this phone is still downloading. */
+  syncing?: string | false | null;
   blurRadius?: number;
   onLoad?: (size: { width: number; height: number }) => void;
 }) {
+  const downloadFailed = useCropDownloadFailed((!path && syncing) || null);
   const [failedPath, setFailedPath] = useState<string>();
   const [loadedPath, setLoadedPath] = useState<string>();
   const [size, setSize] = useState<{ width: number; height: number }>();
@@ -41,7 +44,7 @@ export function SavedWorkImage({
         ? width / frame.aspectRatio
         : 0);
   const compact = width < 120 * fontScale || height < 96 * fontScale;
-  const status = path ? "Image unavailable" : "No photo";
+  const status = path || downloadFailed ? "Image unavailable" : "No photo";
   return (
     <View
       style={[styles.container, style]}
@@ -69,7 +72,7 @@ export function SavedWorkImage({
           accessibilityLabel={`Your photo of ${title}`}
           style={StyleSheet.absoluteFill}
         />
-      ) : !path && syncing ? (
+      ) : !path && syncing && !downloadFailed ? (
         <PhotoDownload title={title} compact={compact} />
       ) : (
         <View

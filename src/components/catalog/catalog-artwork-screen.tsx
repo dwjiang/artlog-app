@@ -9,6 +9,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SocialState, StateScreen } from "@/components/social/social-state";
 import { Gallery, Spacing } from "@/constants/theme";
 import { pageSizedImage } from "@/lib/catalog/catalog-image";
+import { catalogPageState } from "@/lib/catalog/catalog-page-state";
 import { useCatalogReady } from "@/lib/catalog/use-catalog-ready";
 import { reportError } from "@/lib/observability";
 import { useSocialQuery } from "@/lib/social/use-social-query";
@@ -26,21 +27,22 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
   const enrichment = useArtworkEnrichment(artworkId);
   const story = enrichment instanceof Error ? undefined : enrichment;
   const research = useArtworkResearch(artworkId);
+  const page = catalogPageState(artwork, catalog);
 
-  if (!catalog.ready && catalog.offline) {
+  if (page === "offline") {
     return <State title="You’re offline." detail="Connect to open this artwork." icon="wifi.slash" />;
   }
-  if (artwork.error) {
+  if (page === "error") {
     return (
       <State
         title="Couldn’t load this artwork."
         detail="Check your connection and try again."
         action="Try again"
-        onAction={artwork.refresh}
+        onAction={catalog.error ? catalog.retry : artwork.refresh}
       />
     );
   }
-  if (artwork.data === null) {
+  if (page === "unavailable") {
     return (
       <State
         title="Artwork unavailable."

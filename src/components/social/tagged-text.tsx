@@ -18,6 +18,7 @@ export const profileHref = (profileId: string) =>
 export function TextLink({ href, onOpen, style, ...props }: ThemedTextProps & { href: Href; onOpen?: () => void }) {
   const router = useRouter();
   const [pressed, setPressed] = useState(false);
+  if (props.disabled) return <Text {...props} style={style} />;
   return (
     <Text
       accessibilityRole="link"
@@ -57,7 +58,7 @@ export function TaggedText({
         const profileId = mention && mentions.find((row) => row.username === mention)?.profileId;
         const href = tag ? tagHref(tag) : profileId ? profileHref(profileId) : undefined;
         return href ? (
-          <TextLink key={index} href={href} onOpen={onOpenLink} style={styles.link}>
+          <TextLink key={index} disabled={props.disabled} href={href} onOpen={onOpenLink} style={styles.link}>
             {text}
           </TextLink>
         ) : (

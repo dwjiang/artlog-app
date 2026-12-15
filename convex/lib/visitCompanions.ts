@@ -2,7 +2,7 @@ import type { Triggers } from "convex-helpers/server/triggers";
 import type { Infer } from "convex/values";
 
 import { LIMITS } from "../../shared/journal/limits";
-import type { publicProfile } from "../../shared/social/contracts";
+import { isListedPublication, type publicProfile } from "../../shared/social/contracts";
 import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
@@ -69,7 +69,7 @@ export async function visibleCompanions(
 
 /** Companions are listed, notified and credited only while their friends can read the post. */
 function listsCompanions(publication: Doc<"sharedVisits">) {
-  return publication.status === "active" && !publication.removal && publication.audience !== "private";
+  return isListedPublication(publication);
 }
 
 function companionRows(ctx: QueryCtx, publicationId: Id<"sharedVisits">) {

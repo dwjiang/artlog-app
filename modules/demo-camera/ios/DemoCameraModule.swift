@@ -61,9 +61,7 @@ final class DemoCameraView: ExpoView {
   private var detecting = false
   private var frames: UInt64 = 0
   private var latest: CVPixelBuffer?
-  private var segment: (start: CMTime, loop: Bool)?
-  /// A segment that does not loop holds its last frame, as a phone held still keeps showing the same view.
-  private var holding = false
+  private var playback = Playback.wholeVideo
   private var displayLink: CADisplayLink?
   private var statusObservation: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
@@ -103,6 +101,7 @@ final class DemoCameraView: ExpoView {
       link.add(to: .main, forMode: .common)
       displayLink = link
     }
+    updatePlayback()
   }
 
   func load(_ url: URL) {
@@ -110,8 +109,7 @@ final class DemoCameraView: ExpoView {
     source = url
     ready = false
     latest = nil
-    segment = nil
-    holding = false
+    playback = .wholeVideo
     if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
     boundaryObserver = nil
     let item = AVPlayerItem(url: url)
@@ -144,8 +142,7 @@ final class DemoCameraView: ExpoView {
     boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: end)], queue: .main) { [weak self] in
       self?.segmentEnded()
     }
-    segment = (start, loop)
-    holding = false
+    playback = loop ? .looping(start: start) : .once
     player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
     updatePlayback()
   }
@@ -176,20 +173,24 @@ final class DemoCameraView: ExpoView {
   }
 
   private func segmentEnded() {
-    guard let segment else {
+    switch playback {
+    case .wholeVideo:
       player.seek(to: .zero)
-      return
-    }
-    if segment.loop {
-      player.seek(to: segment.start, toleranceBefore: .zero, toleranceAfter: .zero)
-    } else {
-      holding = true
+    case let .looping(start):
+      player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+    case .once:
+      playback = .held
       updatePlayback()
+    case .held:
+      break
     }
   }
 
+  /// Plays only on a window, where the display link reads its frames.
   private func updatePlayback() {
-    if active, !holding, player.currentItem != nil {
+    if case .held = playback {
+      player.pause()
+    } else if active, window != nil, player.currentItem != nil {
       player.play()
     } else {
       player.pause()
@@ -198,8 +199,12 @@ final class DemoCameraView: ExpoView {
 
   fileprivate func tick() {
     let time = output.itemTime(forHostTime: CACurrentMediaTime())
+    var shown = CMTime.invalid
     guard output.hasNewPixelBuffer(forItemTime: time),
-          let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else { return }
+          let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &shown) else { return }
+    // A detection reports its frame's video time, so JS can drop one whose frame is from another segment: a detection
+    // can finish after a segment switch, and frames from before a seek can arrive after it.
+    let frameTime = (shown.isValid ? shown : time).seconds
     latest = buffer
     if !ready {
       ready = true
@@ -217,6 +222,7 @@ final class DemoCameraView: ExpoView {
         self.detecting = false
         guard self.active else { return }
         self.onDetection([
+          "time": frameTime,
           "width": width,
           "height": height,
           "observations": rectangles.map { rectangle in
@@ -229,6 +235,16 @@ final class DemoCameraView: ExpoView {
       }
     }
   }
+}
+
+/// What the player does at the end of the stretch it plays.
+private enum Playback {
+  /// Before JS picks a segment, the whole video loops.
+  case wholeVideo
+  case looping(start: CMTime)
+  /// A segment that does not loop holds its last frame, as a phone held still keeps showing the same view.
+  case once
+  case held
 }
 
 /// A display link retains its target, so it holds the view weakly and stops when the view goes away.

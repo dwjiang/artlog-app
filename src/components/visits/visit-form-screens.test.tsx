@@ -70,10 +70,11 @@ jest.mock("@/lib/venue/use-venue", () => ({
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({ owner: mockMovingVisit.owner, visits: [mockMovingVisit], loading: false }),
 }));
+const mockVenueMetadata = jest.fn();
 jest.mock("@/lib/venue/venue-db", () => ({
   openVenueDb: async () => ({}),
   filterExcludedPlaces: async (_db: unknown, places: unknown[]) => places,
-  venueMetadataForIds: async () => [mockVenue],
+  venueMetadataForIds: (...args: unknown[]) => mockVenueMetadata(...args),
   onVenueMetadataChange: () => () => {},
 }));
 // Like Expo Router's removal prevention: a blocked removal goes to the screen's callback, whose `repeat` performs it.
@@ -139,6 +140,7 @@ beforeEach(() => {
   mockSearchByName.mockReset().mockResolvedValue([]);
   mockConfirmPlace.mockReset();
   mockMove.mockReset().mockResolvedValue(undefined);
+  mockVenueMetadata.mockReset().mockResolvedValue([mockVenue]);
   switchOwner(anonymousOwner(), "scope-form");
 });
 afterEach(() => dismissToast());
@@ -199,6 +201,43 @@ it("moves the default date back to the museum day when the device is already on 
   expect(screen.getByLabelText("Visit date")).toHaveProp("value", pickerDate("2026-09-15").toISOString());
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+});
+
+it("keeps a museum picked before the one the form opened on has loaded, with that museum's day", async () => {
+  // 10:00 UTC on the 16th is still the 15th on Niue (UTC-11) but the 16th in New York.
+  jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-16T10:00:00Z"));
+  mockVenueId = "island";
+  let load!: (rows: unknown[]) => void;
+  mockVenueMetadata.mockReturnValueOnce(
+    new Promise((resolve) => {
+      load = resolve;
+    }),
+  );
+  await render(<VisitCreateScreen />);
+  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
+  await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+  await act(async () => load([mockIsland]));
+  expect(screen.getByText("Museum of Art")).toBeOnTheScreen();
+  expect(screen.queryByText("Island Museum")).toBeNull();
+  expect(screen.getByLabelText("Visit date")).toHaveProp("value", pickerDate("2026-09-16").toISOString());
+});
+
+it("keeps the museum search open when the museum the form opened on loads after Change museum", async () => {
+  mockVenueId = "island";
+  let load!: (rows: unknown[]) => void;
+  mockVenueMetadata.mockReturnValueOnce(
+    new Promise((resolve) => {
+      load = resolve;
+    }),
+  );
+  await render(<VisitCreateScreen />);
+  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
+  await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Change museum" }));
+  await act(async () => load([mockIsland]));
+  expect(screen.getByLabelText("Search museums")).toBeOnTheScreen();
+  expect(screen.queryByText("Island Museum")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
 });
 
 it("creates a linked visit and returns to that artwork in its new visit context", async () => {
@@ -386,6 +425,34 @@ describe("a museum our table does not know", () => {
     expect(screen.queryByRole("header", { name: "From Apple Maps" })).toBeNull();
   });
 
+  it("searches in place of an earlier query's empty or failed answer until the new query answers", async () => {
+    const answers: { resolve: (places: unknown[]) => void; reject: (cause: Error) => void }[] = [];
+    mockSearchByName.mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    const searching = { name: "Searching museums…" };
+    await render(<VisitCreateScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel");
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => answers[0].resolve([]));
+    expect(await screen.findByText("No museums found.")).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel g");
+    expect(screen.queryByText("No museums found.")).toBeNull();
+    expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1].reject(new Error("offline")));
+    expect(await screen.findByText("Apple Maps could not be reached. Try again.")).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel ga");
+    expect(screen.queryByText("Apple Maps could not be reached. Try again.")).toBeNull();
+    expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
+    await waitFor(() => expect(answers).toHaveLength(3));
+    await act(async () => answers[2].resolve([place]));
+    expect(
+      await screen.findByRole("button", { name: "Fraenkel Gallery, San Francisco, United States" }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole("progressbar", searching)).toBeNull();
+  });
+
   it("offers a retry when Apple Maps fails, naming Apple Maps rather than the table that answered", async () => {
     mockSearchByName.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([place]);
     await render(<VisitCreateScreen />);
@@ -421,9 +488,7 @@ describe("a museum our table does not know", () => {
 });
 
 describe("changing a visit's museum", () => {
-  it("moves the visit to the chosen museum, keeping a day that has not begun there yet at the museum's today", async () => {
-    // 10:00 UTC on the 16th is still the 15th on Niue (UTC-11).
-    jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-16T10:00:00Z"));
+  it("moves the visit to the chosen museum without specifying a new date", async () => {
     switchOwner(mockMovingVisit.owner);
     await render(<VisitMuseumScreen />);
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
@@ -433,7 +498,6 @@ describe("changing a visit's museum", () => {
       venueId: "island",
       venueName: "Island Museum",
       timeZone: "Pacific/Niue",
-      visitedOn: "2026-09-15",
     });
   });
 
@@ -450,6 +514,47 @@ describe("changing a visit's museum", () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(2));
+  });
+
+  it("still moves the visit from a retained Retry after the chooser closes, without navigating again", async () => {
+    switchOwner(mockMovingVisit.owner);
+    mockMove.mockRejectedValueOnce(new Error("disk full"));
+    const toast = await renderHook(useToast);
+    const rendered = await render(<VisitMuseumScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
+    await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));
+    await waitFor(() => expect(toast.result.current?.action?.label).toBe("Retry"));
+    const retry = toast.result.current?.action?.onPress;
+    await fireEvent.press(screen.getByText("Cancel"));
+    await rendered.unmount();
+    await act(async () => retry?.());
+    expect(mockMove).toHaveBeenCalledTimes(2);
+    expect(mockMove).toHaveBeenLastCalledWith("visit-1", {
+      venueId: "island",
+      venueName: "Island Museum",
+      timeZone: "Pacific/Niue",
+    });
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the chooser move the visit again after an owner change interrupted a move", async () => {
+    switchOwner(mockMovingVisit.owner);
+    let finish!: () => void;
+    mockMove.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await render(<VisitMuseumScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
+    await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));
+    await act(() => switchOwner("account:other", "scope-other"));
+    await act(async () => finish());
+    expect(mockBack).not.toHaveBeenCalled();
+    await act(() => switchOwner(mockMovingVisit.owner));
+    await fireEvent.press(screen.getByRole("button", { name: "Island Museum, Niue" }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(mockMove).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -471,6 +576,28 @@ it.each(["cancel", "dismiss"])("%s ignores a pending Apple Maps choice after lea
   await act(async () => finish(mockIsland));
   expect(mockMove).not.toHaveBeenCalled();
   expect(mockBack).toHaveBeenCalledTimes(method === "cancel" ? 1 : 0);
+});
+
+it("frees the museum list once an Apple Maps choice is dropped because the owner changed", async () => {
+  mockSearchByName.mockResolvedValue([
+    { name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, city: "San Francisco", country: "US", category: "artGallery" },
+  ]);
+  let finish!: (row: typeof mockIsland) => void;
+  mockConfirmPlace.mockImplementation((_place, wanted) =>
+    new Promise<typeof mockIsland>((resolve) => {
+      finish = resolve;
+    }).then((row) => (wanted() ? row : undefined)),
+  );
+  await render(<AddToVisitScreen />);
+  await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel");
+  const gallery = { name: "Fraenkel Gallery, San Francisco, United States" };
+  await fireEvent.press(await screen.findByRole("button", gallery));
+  expect(screen.getByRole("button", gallery)).toBeDisabled();
+  await act(() => switchOwner("account:other", "scope-other"));
+  await act(async () => finish(mockIsland));
+  expect(screen.getByRole("button", gallery)).toBeEnabled();
+  expect(screen.queryByText("Adding this museum…")).toBeNull();
+  expect(mockVisitForSave).not.toHaveBeenCalled();
 });
 
 it("files saves that named no museum under the chosen museum’s visit for their day", async () => {

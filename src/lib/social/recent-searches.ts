@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { anonymousOwner, subscribeOwner } from "@/lib/account/owner-store";
@@ -35,9 +35,15 @@ const identity = (entry: RecentSearch) => {
   }
 };
 
-type History = { installation: string; entries: RecentSearch[] };
-// Search and its "See all" screens are mounted together; a save from one reaches the others.
-const saved = new Set<(history: History) => void>();
+type Edit = (entries: RecentSearch[]) => RecentSearch[];
+type History =
+  | { installation: string; status: "loading"; edits: Edit[] }
+  | { installation: string; status: "ready"; entries: RecentSearch[] };
+// Search and its "See all" screens are mounted together, so they share one history, read once per installation;
+// edits made while it loads wait for it, so they never overwrite the stored list or get overwritten by it.
+let history: History | undefined;
+const listeners = new Set<() => void>();
+const NONE: RecentSearch[] = [];
 
 export async function readRecentSearches(): Promise<RecentSearch[]> {
   try {
@@ -49,36 +55,65 @@ export async function readRecentSearches(): Promise<RecentSearch[]> {
   }
 }
 
+const publish = (next: History) => {
+  history = next;
+  for (const listener of listeners) listener();
+};
+
+const persist = (entries: RecentSearch[]) =>
+  setSetting(KEY, JSON.stringify(entries)).catch((cause) =>
+    reportError(cause, "search.recent.save", { level: "warning" }),
+  );
+
+const load = (installation: string) => {
+  const loading: History = { installation, status: "loading", edits: [] };
+  publish(loading);
+  void readRecentSearches().then((stored) => {
+    if (history !== loading) return;
+    const entries = loading.edits.reduce((list, edit) => edit(list), stored);
+    publish({ installation, status: "ready", entries });
+    if (loading.edits.length > 0) void persist(entries);
+  });
+  return loading;
+};
+
+const update = (installation: string, edit: Edit) => {
+  if (installation !== anonymousOwner()) return;
+  const current = history?.installation === installation ? history : load(installation);
+  if (current.status === "loading") {
+    current.edits.push(edit);
+    return;
+  }
+  const entries = edit(current.entries);
+  publish({ installation, status: "ready", entries });
+  void persist(entries);
+};
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    // With no screen left to keep in step, the next one reads the stored history afresh. A load still in flight
+    // stays, so the edits waiting on it are still saved.
+    if (listeners.size === 0 && history?.status === "ready") history = undefined;
+  };
+};
+const snapshot = () => history;
+
+const others = (entries: RecentSearch[], entry: RecentSearch) =>
+  entries.filter((row) => identity(row) !== identity(entry));
+
 /** The artworks, artists, museums, exhibitions, tags and people opened from Search, newest first. */
 export function useRecentSearches() {
   const installation = useSyncExternalStore(subscribeOwner, anonymousOwner, anonymousOwner);
-  const [history, setHistory] = useState<History>({ installation, entries: [] });
-  const recent = history.installation === installation ? history.entries : [];
+  const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   useEffect(() => {
-    let live = true;
-    void readRecentSearches().then((entries) => {
-      if (live) setHistory({ installation, entries });
-    });
-    const listener = (next: History) => {
-      if (live && next.installation === installation) setHistory(next);
-    };
-    saved.add(listener);
-    return () => {
-      live = false;
-      saved.delete(listener);
-    };
+    if (history?.installation !== installation) load(installation);
   }, [installation]);
-  const save = (entries: RecentSearch[]) => {
-    if (installation !== anonymousOwner()) return;
-    for (const listener of saved) listener({ installation, entries });
-    setSetting(KEY, JSON.stringify(entries)).catch((cause) =>
-      reportError(cause, "search.recent.save", { level: "warning" }),
-    );
-  };
-  const others = (entry: RecentSearch) => recent.filter((row) => identity(row) !== identity(entry));
   return {
-    recent,
-    remember: (entry: RecentSearch) => save([entry, ...others(entry)].slice(0, LIMIT)),
-    forget: (entry: RecentSearch) => save(others(entry)),
+    recent: current?.installation === installation && current.status === "ready" ? current.entries : NONE,
+    remember: (entry: RecentSearch) =>
+      update(installation, (entries) => [entry, ...others(entries, entry)].slice(0, LIMIT)),
+    forget: (entry: RecentSearch) => update(installation, (entries) => others(entries, entry)),
   };
 }

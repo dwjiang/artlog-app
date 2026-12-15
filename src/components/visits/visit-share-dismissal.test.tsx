@@ -22,7 +22,7 @@ const mockVisit = {
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({ owner: mockVisit.owner, visits: [mockVisit], loading: false }),
 }));
-const mockEdit = jest.fn();
+const mockEdit = jest.fn(() => true);
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () =>
     ({

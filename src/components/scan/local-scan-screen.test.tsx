@@ -66,6 +66,7 @@ jest.mock("@/lib/venue/use-venue", () => ({
   useVenue: () => ({ status: "resolved" }),
   visitByDefault: () => true,
   visitForSave: (...args: unknown[]) => mockVisitForSave(...args),
+  linkVisitForSave: async (...args: unknown[]) => ({ visit: await mockVisitForSave(...args), outcome: "started" }),
   openVisitLocalId: () => undefined,
 }));
 beforeEach(() => {
@@ -276,6 +277,27 @@ it("keeps every other painting available when switching cached matches", async (
   expect(screen.getByRole("button", { name: /^Haystacks, Claude Monet/ })).toBeOnTheScreen();
 });
 
+it("offers to keep just the photo after choosing manual entry over a cached match until details are typed", async () => {
+  await enqueuePendingScan(row("offline-manual", { status: "queued" }));
+  await cacheOfflineResult("offline-manual", confidentScan);
+  const alert = jest.spyOn(Alert, "alert");
+  await render(<LocalScanScreen localId="offline-manual" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Not right?" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Enter details manually" }));
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
+  await complete("offline-manual");
+  await fireEvent.press(await screen.findByRole("button", { name: "View the online result" }));
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/result/[scanId]",
+    params: { scanId: "scan-offline-manual" },
+  });
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Pond at dusk");
+  expect(screen.getByRole("button", { name: "Save with these details" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "View the online result" }));
+  expect(alert).toHaveBeenCalledWith("Discard your edits?", expect.any(String), expect.any(Array));
+});
+
 it("keeps a manual draft on completion, then saves it before opening the result", async () => {
   await enqueuePendingScan(row("draft-completion", { status: "queued" }));
   const alert = jest.spyOn(Alert, "alert");
@@ -401,7 +423,7 @@ it("opens the detail fields at once when the person chose to enter details, even
   });
 });
 
-it("shows the queued capture as waiting for signal, sends the label offline and saves with optional details", async () => {
+it("shows the queued capture as waiting for signal, opens its label and saves with optional details", async () => {
   await render(<LocalScanScreen localId="cap-queued" />);
   expect(await screen.findByText(WAITING_TITLE)).toBeOnTheScreen();
   expect(screen.getByText(WAITING_LINE)).toBeOnTheScreen();
@@ -411,7 +433,7 @@ it("shows the queued capture as waiting for signal, sends the label offline and 
   await fireEvent.press(screen.getByRole("button", { name: LABEL_NOW }));
   expect(mockPush).toHaveBeenCalledWith({
     pathname: "/label/[scanId]",
-    params: { scanId: "local-cap-queued", offline: "1" },
+    params: { scanId: "local-cap-queued" },
   });
   expect(
     screen.getByRole("button", {
@@ -483,7 +505,7 @@ it.each([
   await fireEvent.press(screen.getByRole("button", { name: LABEL_NOW }));
   expect(mockPush).toHaveBeenCalledWith({
     pathname: "/label/[scanId]",
-    params: { scanId: `local-${localId}`, offline: "1" },
+    params: { scanId: `local-${localId}` },
   });
 
   await complete(localId);
@@ -557,6 +579,85 @@ it.each([
   );
   expect(screen.queryByText(WAITING_TITLE)).toBeNull();
   expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+});
+
+it("keeps a capture whose retries ran out on this phone instead of reopening the scan an earlier attempt left", async () => {
+  await enqueuePendingScan(
+    row("cap-exhausted", {
+      status: "failed",
+      lastError: "bad_features",
+      attempts: 5,
+      scanId: "scan-earlier" as Id<"scans">,
+    }),
+  );
+  await render(<LocalScanScreen localId="cap-exhausted" />);
+  expect(await screen.findByText(FAILED_TITLE)).toBeOnTheScreen();
+  expect(screen.getByText("The photo couldn’t be read. Try scanning the painting again.")).toBeOnTheScreen();
+  expect(screen.queryByText("Your result is ready")).toBeNull();
+  expect(mockReplace).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole("button", { name: RETRY_BUTTON }));
+  expect(mockRetry).toHaveBeenCalledWith("cap-exhausted");
+});
+
+it("opens the online result without asking once edits to a cached match are undone", async () => {
+  await enqueuePendingScan(row("offline-reverted", { status: "queued" }));
+  await cacheOfflineResult("offline-reverted", confidentScan);
+  const alert = jest.spyOn(Alert, "alert");
+  await render(<LocalScanScreen localId="offline-reverted" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Edit Details" }));
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Water Lilies at dusk");
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Water Lilies");
+  await complete("offline-reverted");
+  await fireEvent.press(await screen.findByRole("button", { name: "View the online result" }));
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/result/[scanId]",
+    params: { scanId: "scan-offline-reverted" },
+  });
+});
+
+it("forgets edits to a cached match once a runner-up replaces it", async () => {
+  await enqueuePendingScan(row("offline-replaced", { status: "queued" }));
+  await cacheOfflineResult("offline-replaced", confidentScan);
+  const alert = jest.spyOn(Alert, "alert");
+  await render(<LocalScanScreen localId="offline-replaced" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Edit Details" }));
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Water Lilies at dusk");
+  await fireEvent.press(screen.getByRole("button", { name: "Not right?" }));
+  await fireEvent.press(screen.getByRole("button", { name: /^Haystacks, Claude Monet/ }));
+  const [{ params }] = mockPush.mock.lastCall as [{ params: { id: string } }];
+  const preview = getMatchPreview(params.id)!;
+  await act(async () => preview.onChoose(preview.candidate));
+  expect(screen.getByRole("header", { name: "Haystacks" })).toBeOnTheScreen();
+  await complete("offline-replaced");
+  await fireEvent.press(await screen.findByRole("button", { name: "View the online result" }));
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/result/[scanId]",
+    params: { scanId: "scan-offline-replaced" },
+  });
+});
+
+it("forgets a waiting-form draft once the on-device match replaces the form", async () => {
+  await enqueuePendingScan(row("offline-late", { status: "queued" }));
+  const alert = jest.spyOn(Alert, "alert");
+  await render(<LocalScanScreen localId="offline-late" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
+  await fireEvent.changeText(await screen.findByLabelText("Title"), "Pond at dusk");
+  await act(async () => {
+    await cacheOfflineResult("offline-late", confidentScan);
+    for (const listener of databaseListeners) {
+      listener({ tableName: "offlineScanResults", databaseName: "artlog.db", databaseFilePath: "", rowId: 1 });
+    }
+  });
+  expect(await screen.findByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
+  await complete("offline-late");
+  await fireEvent.press(await screen.findByRole("button", { name: "View the online result" }));
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/result/[scanId]",
+    params: { scanId: "scan-offline-late" },
+  });
 });
 
 it("says when the capture is no longer on this phone", async () => {

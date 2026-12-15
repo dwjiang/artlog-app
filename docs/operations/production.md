@@ -122,6 +122,30 @@ npx convex run review:decideReport '{"reportId":"<report ID>","operator":"<revie
 a comment, hides a wall item or post, or deactivates a profile; `dismiss` retains
 it. Inspect the report before choosing the action.
 
+Removing an artwork's generated description, transcript or audio holds the
+artwork for review. `review:listFactSheetHolds` lists every held artwork with its
+causes (`correction`, `conflicts`, `report`, `takedown`);
+`review:replaceFactSheet` lifts all of them except corrections still open.
+
+## Device bans
+
+Device bans are permanent: no function lifts one, and the removal job that
+`revert:revertDevice` starts deletes the device's contributions for good. To let
+a mistakenly banned device back in, wait for its removal job to finish:
+
+```sh
+npx convex run revert:removalProgress '{"deviceId":"<device ID>"}' --prod --env-file .context/production-target.env
+```
+
+The job is done when `phase` is `complete`, or when the query returns `null` for
+a banned device, because retention deletes a complete job's record 30 days after
+`completedAt`. A `stalled` job completes only after `revert:revertDevice` runs
+again for the device. Once the job is done, set the device's `banned` to `false`
+and remove its `bannedReason` in the dashboard, then delete the device's
+`deviceRemovals` row if it remains. A complete job has no `removalDependencies`
+left, and while its row exists `revert:revertDevice` starts no new job, so a
+later ban would leave the device's newer contributions in place.
+
 ## App Review test friend
 
 Seed the test friend described in [social-and-journal.md](../social-and-journal.md)

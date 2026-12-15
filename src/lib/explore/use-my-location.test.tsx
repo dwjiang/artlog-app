@@ -5,10 +5,12 @@ import type { Located } from "@/lib/venue/use-venue";
 import { useMyLocationAction } from "./use-my-location";
 
 const mockResolve = jest.fn<Promise<Located>, []>();
-const mockChooseCity = jest.fn();
+const mockFollow = jest.fn((locate: () => Promise<Located>) => locate());
 const mockErrorToast = jest.fn();
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ resolve: mockResolve }) }));
-jest.mock("./use-explore", () => ({ chooseCity: (...args: unknown[]) => mockChooseCity(...args) }));
+jest.mock("./use-explore", () => ({
+  followPhoneWhenLocated: (locate: () => Promise<Located>) => mockFollow(locate),
+}));
 jest.mock("@/lib/ui/toast", () => ({
   showToast: jest.fn(),
   showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
@@ -19,7 +21,8 @@ jest.mock("expo-location", () => ({
 }));
 
 beforeEach(() => {
-  for (const mock of [mockResolve, mockChooseCity, mockErrorToast]) mock.mockReset();
+  for (const mock of [mockResolve, mockErrorToast]) mock.mockReset();
+  mockFollow.mockClear();
 });
 
 it("follows the phone again without a message when the fix comes back", async () => {
@@ -28,7 +31,7 @@ it("follows the phone again without a message when the fix comes back", async ()
   expect(result.current.label).toBe("My Location");
   result.current.onPress();
   await waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(1));
-  expect(mockChooseCity).toHaveBeenCalledWith(undefined);
+  expect(mockFollow).toHaveBeenCalledWith(mockResolve);
   expect(mockErrorToast).not.toHaveBeenCalled();
 });
 

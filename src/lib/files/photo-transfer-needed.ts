@@ -1,10 +1,40 @@
 import { File, Paths } from "expo-file-system";
 
+import type { ArtworkPhoto } from "@/db/schema";
+import { reportTransferFailure } from "@/lib/account/photo-transfer-failures";
+import { tagFailure } from "@/lib/failure-step";
+
 export function photoFileExists(path: string | null): boolean {
   return !!path && new File(Paths.document, path).exists;
 }
 
-export function photoTransferNeeded(path: string | null, storageId: string | null): boolean {
-  if (!storageId) return !!path;
-  return !photoFileExists(path);
+/**
+ * Whether a sweep can still move this photo. A photo kept only on this phone whose file is gone can never upload, so it
+ * stays out of the sweeps instead of failing each one and holding the whole transfer queue in backoff.
+ */
+export function photoTransferNeeded(path: string | null, storageId: string | null, kind: "crop" | "album"): boolean {
+  if (storageId) return !photoFileExists(path);
+  if (!path) return false;
+  if (photoFileExists(path)) return true;
+  const missing = new Error("Photo file is missing");
+  tagFailure(missing, { step: "read_source", source_exists: false });
+  reportTransferFailure(missing, kind, "upload");
+  return false;
+}
+
+/**
+ * An album photo whose file on this phone or server copy is gone, with no crop backup to restore it from. It stays in
+ * the album, but it is never pending: publishers leave it out instead of waiting for a transfer that cannot happen.
+ * A row that never had a source here is still waiting for the phone that took it to upload its bytes.
+ */
+export function photoUnrecoverable(
+  photo: Pick<ArtworkPhoto, "path" | "storageId" | "recoveryStorageId">,
+  cropStorageId: string | null,
+): boolean {
+  return (
+    !photo.storageId
+    && (photo.path !== null || photo.recoveryStorageId !== null)
+    && !photoFileExists(photo.path)
+    && (!photo.recoveryStorageId || photo.recoveryStorageId !== cropStorageId)
+  );
 }

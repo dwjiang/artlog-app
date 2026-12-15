@@ -279,6 +279,23 @@ it("keeps the entered name and retries when saving fails", async () => {
   expect(await getLocalProfileName()).toBe("Alex");
 });
 
+it("closes after saving the name even when marking the welcome as seen fails, like the other exits", async () => {
+  const failure = new Error("Disk unavailable");
+  await render(<WelcomeScreen />);
+  await reachNamePage();
+  const write = settings.setSetting;
+  jest
+    .spyOn(settings, "setSetting")
+    .mockImplementation((key, value) => (key === "welcome-seen" ? Promise.reject(failure) : write(key, value)));
+  await fireEvent.changeText(screen.getByLabelText("Name"), "Alex");
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+  expect(reportError).toHaveBeenCalledWith(failure, "account.welcome.save");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await getLocalProfileName()).toBe("Alex");
+  expect(await settings.getSetting("welcome-seen")).toBeUndefined();
+});
+
 /** Reaches the sign-in page, signs in with Apple, and reports the linked account the way the account hook does. */
 async function signInDuringOnboarding(hasProfile: boolean) {
   const tree = () => (
@@ -316,6 +333,24 @@ it("continues a new account from onboarding into profile setup", async () => {
   expect(mockBack).not.toHaveBeenCalled();
   expect(mockPush).not.toHaveBeenCalled();
   expect(await settings.getSetting("welcome-seen")).toBe("true");
+});
+
+it("keeps a guest on the sign-in page while the account links, so the consent cannot change underneath it", async () => {
+  const tree = () => <WelcomeScreen />;
+  const view = await render(tree());
+  await fireEvent.press(screen.getByRole("button", { name: "Get started" }));
+  await continueThroughPermissions();
+  await fireEvent.press(screen.getByRole("button", { name: "Continue with Apple" }));
+  mockAccount = { ...mockAccount, busy: true };
+  await view.rerender(tree());
+  expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Not Now" })).toBeDisabled();
+
+  // A failed sign-in leaves the guest free to go back and change the answer.
+  mockAccount = { ...mockAccount, busy: false };
+  await view.rerender(tree());
+  await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("header", { name: "Keep posts safe." })).toBeOnTheScreen();
 });
 
 it("takes a signed-in account through the permissions and safety checks only", async () => {

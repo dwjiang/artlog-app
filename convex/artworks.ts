@@ -6,7 +6,7 @@ import { pageArgs, pagination } from "../shared/journal/contracts";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
-import { CLAIM_MS, docentStatusOf, FAILED_RESEARCH_RETRY_MS } from "./docent";
+import { docentStatusOf, researchRun, researchWanted, startResearch } from "./docent";
 import { internalMutation, mutation } from "./functions";
 import { artistByKey, artworkSearchFields } from "./lib/artists";
 import { readArtworkContent } from "./lib/artworkContent";
@@ -77,7 +77,7 @@ export const enrichment = query({
     const script = entry && scriptCurrent(entry, artwork) ? entry : null;
     return {
       docent: content?.docent?.en,
-      docentWriting: !content?.docent?.en && artwork.enrichClaimedAt !== undefined && !artwork.factSheetNeedsReview,
+      docentWriting: !content?.docent?.en?.length && researchRun(artwork).state === "claimed",
       docentStatus: docentStatusOf(artwork, content),
       docentGeneration: artwork.enrichGeneration,
       factSheet: content?.factSheet?.map(toFactChip),
@@ -200,28 +200,14 @@ export const get = query({
 
 // Opening a work starts missing research. Successful empty research isn't repeated; a failed run waits before an
 // open retries it, but "Try again" (`retry`) asks at once. Runs stay subject to the per-device limit and daily spend
-// cap. True when a run starts.
-
+// cap. True when a run starts: its claim lands with this call, so the page reads it as writing at once.
 export const research = mutation({
   args: { artworkId: v.id("artworks"), retry: v.optional(v.boolean()) },
   returns: v.boolean(),
   handler: async (ctx, { artworkId, retry }) => {
     const device = await requireDevice(ctx);
     const artwork = await ctx.db.get("artworks", artworkId);
-    const now = Date.now();
-    if (
-      !artwork
-      || artwork.retiredAt
-      || artwork.identityStatus !== "established"
-      || artwork.factSheetNeedsReview
-      || artwork.docentNoSources
-      || (artwork.enrichClaimedAt !== undefined && artwork.enrichClaimedAt > now - CLAIM_MS)
-      || (!retry && artwork.docentFailedAt !== undefined && artwork.docentFailedAt > now - FAILED_RESEARCH_RETRY_MS)
-    ) {
-      return false;
-    }
-    if ((await readArtworkContent(ctx, artwork))?.docent?.en?.length) return false;
-    await ctx.scheduler.runAfter(0, internal.docent.ensure, { artworkId, deviceId: device._id });
-    return true;
+    if (!artwork || !researchWanted(researchRun(artwork), Date.now(), { retry })) return false;
+    return startResearch(ctx, artworkId, device._id);
   },
 });

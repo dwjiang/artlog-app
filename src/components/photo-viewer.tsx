@@ -43,6 +43,10 @@ const SETTLE = { reduceMotion: ReduceMotion.System } as const;
 // The picture shrinks a little as a dismissing drag pulls it away, as in Photos.
 const DISMISS_SHRINK = 0.2;
 
+// The one-finger drag: panning a zoomed picture from where it started, dragging the fitted picture, frozen once a pinch
+// joins it (the pinch owns the picture until the finger lifts), or exiting after a release that closes the viewer.
+type Drag = { mode: "idle" | "dragging" | "frozen" | "exiting" } | { mode: "panning"; start: Point };
+
 export type PhotoViewerProps = {
   visible: boolean;
   uri: string;
@@ -85,8 +89,7 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
   const pinchStart = useSharedValue({ scale: 1, offset: { x: 0, y: 0 }, focal: { x: 0, y: 0 } });
-  // A drag that a pinch joined stops moving the picture until its finger lifts; the pinch owns the picture by then.
-  const panStart = useSharedValue({ x: 0, y: 0, zoomed: false, pinched: false });
+  const drag = useSharedValue<Drag>({ mode: "idle" });
 
   useEffect(() => {
     const next = { frame: { width, height }, fitted: { width: fitted.width, height: fitted.height } };
@@ -96,17 +99,19 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
       cancelAnimation(scale);
       cancelAnimation(x);
       cancelAnimation(y);
-      cancelAnimation(dragX);
-      cancelAnimation(dragY);
       const settled = settledZoom(scale.get(), { x: x.get(), y: y.get() }, next.fitted, next.frame);
       layout.set(next);
       scale.set(settled.scale);
       x.set(settled.offset.x);
       y.set(settled.offset.y);
+      // Cancelling the exit would keep the viewer open with the picture snapped back.
+      if (drag.get().mode === "exiting") return;
+      cancelAnimation(dragX);
+      cancelAnimation(dragY);
       dragX.set(0);
       dragY.set(0);
     });
-  }, [layout, scale, x, y, dragX, dragY, width, height, fitted.width, fitted.height]);
+  }, [layout, scale, x, y, dragX, dragY, drag, width, height, fitted.width, fitted.height]);
 
   const close = () => onClose();
   const zoomTo = (target: { scale: number; offset: Point }) => {
@@ -127,7 +132,8 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
       cancelAnimation(scale);
       cancelAnimation(x);
       cancelAnimation(y);
-      panStart.set({ ...panStart.get(), pinched: true });
+      const { mode } = drag.get();
+      if (mode === "panning" || mode === "dragging") drag.set({ mode: "frozen" });
       pinchStart.set({
         scale: scale.get(),
         offset: { x: x.get(), y: y.get() },
@@ -156,36 +162,38 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
 
   // Two fingers belong to the pinch, which also moves the picture with them.
   const pan = Gesture.Pan()
+    .withTestId("photo-viewer-pan")
     .maxPointers(1)
     .onStart(() => {
       cancelAnimation(x);
       cancelAnimation(y);
       cancelAnimation(dragX);
       cancelAnimation(dragY);
-      panStart.set({ x: x.get(), y: y.get(), zoomed: scale.get() > 1.01, pinched: false });
+      drag.set(scale.get() > 1.01 ? { mode: "panning", start: { x: x.get(), y: y.get() } } : { mode: "dragging" });
     })
     .onUpdate((event) => {
-      const start = panStart.get();
-      if (start.pinched) return;
-      if (start.zoomed) {
+      const current = drag.get();
+      if (current.mode === "panning") {
         const { frame, fitted: shown } = layout.get();
         const limits = panLimits(shown, frame, scale.get());
-        x.set(rubberBand(start.x + event.translationX, limits.x));
-        y.set(rubberBand(start.y + event.translationY, limits.y));
-      } else {
+        x.set(rubberBand(current.start.x + event.translationX, limits.x));
+        y.set(rubberBand(current.start.y + event.translationY, limits.y));
+      } else if (current.mode === "dragging") {
         dragX.set(event.translationX);
         dragY.set(event.translationY);
       }
     })
     .onEnd((event) => {
       const { frame, fitted: shown } = layout.get();
-      const start = panStart.get();
-      if (start.pinched) {
+      const { mode } = drag.get();
+      if (mode === "frozen") {
+        drag.set({ mode: "idle" });
         dragX.set(withSpring(0, SETTLE));
         dragY.set(withSpring(0, SETTLE));
         return;
       }
-      if (start.zoomed) {
+      if (mode === "panning") {
+        drag.set({ mode: "idle" });
         const limits = panLimits(shown, frame, scale.get());
         x.set(
           withDecay({ velocity: event.velocityX, clamp: [-limits.x, limits.x], rubberBandEffect: true, ...SETTLE }),
@@ -196,6 +204,7 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
         return;
       }
       if (shouldDismiss(event.translationY, event.velocityY, frame.height)) {
+        drag.set({ mode: "exiting" });
         if (reduced) {
           scheduleOnRN(close);
           return;
@@ -208,6 +217,7 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
         );
         return;
       }
+      drag.set({ mode: "idle" });
       dragX.set(withSpring(0, { velocity: event.velocityX, ...SETTLE }));
       dragY.set(withSpring(0, { velocity: event.velocityY, ...SETTLE }));
     });

@@ -123,6 +123,14 @@ it("shows no history section before anything has finished playing", async () => 
   expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 });
 
+it("shows the list once history is cleared before the list could scroll past it", async () => {
+  const { rerender } = await render(<ListeningQueue onAdd={jest.fn()} />);
+  expect(screen.getByText("Water Lilies")).not.toBeVisible();
+  mockAudio.history = [];
+  await rerender(<ListeningQueue onAdd={jest.fn()} />);
+  expect(screen.getByText("Water Lilies")).toBeVisible();
+});
+
 it("offers saved works from the Up next heading, or as the only row when nothing is queued", async () => {
   const onAdd = jest.fn();
   const { rerender } = await render(<ListeningQueue onAdd={onAdd} />);

@@ -171,6 +171,25 @@ it("keeps layout drafts after a conflict", async () => {
   repository.dispose();
 });
 
+it("keeps a conflicted draft editable and retryable when the latest wall cannot be read", async () => {
+  const { repository, transport } = fixture();
+  await repository.refresh();
+  repository.setLayoutDraft(draft);
+  transport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
+  transport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await expect(repository.publishLayout()).rejects.toThrow("Network request failed");
+  expect(repository.getSnapshot()).toMatchObject({ acknowledged: wall, layoutDraft: draft, pending: false });
+
+  repository.setLayoutDraft({ ...draft, color: "#654321" });
+  transport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
+  transport.getMine.mockResolvedValueOnce({ ...wall, revision: 7 });
+  await expect(repository.publishLayout()).rejects.toMatchObject({ data: { code: "conflict" } });
+  await repository.publishLayout();
+  expect(transport.setLayout.mock.calls.map(([input]) => input.revision)).toEqual([1, 1, 7]);
+  expect(repository.getSnapshot()).toMatchObject({ layoutDraft: null, pending: false });
+  repository.dispose();
+});
+
 it("ignores older reads and rejects reads from a switched account", async () => {
   const f = fixture();
   const first = deferred<OwnerWall>();

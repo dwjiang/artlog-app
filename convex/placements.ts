@@ -12,15 +12,17 @@ import { readObjectOrb, patchObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
 import { currentPlacement, loadCurrentPlacement } from "./lib/placements";
 import { loadProposalEvidence, MAX_EVIDENCE_SCANS, replaceProposalEvidence } from "./lib/proposalEvidence";
-import { recognitionPartition } from "./lib/recognitionEligibility";
+import { isLiveObject, recognitionPartition } from "./lib/recognitionEligibility";
 import { proposalStatus } from "./lib/validators";
 import { insertArchivedVector } from "./lib/vectorStore";
 import { isVenueOptedOut } from "./lib/venueOptOut";
+import { beginRevert } from "./revert";
 import { getEmbedding, requireEmbedding } from "./scanEmbeddings";
 import schema from "./schema";
 
 const DAY = 86_400_000;
 const MAX_CLOSED_PLACEMENTS = 100;
+const REASSESS_PAGE = 16;
 
 export function readyForReview(deviceIds: Id<"devices">[], firstSeenAt: number, lastSeenAt: number): boolean {
   const devices = new Set(deviceIds).size;
@@ -116,13 +118,7 @@ export async function proposePlacementFromScan(
 ): Promise<null> {
   const { scan, objectId, proposedVenueId, deviceId } = input;
   const object = await ctx.db.get("objects", objectId);
-  if (
-    !object
-    || object.reverted
-    || object.mergedInto
-    || scan.deviceId !== deviceId
-    || scan.venueId !== proposedVenueId
-  ) {
+  if (!object || !isLiveObject(object) || scan.deviceId !== deviceId || scan.venueId !== proposedVenueId) {
     throw new ConvexError({ code: "invalid_scan" });
   }
   if (object.identityStatus !== "established") return null;
@@ -212,7 +208,7 @@ export const commitReview = internalMutation({
         throw new ConvexError({ code: "invalid_proposal_evidence" });
       }
       const object = await ctx.db.get("objects", proposal.objectId);
-      if (!object || object.reverted || object.mergedInto) {
+      if (!object || !isLiveObject(object)) {
         throw new ConvexError({ code: "object_not_found" });
       }
       const artwork = await ctx.db.get("artworks", object.artworkId);
@@ -349,7 +345,7 @@ export const revertMove = internalMutation({
     if (superseded && current.to === undefined) return null;
     const resumeAt = superseded ? current.to! + 1 : undefined;
     const object = await ctx.db.get("objects", proposal.objectId);
-    if (!object || object.reverted || object.mergedInto) return null;
+    if (!object || !isLiveObject(object)) return null;
     const pending = [{ proposalId, placementIds: proposal.promotion.closedPlacementIds }];
     const visited = new Set<Id<"placementProposals">>();
     while (pending.length > 0) {
@@ -409,6 +405,21 @@ export const listProposals = internalQuery({
   },
 });
 
+// Evidence can lapse without a write to its proposal (an expired scan vector, a later rejection), so the stored
+// readiness the review queue reads is re-derived after each vector expiry sweep.
+export const reassessReadyProposals = internalMutation({
+  args: { cursor: cursorArg },
+  returns: cursorArg,
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db
+      .query("placementProposals")
+      .withIndex("by_status_readyForReview", (q) => q.eq("status", "pending").eq("readyForReview", true))
+      .paginate({ cursor, numItems: REASSESS_PAGE });
+    for (const proposal of page.page) await reassessProposal(ctx, proposal._id);
+    return page.isDone ? null : page.continueCursor;
+  },
+});
+
 export async function reassessProposal(ctx: MutationCtx, proposalId: Id<"placementProposals">): Promise<void> {
   const proposal = await ctx.db.get("placementProposals", proposalId);
   if (!proposal || proposal.status === "rejected" || proposal.revertedAt !== undefined) {
@@ -440,11 +451,7 @@ export async function reassessProposal(ctx: MutationCtx, proposalId: Id<"placeme
   } else {
     await ctx.db.patch("placementProposals", proposalId, { revertedAt: Date.now() });
     const placement = proposal.promotion ? await ctx.db.get("placements", proposal.promotion.placementId) : null;
-    if (placement) {
-      await ctx.scheduler.runAfter(0, internal.revert.revertObjectById, {
-        objectId: placement.objectId,
-        reason: "proposal_evidence_removed",
-      });
-    }
+    const object = placement ? await ctx.db.get("objects", placement.objectId) : null;
+    if (object) await beginRevert(ctx, object, "proposal_evidence_removed");
   }
 }

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
+import HlsPlayer, { ErrorDetails, ErrorTypes, Events, type ErrorData } from "hls.js";
+
 import { followPhone } from "./phone-narration-player.ts";
 
 const narration = { src: "sessions/phone/narration/render.mp3", live: false, playing: true, position: 12, rate: 1.5 };
@@ -132,3 +134,97 @@ await test("stopping cancels the download and prevents late playback or retries"
   assert.equal(audio.src, "");
   assert.equal(audio.paused, true);
 });
+
+await test("reloads a live narration once hls.js gives up on it", async (t) => {
+  const { phone } = setup(t);
+  t.mock.method(HlsPlayer, "isSupported", () => true);
+  const players: HlsPlayer[] = [];
+  t.mock.method(HlsPlayer.prototype, "loadSource", function (this: HlsPlayer) {
+    players.push(this);
+  });
+  t.mock.method(HlsPlayer.prototype, "attachMedia", () => undefined);
+  const fail = (fatal: boolean) =>
+    players.at(-1)?.trigger(Events.ERROR, {
+      type: ErrorTypes.NETWORK_ERROR,
+      details: ErrorDetails.MANIFEST_LOAD_ERROR,
+      fatal,
+      error: new Error("404"),
+    } as ErrorData);
+
+  phone.follow({ ...narration, src: "narration/playlist?artworkId=a1&render=r1", live: true });
+  fail(false);
+  t.mock.timers.tick(2000);
+  assert.equal(players.length, 1);
+
+  fail(true);
+  t.mock.timers.tick(2000);
+  assert.equal(players.length, 2);
+  t.mock.timers.tick(2000);
+  assert.equal(players.length, 2);
+});
+
+async function playLoaded(t: TestContext, report: typeof narration & { leaseMs?: number }) {
+  const { audio, phone } = setup(t);
+  const clock = { now: 0 };
+  t.mock.method(performance, "now", () => clock.now);
+  t.mock.method(globalThis, "fetch", async () => audioResponse());
+  phone.follow(report);
+  await settle();
+  audio.readyState = audio.HAVE_METADATA;
+  audio.dispatchEvent(new Event("loadedmetadata"));
+  assert.equal(audio.paused, false);
+  return { audio, phone, clock };
+}
+
+await test("holds a narration the phone stops renewing where its lease ran out, until the next report", async (t) => {
+  const { audio, phone, clock } = await playLoaded(t, { ...narration, leaseMs: 8000 });
+
+  clock.now = 6000;
+  t.mock.timers.tick(2000);
+  assert.equal(audio.paused, false);
+
+  clock.now = 9000;
+  t.mock.timers.tick(2000);
+  assert.equal(audio.paused, true);
+  assert.equal(audio.currentTime, narration.position + 8 * narration.rate);
+
+  phone.follow({ ...narration, position: 30, leaseMs: 8000 });
+  assert.equal(audio.paused, false);
+  assert.equal(audio.currentTime, 30);
+});
+
+await test("keeps playing a narration from a phone that reports only changes", async (t) => {
+  const { audio, clock } = await playLoaded(t, narration);
+
+  clock.now = 60_000;
+  t.mock.timers.tick(2000);
+  assert.equal(audio.paused, false);
+  assert.equal(audio.currentTime, narration.position + 60 * narration.rate);
+});
+
+await test("leaves a small lag alone when the phone renews its report, but follows the phone's seeks", async (t) => {
+  const { audio, phone, clock } = await playLoaded(t, { ...narration, leaseMs: 8000 });
+
+  clock.now = 3000;
+  audio.currentTime = 16;
+  phone.follow({ ...narration, position: 16.5, leaseMs: 8000 });
+  assert.equal(audio.currentTime, 16);
+  assert.equal(audio.paused, false);
+
+  phone.follow({ ...narration, position: 31.5, leaseMs: 8000 });
+  assert.equal(audio.currentTime, 31.5);
+});
+
+for (const [change, report] of [
+  ["pause", { playing: false }],
+  ["rate change", { rate: 1 }],
+] as const) {
+  await test(`lines up a small lag when the phone reports a ${change}`, async (t) => {
+    const { audio, phone, clock } = await playLoaded(t, { ...narration, leaseMs: 8000 });
+
+    clock.now = 3000;
+    audio.currentTime = 16;
+    phone.follow({ ...narration, position: 16.5, leaseMs: 8000, ...report });
+    assert.equal(audio.currentTime, 16.5);
+  });
+}

@@ -21,3 +21,11 @@ it("consumes a setting once, including when callers request it concurrently", as
   expect(answers).toEqual(["on", undefined]);
   expect(await repo.getSetting("pending-answer")).toBeUndefined();
 });
+
+it("writes a compared setting only while it still holds the value the caller read", async () => {
+  expect(await repo.compareAndSetSetting("avatar", undefined, "klee")).toBe("klee");
+  expect(await repo.compareAndSetSetting("avatar", undefined, "vermeer")).toBe("klee");
+  expect(await repo.compareAndSetSetting("avatar", "retired", "vermeer")).toBe("klee");
+  expect(await repo.compareAndSetSetting("avatar", "klee", "vermeer")).toBe("vermeer");
+  expect(await repo.getSetting("avatar")).toBe("vermeer");
+});

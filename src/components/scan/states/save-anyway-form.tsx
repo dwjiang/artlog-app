@@ -9,10 +9,11 @@ import { CapturePhotosButton } from "@/components/scan/capture-photos-button";
 import { FieldsForm } from "@/components/scan/result/fields-form";
 import { SaveBar } from "@/components/scan/result/save-bar";
 import type { SaveResultInput } from "@/lib/result/save";
-import { canSave, draftFromCandidate, type SnapshotDraft } from "@/lib/result/snapshot";
+import { canSave, draftChanged, draftFromCandidate, type SnapshotDraft } from "@/lib/result/snapshot";
 
 export type SaveAnywayFormProps = {
   compact?: boolean;
+  disabled?: boolean;
   /** Opens the detail fields at once, for a card the person reached by asking to enter details. */
   initiallyEditing?: boolean;
   captureInput?: Omit<SaveResultInput, "draft">;
@@ -27,6 +28,7 @@ export type SaveAnywayFormProps = {
 /** Blank fields for a card that names no work yet; the title the user types is what gets saved. */
 export function SaveAnywayForm({
   compact = false,
+  disabled: blocked = false,
   initiallyEditing = false,
   captureInput,
   saving,
@@ -36,13 +38,14 @@ export function SaveAnywayForm({
   onViewSaved,
   onDraftChange,
 }: SaveAnywayFormProps) {
-  const [draft, setDraft] = useState(() => draftFromCandidate());
+  const [blank] = useState(() => draftFromCandidate());
+  const [draft, setDraft] = useState(blank);
   const [editing, setEditing] = useState(initiallyEditing);
-  const editable = !saving && !savedId;
+  const editable = !blocked && !saving && !savedId;
   const saveBar = (
     <SaveBar
-      saveLabel={Object.values(draft).some((value) => value.trim()) ? "Save to collection" : "Save photo for later"}
-      canSave={canSave(draft)}
+      saveLabel={draftChanged(draft, blank) ? "Save to collection" : "Save photo for later"}
+      canSave={!blocked && canSave(draft)}
       saving={saving}
       savedId={savedId}
       error={saveError}
@@ -92,7 +95,7 @@ export function SaveAnywayForm({
           onChange={(field, value) => {
             const next = { ...draft, [field]: value };
             setDraft(next);
-            onDraftChange?.(Object.values(next).some((text) => text.trim().length > 0));
+            onDraftChange?.(draftChanged(next, blank));
           }}
         />
       )}

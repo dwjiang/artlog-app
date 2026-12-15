@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx } from "./_generated/server";
 import { backgroundClient, eachConcurrently } from "./exhibitionRefresh";
+import { PICTURE_WAIT_MS } from "./exhibitions";
 import { internalMutation } from "./functions";
 import { isEnabled } from "./lib/flags";
 import { withErrorReporting } from "./lib/observability";
@@ -32,6 +33,12 @@ export const lookUpDue = internalMutation({
       .withIndex("by_imageCheckedAt_finalEndAt", (q) => q.eq("imageCheckedAt", undefined).gte("finalEndAt", asOf))
       .paginate({ cursor: cursor ?? null, numItems: PAGE_SIZE });
     if (page.length === 0) return null;
+    // A scheduled release runs at most once; a show whose release failed would stay hidden while its lookups fail.
+    for (const show of page) {
+      if (show.imagePending && show._creationTime + PICTURE_WAIT_MS <= asOf) {
+        await ctx.db.patch("exhibitions", show._id, { imagePending: undefined });
+      }
+    }
     await ctx.scheduler.runAfter(0, internal.exhibitionImages.lookUpBatch, {
       museumIds: [...new Set(page.map((row) => row.museumId))],
       asOf,

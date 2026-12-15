@@ -15,7 +15,7 @@ import {
   uploadCrop,
 } from "./contribute";
 import { clearLabelDraft, loadLabelDraft } from "./draft";
-import { formStateFromFlow, setFieldValue, unlockField } from "./fields";
+import { formStateFromFlow, setFieldValue } from "./fields";
 
 const mockMutation = jest.fn();
 const mockQuery = jest.fn();
@@ -181,7 +181,7 @@ it("uploads the 256 px crop, signs the exact fields and contributes the capture�
 });
 
 it("re-verifies edited values first and flags the edited fields; no rejection means no resolution", async () => {
-  const state = setFieldValue(unlockField(formStateFromFlow(flow), "title"), "date", "1916–19");
+  const state = setFieldValue(formStateFromFlow(flow), "date", "1916–19");
   await contributeLabel({ scanId, capture, state });
   expect(calls.slice(0, 2)).toEqual(["scans:get", "verify"]);
   expect(mockVerify).toHaveBeenCalledWith({
@@ -192,7 +192,7 @@ it("re-verifies edited values first and flags the edited fields; no rejection me
     "contributions:contribute",
     expect.objectContaining({
       fields: {
-        title: { value: "Water Lilies", edited: true },
+        title: { value: "Water Lilies", edited: false },
         artist: { value: "Claude Monet", edited: false },
         date: { value: "1916–19", edited: true },
       },
@@ -278,7 +278,7 @@ it("re-verifies reverted fields after an earlier upload failed", async () => {
 });
 
 it("keeps edits marked as user edits when reopening after an upload failure", async () => {
-  const state = setFieldValue(unlockField(formStateFromFlow(flow), "title"), "date", "1917");
+  const state = setFieldValue(formStateFromFlow(flow), "date", "1917");
   mockVerify.mockImplementation(async (args) => {
     expect(await loadLabelDraft(scanId)).toEqual(state);
     mockStoredFlow = {
@@ -299,11 +299,21 @@ it("keeps edits marked as user edits when reopening after an upload failure", as
     "contributions:contribute",
     expect.objectContaining({
       fields: expect.objectContaining({
-        title: { value: "Water Lilies", edited: true },
+        title: { value: "Water Lilies", edited: false },
         date: { value: "1917", edited: true },
       }),
     }),
   );
+});
+
+it("keeps the label draft until the shared index answers, then clears it", async () => {
+  const state = setFieldValue(formStateFromFlow(flow), "date", "1917");
+  mockAction.mockRejectedValueOnce(new Error("Network request failed"));
+  await expect(contributeLabel({ scanId, capture, state })).rejects.toThrow("Network request failed");
+  expect(await loadLabelDraft(scanId)).toEqual(state);
+  mockAction.mockResolvedValueOnce({ contributionId: "contrib-1", status: "rejected", reason: "duplicate" });
+  await expect(contributeLabel({ scanId, capture, state })).resolves.toMatchObject({ status: "rejected" });
+  expect(await loadLabelDraft(scanId)).toBeUndefined();
 });
 
 it.each([

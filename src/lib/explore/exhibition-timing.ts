@@ -22,9 +22,9 @@ export const isTiming = (value: unknown): value is ExhibitionTiming =>
 
 export type ExhibitionStatus = { tone: "warning" | "accent" | "muted"; label: string };
 
-/** Lists and countdowns both look back or ahead this far. */
+/** Closing countdowns and "ending soon" counts look ahead this far. */
 const WINDOW_DAYS = 30;
-const JUST_OPENED_DAYS = 14;
+const JUST_OPENED_DAYS = 30;
 
 const DAY = 86_400_000;
 const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
@@ -46,6 +46,12 @@ export const isClosed = (exhibition: Exhibition, today: string) => today > exhib
 
 export const isEndingSoon = (exhibition: Exhibition, today: string) =>
   isRunning(exhibition, today) && days(today, exhibition.endsOn) <= WINDOW_DAYS;
+
+/** The one window both the "Just opened" status label and the "Just opened" list use. */
+export const isJustOpened = (exhibition: Exhibition, today: string) =>
+  isRunning(exhibition, today)
+  && exhibition.startsOn !== undefined
+  && days(exhibition.startsOn, today) <= JUST_OPENED_DAYS;
 
 /** "Oct 1 – Dec 11, 2026", or "Through Dec 11, 2026" for a show listed only with its closing date. */
 export function exhibitionDates(exhibition: Exhibition): string {
@@ -73,7 +79,7 @@ export function exhibitionStatus(exhibition: Exhibition, today: string): Exhibit
             : `Ends in ${Math.floor(left / 7)} weeks`;
     return { tone: "warning", label };
   }
-  if (startsOn && days(startsOn, today) <= JUST_OPENED_DAYS) return { tone: "muted", label: "Just opened" };
+  if (isJustOpened(exhibition, today)) return { tone: "muted", label: "Just opened" };
   return { tone: "muted", label: `Until ${shortDate(exhibition.endsOn)}` };
 }
 
@@ -83,9 +89,7 @@ export function exhibitionsByTiming(exhibitions: Exhibition[], timing: Exhibitio
   }
   const running = exhibitions.filter((exhibition) => isRunning(exhibition, today));
   if (timing === "now") return running.sort(byEnd);
-  return running
-    .filter((exhibition) => exhibition.startsOn && days(exhibition.startsOn, today) <= WINDOW_DAYS)
-    .sort((a, b) => byStart(b, a));
+  return running.filter((exhibition) => isJustOpened(exhibition, today)).sort((a, b) => byStart(b, a));
 }
 
 /** Everything on view, which already leads with what closes soonest, else what opens next. */

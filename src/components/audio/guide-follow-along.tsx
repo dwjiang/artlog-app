@@ -87,8 +87,10 @@ function Script({ track, sentences }: { track: ListeningTrack; sentences: GuideS
   const placed = useRef(false);
   const scrolled = useRef(0);
   const [viewport, setViewport] = useState(0);
-  const [following, setFollowing] = useState(true);
-  const [currentAbove, setCurrentAbove] = useState(false);
+  // Unset while following the voice. Reading on their own, the first sentence at or below where the listener
+  // scrolled to, so the way back points up or down as the voice moves on without the script.
+  const [readingAt, setReadingAt] = useState<number>();
+  const following = readingAt === undefined;
   const timeline = guideTimeline(sentences, audio.duration);
   const current = sentenceAt(timeline, audio.position);
   const cited = citeDocent(sentences, track.work.facts);
@@ -99,14 +101,18 @@ function Script({ track, sentences }: { track: ListeningTrack; sentences: GuideS
     if (following) placed.current = reveal(scroll, offsets.current[current], viewport, placed.current && !reduced);
   }, [current, following, viewport, reduced]);
 
-  function playFrom(index: number) {
-    setFollowing(true);
+  const playFrom = (index: number) => {
+    setReadingAt(undefined);
     void audio.controller.seek(timeline.starts[index], { play: true, clamp: false });
-  }
-  function settle() {
-    const offset = offsets.current[current];
-    if (offset !== undefined) setCurrentAbove(offset < scrolled.current);
-  }
+  };
+  const firstBelowTop = () => {
+    const index = offsets.current.findIndex((offset) => offset >= scrolled.current);
+    return index === -1 ? offsets.current.length : index;
+  };
+  const settle = () => {
+    const index = firstBelowTop();
+    setReadingAt((was) => (was === undefined ? undefined : index));
+  };
 
   return (
     <View style={styles.root}>
@@ -120,7 +126,7 @@ function Script({ track, sentences }: { track: ListeningTrack; sentences: GuideS
           scrolled.current = event.nativeEvent.contentOffset.y;
         }}
         scrollEventThrottle={100}
-        onScrollBeginDrag={() => setFollowing(false)}
+        onScrollBeginDrag={() => setReadingAt(firstBelowTop())}
         onScrollEndDrag={settle}
         onMomentumScrollEnd={settle}
       >
@@ -174,14 +180,14 @@ function Script({ track, sentences }: { track: ListeningTrack; sentences: GuideS
           <SourceList sources={cited.sources} />
         </View>
       </ScrollView>
-      {!following && (
+      {readingAt !== undefined && (
         <MotionPressable
           accessibilityRole="button"
           accessibilityLabel="Back to current line"
-          onPress={() => setFollowing(true)}
+          onPress={() => setReadingAt(undefined)}
           style={styles.backToNow}
         >
-          <AudioIcon name={currentAbove ? "arrow.up" : "arrow.down"} size={14} color={Gallery.accent} />
+          <AudioIcon name={current < readingAt ? "arrow.up" : "arrow.down"} size={14} color={Gallery.accent} />
           <Text variant="button" maxFontSizeMultiplier={CompactBarMaxTextScale} style={styles.backToNowLabel}>
             Back to current line
           </Text>

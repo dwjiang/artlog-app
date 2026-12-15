@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AccessibilityInfo, DeviceEventEmitter } from "react-native";
 
 import { DevTimings } from "@/components/scan/dev-timings";
+import * as settings from "@/db/repos/settings";
 import { getSetting, setSetting } from "@/db/repos/settings";
 
 import { DevTools } from "./dev-tools";
@@ -52,6 +53,8 @@ beforeEach(() => {
     alreadyLoaded: false,
   });
 });
+
+afterEach(() => jest.restoreAllMocks());
 
 it("shows accepted and rejected replay results using the exact same signed request", async () => {
   mockAssertSmoke.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false });
@@ -183,4 +186,25 @@ it("persists the timings switch and hides capture timings when returning to the 
   await view.unmount();
   const scan = await render(<DevTimings timings={{ total: 200, warp: 100 }} />);
   expect(scan.toJSON()).toBeNull();
+});
+
+it("keeps a failed timings save under Capture, where checking App Attest leaves it", async () => {
+  mockAssertSmoke.mockResolvedValue({ ok: true });
+  await setSetting("dev-timings", "true");
+  await render(<DevTools attested />);
+  const toggle = await screen.findByRole("switch", { name: "Show capture timings" });
+  jest.spyOn(settings, "setSetting").mockRejectedValueOnce(new Error("Disk full"));
+  await fireEvent.press(toggle);
+  expect(await screen.findByText("Couldn't save the timings setting. Try again.")).toBeOnTheScreen();
+  expect(screen.getByRole("switch", { name: "Show capture timings" })).toBeChecked();
+  await fireEvent.press(screen.getByRole("button", { name: "Check App Attest" }));
+  expect(screen.getByText("Assertion: accepted · Replay: accepted")).toBeOnTheScreen();
+  expect(screen.getByText("Couldn't save the timings setting. Try again.")).toBeOnTheScreen();
+});
+
+it("says when the timings setting could not load", async () => {
+  jest.spyOn(settings, "getSetting").mockRejectedValueOnce(new Error("Read failed"));
+  await render(<DevTools attested />);
+  expect(await screen.findByText("Couldn't load the timings setting.")).toBeOnTheScreen();
+  expect(screen.getByRole("switch", { name: "Show capture timings" })).toBeDisabled();
 });

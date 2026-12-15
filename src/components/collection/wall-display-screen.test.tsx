@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { ConvexError } from "convex/values";
 
 import { Gallery } from "@/constants/theme";
 import { insertSavedWork } from "@/db/repos/saved-works";
@@ -180,4 +181,51 @@ it("tells the owner when the artwork is not on the wall", async () => {
   };
   await render(<WallDisplayScreen savedId="lilies" />);
   expect(await screen.findByText("This artwork is not on your wall.")).toBeOnTheScreen();
+});
+
+async function failFrameSave(cause: Error) {
+  const draft = {
+    color: "#FCFCF9",
+    items: [{ placementId: "p", saveLocalId: "lilies", layout }],
+  };
+  const discardDrafts = jest.fn();
+  const setError = jest.fn((error: unknown) => {
+    mockWall = { ...mockWall, error: error as string | undefined };
+  });
+  mockWall = {
+    signedIn: true,
+    pieces: [],
+    draft,
+    layoutDraft: draft,
+    repository: {
+      setLayoutDraft: jest.fn(),
+      publishLayout: jest.fn().mockRejectedValue(cause),
+      discardDrafts,
+    } as never,
+    setError,
+  };
+  const view = await render(<WallDisplayScreen savedId="lilies" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Aged Silver" }));
+  await view.rerender(<WallDisplayScreen savedId="lilies" />);
+  return { discardDrafts, setError };
+}
+
+it("names a wall changed on another device and offers to discard the unsaved change", async () => {
+  const { discardDrafts, setError } = await failFrameSave(new ConvexError({ code: "conflict" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Your wall changed on another device. Retry saving to keep your edits, or discard them to use the latest wall.",
+  );
+  expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Discard unsaved change" }));
+  expect(discardDrafts).toHaveBeenCalledTimes(1);
+  expect(setError).toHaveBeenLastCalledWith(undefined);
+});
+
+it("offers only Retry when a frame change fails to save for another reason", async () => {
+  await failFrameSave(new Error("Network request failed"));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Your wall change was not saved. Tap Retry to save these changes.",
+  );
+  expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Discard unsaved change" })).toBeNull();
 });

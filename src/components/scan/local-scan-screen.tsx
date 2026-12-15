@@ -1,7 +1,7 @@
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
@@ -17,6 +17,7 @@ import { isLabelCapture } from "@/lib/capture/photo-draft";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { retryPendingScan } from "@/lib/queue/queue";
+import { localScanStage } from "@/lib/result/local-scan-stage";
 import { useSaveResult } from "@/lib/result/use-save-result";
 
 import { CaptureContextButton } from "./capture-context-button";
@@ -25,8 +26,11 @@ import { CardHeader } from "./result/card-header";
 import { ScanOptionsToolbar } from "./result/scan-options-toolbar";
 import { ScanCropEditor } from "./scan-crop-editor";
 import { FailedCard } from "./states/failed-card";
+import { ResultReady } from "./states/result-ready";
 import { SaveAnywayForm } from "./states/save-anyway-form";
 import { WaitingForSignalCard } from "./states/waiting-for-signal-card";
+import { useAdjustCrop } from "./use-adjust-crop";
+import { useCardEdits } from "./use-card-edits";
 
 export const MISSING_TITLE = "This scan isn’t on this phone anymore";
 
@@ -47,68 +51,40 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
   }, [offlineError]);
   const offlineResult = offlineResults?.find((result) => result.owner === owner)?.result;
   const row = data.find((row) => row.owner === owner);
-  const labelCapture = !manual && !!row?.photoPath && isLabelCapture(row);
-  const pending = row?.status === "queued" || row?.status === "identifying";
-  const scanId = pending ? undefined : row?.scanId;
+  const stage = row && localScanStage(row, { labelCapture: !manual && !!row.photoPath && isLabelCapture(row) });
+  const scanId = stage?.kind === "answered" ? stage.scanId : undefined;
   const { saving, savedId, completion, error: saveError, save } = useSaveResult();
-  const [editingCrop, setEditingCrop] = useState(false);
-  const [hasDraft, setHasDraft] = useState(false);
+  const offlineCard = row && offlineResult && !manual && !completion;
+  // The on-device match replaces the save-anyway form, so that form's draft is gone.
+  const edits = useCardEdits(offlineCard ? undefined : localId);
+  const hasDraft = edits.hasEdits;
+  const { editingCrop, adjustCrop, cancelCrop } = useAdjustCrop(edits);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string>();
   const retryPending = useRef(false);
   const keepForm = manual || hasDraft || saving || !!savedId || !!offlineResult;
 
   useEffect(() => {
-    if (isActive && labelCapture) {
+    if (!isActive) return;
+    if (stage?.kind === "label") {
       router.replace({
         pathname: "/label/[scanId]",
         params: { scanId: `local-${localId}` },
       });
-      return;
-    }
-    if (isActive && scanId && !keepForm && !editingCrop) {
+    } else if (scanId && !keepForm && !editingCrop) {
       router.replace({ pathname: "/result/[scanId]", params: { scanId } });
     }
-  }, [isActive, router, scanId, keepForm, labelCapture, localId, editingCrop]);
+  }, [isActive, router, scanId, keepForm, stage?.kind, localId, editingCrop]);
 
   function openResult() {
     if (!scanId || saving) return;
-    const open = () => router.replace({ pathname: "/result/[scanId]", params: { scanId } });
-    if (hasDraft && !savedId) {
-      Alert.alert(
-        "Discard your edits?",
-        "Save your entry first to keep these details, or discard them to view the result.",
-        [
-          { text: "Keep Editing", style: "cancel" },
-          { text: "Discard Edits", style: "destructive", onPress: open },
-        ],
-      );
-    } else {
-      open();
-    }
-  }
-
-  function adjustCrop() {
-    if (hasDraft) {
-      Alert.alert("Adjust this crop?", "Recognition will run again. Unsaved artwork details will be discarded.", [
-        { text: "Keep Editing", style: "cancel" },
-        {
-          text: "Adjust Crop",
-          onPress: () => {
-            setHasDraft(false);
-            setEditingCrop(true);
-          },
-        },
-      ]);
-    } else {
-      setEditingCrop(true);
-    }
+    router.replace({ pathname: "/result/[scanId]", params: { scanId } });
   }
 
   function openLabel() {
     router.push({
       pathname: "/label/[scanId]",
-      params: { scanId: `local-${localId}`, offline: "1" },
+      params: { scanId: `local-${localId}` },
     });
   }
 
@@ -141,20 +117,20 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
         pathname: "/saved/[savedId]",
         params: { savedId: savedId ?? "" },
       }),
-    onDraftChange: setHasDraft,
+    onDraftChange: edits.onDraftChange,
   };
 
   if (editingCrop && row) {
-    return <ScanCropEditor capture={row} onCancel={() => setEditingCrop(false)} />;
+    return <ScanCropEditor capture={row} onCancel={cancelCrop} />;
   }
-  if (labelCapture) {
+  if (stage?.kind === "label") {
     return (
       <ThemedView style={styles.container}>
         <LoadingRing accessibilityLabel="Opening your label…" style={{ flex: 1 }} />
       </ThemedView>
     );
   }
-  if (row && offlineResult && !manual && !completion) {
+  if (offlineCard) {
     return (
       <OfflineResultScreen
         key={`${owner}:${localId}`}
@@ -189,7 +165,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
           <View style={styles.loading} accessibilityState={{ busy: true }}>
             <LoadingRing color={Colors.light.accent} accessibilityLabel="Loading your scan…" />
           </View>
-        ) : !row ? (
+        ) : !row || !stage ? (
           <View style={styles.section}>
             <ThemedText type="subtitle">{MISSING_TITLE}</ThemedText>
             <GalleryButton
@@ -202,24 +178,19 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
               }}
             />
           </View>
-        ) : scanId ? (
-          keepForm && (
-            <View style={styles.section}>
-              <ThemedText type="subtitle">Your result is ready</ThemedText>
-              <GalleryButton label="View result" variant="filled" fullWidth disabled={saving} onPress={openResult} />
-            </View>
-          )
-        ) : row.status === "failed" ? (
+        ) : stage.kind === "answered" ? (
+          keepForm && <ResultReady edited={hasDraft && !savedId} saving={saving} onOpen={openResult} />
+        ) : stage.kind === "failed" ? (
           <FailedCard error={row.lastError} onRetry={retry} retrying={retrying} />
-        ) : row.status === "identified" ? null : (
-          <WaitingForSignalCard status={row.status} onLabel={openLabel} />
+        ) : (
+          <WaitingForSignalCard status={stage.status} onLabel={openLabel} />
         )}
         {retryError && (
           <ThemedText themeColor="error" accessibilityRole="alert">
             {retryError}
           </ThemedText>
         )}
-        {row && (pending || row.status === "failed" || keepForm) && (
+        {row && (stage?.kind === "waiting" || stage?.kind === "failed" || keepForm) && (
           <SaveAnywayForm {...saveProps} initiallyEditing={manual} />
         )}
       </SafeAreaScrollView>

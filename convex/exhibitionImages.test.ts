@@ -6,7 +6,8 @@ import { png } from "./lib/showImageFixtures";
 import { seedMuseum } from "./lib/testFactories";
 import { harness, runScheduled, type Harness } from "./test.helpers";
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const NOW = Date.parse("2026-10-14T12:23:00Z");
 const HOME = "https://museum.example";
 const LISTING = `${HOME}/exhibitions`;
@@ -48,7 +49,7 @@ afterEach(() => {
 });
 
 type SeededShow = { title: string; sourceUrl: string } & Partial<
-  Pick<Doc<"exhibitions">, "finalEndAt" | "imageUrl" | "imageCheckedAt">
+  Pick<Doc<"exhibitions">, "finalEndAt" | "imageUrl" | "imageCheckedAt" | "imagePending">
 >;
 
 async function seedShows(t: Harness, shows: SeededShow[], museum: { website?: string; optOut?: boolean } = {}) {
@@ -159,6 +160,21 @@ describe("exhibition image lookups", () => {
     web[`${HOME}/robots.txt`] = { type: "text/plain", body: "User-agent: *\nAllow: /" };
     await lookUpDue(t);
     expect(await stored(t, show)).toMatchObject({ imageUrl: TIDES_IMAGE, imageCheckedAt: NOW + DAY });
+  });
+
+  it("lists a new show whose two-hour wait was never released, even while its page stays unavailable", async () => {
+    const t = harness();
+    web[`${HOME}/robots.txt`] = { status: 503 };
+    const [stranded] = await seedShows(t, [{ title: "Tides of Light", sourceUrl: TIDES_PAGE, imagePending: true }]);
+    vi.setSystemTime(NOW + 2 * HOUR);
+    const [waiting] = await seedShows(t, [{ title: "Paper Worlds", sourceUrl: PAPER_PAGE, imagePending: true }]);
+    vi.setSystemTime(NOW + 3 * HOUR);
+
+    await lookUpDue(t);
+
+    expect(await stored(t, stranded)).not.toHaveProperty("imagePending");
+    expect(await stored(t, stranded)).not.toHaveProperty("imageCheckedAt");
+    expect(await stored(t, waiting)).toMatchObject({ imagePending: true });
   });
 
   it("looks up every museum with due shows, past the first page of them", async () => {

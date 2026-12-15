@@ -8,7 +8,11 @@ import type { QueryCtx } from "../_generated/server";
  * A photo the demo bot uploaded that no record holds yet. Only these attach to a demo post, so the bot can never
  * reach another person's upload by its file ID.
  */
-export async function requireDemoPhoto(ctx: QueryCtx, fileId: Id<"files">): Promise<Doc<"demoPhotos">> {
+export async function requireDemoPhoto(
+  ctx: QueryCtx,
+  fileId: Id<"files">,
+  claimBy = Date.now(),
+): Promise<Doc<"demoPhotos">> {
   const photo = await ctx.db
     .query("demoPhotos")
     .withIndex("by_fileId", (q) => q.eq("fileId", fileId))
@@ -19,7 +23,7 @@ export async function requireDemoPhoto(ctx: QueryCtx, fileId: Id<"files">): Prom
     || file?.state !== "ready"
     || file.refCount > 0
     || file.contentType !== "image/jpeg"
-    || (file.expiresAt ?? 0) <= Date.now()
+    || (file.expiresAt ?? 0) <= claimBy
   ) {
     throw new ConvexError({ code: "photo_unavailable" });
   }

@@ -189,6 +189,19 @@ it("keeps works that stop playing in history, most recent last, until cleared", 
   controller.dispose();
 });
 
+it("moves a work from History to Up next when it is queued again, so it is listed once", async () => {
+  const { controller, play } = setup();
+  await play(track("a"));
+  await play(track("b"));
+  controller.enqueue(track("a"));
+  const titles = (tracks: ListeningTrack[]) => tracks.map((item) => item.work.title);
+  expect(titles(controller.snapshot().history)).toEqual([]);
+  expect(titles(controller.snapshot().queue)).toEqual(["a"]);
+  controller.stop();
+  expect(titles(controller.snapshot().history)).toEqual(["b"]);
+  controller.dispose();
+});
+
 it("ignores late synthesis after a different track or stop", async () => {
   const { controller, deps } = setup();
   let resolve!: (value: { uri: string; renderId: string; duration: number; sentences: GuideSentence[] }) => void;
@@ -231,6 +244,35 @@ it("clamps seeks and restarts completed narration", async () => {
   second.emit();
   await Promise.resolve();
   expect(second.seekTo).toHaveBeenCalledWith(0, 0, 0);
+  controller.dispose();
+});
+
+it("starts a guide paused within half a second of its end over, as a later play of it would", async () => {
+  const { controller, deps, play, players } = setup();
+  const player = await play(track("a"));
+  player.emit({ currentTime: 99.7 });
+  controller.toggle();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(deps.render).toHaveBeenCalledTimes(2);
+  expect(players).toHaveLength(2);
+  players[1].emit();
+  await Promise.resolve();
+  expect(players[1].seekTo).toHaveBeenCalledWith(0, 0, 0);
+  controller.dispose();
+});
+
+it("stops saying a guide is ready to play once lock-screen controls start it", async () => {
+  const { controller, players } = setup();
+  await controller.play(track("a"), false, true);
+  const player = players.at(-1)!;
+  player.emit();
+  await Promise.resolve();
+  expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: false, waiting: true });
+  player.emit({ currentTime: 3, playing: true });
+  expect(controller.snapshot()).toMatchObject({ playing: true, waiting: false });
+  player.emit({ currentTime: 5 });
+  expect(controller.snapshot()).toMatchObject({ playing: false, waiting: false });
   controller.dispose();
 });
 
@@ -1221,6 +1263,19 @@ it("still plays a guide that takes a while to prepare", async () => {
   players.at(-1)!.emit({ duration: 0 });
   await Promise.resolve();
   expect(players.at(-1)!.play).toHaveBeenCalledTimes(1);
+  controller.dispose();
+});
+
+it("keeps a preparing guide's autoplay when play or pause is pressed before it is ready", async () => {
+  const { controller, players } = setup();
+  await controller.play(track("a"));
+  const player = players.at(-1)!;
+  controller.toggle();
+  expect(controller.snapshot()).toMatchObject({ phase: "loading", playing: false });
+  player.emit();
+  await Promise.resolve();
+  expect(player.pause).not.toHaveBeenCalled();
+  expect(player.play).toHaveBeenCalledTimes(1);
   controller.dispose();
 });
 

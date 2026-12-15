@@ -180,6 +180,41 @@ it("leaves an exhausted write failed when its lease wakeup has no newer work", a
   expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").first())).toMatchObject({ attempts: 8, state: "failed" });
 });
 
+it("parks a job whose workers keep dying before they acknowledge it", async () => {
+  const t = harness({ vectorSync: true });
+  await t.run((ctx) => seedArtworkWithObject(ctx));
+  await t.run(async (ctx) => {
+    const job = (await ctx.db.query("vectorSyncJobs").first())!;
+    await ctx.db.patch("vectorSyncJobs", job._id, { attempts: 7 });
+  });
+  const [lastAttempt] = await t.mutation(internal.vectorSync.claim, {});
+  expect(lastAttempt.job.attempts).toBe(8);
+  vi.setSystemTime(lastAttempt.job.availableAt);
+  expect(await t.mutation(internal.vectorSync.claim, {})).toEqual([]);
+  expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ pending: false, failed: true });
+  expect(await t.mutation(internal.vectorSync.retryFailed, {})).toBe(1);
+  const [retried] = await t.mutation(internal.vectorSync.claim, {});
+  expect(retried.job.attempts).toBe(1);
+});
+
+it("fails only the job whose archive cannot be read and syncs the rest of its batch", async () => {
+  const fetch = stubPinecone();
+  const t = harness({ vectorSync: true });
+  const healthy = await t.run((ctx) => seedArtworkWithObject(ctx));
+  const broken = await t.run(async (ctx) => {
+    const work = await seedArtworkWithObject(ctx);
+    const archiveId = await fileStorage.store(ctx, new Blob([new Uint8Array(8)]));
+    await ctx.db.patch("vectors", work.vectorId, { archiveId });
+    return work;
+  });
+  expect(await t.action(internal.vectorSync.drain, {})).toBe(2);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(sent(fetch, 0).vectors).toEqual([expect.objectContaining({ id: healthy.recordId })]);
+  expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())).toMatchObject([
+    { recordId: broken.recordId, state: "pending", attempts: 1 },
+  ]);
+});
+
 it("rejects old embedding revisions, preserves new ones, and skips unchanged reimports", async () => {
   const t = harness({ vectorSync: true });
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));

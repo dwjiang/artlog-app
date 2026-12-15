@@ -2,7 +2,11 @@ import { act, fireEvent, render as renderView, screen } from "@testing-library/r
 import { useState, type ReactElement } from "react";
 import { PixelRatio, StyleSheet } from "react-native";
 import { GestureHandlerRootView, State, type LegacyPanGesture } from "react-native-gesture-handler";
-import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
+import {
+  createGestureController,
+  fireGestureHandler,
+  getByGestureTestId,
+} from "react-native-gesture-handler/jest-utils";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { playLightHaptic } from "@/lib/ui/haptics";
@@ -28,14 +32,19 @@ jest.mock("react-native-reanimated", () => ({
   useAnimatedStyle: (style: () => unknown) => style(),
   useEvent: () => jest.fn(),
   useFrameCallback: () => ({ setActive: () => {} }),
+  // Stable across renders, as Reanimated's shared values are.
   useSharedValue: (initial: unknown) => {
-    const value = jest.requireActual("react").useRef(initial);
-    return {
-      get: () => value.current,
-      set: (next: unknown) => {
-        value.current = next;
-      },
-    };
+    const shared = jest.requireActual("react").useRef(undefined);
+    if (!shared.current) {
+      let value = initial;
+      shared.current = {
+        get: () => value,
+        set: (next: unknown) => {
+          value = next;
+        },
+      };
+    }
+    return shared.current;
   },
   withSpring: (value: unknown) => value,
 }));
@@ -330,6 +339,74 @@ it("discards a cancelled move and permits a subsequent drag", async () => {
     ]),
   );
   expect(onArrange).toHaveBeenCalledWith({ art: { ...piece.layout, x: 0.2 } });
+});
+
+describe("one artwork moves or resizes at a time", () => {
+  const other = { ...piece, localId: "other", layout: { ...piece.layout, y: 1.2 } };
+  const props = { wallpaper: { color: "#FCFCF9" }, width: 390, editing: true };
+  const dragOther = () =>
+    act(() =>
+      fireGestureHandler<LegacyPanGesture>(getByGestureTestId("move-other"), [
+        { state: State.BEGAN },
+        { state: State.ACTIVE, translationX: 40, translationY: 40 },
+        { state: State.END, translationX: 40, translationY: 40 },
+      ]),
+    );
+
+  it("ignores a second finger dragging another artwork", async () => {
+    const onArrange = jest.fn(() => true);
+    const onSelect = jest.fn();
+    await render(<WallGallery {...props} pieces={[piece, other]} onSelect={onSelect} onArrange={onArrange} />);
+    const first = createGestureController("move-art");
+    await act(() => {
+      first.begin();
+      first.activate({ translationX: 10, translationY: 0 });
+      first.update({ translationX: 20, translationY: 0 });
+    });
+    await dragOther();
+    await act(() => first.end({ translationX: 39, translationY: 0 }));
+    expect(onSelect.mock.calls).toEqual([[piece]]);
+    expect(onArrange.mock.calls).toEqual([[{ art: { ...piece.layout, x: 0.2 } }]]);
+  });
+
+  it("keeps a resizing artwork under the finger when its saved layout changes", async () => {
+    const wall = { ...props, selectedId: "art", onSelect: jest.fn(), onArrange: jest.fn(() => true) };
+    const view = await render(<WallGallery {...wall} pieces={[piece]} />);
+    const resize = createGestureController("resize-art-bottom-right");
+    await act(() => {
+      resize.begin();
+      resize.activate();
+      resize.update({ translationX: 39, translationY: 39 });
+    });
+    const moved = [{ ...piece, layout: { ...piece.layout, x: 0.3 } }];
+    await view.rerender(<WallGallery {...wall} pieces={moved} />);
+    // Re-evaluate animated styles after the reaction to the new layout.
+    await view.rerender(<WallGallery {...wall} pieces={moved} />);
+    expect(leftEdge(screen.getByRole("adjustable", { name: "Water Lilies, Claude Monet" }))).toBeCloseTo(0.1 * 390);
+  });
+
+  it.each([
+    { gesture: "move-other", change: "leaves the wall", next: { pieces: [piece] } },
+    { gesture: "resize-other-top-left", change: "is deselected", next: { selectedId: undefined } },
+  ])("frees the wall for the next drag when the artwork mid-gesture $change", async ({ gesture, next }) => {
+    const onArrange = jest.fn(() => true);
+    const wall = { ...props, pieces: [piece, other], selectedId: "other", onSelect: jest.fn(), onArrange };
+    const view = await render(<WallGallery {...wall} />);
+    const stranded = createGestureController(gesture);
+    await act(() => {
+      stranded.begin();
+      stranded.activate();
+    });
+    await view.rerender(<WallGallery {...wall} {...next} />);
+    await act(() =>
+      fireGestureHandler<LegacyPanGesture>(getByGestureTestId("move-art"), [
+        { state: State.BEGAN },
+        { state: State.ACTIVE },
+        { state: State.END, translationX: 39, translationY: 0 },
+      ]),
+    );
+    expect(onArrange).toHaveBeenCalledWith({ art: { ...piece.layout, x: 0.2 } });
+  });
 });
 
 describe("releasing a dragged artwork near a neighbor", () => {

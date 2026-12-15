@@ -4,6 +4,7 @@ const mockSettings = new Map<string, string>();
 const mockFiles = new Map<string, string[]>();
 const mockSaved = jest.fn();
 const mockKeep = jest.fn();
+const mockForget = jest.fn();
 const mockCleanup = jest.fn();
 const mockReportError = jest.fn();
 jest.mock("@/db/repos/settings", () => ({
@@ -13,7 +14,10 @@ jest.mock("@/db/repos/settings", () => ({
   },
 }));
 jest.mock("@/db/repos/kept-photos", () => ({ listKeptPhotos: () => mockSaved() }));
-jest.mock("./kept-photos", () => ({ keepPhotos: (...args: unknown[]) => mockKeep(...args) }));
+jest.mock("./kept-photos", () => ({
+  keepPhotos: (...args: unknown[]) => mockKeep(...args),
+  forgetRemovedPhotos: () => mockForget(),
+}));
 jest.mock("./camera-temp", () => ({ cleanupCameraTempFiles: () => mockCleanup() }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("expo-file-system", () => {
@@ -46,7 +50,8 @@ beforeEach(() => {
   mockFiles.clear();
   mockSettings.clear();
   mockSaved.mockReturnValue([]);
-  mockKeep.mockResolvedValue(undefined);
+  mockKeep.mockResolvedValue(new Set());
+  mockForget.mockResolvedValue(undefined);
 });
 
 it("processes all 113 existing originals once per pass, deduplicating saved references and preserving label kinds", async () => {
@@ -68,6 +73,7 @@ it("processes all 113 existing originals once per pass, deduplicating saved refe
 
 it("resumes the original snapshot on later launches but only adds new photos once saved", async () => {
   mockFiles.set("photos", ["old.jpg"]);
+  mockKeep.mockResolvedValueOnce(new Set(["photos/old.jpg"]));
   await maintainStoredPhotos();
   mockFiles.set("photos", ["old.jpg", "unsaved.jpg", "kept.jpg"]);
   mockSaved.mockReturnValue([{ path: "photos/kept.jpg", kind: "full" }]);
@@ -76,6 +82,18 @@ it("resumes the original snapshot on later launches but only adds new photos onc
     { path: "photos/old.jpg", kind: "full" },
     { path: "photos/kept.jpg", kind: "full" },
   ]);
+});
+
+it("drops originals from the snapshot once kept or gone, then forgets receipts for removed photos", async () => {
+  mockFiles.set("photos", ["kept.jpg", "held.jpg", "gone.jpg"]);
+  mockKeep.mockResolvedValueOnce(new Set(["photos/held.jpg"]));
+  await maintainStoredPhotos();
+  expect(JSON.parse(mockSettings.get("existing-photo-originals")!)).toEqual([
+    { path: "photos/held.jpg", kind: "full" },
+  ]);
+  expect(mockForget).toHaveBeenCalledTimes(1);
+  await maintainStoredPhotos();
+  expect(mockKeep.mock.calls[1][0]).toEqual([{ path: "photos/held.jpg", kind: "full" }]);
 });
 
 it("coalesces overlapping foreground runs and retries after an unexpected failure", async () => {

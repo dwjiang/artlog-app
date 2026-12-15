@@ -1035,6 +1035,77 @@ describe("exhibition listing refresh", () => {
     expect(await t.query(api.exhibitions.regions, { asOf: NOW + 40 * DAY })).toEqual([]);
   });
 
+  it("keeps the schedule, its backoff and page hash when discovery finds the same listings again, even mid-read", async () => {
+    const t = harness();
+    const { museumId, url } = await listedMuseum(t, "museum.example");
+    web[url] = { body: listing(TIDES.html) };
+    const rediscover = (checkedAt: number) => {
+      const record = source(museumId, url, { checkedAt, outcomeReason: "Checked the listing again." });
+      const urls = record.urls.map((listed) => ({ ...listed, evidence: `Listing seen again at ${checkedAt}.` }));
+      return t.action(internal.exhibitionSources.upsertBatch, { records: [{ ...record, urls }] });
+    };
+
+    await t.mutation(internal.exhibitionRefresh.readDueListings, {});
+    await rediscover(NOW);
+    await runScheduled(t);
+    const checked = (await refreshRow(t, museumId))!;
+    expect(checked).toMatchObject({ checkedAt: expect.any(Number), pageHash: expect.any(String), failures: 0 });
+
+    vi.setSystemTime(NOW + DAY);
+    await rediscover(NOW + DAY);
+    expect(await refreshRow(t, museumId)).toEqual(checked);
+    await readDue(t);
+    expect(requested(url)).toHaveLength(1);
+  });
+
+  it("keeps the schedule and reading the validated listing when discovery reports a temporary failure", async () => {
+    const t = harness();
+    const { museumId, url } = await listedMuseum(t, "museum.example");
+    web[url] = { body: listing(TIDES.html) };
+    answer = () => modelAnswer([TIDES.candidate(url)]);
+    await readDue(t);
+    const checked = (await refreshRow(t, museumId))!;
+    expect(checked).toMatchObject({ checkedAt: expect.any(Number), pageHash: expect.any(String), failures: 0 });
+
+    await t.action(internal.exhibitionSources.upsertBatch, {
+      records: [
+        source(museumId, url, { status: "temporary_failure", urls: [], outcomeReason: "Timed out.", checkedAt: NOW }),
+      ],
+    });
+    expect(await refreshRow(t, museumId)).toEqual(checked);
+
+    vi.setSystemTime(checked.dueAt);
+    await readDue(t);
+    expect(requested(url)).toHaveLength(2);
+  });
+
+  it.each(["flag", "registry", "deleted"] as const)(
+    "drops the schedule of a museum later opted out or deleted (%s) without reading it",
+    async (change) => {
+      const t = harness();
+      const { museumId, url } = await listedMuseum(t, "museum.example");
+      web[url] = { body: listing(TIDES.html) };
+      await t.run(async (ctx) => {
+        if (change === "deleted") {
+          await ctx.db.delete("museums", museumId);
+        } else if (change === "flag") {
+          await ctx.db.patch("museums", museumId, { optOut: true });
+        } else {
+          await ctx.db.insert("optOuts", {
+            target: { kind: "venue", venueId: museumId },
+            requester: "museum",
+            receivedAt: NOW,
+          });
+        }
+      });
+
+      await readDue(t);
+
+      expect(await refreshRow(t, museumId)).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
   it("ignores an old worker after listing discovery replaces its source", async () => {
     const t = harness();
     const { museumId, url } = await listedMuseum(t, "museum.example");

@@ -2,7 +2,7 @@ import { randomUUID } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
 import { useEffect, useState } from "react";
 
-import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
+import { compareAndSetSetting, getSetting, removeSetting, setSetting } from "@/db/repos/settings";
 import { PHOTO_FOLDERS } from "@/lib/files/photo-folders";
 import { captureFileUri } from "@/lib/files/photos";
 import { removeFileIfExists } from "@/lib/files/remove-file";
@@ -35,8 +35,9 @@ async function localAvatar(): Promise<AvatarId> {
   if (isAvatarId(stored)) return stored;
   assigningAvatar ??= (async () => {
     const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)].id;
-    await setSetting(AVATAR_KEY, avatar);
-    return avatar;
+    // A painting the person picks while this one is being assigned wins.
+    const current = await compareAndSetSetting(AVATAR_KEY, stored, avatar);
+    return isAvatarId(current) ? current : avatar;
   })().finally(() => {
     assigningAvatar = undefined;
   });
@@ -98,22 +99,24 @@ function removeProfileFile(uri: string): void {
 export function useLocalProfile() {
   const [state, setState] = useState<Partial<LocalProfile> & { loading: boolean }>({ loading: true });
   useEffect(() => {
-    let mounted = true;
+    // Only the newest read commits, so one that started before a save cannot replace what the save shows.
+    let latest = 0;
     const load = () => {
+      const read = ++latest;
       void getLocalProfile().then(
         (profile) => {
-          if (mounted) setState({ ...profile, loading: false });
+          if (read === latest) setState({ ...profile, loading: false });
         },
         (cause: unknown) => {
           reportError(cause, "account.local_profile.load");
-          if (mounted) setState((current) => ({ ...current, loading: false }));
+          if (read === latest) setState((current) => ({ ...current, loading: false }));
         },
       );
     };
     listeners.add(load);
     load();
     return () => {
-      mounted = false;
+      latest = -1;
       listeners.delete(load);
     };
   }, []);

@@ -18,6 +18,7 @@ import {
   exploreRegion,
   exploreRegionCatalog,
 } from "./lib/exhibitionValidators";
+import { listedInDiscovery } from "./lib/museumDiscovery";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 
@@ -39,7 +40,7 @@ const SEARCH_RESULTS = 5;
 const BACKFILL_PAGE = 200;
 // A new show waits for the daily picture lookup, two hours after the listing reads begin; one unchecked by then is
 // listed without a picture.
-const PICTURE_WAIT_MS = 2 * 60 * 60 * 1000;
+export const PICTURE_WAIT_MS = 2 * 60 * 60 * 1000;
 
 function invalidMetadata(): never {
   throw new ConvexError({ code: "invalid_import_file", reason: "exhibition_metadata" });
@@ -205,9 +206,10 @@ export async function saveExhibition(
     throw new ConvexError({ code: "conflict", reason: "timestamp_collision" });
   }
   if (imageUrl === undefined && imageCheckedAt === undefined) {
-    // A metadata-only import must not erase a separately checked image.
+    // A metadata-only import must not erase a separately checked image. A show cited from another page keeps its
+    // picture until the picture lookup has read that page.
     if (priorImage !== undefined) saved.imageUrl = priorImage;
-    if (priorImageAt !== undefined) saved.imageCheckedAt = priorImageAt;
+    if (priorImageAt !== undefined && existing.sourceUrl === record.sourceUrl) saved.imageCheckedAt = priorImageAt;
   } else if (imageUrl !== priorImage || imageCheckedAt !== priorImageAt) {
     const nextAt = imageCheckedAt ?? record.checkedAt;
     const previousAt = priorImageAt ?? (priorImage === undefined ? -1 : existing.checkedAt);
@@ -288,7 +290,7 @@ async function visibleMuseum(
     cache.set(id, museum && !(await isVenueOptedOut(ctx, museum)) ? museum : null);
   }
   const museum = cache.get(id)!;
-  return museum && (includeExcluded || !museum.excludedFromDiscovery) ? museum : null;
+  return museum && (includeExcluded || listedInDiscovery(museum)) ? museum : null;
 }
 
 async function buildCatalog(

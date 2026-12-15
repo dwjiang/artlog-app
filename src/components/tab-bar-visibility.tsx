@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect, type Dispatch, type SetStateAction } from "react";
 
-export const TabBarVisibility = createContext<Dispatch<SetStateAction<boolean>> | undefined>(undefined);
+/** Counts the screens hiding the tab bar; it shows only when none are. */
+export const TabBarVisibility = createContext<Dispatch<SetStateAction<number>> | undefined>(undefined);
 
 export function useHideTabBar(hidden: boolean) {
-  const setHidden = useContext(TabBarVisibility);
+  const setHiders = useContext(TabBarVisibility);
   useEffect(() => {
-    setHidden?.(hidden);
-    return () => setHidden?.(false);
-  }, [hidden, setHidden]);
+    if (!hidden || !setHiders) return;
+    setHiders((count) => count + 1);
+    return () => setHiders((count) => count - 1);
+  }, [hidden, setHiders]);
 }

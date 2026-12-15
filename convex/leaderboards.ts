@@ -6,7 +6,8 @@ import type { Doc } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { acceptedRelationships, blockedEitherWay } from "./lib/friendships";
-import { activeProfile, optionalProfile, requireProfile } from "./lib/ownership";
+import { effectiveLeaderboardVisibility } from "./lib/leaderboard";
+import { activeOrNull, activeProfile, optionalProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
 
 export const preference = query({
@@ -56,19 +57,15 @@ export const list = query({
         .query("leaderboardScores")
         .withIndex("by_metric_visibility_score", (q) => q.eq("metric", args.metric).eq("visibility", "global"))
         .order("desc")) {
-        const person = await ctx.db
-          .query("profiles")
-          .withIndex("by_accountId", (q) => q.eq("accountId", score.accountId))
-          .unique();
-        if (
-          !person
-          || !person.active
-          || person.removal
-          || blocked.has(person._id)
-          || !(await ctx.db.get("accounts", score.accountId))
-        ) {
-          continue;
-        }
+        const person = await activeOrNull(
+          ctx,
+          await ctx.db
+            .query("profiles")
+            .withIndex("by_accountId", (q) => q.eq("accountId", score.accountId))
+            .unique(),
+        );
+        // The row's mirrored visibility only finds candidates; the profile decides whether they show.
+        if (!person || effectiveLeaderboardVisibility(person) !== "global" || blocked.has(person._id)) continue;
         candidates.push({ person, score: score.score });
         if (candidates.length === 100) break;
       }
@@ -88,14 +85,7 @@ export const list = query({
     }
     const rows = [];
     for (const { person, score } of candidates) {
-      if (
-        !person.active
-        || person.removal
-        || person.leaderboardVisibility === "off"
-        || !(await ctx.db.get("accounts", person.accountId))
-      ) {
-        continue;
-      }
+      if (effectiveLeaderboardVisibility(person) === "off") continue;
       if (args.audience === "friends" && viewer && (await blockedEitherWay(ctx, viewer._id, person._id))) {
         continue;
       }

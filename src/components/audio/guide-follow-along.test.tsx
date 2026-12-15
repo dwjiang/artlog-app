@@ -96,13 +96,43 @@ it("offers the way back to the spoken sentence once the listener scrolls away", 
   expect(screen.queryByRole("button", { name: "Back to current line" })).toBeNull();
 });
 
+type HostElement = ReturnType<typeof screen.getByText>;
+
+// The pill's arrow is decorative, so the test reads its SF Symbol.
+function backToCurrentArrow() {
+  const symbols: string[] = [];
+  const collect = (node: HostElement) => {
+    for (const source of [node.props.source].flat()) {
+      if (typeof source?.uri === "string" && source.uri.startsWith("sf:")) symbols.push(source.uri);
+    }
+    for (const child of node.children) if (typeof child !== "string") collect(child);
+  };
+  collect(screen.getByRole("button", { name: "Back to current line" }));
+  return symbols;
+}
+
+it("points the way back at the spoken sentence as the voice moves on while the listener reads elsewhere", async () => {
+  const { rerender } = await render(<GuideFollowAlong />);
+  const script = screen.getByTestId("guide-script");
+  await fireEvent(script, "layout", { nativeEvent: { layout: { height: 400 } } });
+  for (const [index, { sentence }] of guide.entries()) {
+    const line = screen.getByRole("button", { name: new RegExp(`^${sentence}`) });
+    await fireEvent(line, "layout", { nativeEvent: { layout: { y: index * 300 } } });
+  }
+  await fireEvent(script, "scrollBeginDrag");
+  await fireEvent(script, "scroll", { nativeEvent: { contentOffset: { y: 700 } } });
+  await fireEvent(script, "scrollEndDrag");
+  expect(backToCurrentArrow()).toEqual(["sf:/arrow.up"]);
+  mockAudio.position = 95;
+  await rerender(<GuideFollowAlong />);
+  expect(backToCurrentArrow()).toEqual(["sf:/arrow.down"]);
+});
+
 it("keeps the script still until its audio can seek", async () => {
   mockAudio.phase = "loading";
   await render(<GuideFollowAlong />);
   expect(screen.getByRole("button", { name: "Ann Lee painted this harbor." })).toBeDisabled();
 });
-
-type HostElement = ReturnType<typeof screen.getByText>;
 
 // The largest a text grows: its font size times the nearest scale cap set on it or on the text around it.
 function largestFontSize(element: HostElement) {

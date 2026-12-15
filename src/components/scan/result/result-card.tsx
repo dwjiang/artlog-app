@@ -14,7 +14,13 @@ import { ThemedText } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import type { SaveResultInput } from "@/lib/result/save";
-import { canSave, draftFromCandidate, draftFromConfirmed, type SnapshotDraft } from "@/lib/result/snapshot";
+import {
+  canSave,
+  draftChanged,
+  draftFromCandidate,
+  draftFromConfirmed,
+  type SnapshotDraft,
+} from "@/lib/result/snapshot";
 import type { ResultCandidate, ResultViewState } from "@/lib/result/state";
 import { useSavedCopy } from "@/lib/result/use-saved-copy";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
@@ -45,7 +51,8 @@ type ResultCardProps = {
   onRetryDocent?: () => Promise<unknown>;
   /** Opens another match's preview; choosing it happens there. */
   onOpenMatch: (candidate: ResultCandidate) => void;
-  onEdit: () => void;
+  /** Reports whether the draft now differs from the details this card opened with. */
+  onDraftChange: (changed: boolean) => void;
   onAdjustCrop?: () => void;
   onSave: (draft: SnapshotDraft) => void;
   onSavePhoto: () => void;
@@ -70,7 +77,7 @@ export function ResultCard({
   onEnterDetails,
   onRetryDocent,
   onOpenMatch,
-  onEdit,
+  onDraftChange,
   onAdjustCrop,
   onSave,
   onSavePhoto,
@@ -78,9 +85,10 @@ export function ResultCard({
   saveNotice,
   onViewSaved,
 }: ResultCardProps) {
-  const [draft, setDraft] = useState(() =>
+  const [baseline] = useState(() =>
     view.confirmed ? draftFromConfirmed(view.confirmed.fields) : draftFromCandidate(view.primary),
   );
+  const [draft, setDraft] = useState(baseline);
   const [editingDetails, setEditingDetails] = useState(manual);
   const { bottom } = useSafeAreaInsets();
   // In landscape the photo sits beside the details, so the title opens above the save bar instead of under it.
@@ -149,8 +157,9 @@ export function ResultCard({
           draft={draft}
           editable={editable}
           onChange={(field, value) => {
-            onEdit();
-            setDraft((current) => ({ ...current, [field]: value }));
+            const next = { ...draft, [field]: value };
+            setDraft(next);
+            onDraftChange(draftChanged(next, baseline));
           }}
         />
       )}

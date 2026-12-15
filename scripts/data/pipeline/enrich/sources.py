@@ -472,7 +472,15 @@ class SourceGatherer:
                 lines.append(f"{PROPERTIES[prop]}: {', '.join(dict.fromkeys(rendered))}")
         return "\n".join(lines), entity
 
-    def gather(self, artwork: dict, context: dict) -> list[SourceDoc]:
+    # `unavailable` hears of each source that could not be read, as convex/lib/docentSources.ts
+    # counts them, so research left empty by an outage is not taken for research that found nothing.
+    def gather(
+        self,
+        artwork: dict,
+        context: dict,
+        *,
+        unavailable: Callable[[object], object] = lambda _: None,
+    ) -> list[SourceDoc]:
         sources: dict[str, SourceDoc] = {}
         page_url, owner = context.get("pageUrl"), context.get("owner")
         owner_hosts = [
@@ -516,6 +524,7 @@ class SourceGatherer:
                 if len(rows) == 1:
                     qid = rows[0]["item"]["value"].rsplit("/", 1)[-1]
             except (httpx.HTTPError, KeyError, ValueError) as error:
+                unavailable(error)
                 log.warning("Wikidata item lookup unavailable: %s", error)
         wikidata_page = source_identity(f"https://www.wikidata.org/wiki/{qid}") if qid else None
         artic_id = owner_object[1] if owner_object and owner_object[0] == ARTIC_ID else None
@@ -546,6 +555,8 @@ class SourceGatherer:
                     429,
                 ):
                     blocked_owner_page = page_url
+                else:
+                    unavailable(error)
                 log.warning("Owner page unavailable: %s", error)
         if qid:
             try:
@@ -584,6 +595,7 @@ class SourceGatherer:
                     if isinstance(v, dict) and v.get("text")
                 )
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
+                unavailable(error)
                 log.warning("Wikidata unavailable: %s", error)
 
         def read_article(article):
@@ -598,6 +610,7 @@ class SourceGatherer:
                 if text:
                     add(url, "Wikipedia", text)
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
+                unavailable(error)
                 log.warning("Wikipedia unavailable: %s", error)
 
         english_article = next((a for a in articles if a[1] == "en"), None)
@@ -626,6 +639,7 @@ class SourceGatherer:
                         first_party=True,
                     )
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
+                unavailable(error)
                 log.warning("Art Institute API unavailable: %s", error)
 
         def search_sources(query, fallback=False):
@@ -675,6 +689,7 @@ class SourceGatherer:
             search_sources(f"{quoted(artwork['title'])} {artwork['artist']} {owner_name}")
             searched = True
         except (httpx.HTTPError, RuntimeError) as error:
+            unavailable(error)
             log.warning("Search unavailable: %s", error)
         if thin_research(list(sources.values())):
             other_article = next((a for a in articles if a[1] != "en"), None)
@@ -694,15 +709,20 @@ class SourceGatherer:
                 try:
                     search_sources(query, fallback=True)
                 except (httpx.HTTPError, RuntimeError) as error:
+                    unavailable(error)
                     log.warning("Fallback search unavailable: %s", error)
         if blocked_owner_page and source_identity(blocked_owner_page) not in sources:
             try:
-                for result in self.extract([blocked_owner_page]):
+                results = self.extract([blocked_owner_page])
+                if not any(result.get("raw_content") for result in results):
+                    unavailable(blocked_owner_page)
+                for result in results:
                     text = result.get("raw_content")
                     text = plain_markdown(text).strip() if isinstance(text, str) else ""
                     if len(text) >= 80:
                         add(blocked_owner_page, owner["name"], text, score=1.0, first_party=True)
             except (httpx.HTTPError, RuntimeError, ValueError) as error:
+                unavailable(error)
                 log.warning("Owner page extraction unavailable: %s", error)
         if isinstance(commons_file, str):
             reference_url = "https://commons.wikimedia.org/wiki/File:" + quote(
@@ -715,6 +735,7 @@ class SourceGatherer:
                 response.raise_for_status()
                 references.extend(commons_references(response.text, reference_url))
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError) as error:
+                unavailable(error)
                 log.warning("Commons references unavailable: %s", error)
         selected = {}
         for reference in bounded_references(references):
@@ -725,7 +746,10 @@ class SourceGatherer:
                 selected[reference["url"]] = reference
         if selected:
             try:
-                for result in self.extract(list(selected)):
+                results = self.extract(list(selected))
+                if selected.keys() - {result.get("url") for result in results}:
+                    unavailable(list(selected))
+                for result in results:
                     reference = selected.get(result.get("url"))
                     text = result.get("raw_content")
                     text = plain_markdown(text).strip() if isinstance(text, str) else ""
@@ -741,6 +765,7 @@ class SourceGatherer:
                             "text": text[:MAX_CHARS],
                         }
             except (httpx.HTTPError, RuntimeError, ValueError) as error:
+                unavailable(error)
                 log.warning("Reference extraction unavailable: %s", error)
         ordered = sorted(sources.values(), key=lambda s: -s["score"])
         # References retain their per-page limit until review without consuming catalogue space.

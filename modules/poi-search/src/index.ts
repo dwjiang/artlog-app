@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo";
+import { optionalNativeModule } from "../../optional-native-module";
 
 export type PoiRecord = {
   name: string;
@@ -20,10 +20,10 @@ export type PoiSearch = {
   searchByName(query: string, lat?: number, lng?: number): Promise<PoiRecord[]>;
 };
 
-let instance: PoiSearch | null | undefined;
+const lookUp = optionalNativeModule<PoiSearch>("PoiSearch");
 
 export function getPoiSearch(): PoiSearch {
-  instance ??= requireOptionalNativeModule<PoiSearch>("PoiSearch");
+  const instance = lookUp();
   if (!instance) {
     throw new Error("The PoiSearch native module is unavailable; rebuild the dev client");
   }

@@ -108,3 +108,69 @@ it("shows the person again with a retry when hiding fails", async () => {
     action: { label: "Retry" },
   });
 });
+
+it("keeps the person hidden with a retry when restoring fails", async () => {
+  mockMutations["suggestions:restore"].mockRejectedValueOnce(new Error("offline"));
+  const { result } = await renderHook(useHarness);
+  await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
+  await act(async () => result.current.toast!.action!.onPress());
+  expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["priya"]);
+  expect(result.current.toast).toMatchObject({
+    message: "Couldn’t restore this suggestion.",
+    action: { label: "Retry" },
+  });
+  await act(async () => result.current.toast!.action!.onPress());
+  expect(mockMutations["suggestions:restore"]).toHaveBeenCalledTimes(2);
+  expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["maya", "priya"]);
+});
+
+function deferDismiss() {
+  let settle!: () => void;
+  mockMutations["suggestions:dismiss"].mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        settle = () => resolve(null);
+      }),
+  );
+  return () => settle();
+}
+
+it("finishes a hide across a network change and still offers Undo", async () => {
+  const settle = deferDismiss();
+  const { result, rerender } = await renderHook(useHarness, { initialProps: session });
+  await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
+  await rerender({ ...session, key: "a:offline", status: "offline", offline: true });
+  await rerender({ ...session, key: "a:online" });
+  expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["priya"]);
+  await act(async () => settle());
+  expect(result.current.toast).toMatchObject({ message: "Suggestion hidden.", action: { label: "Undo" } });
+  expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["priya"]);
+});
+
+it("confirms a hide that settles after its screen closes", async () => {
+  const settle = deferDismiss();
+  const toast = await renderHook(useToast);
+  const screen = await renderHook(() => useSuggestions(session));
+  await act(async () => screen.result.current.dismiss(mockPeople[0]));
+  await screen.unmount();
+  await act(async () => settle());
+  expect(toast.result.current).toMatchObject({ message: "Suggestion hidden.", action: { label: "Undo" } });
+});
+
+it("sends one write per person until it settles", async () => {
+  const settle = deferDismiss();
+  const { result } = await renderHook(useHarness);
+  const { dismiss } = result.current.suggestions;
+  await act(async () => {
+    dismiss(mockPeople[0]);
+    dismiss(mockPeople[0]);
+  });
+  expect(mockMutations["suggestions:dismiss"]).toHaveBeenCalledTimes(1);
+  await act(async () => settle());
+  const undo = result.current.toast!.action!.onPress;
+  await act(async () => {
+    undo();
+    undo();
+  });
+  expect(mockMutations["suggestions:restore"]).toHaveBeenCalledTimes(1);
+});

@@ -15,7 +15,7 @@ import { useSafetyChecks } from "@/lib/social/safety-checks";
 import type { PublicProfile } from "@/lib/social/types";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
-import { isUsernameProblem, useUsernameCheck } from "@/lib/social/use-username-check";
+import { canSubmitUsername, useUsernameCheck } from "@/lib/social/use-username-check";
 import { showToast } from "@/lib/ui/toast";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -83,7 +83,7 @@ export function EditProfileForm({
     busy,
   });
   const check = useUsernameCheck(username, scope);
-  const usernameBlocked = usernameChanged && (check === "empty" || isUsernameProblem(check));
+  const usernameBlocked = usernameChanged && !canSubmitUsername(check);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;

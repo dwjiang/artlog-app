@@ -1,7 +1,11 @@
 import type { JournalOwner, JournalSave, JournalVisit } from "../../shared/journal/contracts";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { isUsableProfile } from "./ownership";
+
+/** The visibility every score row of the profile's account mirrors: an unusable profile shows on no board. */
+export const effectiveLeaderboardVisibility = (profile: Doc<"profiles"> | null | undefined) =>
+  isUsableProfile(profile) ? profile.leaderboardVisibility : "off";
 
 async function increment(ctx: MutationCtx, accountId: Id<"accounts">, metric: "visits" | "artworks", amount: number) {
   if (amount === 0) return;
@@ -19,7 +23,7 @@ async function increment(ctx: MutationCtx, accountId: Id<"accounts">, metric: "v
       .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
       .unique();
     await ctx.db.insert("leaderboardScores", {
-      visibility: isUsableProfile(profile) ? profile.leaderboardVisibility : "off",
+      visibility: effectiveLeaderboardVisibility(profile),
       accountId,
       metric,
       score: amount,

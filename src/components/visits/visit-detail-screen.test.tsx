@@ -79,14 +79,32 @@ const mockEnd = jest.fn();
 const mockDiscard = jest.fn();
 const mockMove = jest.fn();
 let mockOpenVisit: { localId: string } | undefined;
-jest.mock("@/lib/venue/use-venue", () => ({
-  useVenue: () => ({
-    end: mockEnd,
-    discard: mockDiscard,
-    move: mockMove,
-    visit: mockOpenVisit ? { ...mockVisit, ...mockOpenVisit } : undefined,
-  }),
-}));
+const mockVenueListeners = new Set<() => void>();
+jest.mock("@/lib/venue/use-venue", () => {
+  const { useSyncExternalStore } = jest.requireActual("react");
+  const subscribe = (listener: () => void) => {
+    mockVenueListeners.add(listener);
+    return () => mockVenueListeners.delete(listener);
+  };
+  return {
+    useVenue: () => {
+      const open = useSyncExternalStore(subscribe, () => mockOpenVisit);
+      return {
+        end: mockEnd,
+        discard: mockDiscard,
+        move: mockMove,
+        visit: open ? { ...mockVisit, ...open } : undefined,
+      };
+    },
+  };
+});
+/** The open visit ends somewhere other than its detail screen: expiry, the visit band or another device. */
+const endVisitElsewhere = () =>
+  act(() => {
+    mockOpenVisit = undefined;
+    mockVisit.endedAt = 10;
+    for (const listener of mockVenueListeners) listener();
+  });
 jest.mock("@/lib/venue/use-museum-photo", () => ({ useCurrentMuseumPhoto: () => undefined }));
 jest.mock("@/lib/journal/use-visit-works", () => ({
   useVisitWorks: () => ({ works: mockVisit.works, loading: false }),
@@ -117,7 +135,7 @@ jest.mock("@/lib/journal/use-visits", () => ({
 }));
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () => ({
-    controller: { load: mockLoad },
+    controller: { load: mockLoad, getSnapshot: () => ({ acknowledged: mockPublication }) },
     token: null,
     acknowledged: mockPublication,
     busy: mockSharingBusy,
@@ -161,7 +179,7 @@ beforeEach(() => {
   mockMove.mockReset().mockResolvedValue(undefined);
   mockOpenVisit = undefined;
   mockToast.mockClear();
-  mockLoad.mockClear();
+  mockLoad.mockReset().mockResolvedValue(true);
   mockCopy.mockReset();
   mockFlush.mockReset().mockResolvedValue(undefined);
   switchOwner(mockVisit.owner);
@@ -692,6 +710,48 @@ it("deletes a saved visit from its menu, warning that its post comes down", asyn
   expect(mockToast).toHaveBeenCalledWith("Visit deleted.");
 });
 
+it("holds Save & end visit and Discard while the open visit is being discarded, and frees them if it fails", async () => {
+  mockVisit.endedAt = null;
+  mockOpenVisit = { localId: "visit" };
+  let fail!: (cause: Error) => void;
+  mockDiscard.mockReturnValueOnce(
+    new Promise<void>((_resolve, reject) => {
+      fail = reject;
+    }),
+  );
+  await renderRouter(
+    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
+  await act(() => alertButton("Discard Visit")?.onPress?.());
+  expect(screen.getByRole("button", { name: "Save & end visit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Discard visit" })).toBeDisabled();
+  await act(async () => fail(new Error("Storage unavailable")));
+  expect(screen.getByRole("button", { name: "Save & end visit" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Discard visit" })).toBeEnabled();
+  expect(mockEnd).not.toHaveBeenCalled();
+});
+
+it("holds Share Visit and Delete Visit while a saved visit is being deleted", async () => {
+  let finish!: () => void;
+  mockDiscard.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await renderRouter(
+    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
+  await act(() => alertButton("Delete Visit")?.onPress?.());
+  expect(screen.getByRole("button", { name: "Share Visit…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Delete Visit…" })).toBeDisabled();
+  await act(async () => finish());
+  expect(mockToast).toHaveBeenCalledWith("Visit deleted.");
+});
+
 it("lets the open visit change the museum scans match from its menu, but not from the end review", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
@@ -735,6 +795,101 @@ it("holds a visibility change on the open visit until Save & end visit, as the e
   await waitFor(() => expect(navigation.getPathname()).toBe("/visit-share/visit"));
   expect(save).toHaveBeenCalledWith("visit", { visibility: "public" }, "account:test-account");
   expect(mockEnd).toHaveBeenCalledWith("visit");
+});
+
+describe("a visibility held on the open visit when it ends elsewhere", () => {
+  beforeEach(() => {
+    mockVisit.owner = "account:test-account";
+    switchOwner(mockVisit.owner);
+    mockVisit.endedAt = null;
+    mockVisit.visibility = "private";
+    mockOpenVisit = { localId: "visit" };
+  });
+
+  it("applies the pick as a change to the closed visit and no longer counts it as an unsaved edit", async () => {
+    mockPublication = unposted("private");
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    const navigation = await renderRouter(
+      { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/" },
+    );
+    await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
+    await chooseVisibility("Friends");
+    expect(save).not.toHaveBeenCalled();
+    await endVisitElsewhere();
+    await waitFor(() => expect(save).toHaveBeenCalledWith("visit", { visibility: "friends" }, mockVisit.owner));
+    expect(mockFlush).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
+    await act(() => router.back());
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(navigation.getPathname()).toBe("/");
+  });
+
+  it.each(["posted", "unreachable"])("checks a held wider audience when the post is %s on close", async (status) => {
+    mockPublication = unposted("private");
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    await renderRouter(
+      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/journal/visit" },
+    );
+    await chooseVisibility("Public");
+    mockVisit.visibility = "friends";
+    mockLoad.mockImplementationOnce(async () => {
+      if (status === "unreachable") return false;
+      mockPublication = published("friends");
+      return true;
+    });
+    await endVisitElsewhere();
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+    const [title, , buttons] = jest.mocked(Alert.alert).mock.calls[0];
+    expect(title).toBe("Make this visit public?");
+    await act(() => buttons?.find((button) => button.text === "Make Public")?.onPress?.());
+    expect(save).toHaveBeenCalledWith("visit", { visibility: "public" }, mockVisit.owner);
+  });
+
+  it("keeps a remote change after a local visibility pick was undone", async () => {
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    await renderRouter(
+      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/journal/visit" },
+    );
+    await chooseVisibility("Friends");
+    await chooseVisibility("Private");
+    mockVisit.visibility = "friends";
+    await endVisitElsewhere();
+    expect(save).not.toHaveBeenCalled();
+    expect(chip("Friends")).toBeOnTheScreen();
+  });
+
+  it("asks before showing a posted visit to more people, and keeps its visibility on Cancel", async () => {
+    mockPublication = published("private");
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    await renderRouter(
+      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/journal/visit" },
+    );
+    await chooseVisibility("Public");
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await endVisitElsewhere();
+    const [title, , buttons] = jest.mocked(Alert.alert).mock.calls[0];
+    expect(title).toBe("Make this visit public?");
+    await act(() => buttons?.find((button) => button.text === "Cancel")?.onPress?.());
+    expect(save).not.toHaveBeenCalled();
+    expect(chip("Private")).toBeOnTheScreen();
+  });
+
+  it("leaves the visibility alone when nothing was picked", async () => {
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    await renderRouter(
+      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/journal/visit" },
+    );
+    await endVisitElsewhere();
+    expect(save).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
 });
 
 async function openEndReview() {

@@ -129,6 +129,51 @@ describe("a completed save", () => {
     await saveWith({});
     expect(getToast()?.action?.label).toBe("View");
   });
+
+  it("stays saved and takes no further save, even one without its capture", async () => {
+    const hook = await saveWith({});
+    await act(() => hook.result.current.save({ capture, draft }));
+    await act(() => hook.result.current.save({ draft }));
+    expect(saveResult).toHaveBeenCalledTimes(1);
+    expect(mockDismissAll).toHaveBeenCalledTimes(1);
+    expect(hook.result.current).toMatchObject({ saving: false, savedId: "saved-1", error: undefined });
+  });
+});
+
+it("starts one save for repeated taps while it runs", async () => {
+  let finish!: (value: Awaited<ReturnType<typeof saveResult>>) => void;
+  jest.mocked(saveResult).mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const hook = await renderHook(useSaveResult);
+  const draft = { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" };
+  let first!: Promise<void>;
+  await act(async () => {
+    first = hook.result.current.save({ capture, draft });
+    void hook.result.current.save({ capture, draft });
+  });
+  expect(hook.result.current).toMatchObject({ saving: true, savedId: undefined, error: undefined });
+  await act(async () => {
+    finish({ ...saved, contribution: undefined });
+    await first;
+  });
+  expect(saveResult).toHaveBeenCalledTimes(1);
+  expect(hook.result.current).toMatchObject({ saving: false, savedId: "saved-1" });
+});
+
+it("asks for the capture before saving without one", async () => {
+  const hook = await renderHook(useSaveResult);
+  await act(() =>
+    hook.result.current.save({ draft: { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" } }),
+  );
+  expect(saveResult).not.toHaveBeenCalled();
+  expect(hook.result.current).toMatchObject({
+    saving: false,
+    savedId: undefined,
+    error: "Your photo of this scan isn’t on this phone, so it can’t be saved.",
+  });
 });
 
 it("reports the shared index's answer in toasts, with a retry when the share attempt itself fails", async () => {

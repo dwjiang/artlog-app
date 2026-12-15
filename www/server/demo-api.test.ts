@@ -254,7 +254,7 @@ await test("leaves requests outside the API to the next handler", async (t) => {
   assert.equal(started, false);
 });
 
-await test("streams the phone's narration to the page and stops watching when the page leaves", async (t) => {
+await test("streams the phone's narration with a quick retry, until the page leaves", { timeout: 3000 }, async (t) => {
   let stopped!: () => void;
   const stoppedWatching = new Promise<void>((resolve) => {
     stopped = resolve;
@@ -281,13 +281,12 @@ await test("streams the phone's narration to the page and stops watching when th
   assert.equal(response.headers.get("Content-Type"), "text/event-stream");
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
-  while (text.split("\n\n").length < 3) text += (await reader.read()).value;
+  while (text.split("\n\n").length < 4) text += (await reader.read()).value;
+  const [reconnect, ...events] = text.split("\n\n").filter(Boolean);
 
+  assert.equal(reconnect, "retry: 1000");
   assert.deepEqual(
-    text
-      .split("\n\n")
-      .filter(Boolean)
-      .map((event) => JSON.parse(event.replace(/^data: /, ""))),
+    events.map((event) => JSON.parse(event.replace(/^data: /, ""))),
     [null, { src: "narration/playlist?render=r1", live: true, playing: false, position: 3, rate: 1 }],
   );
   page.abort();

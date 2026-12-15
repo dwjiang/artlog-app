@@ -154,11 +154,6 @@ function fieldsChanged(existing: object, fields: object): boolean {
   return Object.entries(fields).some(([key, value]) => (existing as Record<string, unknown>)[key] !== value);
 }
 
-function documentChanged(existing: { _id: unknown; _creationTime: number }, fields: object): boolean {
-  const { _id, _creationTime, ...stored } = existing;
-  return fieldsChanged(stored, fields) || fieldsChanged(fields, stored);
-}
-
 async function requireByKey<T extends KeyedTable>(ctx: QueryCtx, table: T, key: string) {
   const doc = await findByKey(ctx, table, key);
   if (doc === null) throw new ConvexError({ code: "unknown_key", table, key });
@@ -287,6 +282,11 @@ export const upsertObjects = internalMutation({
         : null;
       if (row.ownerKey && owner) museums.set(row.ownerKey, owner);
       const mergedInto = row.mergedIntoKey ? await requireByKey(ctx, "objects", row.mergedIntoKey) : null;
+      // identify follows an alias one hop only. A reverted target stays valid: takedowns revert survivors after import,
+      // and their aliases stay hidden with them.
+      if (mergedInto && (mergedInto.key === row.key || mergedInto.mergedInto)) {
+        throw new ConvexError({ code: "invalid_merge_target", objectKey: row.key });
+      }
       const fields = {
         key: row.key,
         identityStatus: artwork.identityStatus,
@@ -358,7 +358,8 @@ export const upsertPlacements = internalMutation({
       const existing = await findPlacement(ctx, object._id, venue._id, row.source);
       const naturalKey = `${row.objectKey}|${row.venueKey}|${row.source}`;
       if (existing) {
-        if (documentChanged(existing, doc)) await ctx.db.replace("placements", existing._id, doc);
+        // Imports own these corpus fields only; moves, checklists and reverts own closing and reopening.
+        if (fieldsChanged(existing, doc)) await ctx.db.patch("placements", existing._id, doc);
         ids[naturalKey] = existing._id;
       } else {
         ids[naturalKey] = await ctx.db.insert("placements", doc);

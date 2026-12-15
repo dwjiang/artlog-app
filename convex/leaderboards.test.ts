@@ -429,6 +429,23 @@ it("continues to hide blocked, inactive, and removed profiles from Global", asyn
   expect((await t.query(api.leaderboards.list, query)).rows.map((row) => row.profile.name)).toEqual(["Viewer"]);
 });
 
+it("keeps a friends-only profile off Global even when its score rows still say global", async () => {
+  const t = harness();
+  const ada = await socialUser(t, "Ada");
+  const ben = await socialUser(t, "Ben");
+  await ben.as.mutation(api.leaderboards.setPreference, { visibility: "friends" });
+  // Rows written around the profile trigger, as an import does, keep the visibility they had.
+  await t.run(async (ctx) => {
+    for await (const row of ctx.db
+      .query("leaderboardScores")
+      .withIndex("by_account_metric", (q) => q.eq("accountId", ben.accountId))) {
+      await ctx.db.patch("leaderboardScores", row._id, { visibility: "global" });
+    }
+  });
+  const board = await ada.as.query(api.leaderboards.list, { audience: "global", metric: "visits" });
+  expect(board.rows.map((row) => row.profile.name)).toEqual(["Ada"]);
+});
+
 it("deduplicates museum days across backdated visits and venue changes", async () => {
   const t = harness();
   const a = await socialUser(t, "Ada");

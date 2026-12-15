@@ -15,6 +15,8 @@ let mockAccount:
   | null
   | undefined = null;
 let mockBusy = false;
+let mockOperation: "auth.sign_out" | "auth.delete_account" | undefined;
+let mockDeviceFailed = false;
 let mockSessionStatus = "ready";
 let mockOffline = false;
 let mockSafetyChecks = false;
@@ -50,7 +52,9 @@ jest.mock("@/lib/account/use-account", () => ({
     account: mockAccount,
     available: true,
     busy: mockBusy,
-    ready: true,
+    operation: mockOperation,
+    ready: !mockDeviceFailed,
+    deviceFailed: mockDeviceFailed,
     signOut: mockSignOut,
     signInWithApple: mockSignIn,
     deleteAccount: mockDelete,
@@ -85,6 +89,8 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockAccount = null;
   mockBusy = false;
+  mockOperation = undefined;
+  mockDeviceFailed = false;
   mockSessionStatus = "ready";
   mockOffline = false;
   mockSafetyChecks = false;
@@ -185,6 +191,38 @@ it("holds sign-in in place with progress only while the account can still load",
   expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
 });
 
+it("offers sign-in instead of progress once the account check fails", async () => {
+  mockAccount = undefined;
+  mockSessionStatus = "error";
+  const view = await render(<SettingsDetailScreen section="account" />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
+  expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/sign-in", params: { context: "account" } });
+  mockSessionStatus = "loading";
+  mockDeviceFailed = true;
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+});
+
+it("shows progress on the control whose account operation is running, through the switch to the guest layout", async () => {
+  mockAccount = { linked: true, deviceCount: 1 };
+  mockBusy = true;
+  mockOperation = "auth.sign_out";
+  const view = await render(<SettingsDetailScreen section="account" />);
+  expect(screen.getByRole("progressbar", { name: "Sign out in progress" })).toBeOnTheScreen();
+  expect(screen.queryByRole("progressbar", { name: "Delete account in progress" })).toBeNull();
+  mockAccount = { linked: false, deviceCount: 0 };
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.getByRole("progressbar", { name: "Sign in in progress" })).toBeOnTheScreen();
+  mockAccount = undefined;
+  mockOffline = true;
+  mockOperation = "auth.delete_account";
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.getByRole("progressbar", { name: "Delete my data in progress" })).toBeOnTheScreen();
+  expect(screen.queryByRole("progressbar", { name: "Sign in in progress" })).toBeNull();
+});
+
 it("shows account details and controls without device counts or sync copy", async () => {
   mockAccount = { linked: true, deviceCount: 2, email: "visitor@example.com" };
   await render(<SettingsDetailScreen section="account" />);
@@ -283,6 +321,19 @@ it("disables safety-check changes until the current choice finishes saving", asy
   expect(screen.getByRole("switch", { name: "Safety checks" })).toBeDisabled();
   await act(() => finish(true));
   expect(screen.getByRole("switch", { name: "Safety checks" })).toBeEnabled();
+});
+
+it("asks once when safety checks are toggled again before the first question is answered", async () => {
+  mockAccount = { linked: true, deviceCount: 1, safetyChecks: false };
+  await render(<SettingsDetailScreen section="account" />);
+  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
+  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  const turnOn = jest.mocked(Alert.alert).mock.calls[0][2]?.find((button) => button.text === "Turn On");
+  await act(() => turnOn?.onPress?.());
+  expect(mockSetSafetyChecks).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
+  expect(Alert.alert).toHaveBeenCalledTimes(2);
 });
 
 it("offers profile creation from account settings when the account has no profile yet", async () => {

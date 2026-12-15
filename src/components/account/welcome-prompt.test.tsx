@@ -1,6 +1,7 @@
 import { act, render, waitFor } from "@testing-library/react-native";
 
 import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
+import { useIntroduction } from "@/lib/account/introduction";
 import { anonymousOwner, initializeOwner, switchOwner } from "@/lib/account/owner-store";
 
 import { WelcomePrompt } from "./welcome-prompt";
@@ -8,23 +9,33 @@ import { WelcomePrompt } from "./welcome-prompt";
 const mockPush = jest.fn();
 const mockRouter = { push: mockPush };
 let mockActive = true;
+let mockSegments = ["(tabs)"];
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
 jest.mock("@/hooks/use-screen-active", () => ({
   useScreenActive: () => mockActive,
 }));
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useSegments: () => mockSegments }));
 let mockJudgesDemo = false;
 jest.mock("@/lib/judges-demo", () => ({ isJudgesDemo: () => mockJudgesDemo }));
+let installs = 0;
 beforeEach(async () => {
   jest.clearAllMocks();
   mockActive = true;
+  mockSegments = ["(tabs)"];
   mockJudgesDemo = false;
-  switchOwner(anonymousOwner());
   await removeSetting("welcome-seen");
   await removeSetting("local-profile-name");
+  // Each test is a fresh install, which reads the welcome-seen flag again.
+  initializeOwner(`install-${++installs}`);
 });
+
+/** The venue gate tracks the welcome on screen, as the root layout's resolver does. */
+function VenueGate() {
+  useIntroduction();
+  return null;
+}
 
 it("returns to onboarding on relaunch until the welcome is finished", async () => {
   const first = await render(<WelcomePrompt />);
@@ -83,4 +94,25 @@ it("stays closed after signing out, and reopens for the fresh owner after local 
   await removeSetting("welcome-seen");
   await act(() => initializeOwner("erased"));
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/welcome"));
+});
+
+it("does not reopen the welcome in the same launch when a sign-in follows a welcome that closed without saving", async () => {
+  const tree = () => (
+    <>
+      <VenueGate />
+      <WelcomePrompt />
+    </>
+  );
+  const view = await render(tree());
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/welcome"));
+  mockActive = false;
+  mockSegments = ["welcome"];
+  await view.rerender(tree());
+  mockActive = true;
+  mockSegments = ["(tabs)"];
+  await view.rerender(tree());
+  expect(await getSetting("welcome-seen")).toBeUndefined();
+  await act(() => switchOwner("account:existing"));
+  await act(async () => {});
+  expect(mockPush).toHaveBeenCalledTimes(1);
 });

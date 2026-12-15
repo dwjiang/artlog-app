@@ -33,12 +33,16 @@ export function useVisitView(owner: string) {
     changed.current = true;
     setMode(value);
     setError(undefined);
+    // Each write settles the message, so an earlier failure can't outlast a later choice that was stored.
     writes.current = writes.current
       .then(() => setSetting(key, value))
-      .catch((cause) => {
-        reportError(cause, "journal.view.save");
-        setError("The view preference could not be saved.");
-      });
+      .then(
+        () => setError(undefined),
+        (cause) => {
+          reportError(cause, "journal.view.save");
+          setError("The view preference could not be saved.");
+        },
+      );
   }
   return { mode, changeMode, error };
 }
