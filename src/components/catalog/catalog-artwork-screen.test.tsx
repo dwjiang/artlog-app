@@ -7,6 +7,8 @@ const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockResearch = jest.fn();
 let mockOffline = false;
+let mockDeviceError: Error | undefined;
+const mockRetryDevice = jest.fn();
 let mockArtwork: unknown;
 let mockEnrichment: unknown;
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, back: mockBack }) }));
@@ -16,7 +18,13 @@ jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMut
 jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/audio/use-cached-narration-duration", () => ({ useCachedNarrationDuration: () => undefined }));
 jest.mock("@/lib/catalog/use-catalog-ready", () => ({
-  useCatalogReady: () => ({ ready: !mockOffline, offline: mockOffline, scope: "catalog" }),
+  useCatalogReady: () => ({
+    ready: !mockDeviceError,
+    offline: mockOffline,
+    error: mockDeviceError,
+    retry: mockRetryDevice,
+    scope: "catalog",
+  }),
 }));
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => mockEnrichment }));
 jest.mock("@/lib/social/use-social-query", () => ({
@@ -56,6 +64,8 @@ beforeEach(() => {
   mockBack.mockClear();
   mockResearch.mockReset().mockResolvedValue(true);
   mockOffline = false;
+  mockDeviceError = undefined;
+  mockRetryDevice.mockClear();
   mockArtwork = wheat;
   mockEnrichment = told;
 });
@@ -103,6 +113,21 @@ it("researches a work nobody has scanned once, showing loading lines until the r
   expect(screen.getByText("Background information isn’t available for this work.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(mockResearch).toHaveBeenCalledTimes(1);
+});
+
+it("shows loading lines, not that nothing is available, until the work loads and its first research ask answers", async () => {
+  let resolveResearch!: (started: boolean) => void;
+  mockResearch.mockImplementationOnce(() => new Promise<boolean>((resolve) => (resolveResearch = resolve)));
+  mockEnrichment = undefined;
+  const view = await render(<CatalogArtworkScreen artworkId={artworkId} />);
+  expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
+  mockEnrichment = { ...told, docent: undefined, factSheet: undefined, narrationFacts: undefined };
+  await view.rerender(<CatalogArtworkScreen artworkId={artworkId} />);
+  expect(mockResearch).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
+  expect(screen.queryByText("Background information isn’t available for this work.")).toBeNull();
+  await act(async () => resolveResearch(false));
+  expect(screen.getByText("Background information isn’t available for this work.")).toBeOnTheScreen();
 });
 
 it("offers Try again when a run ends without its story, and researches again from it", async () => {
@@ -158,7 +183,25 @@ it("says when a work has no public-domain picture or is no longer in the catalog
   expect(screen.getByText("Artwork unavailable.")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Go back" }));
   expect(mockBack).toHaveBeenCalled();
+});
+
+it("keeps a loaded answer through a dropped connection and says the phone is offline only before one arrives", async () => {
   mockOffline = true;
+  const view = await render(<CatalogArtworkScreen artworkId={artworkId} />);
+  expect(screen.getByLabelText("Stacks of Wheat (End of Summer) by Claude Monet")).toBeOnTheScreen();
+  expect(screen.queryByText("You’re offline.")).toBeNull();
+  mockArtwork = null;
+  await view.rerender(<CatalogArtworkScreen artworkId={artworkId} />);
+  expect(screen.getByText("Artwork unavailable.")).toBeOnTheScreen();
+  mockArtwork = undefined;
   await view.rerender(<CatalogArtworkScreen artworkId={artworkId} />);
   expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
+});
+
+it("offers Try again when the device check fails, and checks the device again from it", async () => {
+  mockDeviceError = new Error("device_banned");
+  await render(<CatalogArtworkScreen artworkId={artworkId} />);
+  expect(screen.getByText("Couldn’t load this artwork.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(mockRetryDevice).toHaveBeenCalledTimes(1);
 });

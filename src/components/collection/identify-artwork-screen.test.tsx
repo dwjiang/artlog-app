@@ -5,6 +5,7 @@ import { renderRouter } from "expo-router/testing-library";
 import { Alert, Text, type AlertButton } from "react-native";
 
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
+import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 
 import { IdentifyArtworkScreen } from "./identify-artwork-screen";
 
@@ -12,6 +13,7 @@ jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: jest.fn() } }));
+jest.mock("@/lib/collection/merge-artworks", () => ({ mergeSavedWorks: jest.fn() }));
 jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///documents/${path}`,
 }));
@@ -23,7 +25,12 @@ jest.mock("expo-router", () => ({
 
 const open = async () => {
   const view = await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Water Lilies</Text>, "identify-artwork": IdentifyArtworkScreen },
+    {
+      _layout: () => <Stack />,
+      index: () => <Text>Water Lilies</Text>,
+      "identify-artwork": IdentifyArtworkScreen,
+      "saved/[savedId]": () => <Text>Combined artwork</Text>,
+    },
     { initialUrl: "/" },
   );
   await act(() => router.push({ pathname: "/identify-artwork", params: { savedId: "lilies" } }));
@@ -41,6 +48,13 @@ beforeAll(async () => {
     title: "Water Lilies",
     artist: "Claude Monet",
     photoPath: "photos/lilies.jpg",
+  });
+  await insertSavedWork({
+    localId: "lilies-earlier",
+    savedAt: 0,
+    title: "Nymphéas",
+    artist: "Claude Monet",
+    photoPath: "photos/lilies-earlier.jpg",
   });
 });
 beforeEach(() => {
@@ -77,4 +91,32 @@ it("saves the details from the bar and goes back without asking", async () => {
   expect(view.getPathname()).toBe("/");
   expect(alert).not.toHaveBeenCalled();
   expect((await getSavedWork("lilies"))?.medium).toBe("Oil on canvas");
+});
+
+const combineInto = async (label: string) => {
+  await fireEvent.press(screen.getByRole("button", { name: "This is an artwork I already saved" }));
+  await fireEvent.press(await screen.findByRole("button", { name: label }));
+  await act(() => alertButton("Combine Artworks").onPress?.());
+};
+
+it.each([
+  ["once the merge lands on this phone", { kind: "merged" } as const],
+  ["once the server merge commits, even if this phone has yet to apply it", { kind: "failed", step: "apply" } as const],
+])("opens the combined artwork %s", async (_, outcome) => {
+  jest.mocked(mergeSavedWorks).mockResolvedValue(outcome);
+  const view = await open();
+  await combineInto("Nymphéas · Claude Monet");
+  expect(mergeSavedWorks).toHaveBeenCalledWith("lilies", "lilies-earlier");
+  expect(view.getPathname()).toBe("/saved/lilies-earlier");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("stays on the artwork with an error when the merge fails", async () => {
+  jest.mocked(mergeSavedWorks).mockResolvedValue({ kind: "failed", step: "merge" });
+  const view = await open();
+  await combineInto("Nymphéas · Claude Monet");
+  expect(view.getPathname()).toBe("/identify-artwork");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.",
+  );
 });

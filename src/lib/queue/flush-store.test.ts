@@ -115,6 +115,35 @@ it("does not upload a queued capture discarded while an earlier capture is ident
   }
 });
 
+it("keeps a capture identified when a step after its result fails", async () => {
+  await pending.enqueuePendingScan(capture("labelled"));
+  await pending.setQrUrl("labelled", "https://museum.example/qr/1");
+  const deps = dependencies();
+  deps.identify.mockImplementationOnce(async ({ localId }) => ({
+    localId,
+    scanId: "scan-labelled" as Id<"scans">,
+    capturedAt: 1,
+    status: "identified",
+    outcome: "confident",
+  }));
+  const flusher = createFlusher({
+    ...deps,
+    clearPendingLabel: jest.fn(pending.clearPendingLabel).mockRejectedValueOnce(new Error("database is locked")),
+  });
+  try {
+    await flusher.start();
+    expect(await pending.getPendingScan("labelled")).toMatchObject({
+      status: "identified",
+      scanId: "scan-labelled",
+      attempts: 0,
+      qrUrl: null,
+    });
+    expect(deps.identify).toHaveBeenCalledTimes(1);
+  } finally {
+    flusher.stop();
+  }
+});
+
 it("does not read a queued label discarded while an earlier label is being read", async () => {
   for (const [index, localId] of ["first-label", "discarded-label"].entries()) {
     await pending.enqueuePendingScan({

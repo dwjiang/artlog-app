@@ -78,6 +78,9 @@ export function useCollectionWall(works: SavedWork[]) {
   }, [loadKey, signedIn, state.repository]);
 
   async function refresh() {
+    const { layoutDraft, pending } = state.repository.getSnapshot();
+    // The wall shows an unsaved change over any read, and its save error must stay until it is saved or discarded.
+    if (layoutDraft || pending) return;
     const session = captureOwner();
     setError(undefined);
     setRefreshing(true);

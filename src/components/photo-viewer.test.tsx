@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet, useWindowDimensions } from "react-native";
-import { State, type LegacyPinchGesture } from "react-native-gesture-handler";
-import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
+import { State, type LegacyPanGesture, type LegacyPinchGesture } from "react-native-gesture-handler";
+import {
+  createGestureController,
+  fireGestureHandler,
+  getByGestureTestId,
+} from "react-native-gesture-handler/jest-utils";
 
 import { knownImageSize } from "@/lib/ui/image-sizes";
 
@@ -12,17 +16,52 @@ jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => ({
   __esModule: true,
   default: jest.fn(() => ({ width: 402, height: 874, scale: 3, fontScale: 1 })),
 }));
+jest.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => false }));
+// As on the UI thread, a timing animation's callback waits until it finishes, or reports it unfinished when its shared
+// value is cancelled or set again.
+const mockTimings = new Map<unknown, (finished: boolean) => void>();
+let mockNextTiming: ((finished: boolean) => void) | undefined;
 jest.mock("react-native-reanimated", () => {
   const reanimated = jest.requireActual("react-native-reanimated/mock");
   const React = jest.requireActual<typeof import("react")>("react");
+  const interrupt = (value: unknown) => {
+    const callback = mockTimings.get(value);
+    mockTimings.delete(value);
+    callback?.(false);
+  };
+  const sharedValue = (initial: unknown) => {
+    const shared = reanimated.useSharedValue(initial);
+    const value = {
+      get: () => shared.get(),
+      set: (next: unknown) => {
+        const callback = mockNextTiming;
+        mockNextTiming = undefined;
+        interrupt(value);
+        shared.set(next);
+        if (callback) mockTimings.set(value, callback);
+      },
+    };
+    return value;
+  };
   return {
     ...reanimated,
     __esModule: true,
     default: { ...reanimated.default, View: jest.requireActual("react-native").View },
-    useSharedValue: (initial: unknown) => React.useState(() => reanimated.useSharedValue(initial))[0],
+    useSharedValue: (initial: unknown) => React.useState(() => sharedValue(initial))[0],
     useAnimatedStyle: (style: () => unknown) => style(),
+    cancelAnimation: interrupt,
+    withTiming: (target: unknown, _config: unknown, callback?: (finished: boolean) => void) => {
+      mockNextTiming = callback;
+      return target;
+    },
   };
 });
+const finishTimings = () => {
+  for (const [value, callback] of mockTimings) {
+    mockTimings.delete(value);
+    callback(true);
+  }
+};
 jest.mock("react-native-worklets", () => ({
   ...jest.requireActual("react-native-worklets/lib/module/mock"),
   scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
@@ -33,6 +72,7 @@ const onClose = jest.fn();
 const onDetails = jest.fn();
 beforeEach(() => {
   jest.clearAllMocks();
+  mockTimings.clear();
   jest.mocked(knownImageSize).mockReturnValue(undefined);
   jest.mocked(useWindowDimensions).mockReturnValue({ width: 402, height: 874, scale: 3, fontScale: 1 });
 });
@@ -85,6 +125,46 @@ it("says so when the photo can't load", async () => {
   const image = (photo.children[0] as typeof photo).children[0] as typeof photo;
   await fireEvent(image, "error", { nativeEvent: { error: "Missing file" } });
   expect(screen.getByText("Photo unavailable")).toBeOnTheScreen();
+});
+
+it("closes after a dismissing drag even when the photo's size arrives as it leaves", async () => {
+  await renderViewer(true);
+  await act(() =>
+    fireGestureHandler<LegacyPanGesture>(getByGestureTestId("photo-viewer-pan"), [
+      { state: State.BEGAN, translationY: 0, velocityY: 0 },
+      { state: State.ACTIVE, translationY: 0, velocityY: 0 },
+      { state: State.ACTIVE, translationY: 300, velocityY: 1200 },
+      { state: State.END, translationY: 300, velocityY: 1200 },
+    ]),
+  );
+  expect(onClose).not.toHaveBeenCalled();
+  const photo = screen.getByRole("image", { name: "Your photo of Water Lilies" });
+  const image = (photo.children[0] as typeof photo).children[0] as typeof photo;
+  await fireEvent(image, "load", { nativeEvent: { source: { width: 4000, height: 3000 } } });
+  await act(finishTimings);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the photo open when a pinch joins a drag that would close it", async () => {
+  await renderViewer(true);
+  const pan = createGestureController(getByGestureTestId("photo-viewer-pan"));
+  const pinch = createGestureController(getByGestureTestId("photo-viewer-pinch"));
+  const focal = { focalX: 201, focalY: 437 };
+  await act(() => {
+    pan.begin({ translationY: 0, velocityY: 0 });
+    pan.activate({ translationY: 0, velocityY: 0 });
+  });
+  await act(() => {
+    pinch.begin({ scale: 1, ...focal });
+    pinch.activate({ scale: 1, ...focal });
+    pinch.end({ scale: 1, ...focal });
+  });
+  await act(() => {
+    pan.update({ translationY: 300, velocityY: 1200 });
+    pan.end({ translationY: 300, velocityY: 1200 });
+  });
+  await act(finishTimings);
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it.each([

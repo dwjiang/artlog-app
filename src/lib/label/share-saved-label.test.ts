@@ -4,7 +4,7 @@ import { db } from "@/db/client";
 import { saveArtworkSession } from "@/db/repos/artwork-album";
 import { enqueuePendingScan, deletePendingScan } from "@/db/repos/pending-scans";
 import { softDeleteSavedWork } from "@/db/repos/saved-works";
-import { listSettings, removeSetting } from "@/db/repos/settings";
+import { listSettings, removeSetting, setSetting } from "@/db/repos/settings";
 import { artworkPhotos, savedWorks } from "@/db/schema";
 import { switchOwner } from "@/lib/account/owner-store";
 
@@ -28,6 +28,7 @@ jest.mock("expo-network", () => ({
 }));
 
 const owner = "device:test-installation";
+const otherOwner = "account:other";
 const scanId = "scan-1" as Id<"scans">;
 const descriptors = new Uint8Array([1, 2, 3]).buffer;
 const keypoints = new Uint8Array([4, 5]).buffer;
@@ -71,7 +72,7 @@ const pendingScan = {
   createdAt: 1,
 };
 // Mirrors saveResult: the capture's album row anchors the artwork it was saved as.
-const saveCapture = () =>
+const saveCapture = (journalOwner = owner) =>
   saveArtworkSession(
     "saved-1",
     {
@@ -90,7 +91,7 @@ const saveCapture = () =>
       },
     ],
     undefined,
-    owner,
+    journalOwner,
   );
 
 beforeEach(async () => {
@@ -98,8 +99,9 @@ beforeEach(async () => {
   switchOwner(owner, "test-scope");
   mockNetworkState.mockResolvedValue({ isInternetReachable: true });
   mockNetworkListener.mockReturnValue({ remove: jest.fn() });
-  for (const row of await queued()) await removeSetting(row.key);
+  for (const row of await listSettings("pendingShare:")) await removeSetting(row.key);
   await deletePendingScan("capture", owner);
+  await deletePendingScan("capture", otherOwner);
   await db.delete(artworkPhotos);
   await db.delete(savedWorks);
   jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -275,4 +277,48 @@ it("retries on start, reconnect and foreground until stopped", async () => {
   stop();
   expect(mockNetworkListener.mock.results[0].value.remove).toHaveBeenCalled();
   expect(removeAppState).toHaveBeenCalled();
+});
+
+it("drops an unreadable queued share and still flushes the shares queued after it", async () => {
+  await setSetting(`pendingShare:${owner}:scan-0`, "{not json");
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
+  await shareSavedLabel(input, "saved-1");
+  await enqueuePendingScan(pendingScan, owner);
+  saveCapture();
+  jest.mocked(contributeLabel).mockResolvedValue(outcome);
+  await flushPendingShares();
+  expect(contributeLabel).toHaveBeenCalledTimes(2);
+  expect(await queued()).toEqual([]);
+});
+
+it("flushes the new owner's queue when the owner changes during a flush", async () => {
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
+  await shareSavedLabel(input, "saved-1");
+  await enqueuePendingScan(pendingScan, owner);
+  saveCapture();
+  const otherScanId = "scan-2" as Id<"scans">;
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
+  await shareSavedLabel({ ...input, scanId: otherScanId, capture: { ...capture, owner: otherOwner } }, "saved-1");
+  await enqueuePendingScan({ ...pendingScan, scanId: otherScanId }, otherOwner);
+  saveCapture(otherOwner);
+  let reached!: () => void;
+  const contributing = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let finish!: (value: typeof outcome) => void;
+  jest.mocked(contributeLabel).mockImplementationOnce(() => {
+    reached();
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  jest.mocked(contributeLabel).mockResolvedValue(outcome);
+  const first = flushPendingShares();
+  await contributing;
+  switchOwner(otherOwner, "other-scope");
+  const second = flushPendingShares();
+  finish(outcome);
+  await Promise.all([first, second]);
+  expect(contributeLabel).toHaveBeenLastCalledWith(expect.objectContaining({ scanId: otherScanId }));
+  expect(await listSettings("pendingShare:")).toEqual([]);
 });

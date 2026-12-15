@@ -1,6 +1,6 @@
 import { bridge, confidentScan, lilies, missScan, softScan } from "@/components/scan/result/__fixtures__/scan";
 
-import { buildSnapshot, canSave, draftFromCandidate } from "./snapshot";
+import { buildSnapshot, canSave, draftChanged, draftFromCandidate } from "./snapshot";
 import { toResultViewState } from "./state";
 
 it("pre-fills the draft from the candidate and leaves an unidentified card blank", () => {
@@ -18,6 +18,14 @@ it("pre-fills the draft from the candidate and leaves an unidentified card blank
     medium: "",
     institution: "",
   });
+});
+
+it("counts a draft as changed only while a field differs from the details it opened with", () => {
+  const opened = draftFromCandidate(lilies);
+  expect(draftChanged(opened, opened)).toBe(false);
+  expect(draftChanged({ ...opened, title: "Nymphéas" }, opened)).toBe(true);
+  expect(draftChanged({ ...opened, title: " Water Lilies " }, opened)).toBe(false);
+  expect(draftChanged({ ...draftFromCandidate(), artist: "   " }, draftFromCandidate())).toBe(false);
 });
 
 it("allows an unidentified artwork without a title", () => {

@@ -3,8 +3,7 @@ import { ConvexError } from "convex/values";
 
 import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id, TableNames } from "../_generated/dataModel";
-
-export const FILE_RELEASE_GRACE_MS = 31 * 60_000;
+import { VECTOR_ARCHIVE_GRACE_MS, VECTOR_CONTENT_TYPE } from "./vectorStore";
 
 type Reference = Id<"files"> | undefined;
 export function registerFileReferences(fileTriggers: Triggers<DataModel>) {
@@ -44,10 +43,10 @@ export function registerFileReferences(fileTriggers: Triggers<DataModel>) {
         const refCount = file.refCount + amount;
         if (refCount < 0) throw new Error("File reference count underflow");
         const released = refCount === 0;
-        const archive = file.contentType === "application/vnd.artlog.embedding";
+        const archive = file.contentType === VECTOR_CONTENT_TYPE;
         await ctx.db.patch("files", id, {
           refCount,
-          expiresAt: released ? Date.now() + (archive ? FILE_RELEASE_GRACE_MS : 0) : undefined,
+          expiresAt: released ? Date.now() + (archive ? VECTOR_ARCHIVE_GRACE_MS : 0) : undefined,
           // These provenance flags are permanent, including after a photo is soft-deleted.
           ownerPhoto: file.ownerPhoto || ownerPhoto,
           contributionCrop: file.contributionCrop || contributionCrop,

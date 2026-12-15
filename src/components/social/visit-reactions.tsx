@@ -9,12 +9,11 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { withPendingLike } from "@/lib/social/presentation";
+import { canReadPublic, needsToJoin } from "@/lib/social/social-status";
 import type { SharedVisit } from "@/lib/social/types";
+import { usePendingLikes } from "@/lib/social/use-pending-likes";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
-import { playToggleHaptic } from "@/lib/ui/haptics";
-import { showErrorToast } from "@/lib/ui/toast";
-import { socialErrorMessage } from "@/shared/social/errors";
 
 import { api } from "../../../convex/_generated/api";
 import { LikeHeart } from "./like-heart";
@@ -42,15 +41,15 @@ function LiveReactions({
   openComments: boolean;
 }) {
   const router = useRouter();
-  const ready = !session.offline && ["ready", "signed-out", "profile-required"].includes(session.status);
+  const ready = canReadPublic(session.status);
   const summary = useSocialQuery(api.visitReactions.getSummary, ready ? { postId: visit.postId } : "skip", session.key);
   const setLike = useMutation(api.visitReactions.setLike);
   const [sheet, setSheet] = useState<"comments" | "likes" | null>(openComments ? "comments" : null);
+  const likes = usePendingLikes((postId, liked) => setLike({ postId, liked }));
+  const likeTarget = likes.target(visit.postId);
   const [leaving, setLeaving] = useState(false);
   // A modal route presented while the native sheet is still closing can't be dismissed afterwards, so it waits.
   const afterSheet = useRef<() => void>(undefined);
-  const [likeTarget, setLikeTarget] = useState<boolean>();
-  const pending = useRef(false);
   const leaveSheet = (open: () => void) => {
     afterSheet.current = open;
     setLeaving(true);
@@ -68,24 +67,13 @@ function LiveReactions({
     if (sheet) leaveSheet(open);
     else open();
   };
-  const like = async () => {
-    if (session.status === "signed-out" || session.status === "profile-required") {
+  const like = () => {
+    if (needsToJoin(session.status)) {
       join();
       return;
     }
-    if (!summary.data || session.status !== "ready" || pending.current) return;
-    const liked = !summary.data.liked;
-    pending.current = true;
-    setLikeTarget(liked);
-    playToggleHaptic(liked);
-    try {
-      await setLike({ postId: visit.postId, liked });
-    } catch (cause) {
-      showErrorToast(socialErrorMessage(cause) ?? "Couldn’t update your like.", () => void like());
-    } finally {
-      pending.current = false;
-      setLikeTarget(undefined);
-    }
+    if (!summary.data || session.status !== "ready") return;
+    likes.setLiked(visit.postId, !summary.data.liked);
   };
   return (
     <>
@@ -93,7 +81,7 @@ function LiveReactions({
         summary={summary.data && withPendingLike(summary.data, likeTarget)}
         busy={likeTarget !== undefined}
         disabled={!ready || !summary.data}
-        onLike={() => void like()}
+        onLike={like}
         onComments={() => setSheet("comments")}
         onLikes={() => setSheet("likes")}
       />

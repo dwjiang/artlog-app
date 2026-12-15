@@ -12,7 +12,7 @@ export const UPDATE_LINE =
   "Update Artlog to identify this artwork. Your photo is saved on this iPhone and will be ready when you return.";
 export const UPDATE_BUTTON = "Update the app";
 
-export function UnsupportedCard(save: SaveAnywayFormProps) {
+export function UpdateRequired() {
   return (
     <>
       <View style={styles.section}>
@@ -20,6 +20,14 @@ export function UnsupportedCard(save: SaveAnywayFormProps) {
         <ThemedText themeColor="textSecondary">{UPDATE_LINE}</ThemedText>
       </View>
       <AppUpdateButton label={UPDATE_BUTTON} />
+    </>
+  );
+}
+
+export function UnsupportedCard(save: SaveAnywayFormProps) {
+  return (
+    <>
+      <UpdateRequired />
       <SaveAnywayForm {...save} compact />
     </>
   );

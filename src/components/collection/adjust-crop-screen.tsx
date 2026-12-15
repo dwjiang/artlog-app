@@ -1,6 +1,6 @@
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { router } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { CropEditor } from "@/components/scan/crop-editor";
@@ -11,10 +11,26 @@ import { useLocalOwner } from "@/lib/account/owner-store";
 import { saveEditedArtworkCrop } from "@/lib/capture/edit-crop";
 import { reportError } from "@/lib/observability";
 
+import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
 
-export function AdjustCropScreen({ savedId, photoId }: { savedId: string; photoId?: string }) {
+type AdjustCropProps = { savedId: string; photoId?: string };
+
+export function AdjustCropScreen({ savedId, photoId }: AdjustCropProps) {
   const owner = useLocalOwner();
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <AdjustCrop
+      key={`${owner}:${savedId}:${photoId ?? ""}:${attempt}`}
+      owner={owner}
+      savedId={savedId}
+      photoId={photoId}
+      onRetry={() => setAttempt((value) => value + 1)}
+    />
+  );
+}
+
+function AdjustCrop({ owner, savedId, photoId, onRetry }: AdjustCropProps & { owner: string; onRetry: () => void }) {
   const works = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
   const photos = useLiveQuery(selectArtworkPhotos(savedId, owner), [savedId, owner]);
   const queryError = works.error ?? photos.error;
@@ -32,6 +48,7 @@ export function AdjustCropScreen({ savedId, photoId }: { savedId: string; photoI
       ?? album.find((row) => row.path));
   const source = photo?.path ?? (!photoId ? work?.photoPath : undefined);
   if (!work || !source) {
+    if (queryError) return <ArtworkQueryState item="Photo" loading={false} error={queryError} onRetry={onRetry} />;
     return (
       <SafeAreaScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 24, gap: 16 }}>
         <ThemedText>

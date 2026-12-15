@@ -11,7 +11,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
@@ -20,8 +20,11 @@ import { useLocalOwner } from "@/lib/account/owner-store";
 import { failureDetails } from "@/lib/failure-step";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
+import { canHangArtwork } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
+import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 import { nextWallLayout } from "@/lib/wall/wall-layout";
+import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 
 import { ArtworkAlbum } from "./artwork-album";
@@ -79,21 +82,27 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
   const router = useRouter();
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(work.title);
   const wall = useCollectionWall([work]);
+  useWallFocusRefresh(wall);
   const { encounters, loading: loadingEncounters, error: encounterError } = useArtworkEncounters(work);
   const currentEncounter = encounters.find(({ visit }) => visit.localId === visitId);
   const { data: photos } = useLiveQuery(selectArtworkPhotos(work.localId, work.owner), [work.localId, work.owner]);
   const wallPhoto = photos.find((photo) => photo.kind !== "label") ?? photos[0];
   const hung = wall.draft?.items.find((item) => item.saveLocalId === work.localId);
   const wallFull = !hung && (wall.draft?.items.length ?? 0) >= LIMITS.wallItems;
+  const canHang = canHangArtwork(work, wall.signedIn);
   async function saveLayout() {
     wall.setError(undefined);
     try {
       await wall.repository.publishLayout();
     } catch (cause) {
       reportError(cause, "wall.layout.publish", { data: failureDetails(cause) });
-      wall.setError("Your wall change was not saved. Tap Retry to save these changes.");
+      wall.setError(wallSaveError(cause, "Your wall change was not saved. Tap Retry to save these changes."));
     }
   }
+  const discardLayout = () => {
+    wall.repository.discardDrafts();
+    wall.setError(undefined);
+  };
   function toggleWall(value: boolean) {
     if (!wall.draft || wall.pending || (value && wallFull)) return;
     wall.repository.setLayoutDraft(
@@ -153,7 +162,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
             />
           )}
         </ArtworkAlbum>
-        {wall.signedIn && !work.syncedAt && (
+        {!canHang && (
           <View style={{ padding: 14, gap: 12, backgroundColor: Gallery.highlight }}>
             <Text style={{ fontSize: 14, lineHeight: 21 }}>
               Saved on this iPhone. Waiting to sync before this artwork can appear on your public wall.
@@ -172,7 +181,8 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
         />
         <Divider />
         {work.artworkId ? (
-          <ArtworkEnrichment artworkId={work.artworkId} />
+          // Linking the saved work to another artwork is a new visit to that work's research.
+          <ArtworkEnrichment key={work.artworkId} artworkId={work.artworkId} />
         ) : (
           work.scanId && <ScanEnrichment scanId={work.scanId} work={work} />
         )}
@@ -184,7 +194,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
                 label="On your wall"
                 value={!!hung}
                 onValueChange={toggleWall}
-                disabled={wall.pending || (wall.signedIn && !work.syncedAt) || wallFull}
+                disabled={wall.pending || !canHang || wallFull}
               />
             </Host>
             {wallFull && (
@@ -229,14 +239,19 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
             <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
               {wall.error}
             </Text>
-            <GalleryButton
-              label="Retry"
-              disabled={wall.pending}
-              onPress={() => {
-                if (wall.layoutDraft) void saveLayout();
-                else void wall.refresh();
-              }}
-            />
+            <View style={styles.actions}>
+              <GalleryButton
+                label="Retry"
+                disabled={wall.pending}
+                onPress={() => {
+                  if (wall.layoutDraft) void saveLayout();
+                  else void wall.refresh();
+                }}
+              />
+              {wall.layoutDraft && isWallConflict(wall.error) && (
+                <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discardLayout} />
+              )}
+            </View>
           </View>
         )}
         {wall.pending && <LoadingRing accessibilityLabel="Saving wall changes…" />}
@@ -251,6 +266,7 @@ const styles = StyleSheet.create({
     backgroundColor: Gallery.separator,
   },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
+  actions: { flexDirection: "row", flexWrap: "wrap", columnGap: Spacing.three },
   row: {
     minHeight: 44,
     flexDirection: "row",

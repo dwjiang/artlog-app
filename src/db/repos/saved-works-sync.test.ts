@@ -1,5 +1,5 @@
 import { db } from "@/db/client";
-import { savedWorks } from "@/db/schema";
+import { artworkEncounters, artworkPhotos, savedWorks } from "@/db/schema";
 
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import * as repo from "./saved-works";
@@ -174,6 +174,28 @@ it("applies remote deletion while a local edit is pending", async () => {
   await repo.upsertFromRemote([{ ...remote, updatedAt: 20, deletedAt: 20 }]);
   expect(await repo.listSavedWorks()).toEqual([]);
   expect(await repo.listUnsynced()).toMatchObject([{ deletedAt: 20, title: "Offline edit" }]);
+});
+
+it("takes a deletion from another device down with its visit links and leaves its photos to album sync", async () => {
+  await repo.upsertFromRemote([remote]);
+  const { owner } = (await repo.getSavedWork("work"))!;
+  await db.insert(artworkPhotos).values([
+    { owner, localId: "synced", savedLocalId: "work", kind: "full", capturedAt: 1, syncedAt: 5 },
+    { owner, localId: "edited", savedLocalId: "work", kind: "detail", capturedAt: 2, caption: "Edited" },
+  ]);
+  await db
+    .insert(artworkEncounters)
+    .values({ owner, savedLocalId: "work", visitLocalId: "00000000-0000-4000-8000-000000000001", syncedAt: 5 });
+  await repo.upsertFromRemote([{ ...remote, updatedAt: 20, deletedAt: 20 }]);
+  expect(await repo.listUnsynced()).toEqual([]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ deletedAt: 20, syncedAt: 20 });
+  expect(await db.select().from(artworkPhotos)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ localId: "synced", deletedAt: null, syncedAt: 5 }),
+      expect.objectContaining({ localId: "edited", deletedAt: null, syncedAt: null }),
+    ]),
+  );
+  expect(await db.select().from(artworkEncounters)).toMatchObject([{ deletedAt: 20, syncedAt: 5 }]);
 });
 
 it.each([

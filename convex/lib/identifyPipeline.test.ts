@@ -67,7 +67,7 @@ function run(
     candidates,
     venueId: "museum",
     visit,
-    now,
+    capturedAt: now,
     inputSize: model.inputSize,
   });
 }
@@ -93,7 +93,7 @@ it("applies combined corpus and rejection penalties through the configured coeff
       query: pair.query,
       candidates: [match],
       venueId: "museum",
-      now,
+      capturedAt: now,
       inputSize: model.inputSize,
       config,
     }).decision.best!;
@@ -159,7 +159,7 @@ it("does not infer venue agreement from two absent venues", () => {
   const result = runPipeline({
     query: pair.query,
     candidates: [match],
-    now,
+    capturedAt: now,
     inputSize: model.inputSize,
   });
   expect(result.decision.best!.features[featureIndex("atVenue")]).toBe(0);
@@ -198,7 +198,12 @@ it("leads each candidate's inliers over the best other verified candidate", () =
 
 it("marks the venue as known only when the scan has one", () => {
   expect(run([candidate()]).decision.best!.features[featureIndex("venueKnown")]).toBe(1);
-  const away = runPipeline({ query: pair.query, candidates: [candidate()], now, inputSize: model.inputSize });
+  const away = runPipeline({
+    query: pair.query,
+    candidates: [candidate()],
+    capturedAt: now,
+    inputSize: model.inputSize,
+  });
   expect(away.decision.best!.features[featureIndex("venueKnown")]).toBe(0);
 });
 

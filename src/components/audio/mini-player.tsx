@@ -8,6 +8,7 @@ import { CompactBarMaxTextScale, Gallery } from "@/constants/theme";
 import { GUIDE_SECTION_TITLES, guideProgress, sectionAt } from "@/lib/audio/guide-timeline";
 import { canSeekTo } from "@/lib/audio/listening-controller";
 import { preparationLabel } from "@/lib/audio/narration-preparation";
+import { playbackControl } from "@/lib/audio/playback-control";
 import { useListening } from "@/lib/audio/use-listening";
 import { playLightHaptic } from "@/lib/ui/haptics";
 
@@ -28,15 +29,14 @@ function narrationStatus(audio: Listening) {
 }
 function NarrationToggle({
   audio,
-  status,
   progress: { timeline, scale },
 }: {
   audio: Listening;
-  status?: string;
   progress: ReturnType<typeof guideProgress>;
 }) {
-  if (audio.phase === "loading") {
-    return <LoadingRing accessibilityLabel={status} size={RING_SIZE} style={styles.control} />;
+  const control = playbackControl(audio);
+  if (control.kind === "preparing") {
+    return <LoadingRing accessibilityLabel={control.label} size={RING_SIZE} style={styles.control} />;
   }
   return (
     <View style={styles.control}>
@@ -55,8 +55,8 @@ function NarrationToggle({
         />
       </View>
       <AudioIconButton
-        name={audio.phase === "error" ? "arrow.clockwise" : audio.playing ? "pause.fill" : "play.fill"}
-        label={audio.phase === "error" ? "Retry narration" : audio.playing ? "Pause narration" : "Play narration"}
+        name={control.icon}
+        label={control.label}
         onPress={() => {
           playLightHaptic();
           audio.controller.toggle();
@@ -171,7 +171,7 @@ export function MiniPlayer() {
         color={Color.ios.label}
         size={22}
       />
-      <NarrationToggle audio={audio} status={status} progress={progress} />
+      <NarrationToggle audio={audio} progress={progress} />
     </View>
   );
 }

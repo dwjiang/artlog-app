@@ -1,13 +1,13 @@
 import { useMutation } from "convex/react";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
-import { getNetworkStateAsync } from "expo-network";
+import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
 import * as Notifications from "expo-notifications";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
 import { isTransientError } from "@/lib/network-error";
-import { isOffline } from "@/lib/network-state";
+import { hasInternetSignal, isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
 import { useDeviceReady } from "@/lib/use-device-ready";
@@ -20,7 +20,8 @@ const PUSH_TOKEN_STALL_MS = 30_000;
 
 /**
  * Gives the server this installation's push token and which pushes it wants. Runs on launch and whenever permission or
- * a preference changes; a failed attempt retries the next time the app comes to the foreground.
+ * a preference changes; a failed attempt retries the next time the app comes to the foreground, or when the connection
+ * returns if it failed offline.
  */
 export function PushRegistration() {
   const ready = useDeviceReady();
@@ -28,17 +29,30 @@ export function PushRegistration() {
   const { preferences } = useNotificationPreferences();
   const register = useMutation(api.push.register);
   const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<{ offline: boolean }>();
   const friends = preferences?.friends;
   const reactions = preferences?.reactions;
   const companions = preferences?.companions;
   const mentions = preferences?.mentions;
   useEffect(() => {
     if (!failed) return;
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") setAttempt((count) => count + 1);
+    // Clearing the failure first keeps one retry in flight; another foreground or network change can't restart it.
+    const retry = () => {
+      setFailed(undefined);
+      setAttempt((count) => count + 1);
+    };
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state === "active") retry();
     });
-    return () => subscription.remove();
+    const network = failed.offline
+      ? addNetworkStateListener((state) => {
+          if (hasInternetSignal(state)) retry();
+        })
+      : undefined;
+    return () => {
+      appState.remove();
+      network?.remove();
+    };
   }, [failed]);
   useEffect(() => {
     if (
@@ -68,12 +82,13 @@ export function PushRegistration() {
         if (cancelled) return;
         stage = "register";
         await register({ token, friends, reactions, companions, mentions });
-        if (!cancelled) setFailed(false);
+        if (!cancelled) setFailed(undefined);
       } catch (cause) {
         if (cancelled) return;
-        setFailed(true);
         const network = await getNetworkStateAsync().catch(() => undefined);
-        if (isTransientError(cause) || (network && isOffline(network))) return;
+        const offline = !!network && isOffline(network);
+        if (!cancelled) setFailed({ offline });
+        if (isTransientError(cause) || offline) return;
         reportError(cause, "notifications.push.register", { level: "warning", data: data() });
       }
     })();

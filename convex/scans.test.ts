@@ -534,6 +534,20 @@ describe("linking a scan to the catalogue work its details name", () => {
     expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toBeUndefined();
   });
 
+  it("clears the recognised or linked artist's news when the owner confirms their own details", async () => {
+    const { t, user, scanId, terrace, fields } = await labelled();
+    const card = { text: "Monet exhibition", sourceUrl: "https://museum.example/monet", sourceLabel: "Museum" };
+    const news = async () => (await user.as.query(api.scans.get, { scanId }))?.rightNow;
+    const mine = { title: "My own title" };
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { rightNow: card }));
+    await user.as.mutation(api.scans.confirm, { scanId, source: "manual", fields: mine });
+    expect(await news()).toBeUndefined();
+    await user.as.mutation(api.scans.link, { scanId, objectId: terrace.objectId, source: "label", fields });
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { rightNow: card }));
+    await user.as.mutation(api.scans.confirm, { scanId, source: "manual", fields: mine });
+    expect(await news()).toBeUndefined();
+  });
+
   it("keeps a linked work's news when the previous artist's request finishes later", async () => {
     const { t, user, scanId, terrace, fields } = await labelled();
     const previous = { artistKey: "name:claude monet", region: "US" };
@@ -577,6 +591,48 @@ describe("linking a scan to the catalogue work its details name", () => {
     const card = { text: "Van Gogh exhibition", sourceUrl: "https://museum.example/gogh", sourceLabel: "Museum" };
     await t.mutation(internal.rightNow.write, { ...current, claimId: claim.claimId, card });
     expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(card);
+  });
+
+  it("keeps details confirmed from the label when an updated app identifies the scan again", async () => {
+    const { t, user, args, scanId, best, fields } = await labelled();
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "unsupported_version" }));
+    await user.as.mutation(api.scans.confirm, { scanId, source: "label", fields });
+    const { scan } = await t.action(internal.scans.create, args);
+    expect(scan).toMatchObject({
+      _id: scanId,
+      generation: 1,
+      status: "pending",
+      labelFlow: { stage: "verified", moderation: "clear" },
+      confirmed: { source: "label", fields },
+    });
+    expect(scan).not.toHaveProperty("best");
+    await t.mutation(internal.scans.setResult, {
+      scanId,
+      generation: 1,
+      status: "identified",
+      outcome: "confident",
+      best,
+      calibratorVersion: "lr-v1",
+    });
+    expect(await user.as.query(api.scans.get, { scanId })).toMatchObject({
+      outcome: "confident",
+      confirmed: { source: "label", fields },
+    });
+  });
+
+  it("keeps the owner's link and its news when an updated app identifies the scan again", async () => {
+    const { t, user, args, scanId, terrace, fields } = await labelled();
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "unsupported_version" }));
+    await user.as.mutation(api.scans.link, { scanId, objectId: terrace.objectId, source: "label", fields });
+    const card = { text: "Van Gogh exhibition", sourceUrl: "https://museum.example/gogh", sourceLabel: "Museum" };
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { rightNow: card }));
+    await t.action(internal.scans.create, args);
+    expect(await user.as.query(api.scans.get, { scanId })).toMatchObject({
+      status: "pending",
+      linked: { source: "label" },
+      best: { objectId: terrace.objectId },
+      rightNow: card,
+    });
   });
 
   it("lets confirmed details and a link replace each other without losing the details", async () => {

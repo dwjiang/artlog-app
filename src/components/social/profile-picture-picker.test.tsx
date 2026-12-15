@@ -80,6 +80,26 @@ it("hands a saved photo to the screen but deletes one that was dropped", async (
   expect(removeProfilePhotoDraft).toHaveBeenCalledWith("file:///cache/me.jpg");
 });
 
+it("holds the paintings while a chosen photo is still being prepared", async () => {
+  let finish!: (uri: string) => void;
+  jest.mocked(chooseProfilePhoto).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await render(picker({ avatar: "vermeer" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Choose photo" }));
+  const klee = screen.getByRole("button", { name: "Senecio, Paul Klee" });
+  expect(klee).toBeDisabled();
+  await fireEvent.press(klee);
+  expect(klee).not.toBeSelected();
+  await act(() => finish("file:///cache/me.jpg"));
+  expect(screen.getByText("Your photo")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Senecio, Paul Klee" }));
+  expect(screen.getByRole("button", { name: "Senecio, Paul Klee" })).toBeSelected();
+});
+
 it("cancels at once while the shown picture is still chosen", async () => {
   await render(picker({ avatar: "vermeer" }));
   await fireEvent.press(screen.getByRole("button", { name: "Senecio, Paul Klee" }));

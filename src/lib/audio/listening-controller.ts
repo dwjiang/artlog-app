@@ -5,7 +5,7 @@ import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 
 import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
-import { researchKey, trackKey, type ListeningTrack } from "./narration";
+import { reachedEnd, researchKey, trackKey, type ListeningTrack } from "./narration";
 import { playbackDiagnostics } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
 import { DownloadTimeoutError } from "./narration-renderer";
@@ -147,7 +147,10 @@ export class ListeningController {
     };
   };
   private update(patch: Partial<ListeningState>) {
-    this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    const next = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    // A guide waits for the listener only until it plays, including from the lock screen or headphones.
+    if (next.playing) next.waiting = false;
+    this.state = next;
     this.listeners.forEach((listener) => listener());
   }
   private remember() {
@@ -161,21 +164,21 @@ export class ListeningController {
       };
     }
   }
-  private historyAfter(next?: ListeningTrack) {
-    const { current, history } = this.state;
-    const leaving = current && current.work.artworkId !== next?.work.artworkId ? current : undefined;
-    const kept = history.filter(
-      (item) => item.work.artworkId !== next?.work.artworkId && item.work.artworkId !== leaving?.work.artworkId,
-    );
-    return leaving ? [...kept, leaving] : kept;
+  // Changing the current work or adding to Up next goes through here, so each work is listed in at most one of
+  // History, current and Up next; a work that stops being current moves to the end of History.
+  private listing(current: ListeningTrack | undefined, queue: ListeningTrack[]) {
+    const id = (track?: ListeningTrack) => track?.work.artworkId;
+    const upNext = queue.filter((track) => id(track) !== id(current));
+    const listed = new Set([current, ...upNext].map(id));
+    const leaving = this.state.current && !listed.has(id(this.state.current)) ? this.state.current : undefined;
+    const kept = this.state.history.filter((track) => !listed.has(id(track)) && id(track) !== id(leaving));
+    return { current, queue: upNext, history: leaving ? [...kept, leaving] : kept };
   }
-  isPlaybackRequested = () => (this.state.phase === "loading" ? this.desiredPlaying : this.state.playing);
   progressFor(track: ListeningTrack) {
     const saved = this.progress[trackKey(track)];
     if (saved?.text !== researchKey(track)) return undefined;
     if (track.work.renderId && saved.renderId !== track.work.renderId) {
-      const completed = saved.duration > 0 && saved.position >= saved.duration - 0.5;
-      return { ...saved, position: completed ? 0 : saved.position, duration: 0 };
+      return { ...saved, position: reachedEnd(saved) ? 0 : saved.position, duration: 0 };
     }
     return saved;
   }
@@ -234,13 +237,11 @@ export class ListeningController {
     this.dependencies.cancel();
     this.desiredPlaying = autoplay;
     const saved = this.progressFor(track);
-    let position = saved && (saved.duration === 0 || saved.position < saved.duration - 0.5) ? saved.position : 0;
+    let position = saved && !reachedEnd(saved) ? saved.position : 0;
     this.update({
-      current: track,
+      ...this.listing(track, this.state.queue),
       sentences: undefined,
       renderId: undefined,
-      queue: this.state.queue.filter((item) => item.work.artworkId !== track.work.artworkId),
-      history: this.historyAfter(track),
       phase: "loading",
       preparationStage: "preparing",
       playing: false,
@@ -298,7 +299,7 @@ export class ListeningController {
       };
       const resume =
         saved?.text === researchKey(current) && saved.script === JSON.stringify(rendered.sentences) ? saved : undefined;
-      position = resume && (resume.duration === 0 || resume.position < resume.duration - 0.5) ? resume.position : 0;
+      position = resume && !reachedEnd(resume) ? resume.position : 0;
       this.update({
         current,
         preparationStage: "buffering",
@@ -441,17 +442,13 @@ export class ListeningController {
       void this.play(this.state.current);
       return;
     }
-    if (this.state.phase === "loading") {
-      this.desiredPlaying = !this.desiredPlaying;
-      return;
-    }
     const { player } = this;
-    if (!player) return;
+    if (this.state.phase !== "ready" || !player) return;
     const status = player.currentStatus;
     if (status.playing || status.timeControlStatus === "waitingToPlayAtSpecifiedRate") {
       this.desiredPlaying = false;
       player.pause();
-    } else if (this.state.duration > 0 && this.state.position >= this.state.duration - 0.2) {
+    } else if (reachedEnd(this.state)) {
       void this.play(this.state.current);
     } else {
       this.desiredPlaying = true;
@@ -501,7 +498,7 @@ export class ListeningController {
     if (this.state.queue.some((item) => item.work.artworkId === track.work.artworkId)) {
       return;
     }
-    this.update({ queue: [...this.state.queue, track] });
+    this.update(this.listing(this.state.current, [...this.state.queue, track]));
   };
   remove = (key: string) =>
     this.update({
@@ -524,11 +521,9 @@ export class ListeningController {
     this.dependencies.cancel();
     this.release();
     this.update({
-      current: undefined,
+      ...this.listing(undefined, []),
       sentences: undefined,
       renderId: undefined,
-      queue: [],
-      history: this.historyAfter(),
       phase: "idle",
       preparationStage: undefined,
       playing: false,

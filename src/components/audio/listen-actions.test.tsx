@@ -157,6 +157,14 @@ it("resumes a saved guide with its remaining time, and starts over once it was f
   expect(screen.getByText("1:30 · AI-generated voice")).toBeOnTheScreen();
 });
 
+it("starts over, rather than offering to resume, a guide saved within half a second of its end", async () => {
+  mockController.progressFor.mockReturnValue({ position: 89.7, duration: 90 });
+  await renderActions();
+  expect(screen.getByText("1:30 · AI-generated voice")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Play audio guide" }));
+  expect(mockController.play).toHaveBeenCalledTimes(1);
+});
+
 it("opens a playing guide without interrupting it", async () => {
   mockAudio = {
     ...mockAudio,

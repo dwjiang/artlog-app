@@ -14,6 +14,8 @@ import { upsertJournalSave, upsertJournalVisit } from "./journal";
 import { resolveMentions } from "./mentions";
 import { activeProfile, findOwnedSave, nextChangeVersion } from "./ownership";
 import { readablePublication } from "./publicationAccess";
+import { isLiveObject } from "./recognitionEligibility";
+import { refreshPublishedWallCount } from "./wallItems";
 
 type DemoOwner = { kind: "account"; accountId: Id<"accounts"> };
 
@@ -55,7 +57,7 @@ export async function readableBy(ctx: QueryCtx, username: string, postId: string
 }
 
 export const isUsableObject = (object: Doc<"objects">) =>
-  !object.reverted && !object.mergedInto && object.identityStatus === "established";
+  isLiveObject(object) && object.identityStatus === "established";
 export async function usableObject(ctx: QueryCtx, key: string) {
   const object = await ctx.db
     .query("objects")
@@ -326,5 +328,5 @@ async function insertDemoWall(
       active: true,
     });
   }
-  await ctx.db.patch("profiles", profileId, { publishedWallCount: wall.items.length });
+  await refreshPublishedWallCount(ctx, { _id: wallId, profileId });
 }

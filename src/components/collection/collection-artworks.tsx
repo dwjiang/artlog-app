@@ -1,5 +1,5 @@
-import { Link, router, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Link, router } from "expo-router";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { View, useWindowDimensions, type ViewStyle } from "react-native";
 
 import { ChoiceMenu } from "@/components/choice-menu";
@@ -21,6 +21,7 @@ import { gridColumns } from "@/lib/ui/grid-columns";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { sectionWorksByArtist } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
+import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 
 import { GalleryButton } from "./gallery-button";
 import { savedWorkActions } from "./saved-work-actions";
@@ -51,13 +52,7 @@ export function CollectionArtworks({
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
   const [sort, setSort] = useState<"recent" | "artist">("recent");
-  // The hook owns the first read; returning from a detail screen, which edits the wall through its own repository, re-reads it.
-  useFocusEffect(
-    useCallback(() => {
-      if (wall.repository.getSnapshot().acknowledged) void wall.refresh();
-      // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [wall.repository]),
-  );
+  useWallFocusRefresh(wall);
   const filtered = filterWorks(works, search);
   const columns = gridColumns(2, width, fontScale);
   const filtering = search.trim().length > 0;

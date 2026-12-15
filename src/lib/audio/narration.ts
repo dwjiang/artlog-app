@@ -24,6 +24,10 @@ export function trackKey(track: ListeningTrack) {
 export function researchKey(track: ListeningTrack) {
   return JSON.stringify([track.work.opening, track.work.researchUpdatedAt]);
 }
+// A guide stopped this close to its end counts as heard, so playing it again starts it over rather than resuming.
+export function reachedEnd({ position, duration }: { position: number; duration: number }) {
+  return duration > 0 && position >= duration - 0.5;
+}
 export function audioTime(seconds: number) {
   const value = Math.max(0, Math.floor(seconds || 0));
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;

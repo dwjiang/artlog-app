@@ -14,15 +14,18 @@ import { reportError } from "./observability";
 const checkTimeoutMs = 4_000;
 const checkIntervalMs = 60_000;
 
+// `unknown` is the documented fail-open: no saved answer and the first check failed or timed out.
+type Requirement = { status: "pending" } | { status: "known"; minimum: string | null } | { status: "unknown" };
+
 /** `waitForCheck` keeps `loading` until the server answers or the check times out, even with a saved answer. */
 export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: boolean } = {}) {
-  const [minimum, setMinimum] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [requirement, setRequirement] = useState<Requirement>({ status: "pending" });
   const build = Constants.platform?.ios?.buildNumber ?? null;
 
   useEffect(() => {
     let disposed = false;
     let initialized = false;
+    let fallback: Requirement = { status: "unknown" };
     let pushed = false;
     let request: AbortController | null = null;
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -35,7 +38,7 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
       try {
         const next = await fetchMinimum(controller.signal);
         if (disposed || request !== controller || controller.signal.aborted) return;
-        setMinimum(next);
+        setRequirement({ status: "known", minimum: next });
         await cacheMinimum(next);
       } catch (cause) {
         if (!controller.signal.aborted) reportError(cause, "app-update.check");
@@ -43,7 +46,7 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
         if (request === controller) {
           clearTimeout(timeout);
           request = null;
-          if (!disposed) setLoading(false);
+          if (!disposed) setRequirement((current) => (current.status === "pending" ? fallback : current));
         }
       }
     }
@@ -58,8 +61,8 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
       if (disposed) return;
       // A saved answer opens the app at once; the check below still shows the update screen if the minimum rose.
       if (cached !== undefined && !pushed) {
-        setMinimum(cached);
-        if (!waitForCheck) setLoading(false);
+        fallback = { status: "known", minimum: cached };
+        if (!waitForCheck) setRequirement(fallback);
       }
       initialized = true;
       void refresh();
@@ -78,15 +81,14 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
       // A pushed answer is newer than the saved one and any check still in flight.
       pushed = true;
       cancel();
-      setMinimum(next);
-      setLoading(false);
+      setRequirement({ status: "known", minimum: next });
       void cacheMinimum(next);
     };
     const unwatch = watch.onUpdate(applyWatched);
     applyWatched();
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") void refresh();
-      else cancel();
+      else if (state === "background") cancel();
     });
     const network = addNetworkStateListener((state) => {
       if (hasInternetSignal(state)) void refresh();
@@ -108,5 +110,8 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
     }
   }, [build]);
 
-  return { loading, updateRequired: !isIosBuildSupported(build, minimum) };
+  return {
+    loading: requirement.status === "pending",
+    updateRequired: requirement.status === "known" && !isIosBuildSupported(build, requirement.minimum),
+  };
 }

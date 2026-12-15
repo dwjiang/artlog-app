@@ -1,8 +1,10 @@
 import { router } from "expo-router";
+import { useEffect, useState } from "react";
 
 import { FeedSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { convexErrorCode } from "@/lib/network-error";
+import { canReadPublic } from "@/lib/social/social-status";
 import { useBlock } from "@/lib/social/use-block";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
@@ -16,23 +18,39 @@ import { VisitCard } from "./visit-card";
 /** One shared visit as its feed card, where notifications and visit links land. */
 export function VisitScreen({ postId, openComments = false }: { postId: string; openComments?: boolean }) {
   const session = useSocialSession();
-  return <VisitPost key={`${session.key}:${postId}`} postId={postId} session={session} openComments={openComments} />;
+  // A session change remounts the card, so the comments a notification asked for open with the first card only.
+  const [commentsAsked, setCommentsAsked] = useState(openComments);
+  return (
+    <VisitPost
+      key={`${session.key}:${postId}`}
+      postId={postId}
+      session={session}
+      openComments={commentsAsked}
+      onCommentsOpened={() => setCommentsAsked(false)}
+    />
+  );
 }
 
 function VisitPost({
   postId,
   session,
   openComments,
+  onCommentsOpened,
 }: {
   postId: string;
   session: SocialSession;
   openComments: boolean;
+  onCommentsOpened: () => void;
 }) {
   const blocking = useBlock(session);
-  const ready = !session.offline && ["ready", "signed-out", "profile-required"].includes(session.status);
+  const ready = canReadPublic(session.status);
   const visit = useSocialQuery(api.sharedVisits.get, ready && postId ? { postId } : "skip", session.key);
   const unavailable = !postId || convexErrorCode(visit.error) === "not_found";
   const opening = ready && !unavailable && !visit.error && !visit.data;
+  const showing = ready && !unavailable && !visit.error && !!visit.data;
+  useEffect(() => {
+    if (showing && openComments) onCommentsOpened();
+  }, [showing, openComments, onCommentsOpened]);
   return (
     // The card's comments sheet renders in this tree; "handled" lets taps reach its composer.
     <SafeAreaScrollView

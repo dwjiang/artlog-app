@@ -1,5 +1,6 @@
 import type { Triggers } from "convex-helpers/server/triggers";
 
+import { isListedPublication } from "../../shared/social/contracts";
 import { extractHashtags, MAX_POST_TAGS } from "../../shared/social/hashtags";
 import { isOffensive } from "../../shared/social/offensive-text";
 import type { DataModel, Doc } from "../_generated/dataModel";
@@ -7,9 +8,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 /** The tags a post is listed under: none unless it is active, not removed, and shared beyond its author. */
 export function indexedTags(publication: Doc<"sharedVisits"> | null): string[] {
-  if (!publication || publication.status !== "active" || publication.removal || publication.audience === "private") {
-    return [];
-  }
+  if (!publication || !isListedPublication(publication)) return [];
   return extractHashtags(publication.reflection).filter((tag) => !isOffensive(tag));
 }
 

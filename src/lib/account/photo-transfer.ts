@@ -38,7 +38,7 @@ export async function uploadCollectionPhoto(
   try {
     source = await context.renderAsync();
   } catch (error) {
-    // A crop whose file is gone fails here on every sweep; whether it exists separates that from a bad image.
+    // A file removed after the sweep selected it also fails here; whether it exists separates that from a bad image.
     tagFailure(error, { step: "read_source", source_exists: new File(captureFileUri(path)).exists });
     context.release();
     throw error;

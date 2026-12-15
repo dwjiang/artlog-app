@@ -15,7 +15,8 @@ import { requestCollectionSync } from "@/lib/account/sync-events";
 import { photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
-import { hasLiveCapturePhoto, saveArtworkSession, selectArtworkPhotos } from "./artwork-album";
+import { hasLiveCapturePhoto, saveArtworkSession, selectArtworkPhotos, tombstoneEncounters } from "./artwork-album";
+import { serverAccepted } from "./server-accepted";
 import { requireVisitMembership } from "./visit-membership";
 
 /** A save with its capture as the first album photo; the scan flow builds the same session in saveResult. */
@@ -128,6 +129,7 @@ export async function markSynced(rows: SyncAcknowledgement[], owner = getLocalOw
           .set({ deletedAt: row.deletedAt })
           .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
           .run();
+        tombstoneEncounters(tx, owner, { savedLocalId: row.localId }, row.deletedAt);
       }
       if (existing.revision === row.revision && isNewer(row, existing)) {
         tx.update(savedWorks)
@@ -184,16 +186,14 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
             .run();
         }
-        // Tombstones must survive even when a local edit is pending.
+        // Tombstones must survive even when a local edit is pending. The server keeps a deleted save deleted, so a clean
+        // row stays clean rather than pushing the tombstone back, and a pending edit's push is absorbed there.
         if (newlyDeleted) {
           tx.update(savedWorks)
-            .set({
-              deletedAt: row.deletedAt,
-              syncedAt: null,
-              revision: sql`${savedWorks.revision} + 1`,
-            })
+            .set({ deletedAt: row.deletedAt })
             .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
             .run();
+          tombstoneEncounters(tx, owner, { savedLocalId: row.localId }, row.deletedAt!);
         }
         // A save's museum follows its visit on the server, even past an edit still pending here.
         if (existing.venueId !== (row.venueId ?? null) || existing.venueName !== (row.venueName ?? null)) {
@@ -212,7 +212,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             institution: row.snapshot.institution ?? null,
             objectId: row.objectId ?? null,
             artworkId: row.artworkId ?? null,
-            syncedAt: newlyDeleted ? null : row.updatedAt,
+            syncedAt: row.updatedAt,
             syncedBy: row.updatedBy,
           })
           .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
@@ -246,6 +246,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
   return displaced;
 }
 
+/** Crops of saves the server has accepted, even with an edit pending; the rest wait for their journal sync. */
 export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?: string) {
   return db
     .select()
@@ -254,13 +255,14 @@ export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?:
       and(
         eq(savedWorks.owner, owner),
         isNull(savedWorks.deletedAt),
+        serverAccepted(savedWorks),
         afterLocalId === undefined ? undefined : gt(savedWorks.localId, afterLocalId),
         or(isNotNull(savedWorks.cropPath), isNotNull(savedWorks.cropStorageId)),
       ),
     )
     .orderBy(savedWorks.localId)
     .all()
-    .filter((work) => photoTransferNeeded(work.cropPath, work.cropStorageId))
+    .filter((work) => photoTransferNeeded(work.cropPath, work.cropStorageId, "crop"))
     .slice(0, 20);
 }
 

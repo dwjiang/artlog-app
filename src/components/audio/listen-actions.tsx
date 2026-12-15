@@ -4,7 +4,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
-import { durationLabel, trackKey, researchKey, type ListeningWork } from "@/lib/audio/narration";
+import { durationLabel, reachedEnd, trackKey, researchKey, type ListeningWork } from "@/lib/audio/narration";
 import { preparationLabel } from "@/lib/audio/narration-preparation";
 import { useCachedNarrationDuration } from "@/lib/audio/use-cached-narration-duration";
 import { useListening } from "@/lib/audio/use-listening";
@@ -65,7 +65,7 @@ export function ListenActions({
   const progress = same ? { position: audio.position, duration: audio.duration } : savedProgress;
   // A guide paused while still streaming has no length yet, so it resumes without a remaining time.
   const remaining = progress?.duration ? Math.max(0, progress.duration - progress.position) : undefined;
-  const resume = !!progress && progress.position > 0 && (remaining === undefined || remaining > 0);
+  const resume = !!progress && progress.position > 0 && !reachedEnd(progress);
   const preparing = same && audio.phase === "loading";
   const duration = durationLabel(
     resume ? remaining : same && audio.duration ? audio.duration : savedProgress?.duration || cachedDuration,

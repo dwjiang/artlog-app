@@ -149,6 +149,15 @@ it("offers a guide for an unresearched work until research finds nothing to cite
   expect(await available()).toBe(false);
 });
 
+it("offers no guide for a written story without the research a play would narrate", async () => {
+  const t = harness();
+  const { as } = await seedDevice(t);
+  const { artworkId } = await t.run((ctx) =>
+    seedArtworkWithObject(ctx, { artworkContent: { docent: { en: docent } } }),
+  );
+  expect((await as.query(api.artworks.enrichment, { artworkId }))?.narrationAvailable).toBe(false);
+});
+
 it("withholds additional narration facts while their sources need review", async () => {
   const t = harness();
   const { as } = await seedDevice(t);

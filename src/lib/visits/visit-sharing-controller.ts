@@ -25,12 +25,33 @@ type State = {
   profileRequired: boolean;
   conflict: boolean;
 };
+/**
+ * `failed`: the server holds no new post. `unconfirmed`: the post was sent, but its answer was lost, cut off, or came
+ * after this session ended, so the server may hold it.
+ */
+export type PublishOutcome = "published" | "failed" | "unconfirmed";
+type Failure = Pick<State, "error" | "profileRequired" | "conflict">;
+// Every settled request replaces all three fields together, so a conflict or profile prompt never outlives the request
+// that raised it. A retry hides only the error and conflict while it runs: the profile prompt decides whether the share
+// screen shows the profile form, which must stay mounted through a background reload.
+const noFailure: Failure = { error: undefined, profileRequired: false, conflict: false };
+function failureOf(cause: unknown): Failure {
+  const code = convexErrorCode(cause);
+  return {
+    error:
+      code === "conflict"
+        ? "This share changed on another device. Your selection is kept. Post again to replace it."
+        : (socialErrorMessage(cause)
+          ?? "The request did not finish. Your draft is kept. Check your connection and try again."),
+    profileRequired: code === "profile_required",
+    conflict: code === "conflict",
+  };
+}
 const empty = (): State => ({
   acknowledged: null,
   draft: null,
   busy: false,
-  profileRequired: false,
-  conflict: false,
+  ...noFailure,
 });
 
 export function createVisitSharingController({
@@ -53,7 +74,7 @@ export function createVisitSharingController({
   flush: () => Promise<void>;
 }) {
   let state = empty();
-  let abort: AbortController | undefined;
+  let active: { operation: "load" | "publish"; request: AbortController } | undefined;
   let unsubscribe: (() => void) | undefined;
   let disposed = false;
   const listeners = new Set<() => void>();
@@ -62,8 +83,8 @@ export function createVisitSharingController({
     listeners.forEach((listener) => listener());
   };
   function reset() {
-    abort?.abort();
-    abort = undefined;
+    active?.request.abort();
+    active = undefined;
     state = empty();
     listeners.forEach((listener) => listener());
   }
@@ -71,17 +92,21 @@ export function createVisitSharingController({
     operation: "load" | "publish",
     work: (context: RequestContext, current: () => boolean, owner: string) => Promise<void | false>,
   ): Promise<boolean> {
-    if (state.busy || disposed) return false;
+    if (disposed) return false;
+    // A load replaces a load in flight, so it sees what was saved after that one started; nothing replaces a publish.
+    if (active && (operation !== "load" || active.operation !== "load")) return false;
     const session = capture();
     if (!session.owner.startsWith("account:") || !session.token || !session.scope) {
       emit({
+        ...noFailure,
         error: "Sign in and wait for your journal to sync before sharing.",
       });
       return false;
     }
+    active?.request.abort();
     const request = new AbortController();
-    abort = request;
-    const current = () => !disposed && abort === request && !request.signal.aborted && session.isCurrent();
+    active = { operation, request };
+    const current = () => !disposed && active?.request === request && !request.signal.aborted && session.isCurrent();
     const context = { token: session.token, signal: request.signal };
     const cancelled = new Promise<never>((_, reject) => {
       request.signal.addEventListener("abort", () => reject(new Error("Sharing request cancelled or timed out")), {
@@ -94,7 +119,7 @@ export function createVisitSharingController({
       request.abort();
     }, 30_000);
     addBreadcrumb(`visit.sharing.${operation}.started`);
-    emit({ busy: true, error: undefined });
+    emit({ busy: true, error: undefined, conflict: false });
     const started = Date.now();
     // One timer covers the photo upload and the request, so the step says which one ran out of time.
     let step = "flush";
@@ -106,7 +131,7 @@ export function createVisitSharingController({
       if (current()) addBreadcrumb(`visit.sharing.${operation}.completed`);
       return current();
     } catch (cause) {
-      if (!disposed && abort === request && session.isCurrent()) {
+      if (!disposed && active?.request === request && session.isCurrent()) {
         reportError(timedOut ? new Error("Visit sharing timed out") : cause, `visit.sharing.${operation}`, {
           data: {
             step,
@@ -115,21 +140,14 @@ export function createVisitSharingController({
             save_count: saveLocalIds().length,
           },
         });
-        const conflict = convexErrorCode(cause) === "conflict";
-        emit({
-          profileRequired: convexErrorCode(cause) === "profile_required",
-          error: conflict
-            ? "This share changed on another device. Your selection is kept. Post again to replace it."
-            : (socialErrorMessage(cause)
-              ?? "The request did not finish. Your draft is kept. Check your connection and try again."),
-          ...(conflict ? { conflict: true } : {}),
-        });
+        emit(failureOf(cause));
       }
       return false;
     } finally {
       clearTimeout(timeout);
-      if (!disposed && abort === request && session.isCurrent()) {
-        emit({ busy: false });
+      if (active?.request === request) {
+        active = undefined;
+        if (!disposed && session.isCurrent()) emit({ busy: false });
       }
     }
   }
@@ -168,6 +186,7 @@ export function createVisitSharingController({
     draft.photoSelections = draft.photoSelections?.filter((row) => draft.saveLocalIds.includes(row.saveLocalId));
     emit({
       acknowledged,
+      ...noFailure,
       draft: {
         ...draft,
         reflection: acknowledged.reflection,
@@ -176,8 +195,6 @@ export function createVisitSharingController({
       error: staleNote
         ? "The note or its sharing setting changed. Turn on “Include visit note” to review it again."
         : undefined,
-      profileRequired: false,
-      conflict: false,
     });
     return staleNote;
   }
@@ -195,7 +212,8 @@ export function createVisitSharingController({
     },
     dispose() {
       disposed = true;
-      abort?.abort();
+      active?.request.abort();
+      active = undefined;
       unsubscribe?.();
       unsubscribe = undefined;
       state = empty();
@@ -205,6 +223,7 @@ export function createVisitSharingController({
         const result = await transport.getState({ visitLocalId }, context);
         if (current()) accept(result);
       }),
+    /** Returns false when the patch was refused: no draft yet, a request in flight, or a selection out of bounds. */
     edit(
       patch: Partial<
         Pick<
@@ -212,8 +231,8 @@ export function createVisitSharingController({
           "audience" | "saveLocalIds" | "photoSelections" | "color" | "pattern" | "companionIds" | "withoutReflection"
         >
       >,
-    ) {
-      if (!state.draft || state.busy || disposed) return;
+    ): boolean {
+      if (!state.draft || state.busy || disposed) return false;
       const available = new Set(saveLocalIds());
       const selected = patch.saveLocalIds;
       if (
@@ -223,7 +242,7 @@ export function createVisitSharingController({
             || selected.some((id) => !available.has(id))))
         || (patch.companionIds?.length ?? 0) > LIMITS.companions
       ) {
-        return;
+        return false;
       }
       const draft = { ...state.draft, ...patch };
       if (selected) {
@@ -238,19 +257,28 @@ export function createVisitSharingController({
       }
       draft.photoSelections = draft.photoSelections?.filter((row) => draft.saveLocalIds.includes(row.saveLocalId));
       emit({ draft, ...(patch.withoutReflection === false ? { error: undefined } : {}) });
+      return true;
     },
-    publish: (reviewedReflection?: string) => {
-      if (!state.draft || !state.acknowledged || state.acknowledged.removed) return Promise.resolve(false);
+    publish: async (reviewedReflection?: string): Promise<PublishOutcome> => {
+      if (!state.draft || !state.acknowledged || state.acknowledged.removed) return "failed";
       const expectedAudience = state.acknowledged.audience;
       const draft = { ...state.draft, reflection: reviewedReflection ?? state.draft.reflection };
-      return run("publish", async (context, current, owner) => {
+      let request = "unsent" as "unsent" | "sent" | "refused";
+      const published = await run("publish", async (context, current, owner) => {
         const fresh = await transport.getState({ visitLocalId }, context);
         if (!current()) return;
         const staleNote = accept(fresh, draft);
         if (fresh.removed) throw new ConvexError({ code: "not_found" });
         if (staleNote) return false;
         if (fresh.audience !== expectedAudience) throw new ConvexError({ code: "conflict" });
-        const result = await transport.publish({ ...state.draft!, expectedAudience }, context);
+        request = "sent";
+        const result = await transport
+          .publish({ ...state.draft!, expectedAudience }, context)
+          .catch((cause: unknown) => {
+            // Only a ConvexError is the server's answer; any other failure can follow a post it saved.
+            if (cause instanceof ConvexError) request = "refused";
+            throw cause;
+          });
         if (!current()) return;
         accept(result, null);
         if (result.updatedVisit) {
@@ -261,6 +289,8 @@ export function createVisitSharingController({
           });
         }
       });
+      if (published) return "published";
+      return request === "sent" ? "unconfirmed" : "failed";
     },
   };
 }

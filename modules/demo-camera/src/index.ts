@@ -11,6 +11,11 @@ export type DemoCameraHandle = {
   play(from: number, to: number, loop: boolean): Promise<void>;
 };
 
+export type DemoDetection = RectDetection & {
+  /** Video time of the detected frame, in seconds. */
+  time: number;
+};
+
 export type DemoCameraProps = ViewProps & {
   /** File URI of the video. */
   source: string;
@@ -19,7 +24,7 @@ export type DemoCameraProps = ViewProps & {
   /** Frames between rectangle detections. */
   detectionStride: number;
   onReady?: () => void;
-  onDetection?: (event: NativeSyntheticEvent<RectDetection>) => void;
+  onDetection?: (event: NativeSyntheticEvent<DemoDetection>) => void;
   onError?: (event: NativeSyntheticEvent<{ message: string }>) => void;
   ref?: Ref<DemoCameraHandle>;
 };

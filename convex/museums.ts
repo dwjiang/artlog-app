@@ -12,6 +12,7 @@ import { internalMutation, mutation } from "./functions";
 import { bumpCounter } from "./ingest";
 import { probeCollectionSite as probe, websiteUrl } from "./lib/collectionSiteProbe";
 import { projectJournalVenue } from "./lib/journalVenue";
+import { listedInDiscovery } from "./lib/museumDiscovery";
 import { limitDevice } from "./lib/rateLimits";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import schema from "./schema";
@@ -22,6 +23,9 @@ const signedPayload = {
   assertionBase64: v.string(),
   payloadJson: v.string(),
 };
+// A website that answers 408, 429 or 5xx, or not at all, is probed again later, a few times at most.
+const PROBE_ATTEMPTS = 3;
+const PROBE_RETRY_MS = 60 * 60 * 1000;
 const collectionSite = v.object({
   collectionSiteUrl: v.string(),
   platform: v.union(v.literal("emuseum"), v.literal("iiif"), v.literal("collectionspace"), v.literal("generic")),
@@ -104,7 +108,7 @@ export const confirmPoiVenue = mutation({
       const venue = duplicate.venue.mergedInto
         ? await ctx.db.get("museums", duplicate.venue.mergedInto)
         : duplicate.venue;
-      if (!venue || venue.mergedInto || venue.excludedFromDiscovery) {
+      if (!venue || !listedInDiscovery(venue)) {
         throw new ConvexError({ code: "venue_unavailable" });
       }
       return {
@@ -144,14 +148,23 @@ export const getForProbe = internalQuery({
 });
 
 export const probeCollectionSite = internalAction({
-  args: { venueId: v.id("museums") },
+  args: { venueId: v.id("museums"), attempt: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { venueId }) => {
+  handler: async (ctx, { venueId, attempt = 1 }) => {
     const venue: Doc<"museums"> | null = await ctx.runQuery(internal.museums.getForProbe, {
       venueId,
     });
     if (!venue?.website || venue.collectionSiteUrl) return null;
     const result = await probe(venue.website);
+    if (result === "retry") {
+      if (attempt < PROBE_ATTEMPTS) {
+        await ctx.scheduler.runAfter(PROBE_RETRY_MS, internal.museums.probeCollectionSite, {
+          venueId,
+          attempt: attempt + 1,
+        });
+      }
+      return null;
+    }
     await ctx.runMutation(internal.museums.applyProbe, {
       venueId,
       website: venue.website,
@@ -165,7 +178,7 @@ export const applyProbe = internalMutation({
   args: {
     venueId: v.id("museums"),
     website: v.string(),
-    result: v.union(collectionSite, v.null(), v.literal("retry")),
+    result: v.union(collectionSite, v.null()),
   },
   returns: v.null(),
   handler: async (ctx, { venueId, website, result }) => {
@@ -176,7 +189,6 @@ export const applyProbe = internalMutation({
       || venue.collectionSiteUrl
       || venue.website !== website
       || !result
-      || result === "retry"
     ) {
       return null;
     }

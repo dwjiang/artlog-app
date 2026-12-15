@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { reportError } from "@/lib/observability";
+import { withTimeout } from "@/lib/with-timeout";
 
 import { getLookAround, isExpectedLookAroundError } from "../../../modules/look-around/src";
 
@@ -15,6 +16,8 @@ export const LOOK_AROUND_STILL_ASPECT = STILL_SIZES.small.width / STILL_SIZES.sm
 // Apple throttles a device that asks too quickly, so a long list takes its stills two at a time.
 const MAX_ACTIVE = 2;
 const STORAGE_RETRY_MS = 30_000;
+// MapKit's Look Around requests take no timeout, so a call that never settles would hold its slot for the session.
+const SNAPSHOT_TIMEOUT_MS = 60_000;
 
 type Place = { id: string; lat: number; lng: number };
 type Job = { key: string; lat: number; lng: number; size: LookAroundStillSize; onFailure: Set<() => void> };
@@ -59,8 +62,12 @@ function takeNext() {
     const job = waiting.shift()!;
     active += 1;
     const { width, height } = STILL_SIZES[job.size];
-    lookAround
-      .snapshot(job.lat, job.lng, width, height)
+    withTimeout(
+      // A call that throws before returning its promise still settles the job and frees the slot.
+      new Promise<string | null>((resolve) => resolve(lookAround.snapshot(job.lat, job.lng, width, height))),
+      SNAPSHOT_TIMEOUT_MS,
+      "Look Around still timed out",
+    )
       .then(
         (uri) => {
           pending.delete(job.key);

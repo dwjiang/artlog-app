@@ -57,11 +57,12 @@ export const registerCatalog = internalMutation({
         provenance,
       });
     }
+    // Revocation is terminal, as it is for derivatives: registering again must not republish the image.
+    if (existing.revokedAt !== undefined) throw new ConvexError({ code: "invalid_media" });
     // A save keeps one catalog row, so a changed source or evidence replaces it in place.
     const current = existing.source.kind === "catalog" ? existing.source : null;
     const same =
       current !== null
-      && existing.revokedAt === undefined
       && existing.provenance.kind === "catalog"
       && existing.provenance.objectId === objectId
       && existing.provenance.imageRightsEvidence === imageRightsEvidence
@@ -72,7 +73,6 @@ export const registerCatalog = internalMutation({
       await ctx.db.patch("mediaAssets", existing._id, {
         source,
         provenance,
-        revokedAt: undefined,
       });
     }
     return existing._id;

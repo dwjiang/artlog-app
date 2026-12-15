@@ -1,10 +1,10 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Alert } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ThemedView } from "@/components/themed-view";
 import type { PendingScan } from "@/db/schema";
+import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { useSheetMatchPreview } from "@/lib/result/match-preview";
 import { draftFromCandidate } from "@/lib/result/snapshot";
@@ -17,6 +17,10 @@ import { CardHeader } from "./result/card-header";
 import { NotRightSheet } from "./result/not-right-sheet";
 import { ResultCard } from "./result/result-card";
 import { ScanCropEditor } from "./scan-crop-editor";
+import { useAdjustCrop } from "./use-adjust-crop";
+import { useCardEdits } from "./use-card-edits";
+
+type Card = { kind: "match" } | { kind: "picked"; candidate: ResultCandidate } | { kind: "manual" };
 
 export function OfflineResultScreen({
   capture,
@@ -28,17 +32,16 @@ export function OfflineResultScreen({
   onViewResult?: () => void;
 }) {
   const router = useRouter();
-  const [hasEdits, setHasEdits] = useState(false);
-  const [manual, setManual] = useState(false);
-  const [editingCrop, setEditingCrop] = useState(false);
-  const [chosen, setChosen] = useState<ResultCandidate>();
+  const [card, setCard] = useState<Card>({ kind: "match" });
+  const manual = card.kind === "manual";
+  const chosen = card.kind === "picked" ? card.candidate : undefined;
   const [notRight, setNotRight] = useState(false);
   const saved = useSaveResult();
   const cropUri = captureFileUri(scanDisplayPath(capture.cropPath));
   const openMatch = useSheetMatchPreview({
     photo: () => cropUri,
     onChoose: (candidate) => {
-      setChosen(candidate);
+      setCard({ kind: "picked", candidate });
       setNotRight(false);
     },
     reopenSheet: () => setNotRight(true),
@@ -53,57 +56,37 @@ export function OfflineResultScreen({
         factSheet: chosen ? undefined : result.factSheet,
         editable: true,
       };
+  const cardKey = `${manual}:${view.primary?.objectId}`;
+  const edits = useCardEdits(cardKey);
+  const { hasEdits } = edits;
+  const { editingCrop, adjustCrop, cancelCrop } = useAdjustCrop(edits);
   const onLabel = () => {
     setNotRight(false);
     router.push({
       pathname: "/label/[scanId]",
-      params: { scanId: `local-${capture.localId}`, offline: "1" },
+      params: { scanId: `local-${capture.localId}` },
     });
-  };
-  const adjustCrop = () => {
-    if (hasEdits) {
-      Alert.alert("Adjust this crop?", "Recognition will run again. Unsaved artwork details will be discarded.", [
-        { text: "Keep Editing", style: "cancel" },
-        {
-          text: "Adjust Crop",
-          onPress: () => {
-            setHasEdits(false);
-            setEditingCrop(true);
-          },
-        },
-      ]);
-    } else {
-      setEditingCrop(true);
-    }
   };
   // The queue identified this capture after the local match; the server's card may name a different work.
   const viewResult =
     onViewResult
     && (() => {
       if (hasEdits && !saved.savedId) {
-        Alert.alert(
-          "Discard your edits?",
+        confirmDiscardEdits(
+          onViewResult,
           "Save your entry first to keep these details, or discard them to view the online result.",
-          [
-            { text: "Keep Editing", style: "cancel" },
-            {
-              text: "Discard Edits",
-              style: "destructive",
-              onPress: onViewResult,
-            },
-          ],
         );
       } else {
         onViewResult();
       }
     });
   if (editingCrop) {
-    return <ScanCropEditor capture={capture} onCancel={() => setEditingCrop(false)} />;
+    return <ScanCropEditor capture={capture} onCancel={cancelCrop} />;
   }
   return (
     <ThemedView style={{ flex: 1 }}>
       <ResultCard
-        key={`${manual}:${view.primary?.objectId}`}
+        key={cardKey}
         manual={manual}
         view={view}
         saving={saved.saving}
@@ -133,7 +116,7 @@ export function OfflineResultScreen({
         visit={!saved.savedId && <CaptureContextButton capture={capture} disabled={saved.saving} variant="row" />}
         onLabel={onLabel}
         onOpenMatch={openMatch}
-        onEdit={() => setHasEdits(true)}
+        onDraftChange={edits.onDraftChange}
         onAdjustCrop={!saved.saving && !saved.savedId ? adjustCrop : undefined}
         savePhotoOnly={manual && !hasEdits}
         onSave={(draft) => {
@@ -159,8 +142,7 @@ export function OfflineResultScreen({
         }}
         onLabel={onLabel}
         onManual={() => {
-          setManual(true);
-          setHasEdits(true);
+          setCard({ kind: "manual" });
           setNotRight(false);
         }}
         onSavePhoto={() => {

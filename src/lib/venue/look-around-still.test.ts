@@ -195,3 +195,45 @@ it("settles queued stills on a full disk, preserves in-flight images, and retrie
     now.mockRestore();
   }
 });
+
+it("gives up on stills that never arrive, settling their views and handing their slots to the next places", async () => {
+  jest.useFakeTimers();
+  try {
+    const pending = pendingStills();
+    const first = await renderHook(() => useLookAroundStill(place("hung-first", 41), "small"));
+    await renderHook(() => useLookAroundStill(place("hung-second", 42), "small"));
+    const queued = await renderHook(() => useLookAroundStill(place("hung-queued", 43), "small"));
+    expect(requestedLats()).toEqual([41, 42]);
+
+    await act(async () => jest.advanceTimersByTime(60_000));
+
+    expect(first.result.current).toEqual({ uri: undefined, settled: true });
+    expect(requestedLats()).toEqual([41, 42, 43]);
+    expect(reportError).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "TimeoutError" }),
+      "venue.look_around.still",
+      {
+        level: "warning",
+      },
+    );
+    await act(async () => pending.get(43)!.resolve("file:///after-hang.jpg"));
+    expect(queued.result.current).toEqual({ uri: "file:///after-hang.jpg", settled: true });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("settles a still whose request throws before it starts and keeps taking the next places", async () => {
+  const failure = new Error("Look Around is unavailable");
+  mockSnapshot
+    .mockImplementationOnce(() => {
+      throw failure;
+    })
+    .mockResolvedValueOnce("file:///after-throw.jpg");
+  const broken = await renderHook(() => useLookAroundStill(place("throws", 44), "small"));
+  const next = await renderHook(() => useLookAroundStill(place("after-throw", 45), "small"));
+
+  expect(broken.result.current).toEqual({ uri: undefined, settled: true });
+  expect(next.result.current).toEqual({ uri: "file:///after-throw.jpg", settled: true });
+  expect(reportError).toHaveBeenCalledWith(failure, "venue.look_around.still", { level: "warning" });
+});

@@ -10,6 +10,7 @@ import { internalMutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
 import { fileStorage, retainFile } from "./lib/fileStorage";
+import { isDiscoverable } from "./lib/museumDiscovery";
 import { chunk, preview, type museumPackage } from "./lib/museumDownloadValidators";
 import { readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
@@ -74,10 +75,9 @@ export const catalog = query({
       const museum = await ctx.db.get("museums", row.venueId);
       if (
         museum
-        && !museum.excludedFromDiscovery
         && row.published?.count
         && row.published.modelVersion === model.modelVersion
-        && !(await isVenueOptedOut(ctx, museum))
+        && (await isDiscoverable(ctx, museum))
       ) {
         page.push(describe(museum, row.published));
       }
@@ -223,7 +223,10 @@ export const buildPage = internalAction({
   handler: (ctx, args): Promise<null> =>
     withErrorReporting("museumDownloads.buildPage", async () => {
       const result = await ctx.runQuery(internal.museumDownloads.readPage, args);
-      if (!result) return null;
+      if (!result) {
+        await ctx.runMutation(internal.museumDownloads.abandonBuild, args);
+        return null;
+      }
       const entries: MuseumEntry[] = [];
       const previews: Infer<typeof preview>[] = [];
       for (const { object, details, artwork, content, descriptor, vectors, placement } of result.page) {
@@ -291,7 +294,23 @@ export const buildPage = internalAction({
         isDone: result.isDone,
       });
       return null;
+    }).catch(async (error: unknown) => {
+      // Scheduled actions are not retried, so a failed page ends the build.
+      await ctx.runMutation(internal.museumDownloads.abandonBuild, args);
+      throw error;
     }),
+});
+// Clearing `building` releases its chunks through the file-reference trigger; a superseded version is a no-op.
+export const abandonBuild = internalMutation({
+  args: { id: v.id("museumDownloads"), version: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { id, version }) => {
+    const row = await ctx.db.get("museumDownloads", id);
+    if (row?.building?.version === version) {
+      await ctx.db.patch("museumDownloads", id, { building: undefined });
+    }
+    return null;
+  },
 });
 export const commitPage = internalMutation({
   args: {

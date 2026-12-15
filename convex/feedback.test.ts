@@ -438,9 +438,10 @@ describe("resolveRejection", () => {
     ]);
   });
 
-  it("resolves to the device’s own label contribution for the same scan", async () => {
-    const { t, user, scanId, venueId, best, reject, feedback } = await fixture();
+  it("resolves every open rejection of the scan to the device’s own label contribution", async () => {
+    const { t, user, scanId, venueId, best, runnerUp, reject, feedback } = await fixture();
     const { feedbackId } = await reject(best.objectId);
+    const sibling = await reject(runnerUp.objectId);
     const contributionId = await t.run((ctx) => seedContribution(ctx, { deviceId: user.deviceId, venueId, scanId }));
     await user.as.mutation(api.feedback.resolveRejection, {
       feedbackId,
@@ -457,6 +458,9 @@ describe("resolveRejection", () => {
       }),
     ).rejects.toMatchObject({ data: { code: "invalid_resolution" } });
     expect(await feedback(feedbackId)).toMatchObject({
+      resolution: { kind: "label", contributionId },
+    });
+    expect(await feedback(sibling.feedbackId)).toMatchObject({
       resolution: { kind: "label", contributionId },
     });
   });
@@ -664,6 +668,36 @@ describe("false rejections", () => {
         resolution: { kind: "runner_up", objectId: runnerUp.objectId },
       }),
     ).rejects.toMatchObject({ data: { code: "invalid_resolution" } });
+  });
+
+  it("accepts the contribution of the label that named the rejected work without changing the misread", async () => {
+    const { t, user, scanId, venueId, best, reject, object, feedback } = await fixture();
+    const { feedbackId } = await reject(best.objectId);
+    await t.mutation(internal.label.write, {
+      scanId,
+      deviceId: user.deviceId,
+      generation: 0,
+      labelFlow: {
+        stage: "verified",
+        moderation: "clear",
+        evidence: ["accession"],
+        warnings: [],
+        updatedAt: Date.now(),
+        fields: {
+          title: labelField("Water Lilies", "accession"),
+          artist: labelField("Claude Monet", "accession"),
+        },
+      },
+    });
+    const contributionId = await t.run((ctx) => seedContribution(ctx, { deviceId: user.deviceId, venueId, scanId }));
+    await user.as.mutation(api.feedback.resolveRejection, {
+      feedbackId,
+      resolution: { kind: "label", contributionId },
+    });
+    expect(await feedback(feedbackId)).toMatchObject({
+      resolution: { kind: "false_rejection" },
+    });
+    expect(await object(best.objectId)).toMatchObject({ rejectCount: 0 });
   });
 });
 

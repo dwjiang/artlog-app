@@ -57,6 +57,17 @@ it("leaves no timer behind when nothing is listening, and shows the toast once a
   expect(result.current).toMatchObject({ message: "Unseen" });
 });
 
+it("auto-dismisses a toast shown before any layer mounted, counting from when a layer shows it", async () => {
+  showToast("Saved before the layer mounted.");
+  const { result } = await renderHook(useToast);
+  await act(() => jest.advanceTimersByTime(3000));
+  await renderHook(useToast);
+  await act(() => jest.advanceTimersByTime(1199));
+  expect(result.current).toMatchObject({ message: "Saved before the layer mounted." });
+  await act(() => jest.advanceTimersByTime(1));
+  expect(result.current).toBeUndefined();
+});
+
 it("lifts toasts above a focused screen's bottom bar until the screen leaves", async () => {
   const lift = await renderHook(useToastLift);
   const bar = await renderHook(({ active }: { active: boolean }) => useLiftToasts(96, active), {
@@ -85,6 +96,17 @@ it("keeps the newly focused screen's lift when the previous screen blurs afterwa
   await renderHook(() => useLiftToasts(120, true));
   await previous.rerender({ active: false });
   expect(lift.result.current).toEqual(expect.objectContaining({ height: 120 }));
+});
+
+it("returns to an earlier bar's lift when a later bar leaves while the earlier one is still active", async () => {
+  const lift = await renderHook(useToastLift);
+  const earlier = await renderHook(() => useLiftToasts(96, true));
+  const later = await renderHook(() => useLiftToasts(120, true, 40));
+  expect(lift.result.current).toEqual(expect.objectContaining({ height: 120, room: 40 }));
+  await later.unmount();
+  expect(lift.result.current).toEqual(expect.objectContaining({ height: 96, room: 0 }));
+  await earlier.unmount();
+  expect(lift.result.current).toBeUndefined();
 });
 
 it("offers Retry on a failure toast only when the operation can run again", async () => {

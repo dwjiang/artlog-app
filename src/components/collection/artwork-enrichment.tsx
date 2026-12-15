@@ -1,3 +1,4 @@
+import { useMutation } from "convex/react";
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -13,6 +14,7 @@ import type { ContentReportTarget } from "@/lib/social/report";
 import { useArtworkEnrichment } from "@/lib/use-artwork-enrichment";
 import { useArtworkResearch } from "@/lib/use-artwork-research";
 
+import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 export function ArtworkEnrichment({ artworkId }: { artworkId: Id<"artworks"> }) {
@@ -64,6 +66,7 @@ export function ScanEnrichment({
   work: Pick<SavedWork, "title" | "artist" | "date">;
 }) {
   const scan = useScan(scanId);
+  const retry = useMutation(api.docent.retry);
   if (!scan || scan instanceof Error || !scan.confirmed) return null;
   const confirmed = scan.confirmed.fields;
   if (
@@ -73,11 +76,17 @@ export function ScanEnrichment({
   ) {
     return null;
   }
-  const writing = scan.docentStatus === "writing";
-  if (!scan.docent?.length && !writing) return null;
+  const status = scan.docentStatus === "writing" || scan.docentStatus === "failed" ? scan.docentStatus : undefined;
+  if (!scan.docent?.length && !status) return null;
   return (
     <Section title="About this work" report={scan.docent?.length ? { kind: "scanDocent", scanId } : undefined}>
-      <DocentSection docent={scan.docent} factSheet={scan.factSheet} status={writing ? "writing" : undefined} />
+      <DocentSection
+        docent={scan.docent}
+        factSheet={scan.factSheet}
+        status={status}
+        onRetry={() => retry({ scanId })}
+        waitWhileWriting
+      />
     </Section>
   );
 }

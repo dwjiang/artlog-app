@@ -139,6 +139,18 @@ describe("the location prompt", () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
+  it("selects the nearest museum again when a new fix no longer lists the selected one", async () => {
+    const guggenheim: VenueOption = { kind: "seeded", venueId: "id-guggenheim" as never, name: "Guggenheim" };
+    const view = await render(<VenuePickerSheet />);
+    await fireEvent.press(screen.getByRole("radio", { name: neighbour.name }));
+    mockView = { ...mockView, options: [guggenheim, seeded] };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByRole("radio", { name: guggenheim.name })).toBeChecked();
+    expect(screen.getByRole("radio", { name: seeded.name })).not.toBeChecked();
+    await fireEvent.press(screen.getByRole("button", { name: "Start visit" }));
+    expect(mockConfirm).toHaveBeenCalledWith(guggenheim, expect.anything());
+  });
+
   it("searches in place of the map, and starts the visit at a museum found there", async () => {
     const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
     searchVenues.mockResolvedValue([
@@ -345,6 +357,48 @@ describe("choosing a museum", () => {
     await waitFor(() => expect(answers).toHaveLength(3));
     expect(screen.queryByText("No museums found.")).toBeNull();
     expect(screen.getByRole("button", { name: "Neue Galerie" })).toBeOnTheScreen();
+  });
+
+  it("searches in place of an earlier query's empty or failed answer until the new query answers", async () => {
+    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
+    const answers: { resolve: (rows: unknown[]) => void; reject: (cause: Error) => void }[] = [];
+    searchVenues.mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    const searching = { name: "Searching museums…" };
+    await render(<VenuePickerSheet />);
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "Fri");
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => answers[0].resolve([]));
+    expect(await screen.findByText("No museums found.")).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "Fric");
+    expect(screen.queryByText("No museums found.")).toBeNull();
+    expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Neue Galerie" })).toBeNull();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1].reject(new Error("database unavailable")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Museums could not load. Try again.");
+
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "Frick");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
+    await waitFor(() => expect(answers).toHaveLength(3));
+    const frick = {
+      id: "id-frick",
+      key: "wikidata:Q682827",
+      name: "The Frick Collection",
+      lat: 40.7711,
+      lng: -73.9674,
+      website: null,
+      region: "new-york",
+      city: "New York",
+      cityKey: "new-york",
+      country: "US",
+    };
+    await act(async () => answers[2].resolve([frick]));
+    expect(
+      await screen.findByRole("button", { name: "The Frick Collection, New York, United States" }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole("progressbar", searching)).toBeNull();
   });
 
   it("confirms a searched museum by hand for the museum’s current day", async () => {
@@ -555,6 +609,14 @@ describe("choosing a museum", () => {
     expect(screen.getByText("Location access is off.")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Open Settings" })).toBeOnTheScreen();
     expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  it("waits for the first fix instead of saying no museums are nearby", async () => {
+    mockView = { ...mockView, status: "idle", options: [] };
+    await render(<VenuePickerSheet />);
+    expect(screen.getByRole("progressbar", { name: "Locating your museum" })).toBeOnTheScreen();
+    expect(screen.queryByText("No nearby museums found.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue without a museum" })).toBeOnTheScreen();
   });
 
   it("allows continuing without a museum while locating", async () => {

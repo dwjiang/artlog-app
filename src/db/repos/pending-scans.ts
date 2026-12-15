@@ -20,6 +20,12 @@ export type PendingLabel = { labelPhotoPath?: string; qrUrl?: string };
 
 export type ScanFeatureUpdate = Pick<PendingScan, "vector" | "descriptors" | "keypoints" | "modelVersion">;
 
+// `attempts` and `lastError` count identification until the row is identified, and its label task after that.
+const labelTaskReset = {
+  attempts: sql`case when ${pendingScans.status} = 'identified' then 0 else ${pendingScans.attempts} end`,
+  lastError: sql`case when ${pendingScans.status} = 'identified' then null else ${pendingScans.lastError} end`,
+};
+
 export async function enqueuePendingScan(row: NewPendingScan, owner = getLocalOwner()): Promise<void> {
   requireVisitMembership(owner, row);
   db.insert(pendingScans)
@@ -95,20 +101,21 @@ function matchingLabel(localId: string, label: PendingLabel, owner: string) {
 export async function clearPendingLabel(localId: string, label: PendingLabel, owner = getLocalOwner()): Promise<void> {
   await db
     .update(pendingScans)
-    .set({ labelPhotoPath: null, qrUrl: null, attempts: 0, lastError: null })
+    .set({ labelPhotoPath: null, qrUrl: null, ...labelTaskReset })
     .where(matchingLabel(localId, label, owner));
 }
 
+/** A `final` failure would repeat on every run, so it stops the label task at once. */
 export async function recordLabelFailure(
   localId: string,
   error: string,
-  { countAttempt }: { countAttempt: boolean },
+  { countAttempt, final = false }: { countAttempt: boolean; final?: boolean },
   owner = getLocalOwner(),
 ) {
   const row = await getPendingScan(localId, owner);
   // Crop correction can replace the scan while its previous request is still in flight.
   if (!row) return { status: "failed" as const, attempts: 0 };
-  const attempts = row.attempts + (countAttempt ? 1 : 0);
+  const attempts = final ? Math.max(row.attempts, MAX_LABEL_ATTEMPTS) : row.attempts + (countAttempt ? 1 : 0);
   await db
     .update(pendingScans)
     .set({ attempts, lastError: error })
@@ -120,11 +127,15 @@ export async function recordLabelFailure(
   };
 }
 
+/** Resumes a stopped label task; a label waiting on a failed identification queues the identification again. */
 export async function retryPendingLabel(localId: string, owner = getLocalOwner()): Promise<void> {
+  await retryPendingScan(localId, owner);
   await db
     .update(pendingScans)
     .set({ attempts: 0, lastError: null })
-    .where(and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId)));
+    .where(
+      and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId), eq(pendingScans.status, "identified")),
+    );
 }
 
 /** Viewing a scan does not save it. Album tombstones keep previously saved captures out too. */
@@ -190,7 +201,10 @@ export async function markFailed(
     .where(and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId)));
 }
 
-/** Returns the row to the queue; counted attempts give up at `MAX_IDENTIFY_ATTEMPTS`. */
+/**
+ * Returns the row to the queue; counted attempts give up at `MAX_IDENTIFY_ATTEMPTS`. A failure reported once the row is
+ * identified, by a late sender or a step after the result, leaves the row and its label retries alone.
+ */
 export async function recordAttemptFailure(
   localId: string,
   error: string,
@@ -199,12 +213,15 @@ export async function recordAttemptFailure(
 ): Promise<{ status: PendingScanStatus; attempts: number }> {
   const row = await getPendingScan(localId, owner);
   if (!row) return { status: "failed" as const, attempts: 0 };
+  if (row.status === "identified") return { status: row.status, attempts: row.attempts };
   const attempts = row.attempts + (countAttempt ? 1 : 0);
   const status: PendingScanStatus = attempts >= MAX_IDENTIFY_ATTEMPTS ? "failed" : "queued";
   await db
     .update(pendingScans)
     .set({ status, attempts, lastError: error })
-    .where(and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId)));
+    .where(
+      and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId), ne(pendingScans.status, "identified")),
+    );
   return { status, attempts };
 }
 
@@ -264,14 +281,14 @@ export async function updateFeatures(
 export async function setLabelPhoto(localId: string, labelPhotoPath: string, owner = getLocalOwner()): Promise<void> {
   await db
     .update(pendingScans)
-    .set({ labelPhotoPath, qrUrl: null, attempts: 0, lastError: null })
+    .set({ labelPhotoPath, qrUrl: null, ...labelTaskReset })
     .where(and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId)));
 }
 
 export async function setQrUrl(localId: string, qrUrl: string, owner = getLocalOwner()): Promise<void> {
   await db
     .update(pendingScans)
-    .set({ qrUrl, labelPhotoPath: null, attempts: 0, lastError: null })
+    .set({ qrUrl, labelPhotoPath: null, ...labelTaskReset })
     .where(and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId)));
 }
 

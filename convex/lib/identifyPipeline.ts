@@ -28,7 +28,9 @@ type PipelineInput<T extends PipelineCandidate> = {
   candidates: T[];
   venueId?: string;
   visit?: { lastConfidentGallery?: string; lastConfidentAt?: number };
-  now: number;
+  // When the query photo was taken. The visit's lastConfidentAt is an earlier scan's capture time on the phone's
+  // clock, so gallery recency compares the two captures rather than either with server time.
+  capturedAt: number;
   inputSize: number;
   config?: CalibratorConfig;
 };
@@ -42,7 +44,8 @@ function runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): Pip
   const verifications = new Map<Id<"objects">, VerifyResult>();
   const lastAt = input.visit?.lastConfidentAt;
   const lastGallery = input.visit?.lastConfidentGallery;
-  const recentGallery = lastAt !== undefined && input.now >= lastAt && input.now - lastAt <= GALLERY_TTL_MS;
+  const recentGallery =
+    lastAt !== undefined && input.capturedAt >= lastAt && input.capturedAt - lastAt <= GALLERY_TTL_MS;
 
   for (const candidate of candidates) {
     if (verifications.size === MAX_ORB_VERIFICATIONS) break;

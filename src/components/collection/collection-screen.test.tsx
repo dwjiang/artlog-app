@@ -102,11 +102,21 @@ jest.mock("expo-router", () => {
   };
 });
 jest.mock("./collection-wall", () => {
-  const { ScrollView, Text, View } = jest.requireActual("react-native");
+  const { Pressable, ScrollView, Text, View } = jest.requireActual("react-native");
   const { useRef } = jest.requireActual("react");
   const { usePaneRoom } = jest.requireActual("@/components/pane-scroll");
   return {
-    CollectionWall: ({ header, controls, paneRef }: { header: ReactNode; controls: ReactNode; paneRef: unknown }) => {
+    CollectionWall: ({
+      header,
+      controls,
+      paneRef,
+      onEditingChange,
+    }: {
+      header: ReactNode;
+      controls: ReactNode;
+      paneRef: unknown;
+      onEditingChange: (editing: boolean) => void;
+    }) => {
       const scroll = useRef(null);
       const room = usePaneRoom(scroll, { handle: paneRef });
       return (
@@ -116,6 +126,9 @@ jest.mock("./collection-wall", () => {
             {controls}
           </View>
           <Text>Collection wall</Text>
+          <Pressable accessibilityRole="button" onPress={() => onEditingChange(true)}>
+            <Text>Edit Wall</Text>
+          </Pressable>
         </ScrollView>
       );
     },
@@ -442,4 +455,15 @@ it("opens the requested collection section even after another section was select
   mockParams = { view: "visits" };
   await view.rerender(<CollectionScreen />);
   expect(screen.getByRole("button", { name: "Visits" })).toBeSelected();
+});
+
+it("stays on the wall while it is being edited when a section is requested", async () => {
+  switchOwner("account:section-editing", "scope-section-editing");
+  const view = await render(<CollectionScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  mockParams = { view: "visits" };
+  await view.rerender(<CollectionScreen />);
+  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
+  expect(screen.getByRole("button", { name: "Visits" })).not.toBeSelected();
+  expect(mockParams.view).toBeUndefined();
 });

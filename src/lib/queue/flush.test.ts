@@ -318,6 +318,23 @@ it("keeps the scan identified when the label flow fails", async () => {
   expect(deps.recordFailure).not.toHaveBeenCalled();
 });
 
+it("stops a queued label at the first failure another run would repeat", async () => {
+  const { deps } = fakeDependencies([
+    pendingScan("a", { status: "identified", scanId: "scan-a" as Id<"scans">, labelPhotoPath: "labels/a.jpg" }),
+    pendingScan("b", { status: "identified", scanId: "scan-b" as Id<"scans">, qrUrl: "https://museum.example/qr" }),
+  ]);
+  deps.runLabelFlow.mockRejectedValueOnce(new Error("label_flagged")).mockRejectedValueOnce(new Error("model_error"));
+  const flusher = createFlusher({
+    ...deps,
+    isFinalLabelError: (error) => (error as Error).message === "label_flagged",
+  });
+  await flusher.start();
+  expect(deps.recordLabelFailure.mock.calls).toEqual([
+    ["a", "label_flagged", { countAttempt: true, final: true }],
+    ["b", "model_error", { countAttempt: true, final: false }],
+  ]);
+});
+
 it("re-embeds crops from an older model before sending them", async () => {
   const { deps } = fakeDependencies([
     pendingScan("old", { modelVersion: "v0", capturedAt: 1 }),
@@ -429,6 +446,39 @@ it("honors the server retry delay for the entire batch despite repeated flush tr
   expect(deps.identify).toHaveBeenCalledTimes(3);
   expect([...store.values()].map((row) => row.status)).toEqual(["identified", "identified"]);
   expect(jest.getTimerCount()).toBe(0);
+  flusher.stop();
+});
+
+it("ends a transient pause early on retry but keeps the failure count, so a repeated failure pauses longer", async () => {
+  const { deps, store } = fakeDependencies([pendingScan("a")]);
+  deps.identify
+    .mockRejectedValueOnce(new TypeError("Network request failed"))
+    .mockRejectedValueOnce(new TypeError("Network request failed"));
+  const flusher = createFlusher(deps);
+  await flusher.start();
+  await flusher.flush();
+  expect(deps.identify).toHaveBeenCalledTimes(1);
+  await flusher.retry();
+  expect(deps.identify).toHaveBeenCalledTimes(2);
+  await jest.advanceTimersByTimeAsync(3999);
+  expect(deps.identify).toHaveBeenCalledTimes(2);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(deps.identify).toHaveBeenCalledTimes(3);
+  expect(store.get("a")).toMatchObject({ status: "identified", attempts: 0 });
+  flusher.stop();
+});
+
+it("keeps the server retry delay through a retry", async () => {
+  const { deps, store } = fakeDependencies([pendingScan("a")]);
+  deps.identify.mockRejectedValueOnce(new ConvexError({ code: "rate_limited", retryAfter: 12_000 }));
+  const flusher = createFlusher(deps);
+  await flusher.start();
+  await flusher.retry();
+  await jest.advanceTimersByTimeAsync(11_999);
+  expect(deps.identify).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(deps.identify).toHaveBeenCalledTimes(2);
+  expect(store.get("a")).toMatchObject({ status: "identified" });
   flusher.stop();
 });
 

@@ -1,7 +1,8 @@
 import { useQueries, type RequestForQueries } from "convex/react";
 import { useNetworkState } from "expo-network";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { IDENTIFY_STALL_MS } from "@/lib/capture/stages";
 import { connectionDiagnostics } from "@/lib/convex-connection";
 import { hasInternetSignal } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
@@ -27,19 +28,46 @@ export function useScan(scanId: Id<"scans"> | undefined): ScanResult | Error | u
     if (scan instanceof Error) reportError(scan, "result.load_scan");
   }, [scan]);
   const online = hasInternetSignal(useNetworkState());
-  const loaded = scan !== undefined;
+  // A scan the server is still identifying shows the same spinner as one that hasn't arrived.
+  const waiting =
+    scan === undefined
+      ? "load"
+      : scan && !(scan instanceof Error) && scan.status === "pending"
+        ? "identify"
+        : undefined;
   useEffect(() => {
     // Offline, waiting is expected.
-    if (!scanId || loaded || !online) return;
+    if (!scanId || !waiting || !online) return;
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
     });
-    void reportIfStalled(settled, "result.load_scan_stalled", LOAD_STALL_MS, {
-      requiresNetwork: true,
-      data: () => ({ device_ready: ready, ...connectionDiagnostics() }),
-    });
+    void reportIfStalled(
+      settled,
+      waiting === "load" ? "result.load_scan_stalled" : "result.scan_pending_stalled",
+      waiting === "load" ? LOAD_STALL_MS : IDENTIFY_STALL_MS,
+      {
+        requiresNetwork: true,
+        data: () => ({ device_ready: ready, ...connectionDiagnostics() }),
+      },
+    );
     return () => settle();
-  }, [scanId, loaded, online, ready]);
+  }, [scanId, waiting, online, ready]);
   return scan;
+}
+
+/** True once a loaded scan has stayed pending for IDENTIFY_STALL_MS while online; offline, waiting is expected. */
+export function useIdentifyStalled(scan: ScanResult | Error | undefined): boolean {
+  const online = hasInternetSignal(useNetworkState());
+  const pending = !!scan && !(scan instanceof Error) && scan.status === "pending";
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (!pending || !online) return;
+    const timer = setTimeout(() => setStalled(true), IDENTIFY_STALL_MS);
+    return () => {
+      clearTimeout(timer);
+      setStalled(false);
+    };
+  }, [pending, online]);
+  return pending && online && stalled;
 }

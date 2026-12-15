@@ -12,6 +12,8 @@ const mockSignIn = jest.fn();
 const mockDelete = jest.fn();
 let mockAccount: { linked: boolean; deviceCount: number; email?: string } | null | undefined = null;
 let mockBusy = false;
+let mockOperation: "auth.sign_out" | "auth.delete_account" | undefined;
+let mockDeviceFailed = false;
 let mockSessionStatus = "ready";
 let mockOffline = false;
 
@@ -43,7 +45,9 @@ jest.mock("@/lib/account/use-account", () => ({
     account: mockAccount,
     available: true,
     busy: mockBusy,
-    ready: true,
+    operation: mockOperation,
+    ready: !mockDeviceFailed,
+    deviceFailed: mockDeviceFailed,
     signOut: mockSignOut,
     signInWithApple: mockSignIn,
     deleteAccount: mockDelete,
@@ -78,6 +82,8 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockAccount = null;
   mockBusy = false;
+  mockOperation = undefined;
+  mockDeviceFailed = false;
   mockSessionStatus = "ready";
   mockOffline = false;
 });
@@ -175,6 +181,38 @@ it("holds sign-in in place with progress only while the account can still load",
   await view.rerender(<SettingsDetailScreen section="account" />);
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+});
+
+it("offers sign-in instead of progress once the account check fails", async () => {
+  mockAccount = undefined;
+  mockSessionStatus = "error";
+  const view = await render(<SettingsDetailScreen section="account" />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
+  expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/sign-in", params: { context: "account" } });
+  mockSessionStatus = "loading";
+  mockDeviceFailed = true;
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+});
+
+it("shows progress on the control whose account operation is running, through the switch to the guest layout", async () => {
+  mockAccount = { linked: true, deviceCount: 1 };
+  mockBusy = true;
+  mockOperation = "auth.sign_out";
+  const view = await render(<SettingsDetailScreen section="account" />);
+  expect(screen.getByRole("progressbar", { name: "Sign out in progress" })).toBeOnTheScreen();
+  expect(screen.queryByRole("progressbar", { name: "Delete account in progress" })).toBeNull();
+  mockAccount = { linked: false, deviceCount: 0 };
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.getByRole("progressbar", { name: "Sign in in progress" })).toBeOnTheScreen();
+  mockAccount = undefined;
+  mockOffline = true;
+  mockOperation = "auth.delete_account";
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.getByRole("progressbar", { name: "Delete my data in progress" })).toBeOnTheScreen();
+  expect(screen.queryByRole("progressbar", { name: "Sign in in progress" })).toBeNull();
 });
 
 it("shows account details and controls without device counts or sync copy", async () => {

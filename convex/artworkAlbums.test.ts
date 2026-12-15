@@ -229,7 +229,11 @@ it("merges only on explicit owner request and preserves photos and encounters", 
       scope: outsider.scope,
     }),
   ).rejects.toThrow("not_found");
+  const source = await t.run((ctx) => ctx.db.get("collections", first.saves[0].id));
   const result = await owner.as.mutation(api.artworkAlbums.merge, args);
+  // The merged-away save is tombstoned like any removal: after its last edit, by the merging device.
+  expect(result.saves[0].updatedAt).toBeGreaterThan(source!.updatedAt);
+  expect(result.saves[0].updatedBy).toBe(owner.deviceId);
   expect(result.photos.filter((row) => row.savedLocalId === target.saves[0].localId)).toHaveLength(3);
   expect(
     result.encounters.filter((row) => row.savedLocalId === target.saves[0].localId && row.deletedAt === undefined),

@@ -13,6 +13,7 @@ import { SearchField } from "@/components/search-field";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { pageStatus } from "@/lib/social/cursor-pages";
 import { peopleSearch } from "@/lib/social/presentation";
 import type { BrowsedProfile, PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
@@ -33,17 +34,24 @@ import { SuggestionList } from "./suggested-people";
 const searchPage = (result: { page: BrowsedProfile[]; cursor: string | null; isDone: boolean }) => result;
 const profileId = (profile: PublicProfile) => profile.profileId;
 
+/** Friends filters the loaded friend list locally; only Explore with text searches every profile. */
+type PeopleMode = "guest-invite" | "friends" | "explore-browse" | "explore-search";
+function peopleMode(filter: "all" | "friends", text: string, signedOut: boolean): PeopleMode {
+  if (filter === "friends") return signedOut ? "guest-invite" : "friends";
+  return text.trim() ? "explore-search" : "explore-browse";
+}
+
 export function PeopleScreen() {
   const session = useSocialSession();
   const params = useLocalSearchParams<{ filter?: string }>();
   const [filter, setFilter] = useState<"all" | "friends">(params.filter === "friends" ? "friends" : "all");
-  const guestFriends = filter === "friends" && session.status === "signed-out";
   const friends = useFriends(session, session.profileId);
   const requests = useSocialQuery(api.profiles.requests, session.status === "ready" ? {} : "skip", session.key);
   const [text, setText] = useState("");
+  const mode = peopleMode(filter, text, session.status === "signed-out");
   const debounced = useDebouncedValue(text, 300, "");
   const query = peopleSearch(debounced);
-  const searching = text === debounced && !!query && !session.offline;
+  const searching = mode === "explore-search" && text === debounced && !!query && !session.offline;
   const results = useCursorPages(
     api.profiles.search,
     searching ? { query: query! } : "skip",
@@ -51,15 +59,16 @@ export function PeopleScreen() {
     searchPage,
     profileId,
   );
+  // Stays subscribed through a search and the Friends filter, so returning to Explore keeps the pages already loaded.
   const discovery = useCursorPages(
     api.profiles.discover,
-    !text.trim() && !session.offline ? {} : "skip",
+    !session.offline ? {} : "skip",
     session.key,
     searchPage,
     profileId,
   );
   const emptyFriends =
-    filter === "friends"
+    mode === "friends"
     && session.status === "ready"
     && !friends.loading
     && !friends.error
@@ -72,7 +81,7 @@ export function PeopleScreen() {
   };
   const people = searching ? results : discovery;
   const suggestions = useSuggestions(session);
-  const exploring = filter === "all" && !text.trim();
+  const exploring = mode === "explore-browse";
   // People already listed under Requests or Suggested are not repeated among the newest profiles.
   const listedAbove = new Set([
     ...(requests.data ?? []).map(profileId),
@@ -87,20 +96,19 @@ export function PeopleScreen() {
   // Browse pages embed the viewer's relationship per row; a row only opens its own subscription when a page lacks it.
   const relationship = (person: BrowsedProfile, refresh: () => void) =>
     person.relationship ? { data: person.relationship, refresh } : undefined;
-  const rows = guestFriends
-    ? []
-    : filter === "friends"
+  const rows =
+    mode === "friends"
       ? (friends.data ?? []).filter(
           (person) =>
             !text.trim() || `${person.name} ${person.username}`.toLowerCase().includes(text.trim().toLowerCase()),
         )
-      : searching
-        ? results.items
-        : !text.trim()
-          ? newest
+      : mode === "explore-browse"
+        ? newest
+        : searching
+          ? results.items
           : [];
   const listTitle =
-    filter === "friends" && friends.data?.length
+    mode === "friends" && friends.data?.length
       ? `Your friends ${friends.data.length}`
       : exploring && newest.length > 0 && listedAbove.size > 0
         ? "New on Artlog"
@@ -150,7 +158,7 @@ export function PeopleScreen() {
                   session={session}
                   relationship={relationship(item, people.refresh)}
                   friend={
-                    filter === "friends"
+                    mode === "friends"
                     || item.relationship?.state === "accepted"
                     || friends.data?.some((friend) => friend.profileId === item.profileId)
                   }
@@ -226,9 +234,9 @@ export function PeopleScreen() {
           </>
         }
         ListEmptyComponent={
-          guestFriends ? (
+          mode === "guest-invite" ? (
             <FriendsInvitation onExplore={explore} />
-          ) : filter === "friends" ? (
+          ) : mode === "friends" ? (
             session.status !== "ready" ? (
               <SocialGate session={session} />
             ) : friends.loading && !friends.error ? (
@@ -253,8 +261,8 @@ export function PeopleScreen() {
             ) : undefined
           ) : session.offline ? (
             <SocialState title="You’re offline." detail="Connect to find friends." icon="wifi.slash" />
-          ) : !text.trim() ? (
-            discovery.done && !discovery.loading && !discovery.error && discovery.items.length === 0 ? (
+          ) : mode === "explore-browse" ? (
+            pageStatus(discovery) === "done" && discovery.items.length === 0 ? (
               <SocialInvitation
                 title={"No public profiles yet."}
                 detail="Profiles will appear here when people create them."
@@ -280,7 +288,7 @@ export function PeopleScreen() {
             <View style={styles.inset}>
               <ListSkeleton card label="Searching…" avatar />
             </View>
-          ) : results.done && !results.loading && !results.error ? (
+          ) : pageStatus(results) === "done" ? (
             <SearchEmptyState
               title="No friends found."
               detail="Try another name or username."
@@ -289,23 +297,19 @@ export function PeopleScreen() {
           ) : undefined
         }
         ListFooterComponent={
-          filter === "all" ? (
-            searching ? (
-              <PageFooter {...results} count={results.items.length} noun="friends" skeleton="card" />
-            ) : !text.trim() ? (
-              discovery.done && !discovery.error ? (
-                discovery.items.length > 0 ? (
-                  <Text style={{ padding: 20, color: Gallery.muted, fontSize: 13 }}>Search by name or username.</Text>
-                ) : undefined
-              ) : (
-                <PageFooter {...discovery} count={discovery.items.length} noun="friends" skeleton="card" />
-              )
-            ) : undefined
+          searching ? (
+            <PageFooter {...results} count={results.items.length} noun="friends" skeleton="card" />
+          ) : mode === "explore-browse" ? (
+            pageStatus(discovery) === "done" ? (
+              discovery.items.length > 0 ? (
+                <Text style={{ padding: 20, color: Gallery.muted, fontSize: 13 }}>Search by name or username.</Text>
+              ) : undefined
+            ) : (
+              <PageFooter {...discovery} count={discovery.items.length} noun="friends" skeleton="card" />
+            )
           ) : undefined
         }
-        onEndReached={
-          filter === "all" ? (searching ? results.loadMore : !text.trim() ? discovery.loadMore : undefined) : undefined
-        }
+        onEndReached={searching ? results.loadMore : mode === "explore-browse" ? discovery.loadMore : undefined}
         onEndReachedThreshold={0.4}
       />
     </>

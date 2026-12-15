@@ -146,11 +146,7 @@ export async function upsertJournalSave(
   ) {
     return existing;
   }
-  const stamps = {
-    updatedAt: Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1),
-    updatedBy: deviceId,
-    changeVersion: await nextChangeVersion(ctx, owner),
-  };
+  const stamps = await saveStamps(ctx, owner, deviceId, existing);
   const id =
     existing?._id
     ?? (await ctx.db.insert("collections", {
@@ -181,7 +177,47 @@ export async function upsertJournalSave(
     });
   }
   const row = (await ctx.db.get("collections", id))!;
-  await recordArtworkScore(ctx, owner, row, existing);
-  if (row.deletedAt !== undefined) await invalidateDeletedSave(ctx, row);
+  await settleSaveWrite(ctx, owner, row, existing);
   return row;
+}
+
+/** Removes a live save on the server's clock; a journal sync tombstone carries the device's own deletedAt instead. */
+export async function deleteSave(
+  ctx: MutationCtx,
+  owner: JournalOwner,
+  deviceId: Id<"devices">,
+  save: Doc<"collections">,
+): Promise<Doc<"collections">> {
+  if (save.deletedAt !== undefined) return save;
+  await ctx.db.patch("collections", save._id, {
+    deletedAt: Date.now(),
+    ...(await saveStamps(ctx, owner, deviceId, save)),
+  });
+  const deleted = (await ctx.db.get("collections", save._id))!;
+  await settleSaveWrite(ctx, owner, deleted, save);
+  return deleted;
+}
+
+async function saveStamps(
+  ctx: MutationCtx,
+  owner: JournalOwner,
+  deviceId: Id<"devices">,
+  previous: Doc<"collections"> | null,
+) {
+  return {
+    updatedAt: Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1),
+    updatedBy: deviceId,
+    changeVersion: await nextChangeVersion(ctx, owner),
+  };
+}
+
+// Journal sync, removal and merge all settle here, so every tombstone moves the leaderboard and cascades alike.
+async function settleSaveWrite(
+  ctx: MutationCtx,
+  owner: JournalOwner,
+  row: Doc<"collections">,
+  previous: Doc<"collections"> | null,
+) {
+  await recordArtworkScore(ctx, owner, row, previous);
+  if (row.deletedAt !== undefined) await invalidateDeletedSave(ctx, row);
 }

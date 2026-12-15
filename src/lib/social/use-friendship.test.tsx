@@ -175,6 +175,43 @@ it("ignores an old account’s mutation response and refuses actions while offli
   expect(mockMutation).toHaveBeenCalledTimes(1);
 });
 
+it("releases the controls when the session changes while a request is in flight", async () => {
+  let resolve!: (state: Relationship) => void;
+  mockMutation.mockImplementationOnce(
+    () =>
+      new Promise<Relationship>((done) => {
+        resolve = done;
+      }),
+  );
+  const view = await renderHook(({ current }: { current: SocialSession }) => useFriendship("other" as never, current), {
+    initialProps: { current: session },
+  });
+  await act(() => {
+    void view.result.current.act("request");
+  });
+  expect(view.result.current.pending).toBe("request");
+  await view.rerender({ current: { ...session, key: "scope-a:reconnected" } });
+  expect(view.result.current.pending).toBeUndefined();
+  await act(() => resolve(relationship({ state: "pending", revision: 1, requesterId: "viewer" as never })));
+  expect(view.result.current.pending).toBeUndefined();
+  expect(view.result.current.state).toEqual(relationship());
+  mockMutation.mockResolvedValueOnce(relationship({ state: "pending", revision: 1, requesterId: "viewer" as never }));
+  await act(() => view.result.current.act("request"));
+  expect(mockMutation).toHaveBeenCalledTimes(2);
+  expect(view.result.current.state?.state).toBe("pending");
+});
+
+it("drops a relationship confirmed in an earlier session", async () => {
+  mockMutation.mockResolvedValueOnce(relationship({ state: "pending", revision: 1, requesterId: "viewer" as never }));
+  const view = await renderHook(({ current }: { current: SocialSession }) => useFriendship("other" as never, current), {
+    initialProps: { current: session },
+  });
+  await act(() => view.result.current.act("request"));
+  expect(view.result.current.state?.state).toBe("pending");
+  await view.rerender({ current: { ...session, key: "scope-b" } });
+  expect(view.result.current.state).toEqual(relationship());
+});
+
 it("acts on a caller-held relationship without opening its own subscription and refreshes through the caller", async () => {
   const refresh = jest.fn();
   const source = {

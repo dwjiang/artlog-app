@@ -30,6 +30,7 @@ export const ERROR_MESSAGES = {
   sign_in_unavailable: "Signing in isn’t available on this device. Use Artlog on your iPhone instead.",
   device_not_attested: "This device isn’t set up for Artlog yet. Try again in a moment.",
 } as const;
+export const ACCOUNT_UPDATE_FAILED = "Couldn’t update your account. Check your connection and try again.";
 export function socialErrorMessage(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return;
   const data = "data" in error ? error.data : error;

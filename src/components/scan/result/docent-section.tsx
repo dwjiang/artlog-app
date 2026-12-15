@@ -79,6 +79,8 @@ export function DocentSection({
   const [attempt, setAttempt] = useState(0);
   const [stalled, setStalled] = useState(false);
   const writing = status === "writing";
+  // A stall belongs to one writing period; prose or a settled run ends it, so a later run waits afresh.
+  if (stalled && !writing) setStalled(false);
   useEffect(() => {
     if (!writing || waitWhileWriting) return;
     const timer = setTimeout(() => setStalled(true), DOCENT_WAIT_MS);

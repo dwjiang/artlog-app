@@ -46,6 +46,19 @@ export function TapToFocusCamera(props: Omit<CameraViewProps, "ref" | "style" | 
   const startup = useRef<() => void>(undefined);
   const interruption = useRef<string>(undefined);
   const lastSessionEvent = useRef<CameraSessionEvent>("none");
+  const latestOnStopped = useRef(props.onStopped);
+  useEffect(() => {
+    latestOnStopped.current = props.onStopped;
+  });
+  // VisionCamera removes its listeners before it stops the session on unmount, so that stop never reaches the owner.
+  useEffect(
+    () => () => {
+      if (lastSessionEvent.current === "started") latestOnStopped.current?.();
+    },
+    [],
+  );
+  // A stopped session drops its pending request but keeps the tapped point: VisionCamera never resets the device's
+  // focus point on restart, so the next subject-area change still has to return focus to the center.
   useEffect(
     () => () => {
       currentRequest.current = undefined;

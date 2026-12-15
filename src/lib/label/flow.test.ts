@@ -157,6 +157,28 @@ it.each([
   expect(result).toBe(reverified ? upgraded : verified);
 });
 
+it("keeps the stored text verification when the connection drops during the image upgrade", async () => {
+  const api = fakeApi();
+  const check = { url: "https://museum.example/b.jpg", cosine: 0.93, homographyValid: true };
+  const stages: LabelStage[] = [];
+  api.verifyLabel.mockResolvedValueOnce(verified).mockRejectedValueOnce(new Error("Network request failed"));
+  const result = await runLabelFlow({
+    scanId,
+    labelPhotoUri: "file:///tmp/label.jpg",
+    api,
+    readText,
+    checkImages: async () => check,
+    onStage: (stage) => stages.push(stage),
+  });
+  expect(result).toBe(verified);
+  expect(stages).toEqual(["read", "verify", "image-check", "done"]);
+
+  api.verifyLabel.mockResolvedValueOnce(verified).mockRejectedValueOnce(new ConvexError({ code: "scan_restarted" }));
+  await expect(
+    runLabelFlow({ scanId, labelPhotoUri: "file:///tmp/label.jpg", api, readText, checkImages: async () => check }),
+  ).rejects.toMatchObject({ code: "scan_restarted" });
+});
+
 it("skips the image check without images or without the scan’s features and survives a failing check", async () => {
   const api = fakeApi();
   api.verifyLabel.mockResolvedValue(flow({ ...verified, imageUrls: undefined }));

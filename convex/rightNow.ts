@@ -40,6 +40,13 @@ export const load = internalQuery({
 
 type Waiting = { scanId: Id<"scans">; generation: number };
 
+// A scan waits once, at its newest generation, so a restarted scan still receives the card.
+function joinWaiting(queue: Waiting[], target: Waiting): Waiting[] {
+  const current = queue.find((entry) => entry.scanId === target.scanId);
+  if (current && current.generation >= target.generation) return queue;
+  return [...queue.filter((entry) => entry.scanId !== target.scanId), target];
+}
+
 async function applyCard(ctx: MutationCtx, target: Waiting, expectedArtist: string, card: RightNowCard): Promise<void> {
   const scan = await ctx.db.get("scans", target.scanId);
   if (!scan || scan.generation !== target.generation) return;
@@ -77,21 +84,21 @@ export const claim = internalMutation({
       });
       return "hit";
     }
+    const queue = row?.waiting ?? [];
+    const waiting = joinWaiting(queue, { scanId, generation });
     if (row?.pendingAt !== undefined && row.pendingAt > now - PENDING_MS) {
-      const queue = row.waiting ?? [];
-      if (!queue.some((entry) => entry.scanId === scanId)) {
-        await ctx.db.patch("artistContext", row._id, {
-          waiting: [...queue, { scanId, generation }],
-        });
+      if (waiting !== queue) {
+        await ctx.db.patch("artistContext", row._id, { waiting });
       }
       return "pending";
     }
     const claimId = crypto.randomUUID();
     if (row) {
+      // Taking over an abandoned claim keeps its waiting scans: the superseded fetch can no longer write to them.
       await ctx.db.patch("artistContext", row._id, {
         pendingAt: now,
         claimId,
-        waiting: [{ scanId, generation }],
+        waiting,
       });
     } else {
       await ctx.db.insert("artistContext", {
@@ -104,7 +111,7 @@ export const claim = internalMutation({
         fetchedAt: 0,
         pendingAt: now,
         claimId,
-        waiting: [{ scanId, generation }],
+        waiting,
       });
     }
     return { claimId };

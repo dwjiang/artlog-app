@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet } from "react-native";
 
 import { ActionStack } from "@/components/action-stack";
@@ -7,6 +7,7 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { PermissionAsk } from "@/components/permissions/permission-ask";
 import { Colors, Spacing } from "@/constants/theme";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
+import { markNotificationsOffered } from "@/lib/notifications/offer";
 import { requestNotificationPermission } from "@/lib/notifications/permission";
 import { reportError } from "@/lib/observability";
 
@@ -14,6 +15,12 @@ export function NotificationsOfferSheet() {
   const { ask } = useLocalSearchParams<{ ask?: string }>();
   const sheetStyle = [styles.container, useFittedFormSheetStyle()];
   const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    markNotificationsOffered().catch((cause: unknown) =>
+      reportError(cause, "notifications.offer", { level: "warning" }),
+    );
+  }, []);
 
   const requestPermission = async () => {
     if (asking) return;

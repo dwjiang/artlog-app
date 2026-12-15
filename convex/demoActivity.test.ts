@@ -1,7 +1,7 @@
 import type { FunctionArgs } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { APPROVED_DEMO_USERNAMES, weekStart, WEEK_MS } from "../shared/demo-policy";
+import { APPROVED_DEMO_USERNAMES, WEEKLY_LIMITS, weekStart, WEEK_MS } from "../shared/demo-policy";
 import { calendarDate, LIMITS } from "../shared/journal/limits";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -101,6 +101,22 @@ async function postActivity(t: Harness, overrides: Partial<PostActivity> = {}): 
     ],
     ...overrides,
   };
+}
+
+/** A full week's budget of earlier `kind` receipts. */
+function fillWeek(t: Harness, kind: keyof typeof WEEKLY_LIMITS) {
+  return t.run(async (ctx) => {
+    for (let i = 0; i < WEEKLY_LIMITS[kind]; i++) {
+      await ctx.db.insert("demoActivityReceipts", {
+        requestId: crypto.randomUUID(),
+        kind,
+        weekStart: weekStart(Date.now()),
+        fingerprint: "earlier activity",
+        postId: crypto.randomUUID(),
+        publishedAt: Date.now(),
+      });
+    }
+  });
 }
 
 const comment = (postId: string, overrides: Partial<Extract<Activity, { kind: "comment" }>> = {}) => ({
@@ -298,6 +314,17 @@ it("forgets an unclaimed upload when its file lease runs out", async () => {
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("demoPhotos").collect())).toEqual([]);
   vi.useRealTimers();
+});
+
+it("refuses in prepare a photo whose lease would run out before the same publish could claim it", async () => {
+  const { t } = await world();
+  const post = await postActivity(t);
+  const [photoId] = post.artworks[0].photoIds;
+  await t.run((ctx) => ctx.db.patch("files", photoId, { expiresAt: Date.now() + 5 * 60 * 1000 }));
+  await expect(t.mutation(internal.demoActivity.preparePost, post)).rejects.toMatchObject({
+    data: { code: "photo_unavailable" },
+  });
+  expect(await t.mutation(internal.demoActivity.insertPost, post)).toMatchObject({ status: "created" });
 });
 
 describe("duplicate submissions", () => {
@@ -726,6 +753,40 @@ describe("approved cohort, companions and shared limits", () => {
     expect(await bot.action(api.demoActivity.publish, { activity: posts[0] })).toMatchObject({ status: "unchanged" });
     expect(await t.run((ctx) => ctx.db.query("demoActivityReceipts").collect())).toHaveLength(12);
   });
+});
+
+it("refuses a full week in prepare, before quota or moderation, for posts and comments", async () => {
+  const { t, bot } = await world();
+  const post = await postActivity(t);
+  await bot.action(api.demoActivity.publish, { activity: post });
+  await fillWeek(t, "post");
+  await fillWeek(t, "comment");
+  await expect(t.mutation(internal.demoActivity.preparePost, await postActivity(t))).rejects.toMatchObject({
+    data: { code: "rate_limited" },
+  });
+  await expect(t.mutation(internal.demoActivity.prepareComment, comment(post.submissionId))).rejects.toMatchObject({
+    data: { code: "rate_limited" },
+  });
+});
+
+it("answers a replay of a post or comment published without a receipt even in a full week", async () => {
+  const { t, bot } = await world();
+  const post = await postActivity(t);
+  await bot.action(api.demoActivity.publish, { activity: post });
+  const reply = comment(post.submissionId);
+  const created = await bot.action(api.demoActivity.publish, { activity: reply });
+  await t.run(async (ctx) => {
+    for (const row of await ctx.db.query("demoActivityReceipts").collect()) {
+      await ctx.db.delete("demoActivityReceipts", row._id);
+    }
+  });
+  await fillWeek(t, "post");
+  await fillWeek(t, "comment");
+  expect(await t.mutation(internal.demoActivity.insertPost, post)).toEqual({
+    status: "unchanged",
+    postId: post.submissionId,
+  });
+  expect(await t.mutation(internal.demoActivity.insertComment, reply)).toEqual({ ...created, status: "unchanged" });
 });
 
 it("caps comments and likes for the entire cohort and opens the next UTC week", async () => {

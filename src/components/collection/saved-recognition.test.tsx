@@ -88,6 +88,24 @@ it("prevents duplicate searches and ignores a response after the screen closes",
   expect(onAccepted).not.toHaveBeenCalled();
 });
 
+it.each(["search", "accept"] as const)("ignores a %s Retry tapped after the screen closes", async (kind) => {
+  const toast = await renderHook(useToast);
+  jest.mocked(identifySavedArtwork).mockResolvedValue({ ...result, candidates: [...result.candidates] });
+  jest.mocked(acceptSavedRecognition).mockRejectedValue(new Error("Network request failed"));
+  if (kind === "search") jest.mocked(identifySavedArtwork).mockRejectedValueOnce(new Error("Network request failed"));
+  const view = await render(element());
+  await fireEvent.press(screen.getByRole("button", { name: "Try identifying again" }));
+  if (kind === "accept") {
+    await fireEvent.press(await screen.findByRole("button", { name: "Use this match: Water Lilies, Claude Monet" }));
+  }
+  const retry = toast.result.current?.action;
+  expect(retry).toMatchObject({ label: "Retry" });
+  await view.unmount();
+  await act(async () => retry!.onPress());
+  expect(identifySavedArtwork).toHaveBeenCalledTimes(1);
+  expect(acceptSavedRecognition).toHaveBeenCalledTimes(kind === "accept" ? 1 : 0);
+});
+
 it("shows progress only on the match being applied", async () => {
   const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
   // `resetAllMocks` clears the preset stubs the busy spinner's reduced-motion hook relies on.

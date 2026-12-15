@@ -1,4 +1,4 @@
-import { type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -7,10 +7,11 @@ import { internalMutation } from "./functions";
 import { bumpCounter } from "./ingest";
 import { cosine } from "./lib/cosine";
 import { reportBackendError } from "./lib/observability";
-import { recognitionPartition } from "./lib/recognitionEligibility";
-import { deleteVector, insertArchivedVector, readVector } from "./lib/vectorStore";
+import { isLiveObject, recognitionPartition } from "./lib/recognitionEligibility";
+import { insertArchivedVector, readVector } from "./lib/vectorStore";
 import { searchRecordId } from "./lib/vectorSyncQueue";
 import { isVenueOptedOut } from "./lib/venueOptOut";
+import { resetMultiView } from "./revert";
 import { getEmbedding } from "./scanEmbeddings";
 import schema from "./schema";
 
@@ -18,7 +19,61 @@ const PAGE_ITEMS = 64;
 const PAGE_BYTES = 4 * 1024 * 1024;
 export const MULTI_VIEW_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 export const MULTI_VIEW_DUPLICATE_COSINE = 0.982;
+const CHECK_RETRY_MS = 31 * 60_000;
+// A view whose own archive stays unreadable is closed so it cannot hold its group forever.
+const MAX_CHECK_ATTEMPTS = 6;
+// Longer than the check retry, so a chain waiting on its durable retry still holds the group.
+const CHAIN_LEASE_MS = 40 * 60_000;
 const cursorArg = v.union(v.string(), v.null());
+const chainArg = v.optional(v.id("multiViewChains"));
+
+type MultiViewClosure = NonNullable<Doc<"feedback">["multiViewClosedReason"]>;
+
+// Only resetMultiView reopens a closed view.
+export async function closeMultiView(
+  ctx: MutationCtx,
+  feedbackId: Id<"feedback">,
+  reason: MultiViewClosure,
+): Promise<void> {
+  await ctx.db.patch("feedback", feedbackId, {
+    multiViewAt: Date.now(),
+    multiViewClosedReason: reason,
+    multiViewVectorId: undefined,
+    multiViewDuplicateVectorId: undefined,
+    multiViewAgreement: undefined,
+  });
+}
+
+// Renews the group's lease, or reports that another chain has taken the group over. A step without a chain id runs
+// unguarded.
+async function holdsChain(ctx: MutationCtx, chainId: Id<"multiViewChains"> | undefined): Promise<boolean> {
+  if (!chainId) return true;
+  if (!(await ctx.db.get("multiViewChains", chainId))) return false;
+  await ctx.db.patch("multiViewChains", chainId, { renewedAt: Date.now() });
+  return true;
+}
+
+async function releaseChain(
+  ctx: MutationCtx,
+  objectId: Id<"objects">,
+  venueId: Id<"museums">,
+  chainId: Id<"multiViewChains"> | undefined,
+): Promise<void> {
+  const lease = chainId ? await ctx.db.get("multiViewChains", chainId) : null;
+  if (!lease) return;
+  if (!lease.rerun) {
+    await ctx.db.delete("multiViewChains", lease._id);
+    return;
+  }
+  await ctx.db.patch("multiViewChains", lease._id, { rerun: false });
+  await ctx.scheduler.runAfter(0, internal.promotion.findGroupAgreement, {
+    objectId,
+    venueId,
+    cursor: null,
+    witnesses: [],
+    chainId: lease._id,
+  });
+}
 
 const agreementQuery = v.object({
   objectId: v.id("objects"),
@@ -90,26 +145,19 @@ async function applyMultiView(
       .query("takedowns")
       .withIndex("by_artworkId", (q) => q.eq("target.artworkId", object.artworkId))
       .first());
-  if (
-    !object
-    || object.identityStatus !== "established"
-    || object.reverted
-    || object.mergedInto
-    || !venue
-    || (await isVenueOptedOut(ctx, venue))
-    || takedown
-    || !device
-    || device.banned
-    || row._creationTime < since
-  ) {
-    await ctx.db.patch("feedback", row._id, { multiViewAt: now });
+  const close = async (reason: MultiViewClosure) => {
+    await closeMultiView(ctx, row._id, reason);
     return done;
+  };
+  if (!object || object.identityStatus !== "established" || !isLiveObject(object)) {
+    return close("object_ineligible");
   }
+  if (takedown) return close("taken_down");
+  if (!venue || (await isVenueOptedOut(ctx, venue))) return close("venue_opted_out");
+  if (!device || device.banned) return close("device_banned");
+  if (row._creationTime < since) return close("expired");
   const embedding = await getEmbedding(ctx, row.embeddingId);
-  if (!embedding) {
-    await ctx.db.patch("feedback", row._id, { multiViewAt: now });
-    return done;
-  }
+  if (!embedding) return close("embedding_missing");
   if (archiveId !== embedding.archiveId || agreementIds.length !== 2) return stale;
   const devices = new Set<Id<"devices">>();
   for (const id of agreementIds) {
@@ -173,7 +221,8 @@ async function applyMultiView(
   return done;
 }
 
-// Queue every new runner-up resolution; failed external reads retry without marking the view complete.
+// Queue every new runner-up resolution. A transient read failure retries the view without closing it; only lasting
+// damage to the view's own archive closes it.
 export async function queueMultiView(
   ctx: MutationCtx,
   rows: Pick<Doc<"feedback">, "resolution" | "venueId">[],
@@ -184,11 +233,23 @@ export async function queueMultiView(
       groups.set(`${resolution.objectId}:${venueId}`, { objectId: resolution.objectId, venueId });
     }
   }
+  const now = Date.now();
   for (const group of groups.values()) {
+    const lease = await ctx.db
+      .query("multiViewChains")
+      .withIndex("by_group", (q) => q.eq("objectId", group.objectId).eq("venueId", group.venueId))
+      .first();
+    if (lease && lease.renewedAt > now - CHAIN_LEASE_MS) {
+      if (!lease.rerun) await ctx.db.patch("multiViewChains", lease._id, { rerun: true });
+      continue;
+    }
+    if (lease) await ctx.db.delete("multiViewChains", lease._id);
+    const chainId = await ctx.db.insert("multiViewChains", { ...group, rerun: false, renewedAt: now });
     await ctx.scheduler.runAfter(0, internal.promotion.findGroupAgreement, {
       ...group,
       cursor: null,
       witnesses: [],
+      chainId,
     });
   }
 }
@@ -201,9 +262,11 @@ export const findGroupAgreement = internalMutation({
     venueId: v.id("museums"),
     cursor: cursorArg,
     witnesses: v.array(witness),
+    chainId: chainArg,
   },
   returns: v.null(),
-  handler: async (ctx, { objectId, venueId, cursor, witnesses }) => {
+  handler: async (ctx, { objectId, venueId, cursor, witnesses, chainId }) => {
+    if (!(await holdsChain(ctx, chainId))) return null;
     const page = await readAgreementPage(ctx, {
       objectId,
       venueId,
@@ -221,6 +284,7 @@ export const findGroupAgreement = internalMutation({
         venueId,
         agreementIds: [...devices.values()],
         cursor: null,
+        chainId,
       });
     } else if (page.cursor !== null) {
       await ctx.scheduler.runAfter(0, internal.promotion.findGroupAgreement, {
@@ -228,7 +292,10 @@ export const findGroupAgreement = internalMutation({
         venueId,
         cursor: page.cursor,
         witnesses: [...devices].map(([deviceId, feedbackId]) => ({ deviceId, feedbackId })),
+        chainId,
       });
+    } else {
+      await releaseChain(ctx, objectId, venueId, chainId);
     }
     return null;
   },
@@ -244,10 +311,15 @@ export const commitNextView = internalMutation({
     checked: v.array(checkedVector),
     archiveId: v.union(v.id("files"), v.null()),
     retryId: v.id("_scheduled_functions"),
+    chainId: chainArg,
   },
   returns: v.null(),
-  handler: async (ctx, { objectId, venueId, agreementIds, feedbackId, cursor, checked, archiveId, retryId }) => {
+  handler: async (
+    ctx,
+    { objectId, venueId, agreementIds, feedbackId, cursor, checked, archiveId, retryId, chainId },
+  ) => {
     await ctx.scheduler.cancel(retryId);
+    if (!(await holdsChain(ctx, chainId))) return null;
     const row = await ctx.db.get("feedback", feedbackId);
     const step = row
       ? await applyMultiView(ctx, row, agreementIds, cursor, checked, archiveId)
@@ -259,12 +331,14 @@ export const commitNextView = internalMutation({
         venueId,
         cursor: null,
         witnesses: [],
+        chainId,
       });
     } else {
       await ctx.scheduler.runAfter(0, internal.promotion.promoteNextView, {
         objectId,
         venueId,
         agreementIds,
+        chainId,
         ...(step.kind === "page" ? { feedbackId, cursor: step.cursor } : { cursor: null }),
       });
     }
@@ -277,13 +351,15 @@ const nextViewArgs = {
   venueId: v.id("museums"),
   feedbackId: v.optional(v.id("feedback")),
   cursor: cursorArg,
+  chainId: chainArg,
 };
 
 export const promoteNextView = internalMutation({
-  args: { ...nextViewArgs, agreementIds: v.array(v.id("feedback")) },
+  args: { ...nextViewArgs, agreementIds: v.array(v.id("feedback")), attempt: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const { objectId, venueId, feedbackId, cursor } = args;
+  handler: async (ctx, { attempt = 0, ...args }) => {
+    const { objectId, venueId, feedbackId, cursor, chainId } = args;
+    if (!(await holdsChain(ctx, chainId))) return null;
     const row = feedbackId
       ? await ctx.db.get("feedback", feedbackId)
       : await ctx.db
@@ -296,7 +372,21 @@ export const promoteNextView = internalMutation({
               .eq("multiViewAt", undefined),
           )
           .first();
-    if (!row && !feedbackId) return null;
+    if (!row && !feedbackId) {
+      await releaseChain(ctx, objectId, venueId, chainId);
+      return null;
+    }
+    if (attempt >= MAX_CHECK_ATTEMPTS) {
+      if (row && row.multiViewAt === undefined) await closeMultiView(ctx, row._id, "check_failed");
+      await ctx.scheduler.runAfter(0, internal.promotion.promoteNextView, {
+        objectId,
+        venueId,
+        agreementIds: args.agreementIds,
+        cursor: null,
+        chainId,
+      });
+      return null;
+    }
     const page = row
       ? await ctx.db
           .query("vectors")
@@ -305,9 +395,9 @@ export const promoteNextView = internalMutation({
           )
           .paginate({ cursor, numItems: PAGE_ITEMS, maximumBytesRead: PAGE_BYTES })
       : null;
-    const selected = { ...args, feedbackId: row?._id ?? feedbackId! };
+    const selected = { ...args, feedbackId: row?._id ?? feedbackId!, attempt };
     // The retry is durable before any external IO and outlives an action's maximum lifetime.
-    const retryId = await ctx.scheduler.runAfter(31 * 60_000, internal.promotion.promoteNextView, selected);
+    const retryId = await ctx.scheduler.runAfter(CHECK_RETRY_MS, internal.promotion.promoteNextView, selected);
     await ctx.scheduler.runAfter(0, internal.promotion.checkNextView, {
       ...selected,
       vectors: page?.page ?? [],
@@ -316,6 +406,31 @@ export const promoteNextView = internalMutation({
     return null;
   },
 });
+
+// Counts a read of the view's own archive that found it damaged; transient failures leave the count alone.
+export const deferDamagedView = internalMutation({
+  args: {
+    ...nextViewArgs,
+    feedbackId: v.id("feedback"),
+    agreementIds: v.array(v.id("feedback")),
+    attempt: v.number(),
+    retryId: v.id("_scheduled_functions"),
+  },
+  returns: v.null(),
+  handler: async (ctx, { attempt, retryId, ...args }) => {
+    await ctx.scheduler.cancel(retryId);
+    if (!(await holdsChain(ctx, args.chainId))) return null;
+    await ctx.scheduler.runAfter(CHECK_RETRY_MS, internal.promotion.promoteNextView, { ...args, attempt: attempt + 1 });
+    return null;
+  },
+});
+
+function isArchiveDamage(error: unknown): boolean {
+  return (
+    error instanceof ConvexError
+    && (error.data.code === "vector_archive_missing" || error.data.code === "vector_archive_invalid")
+  );
+}
 
 export const viewEmbedding = internalQuery({
   args: { feedbackId: v.id("feedback") },
@@ -333,17 +448,34 @@ export const checkNextView = internalAction({
     agreementIds: v.array(v.id("feedback")),
     vectors: v.array(schema.doc("vectors")),
     retryId: v.id("_scheduled_functions"),
+    attempt: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { vectors, ...args }): Promise<null> => {
+  handler: async (ctx, { vectors, attempt = 0, ...args }): Promise<null> => {
     try {
       const archive = await ctx.runQuery(internal.promotion.viewEmbedding, { feedbackId: args.feedbackId });
       const checked: Infer<typeof checkedVector>[] = [];
       if (archive) {
-        const candidate = await readVector(ctx, archive);
-        for (const row of vectors) {
-          checked.push({ recordId: searchRecordId(row), similarity: cosine(await readVector(ctx, row), candidate) });
+        let candidate: number[];
+        try {
+          candidate = await readVector(ctx, archive);
+        } catch (error) {
+          if (!isArchiveDamage(error)) throw error;
+          await reportBackendError(error, "promotion.checkNextView");
+          await ctx.runMutation(internal.promotion.deferDamagedView, { ...args, attempt });
+          return null;
         }
+        let damage: unknown;
+        for (const row of vectors) {
+          const vector = await readVector(ctx, row).catch((error: unknown) => {
+            if (!isArchiveDamage(error)) throw error;
+            damage ??= error;
+            return null;
+          });
+          // A view that cannot be read cannot make the candidate a duplicate; the record id keeps the page aligned.
+          checked.push({ recordId: searchRecordId(row), similarity: vector ? cosine(vector, candidate) : 0 });
+        }
+        if (damage) await reportBackendError(damage, "promotion.damagedView");
       }
       await ctx.runMutation(internal.promotion.commitNextView, {
         ...args,
@@ -418,29 +550,18 @@ export const replaceWitnesses = internalMutation({
         witnesses.add(partner.deviceId);
       }
     }
-    if (device && !device.banned && witnesses.size === 2) {
+    // Only a promoted view carries an agreement; anything else is reset rather than given one.
+    const promoted = row.multiViewVectorId !== undefined || row.multiViewDuplicateVectorId !== undefined;
+    if (promoted && device && !device.banned && witnesses.size === 2) {
       const [firstDeviceId, secondDeviceId] = [...witnesses];
       await ctx.db.patch("feedback", row._id, {
         multiViewAgreement: { firstDeviceId, secondDeviceId },
       });
     } else {
-      const vector = row.multiViewVectorId ? await ctx.db.get("vectors", row.multiViewVectorId) : null;
-      if (vector) {
-        await deleteVector(ctx, vector);
-        await bumpCounter(ctx, "vectors", -1);
-        await ctx.scheduler.runAfter(0, internal.revert.requeueDuplicateViews, {
-          vectorId: vector._id,
-          cursor: null,
-        });
-      }
-      await ctx.db.patch("feedback", row._id, {
-        multiViewAt: device?.banned ? Date.now() : undefined,
-        multiViewVectorId: undefined,
-        multiViewDuplicateVectorId: undefined,
-        multiViewAgreement: undefined,
-      });
+      await bumpCounter(ctx, "vectors", -(await resetMultiView(ctx, row)));
+      if (device?.banned) await closeMultiView(ctx, row._id, "device_banned");
       // A partner may have resolved while the witnesses above were being reloaded.
-      if (!device?.banned) await queueMultiView(ctx, [row]);
+      else await queueMultiView(ctx, [row]);
     }
     return null;
   },

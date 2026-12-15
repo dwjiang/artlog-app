@@ -20,7 +20,14 @@ import { acceptedRelationships, blockedEitherWay, findBlock } from "./lib/friend
 import { linkedMentions, resolveMentions } from "./lib/mentions";
 import { requireAllowedBio } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
-import { activeProfile, isUsableProfile, optionalProfile, requireAccount, requireProfile } from "./lib/ownership";
+import {
+  activeOrNull,
+  activeProfile,
+  isUsableProfile,
+  optionalProfile,
+  requireAccount,
+  requireProfile,
+} from "./lib/ownership";
 import { projectBrowsedProfile, projectProfile } from "./lib/projections";
 import { isReviewFriend } from "./lib/reviewFriend";
 import { findDismissal } from "./lib/suggestionDismissals";
@@ -99,13 +106,9 @@ export const insert = internalMutation({
     return projectProfile(ctx, (await ctx.db.get("profiles", profileId))!);
   },
 });
-/** Browse lists leave out removed profiles and anyone blocked in either direction. */
+/** Browse lists leave out profiles nobody else may see and anyone blocked in either direction. */
 async function browsable(ctx: QueryCtx, viewer: Doc<"profiles"> | null, profile: Doc<"profiles">) {
-  return (
-    !profile.removal
-    && !!(await ctx.db.get("accounts", profile.accountId))
-    && !(viewer && (await blockedEitherWay(ctx, viewer._id, profile._id)))
-  );
+  return !!(await activeOrNull(ctx, profile)) && !(viewer && (await blockedEitherWay(ctx, viewer._id, profile._id)));
 }
 async function projectProfilePage(ctx: QueryCtx, profile: Doc<"profiles">, viewer: Doc<"profiles"> | null) {
   return {

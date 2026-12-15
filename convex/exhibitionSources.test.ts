@@ -114,6 +114,35 @@ describe("exhibition URL metadata storage", () => {
     ).toEqual([expect.objectContaining(record)]);
   });
 
+  it("skips a temporary failure that would replace validated listings but stores it over other outcomes", async () => {
+    const { t, museumId } = await fixture();
+    const secondId = await t.run((ctx) =>
+      seedMuseum(ctx, { website: "https://museum.example", name: "Second Museum" }),
+    );
+    const listed = validated(museumId);
+    const unlisted = validated(secondId, { status: "no_listing_found", urls: [], outcomeReason: "No listing found." });
+    await t.action(internal.exhibitionSources.upsertBatch, { records: [listed, unlisted] });
+    const failure = {
+      status: "temporary_failure" as const,
+      urls: [],
+      outcomeReason: "The site timed out.",
+      checkedAt: listed.checkedAt + 1000,
+    };
+    expect(
+      await t.action(internal.exhibitionSources.upsertBatch, {
+        records: [
+          { ...listed, ...failure },
+          { ...unlisted, ...failure },
+        ],
+      }),
+    ).toEqual({ inserted: 0, updated: 1, unchanged: 1 });
+    const saved = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
+    expect(saved.page).toHaveLength(2);
+    expect(saved.page).toEqual(
+      expect.arrayContaining([expect.objectContaining(listed), expect.objectContaining({ ...unlisted, ...failure })]),
+    );
+  });
+
   it("retains venue identity when different museums share a single exhibition listing", async () => {
     const { t, museumId } = await fixture();
     const secondId = await t.run((ctx) =>

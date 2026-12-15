@@ -5,6 +5,7 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { EmptyState } from "@/components/empty-state";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { Gallery, Spacing } from "@/constants/theme";
+import { pageStatus } from "@/lib/social/cursor-pages";
 import type { PublicProfile } from "@/lib/social/types";
 import { useBlock } from "@/lib/social/use-block";
 import { useCursorPages } from "@/lib/social/use-social-query";
@@ -64,7 +65,7 @@ export function BlockedPeopleScreen() {
         </View>
       )}
       ListEmptyComponent={
-        blocked.done && !blocked.loading && !blocked.error ? (
+        pageStatus(blocked) === "done" ? (
           <EmptyState title="No blocked people." detail="To block someone, tap ⋯ on their profile." />
         ) : undefined
       }

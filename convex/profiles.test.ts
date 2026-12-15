@@ -741,3 +741,48 @@ it("embeds the viewer’s relationship in browse lists and leaves guests without
     [pb.profileId]: undefined,
   });
 });
+
+it.each(["deactivated", "removed", "deleted"] as const)(
+  "hides a %s profile from every reader of other people's profiles",
+  async (state) => {
+    const t = harness();
+    const viewer = await socialUser(t, "Viewer");
+    const person = await socialUser(t, "Hidden");
+    await befriend(viewer, person);
+    const listed = (rows: { profileId: Id<"profiles"> }[] | null) =>
+      !!rows?.some((row) => row.profileId === person.profileId);
+    const board = async (audience: "friends" | "global") =>
+      (await viewer.as.query(api.leaderboards.list, { metric: "visits", audience })).rows.map((row) => row.profile);
+    const readers = async () => ({
+      page: (await t.query(api.profiles.getPublic, { profileId: person.profileId })) !== null,
+      search: listed((await viewer.as.query(api.profiles.search, { query: "Hidden" })).page),
+      discover: listed((await viewer.as.query(api.profiles.discover, {})).page),
+      friends: listed(await viewer.as.query(api.profiles.friends, { profileId: viewer.profileId })),
+      friendsBoard: listed(await board("friends")),
+      globalBoard: listed(await board("global")),
+    });
+    const everywhere = (shown: boolean) => ({
+      page: shown,
+      search: shown,
+      discover: shown,
+      friends: shown,
+      friendsBoard: shown,
+      globalBoard: shown,
+    });
+    expect(await readers()).toEqual(everywhere(true));
+    if (state === "deactivated") {
+      await t.run((ctx) => ctx.db.patch("profiles", person.profileId, { active: false }));
+    } else if (state === "removed") {
+      const { reportId } = await viewer.as.mutation(api.reports.submit, {
+        target: { kind: "profile", profileId: person.profileId },
+        reason: "harassment",
+      });
+      await t.run((ctx) =>
+        ctx.db.patch("profiles", person.profileId, { removal: { reportId, removedAt: Date.now() } }),
+      );
+    } else {
+      await t.run((ctx) => ctx.db.delete("accounts", person.accountId));
+    }
+    expect(await readers()).toEqual(everywhere(false));
+  },
+);

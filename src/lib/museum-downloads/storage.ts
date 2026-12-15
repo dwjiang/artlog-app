@@ -13,7 +13,7 @@ import type { MuseumEntry, MuseumSummary } from "@/shared/offline/types";
 
 import { api } from "../../../convex/_generated/api";
 import { MuseumDownloadsController, type DownloadDependencies } from "./controller";
-import type { LocalPackage } from "./model";
+import { withoutPending, type LocalPackage, type MuseumDownload } from "./model";
 
 const SETTING = "museumDownloads";
 export const packageDirectory = (folder: string) => new Directory(Paths.document, "museum-downloads", folder);
@@ -26,6 +26,7 @@ export function previewUri(pack: LocalPackage | undefined, index: number): strin
   const file = new File(packageDirectory(pack.folder), `preview-${index}`);
   return file.exists ? file.uri : undefined;
 }
+const forBundledModel = (pack: LocalPackage) => pack.manifest.modelVersion === model.modelVersion;
 const removePackage = (folder: string) => {
   const directory = packageDirectory(folder);
   if (directory.exists) directory.delete();
@@ -49,7 +50,7 @@ const deps: DownloadDependencies = {
     for (const [id, row] of Object.entries(saved.downloads)) {
       if (
         row.active
-        && (row.active.manifest.modelVersion !== model.modelVersion
+        && (!forBundledModel(row.active)
           || !row.active.manifest.chunks.every((_, index) => partFile(row.active!, index).exists))
       ) {
         removePackage(row.active.folder);
@@ -57,7 +58,14 @@ const deps: DownloadDependencies = {
         row.status = "paused";
         row.error = "unavailable";
       }
-      if (!row.active && !row.pending) delete saved.downloads[id];
+      let kept: MuseumDownload | undefined = row;
+      // Only packages for the bundled model are published, so another model's unfinished package can never resume.
+      if (row.pending && !forBundledModel(row.pending)) {
+        removePackage(row.pending.folder);
+        kept = withoutPending(row);
+      }
+      if (kept?.active || kept?.pending) saved.downloads[id] = kept;
+      else delete saved.downloads[id];
     }
     return saved;
   },

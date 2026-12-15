@@ -21,6 +21,15 @@ export function takeProfileSetupOffer(): ProfileSetupOffer | undefined {
   return taken;
 }
 
+// Every surface that routes a signed-in account ends the offer here, so it never outlives that decision.
+export function takeProfileSetupOfferFor(account: {
+  linked: boolean;
+  hasProfile: boolean;
+}): ProfileSetupOffer | undefined {
+  const taken = takeProfileSetupOffer();
+  return account.linked && !account.hasProfile ? taken : undefined;
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {

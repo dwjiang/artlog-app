@@ -10,10 +10,13 @@ import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { copyForImport, listDemoPhotos, type DemoPhotos } from "@/lib/capture/demo-photos";
 import type { PickedPhoto } from "@/lib/capture/use-capture";
+import { removeCameraTempFile } from "@/lib/files/camera-temp";
 import { reportError } from "@/lib/observability";
 import { gridColumns } from "@/lib/ui/grid-columns";
 
 export type DemoPhotoSheetHandle = { pick(): Promise<PickedPhoto | null> };
+
+type PendingPick = { status: "open" | "copying"; resolve: (photo: PickedPhoto | null) => void };
 
 /** Uploads from the demo page arrive while the sheet is open. */
 export const UPLOAD_REFRESH_MS = 2000;
@@ -27,7 +30,7 @@ export function DemoPhotoSheet({ ref }: { ref: Ref<DemoPhotoSheetHandle> }) {
   const { width, fontScale } = useWindowDimensions();
   const [open, setOpen] = useState(false);
   const [photos, setPhotos] = useState<DemoPhotos>({ gallery: [], uploads: [] });
-  const resolve = useRef<(photo: PickedPhoto | null) => void>(undefined);
+  const pending = useRef<PendingPick>(undefined);
   const refresh = () =>
     setPhotos((current) => {
       const next = listDemoPhotos();
@@ -37,9 +40,9 @@ export function DemoPhotoSheet({ ref }: { ref: Ref<DemoPhotoSheetHandle> }) {
     ref,
     () => ({
       pick: () =>
-        new Promise<PickedPhoto | null>((done) => {
-          resolve.current?.(null);
-          resolve.current = done;
+        new Promise<PickedPhoto | null>((resolve) => {
+          pending.current?.resolve(null);
+          pending.current = { status: "open", resolve };
           refresh();
           setOpen(true);
         }),
@@ -54,16 +57,20 @@ export function DemoPhotoSheet({ ref }: { ref: Ref<DemoPhotoSheetHandle> }) {
 
   const finish = (photo: PickedPhoto | null) => {
     setOpen(false);
-    resolve.current?.(photo);
-    resolve.current = undefined;
+    pending.current?.resolve(photo);
+    pending.current = undefined;
   };
   const choose = async (uri: string) => {
-    try {
-      finish(await copyForImport(uri));
-    } catch (error) {
+    if (pending.current?.status !== "open") return;
+    const copying: PendingPick = { status: "copying", resolve: pending.current.resolve };
+    pending.current = copying;
+    const photo = await copyForImport(uri).catch((error: unknown) => {
       reportError(error, "capture.demo_photo_copy");
-      finish(null);
-    }
+      return null;
+    });
+    // Closing or picking again while the copy ran already answered this pick, so nothing will import the copy.
+    if (pending.current === copying) finish(photo);
+    else if (photo) removeCameraTempFile(photo.uri);
   };
   const columns = gridColumns(3, width, fontScale);
   const size = (width - Spacing.content * 2 - (columns - 1) * Spacing.two) / columns;

@@ -128,8 +128,9 @@ export function createWallRepository(deps: Dependencies) {
       });
     } catch (error) {
       current.check();
+      // The stale wall stays acknowledged until the fresh one arrives, so a draft is never left without a wall to edit
+      // or retry against; a retry after a failed refetch just conflicts and refetches again.
       if (convexErrorCode(error) === "conflict") {
-        update({ acknowledged: null });
         const fresh = await deps.transport.getMine(current.context).catch((refreshError: unknown) => {
           tagFailure(refreshError, { step: "conflict_refresh" });
           throw refreshError;

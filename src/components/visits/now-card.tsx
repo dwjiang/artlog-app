@@ -148,7 +148,7 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
   } else {
     card = (
       <ReadyCard
-        top={`${options.length} museums nearby`}
+        top={`${options.length} ${options.length === 1 ? "museum" : "museums"} nearby`}
         name="Which museum are you in?"
         action={
           <GalleryButton

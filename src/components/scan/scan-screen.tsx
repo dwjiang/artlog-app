@@ -20,6 +20,7 @@ import { MINI_PLAYER_HEIGHT } from "@/components/audio/mini-player";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useHasListeningTrack } from "@/lib/audio/use-listening";
+import { canDetect, canStart } from "@/lib/capture/capture-controller";
 import { findDemoVideo } from "@/lib/capture/demo-viewfinder";
 import { MotionSampler, type MotionReader } from "@/lib/capture/device-motion";
 import { useCapture } from "@/lib/capture/use-capture";
@@ -43,6 +44,7 @@ import { DetectionLog, DevTimings } from "./dev-timings";
 import { OverlayCaption } from "./overlay-caption";
 import { QueueBadge } from "./queue-badge";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
+import { useCameraSession } from "./use-camera-session";
 import { VenuePill } from "./venue-pill";
 
 // A failed capture's caption shakes once as it appears, in the frame its error haptic plays.
@@ -68,8 +70,8 @@ export function ScanScreen() {
   const { visitId } = useLocalSearchParams<{ visitId?: string }>();
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const [appState, setAppState] = useState(AppState.currentState);
-  const [cameraReady, setCameraReady] = useState(false);
-  const [cameraError, setCameraError] = useState<string>();
+  const camera = useCameraSession();
+  const { ready: cameraReady, error: cameraError } = camera;
   // The judges' demo build has no camera the app can open, so a gallery video stands in for it; null until loaded.
   const [demoVideo] = useState(() => (isJudgesDemo() ? (findDemoVideo() ?? null) : undefined));
   const [demoTargeted, setDemoTargeted] = useState(false);
@@ -103,7 +105,7 @@ export function ScanScreen() {
     view: preview,
     onVisitUnavailable: () => navigation.setParams({ visitId: undefined }),
   });
-  const { phase, occupied, source, message, rearm } = capture.state;
+  const { phase, source, message, rearm } = capture.state;
   // A visit chosen in link-artwork covers one capture: it ends at the result or when another tab is selected.
   // Sheets and the visit's own screen sit above the tab and keep it.
   useEffect(() => {
@@ -119,7 +121,7 @@ export function ScanScreen() {
       }
     });
   }, [navigation, visitId]);
-  const searching = !occupied && (phase === "searching" || (phase === "retry" && source !== "library"));
+  const searching = canDetect(capture.state);
   const detecting = active && cameraReady && searching;
   const { resetDetection } = capture.controller;
   useEffect(() => {
@@ -140,7 +142,7 @@ export function ScanScreen() {
   };
   const frameOutput = useRectDetector(detecting, orientation, onDetection, resetDetection);
   const outputs = useMemo(() => [photoOutput, frameOutput], [photoOutput, frameOutput]);
-  const busy = occupied || !["searching", "retry"].includes(phase);
+  const busy = !canStart(capture.state);
   const cameraActive = active && (searching || (phase === "capturing" && source === "camera"));
   const failedImport = phase === "retry" && source === "library";
   const retryHint = failedImport
@@ -248,15 +250,11 @@ export function ScanScreen() {
               active={cameraActive}
               searching={active && searching}
               onTargetChange={setDemoTargeted}
-              onReady={() => {
-                setCameraReady(true);
-                setCameraError(undefined);
-              }}
+              onReady={camera.started}
               onDetection={onDetection}
               onError={(message) => {
                 reportError(new Error(message), "camera.start", { data: { screen: "scan", source: "demo-video" } });
-                setCameraReady(false);
-                setCameraError("Could not play the sample video. You can import a photo.");
+                camera.failed("Could not play the sample video. You can import a photo.");
               }}
             />
           )}
@@ -279,15 +277,11 @@ export function ScanScreen() {
               isActive={cameraActive}
               outputs={outputs}
               allowHapticsAndSystemSoundsPlayback
-              onStarted={() => {
-                setCameraReady(true);
-                setCameraError(undefined);
-              }}
-              onStopped={() => setCameraReady(false)}
+              onStarted={camera.started}
+              onStopped={camera.stopped}
               onError={(error) => {
                 reportError(error, "camera.start", { data: { screen: "scan" } });
-                setCameraReady(false);
-                setCameraError("Could not start the camera. You can import a photo.");
+                camera.failed("Could not start the camera. You can import a photo.");
               }}
             />
           </Sentry.Mask>

@@ -159,6 +159,17 @@ it("ignores a pending timeout after the camera stops and restarts", async () => 
   expect(reportError).not.toHaveBeenCalled();
 });
 
+it("still returns a point tapped before the camera restarted to automatic focus once the view moves on", async () => {
+  const { rerender } = await render(<TapToFocusCamera device="back" isActive />);
+  await tap(120, 340);
+  await rerender(<TapToFocusCamera device="back" isActive={false} />);
+  await rerender(<TapToFocusCamera device="back" isActive />);
+
+  await act(() => mockSubjectAreaChanged?.());
+
+  expect(mockResetFocus).toHaveBeenCalledTimes(1);
+});
+
 it("ignores a pending failure after unmounting", async () => {
   const request = pendingFocus();
   const { unmount } = await render(<TapToFocusCamera device="back" isActive />);
@@ -249,6 +260,18 @@ it("records the last observed session callback without treating requested activi
     jest.mocked(addBreadcrumb).mock.calls.filter(([operation]) => operation === "camera.failure_snapshot"),
   ).toHaveLength(2);
   expect(JSON.stringify(jest.mocked(addBreadcrumb).mock.calls)).not.toMatch(/private/);
+});
+
+it("reports a started session as stopped when the preview unmounts, since the native stop arrives after its listeners go", async () => {
+  const onStopped = jest.fn();
+  const started = await render(<TapToFocusCamera device="back" isActive onStopped={onStopped} />);
+  await act(() => mockStarted?.());
+  await started.unmount();
+  expect(onStopped).toHaveBeenCalledTimes(1);
+
+  const neverStarted = await render(<TapToFocusCamera device="back" isActive onStopped={onStopped} />);
+  await neverStarted.unmount();
+  expect(onStopped).toHaveBeenCalledTimes(1);
 });
 
 it("distinguishes an empty cached device list without preventing error handling", async () => {

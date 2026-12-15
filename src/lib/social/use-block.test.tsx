@@ -162,3 +162,19 @@ it("requires a new decision after a stale unblock conflicts", async () => {
   expect(showErrorToast).toHaveBeenCalledWith("This block changed. Review its current status before trying again.");
   expect(showToast).not.toHaveBeenCalled();
 });
+
+it("opens one confirmation at a time, then accepts a new one once it is answered", async () => {
+  const { result } = await renderHook(() => useBlock(session));
+  await act(() => {
+    result.current.block(jamie);
+    result.current.block(jamie);
+  });
+  expect(alert).toHaveBeenCalledTimes(1);
+  await choose("Block");
+  expect(mockMutation).toHaveBeenCalledTimes(1);
+  await act(() => result.current.unblock(jamie, 2));
+  expect(alert).toHaveBeenCalledTimes(2);
+  await choose("Cancel");
+  await act(() => result.current.unblock(jamie, 2));
+  expect(alert).toHaveBeenCalledTimes(3);
+});

@@ -1,9 +1,11 @@
 import type { FunctionReturnType } from "convex/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { withdrawContributionCrop } from "./contributionRemoval";
 import { readArtworkContent } from "./lib/artworkContent";
+import { fileStorage } from "./lib/fileStorage";
 import { patchContributionState } from "./lib/objectContributionState";
 import { seedArtworkWithObject, seedContribution, seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness } from "./test.helpers";
@@ -176,6 +178,96 @@ describe("review.replaceFactSheet", () => {
   });
 });
 
+describe("fact-sheet holds", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const holds = async (t: Awaited<ReturnType<typeof fixture>>["t"]) => {
+    const { rows, cursor } = await t.query(internal.review.listFactSheetHolds, {});
+    expect(cursor).toBeNull();
+    return Object.fromEntries(rows.map((row) => [row.title, row.causes]));
+  };
+
+  it("lists every held artwork with the cause that holds it, including report removals and takedowns", async () => {
+    // Leaves the takedown's scheduled object cleanup unrun.
+    vi.useFakeTimers();
+    const { t, user } = await fixture();
+    const seeded = await t.run(async (ctx) => ({
+      reported: await seedArtworkWithObject(ctx, {
+        artwork: { title: "Reported" },
+        artworkContent: { factSheet, docent: { en: [{ sentence: "Painted in 1916.", factIds: ["f1"] }] } },
+      }),
+      takenDown: await seedArtworkWithObject(ctx, { artwork: { title: "Taken down" }, artworkContent: { factSheet } }),
+      conflicted: await seedArtworkWithObject(ctx, { artwork: { title: "Conflicted" } }),
+    }));
+    const { reportId } = await user.as.mutation(api.reports.submit, {
+      target: { kind: "docent", artworkId: seeded.reported.artworkId },
+      reason: "offensive",
+    });
+    await t.mutation(internal.review.decideReport, {
+      reportId,
+      operator: "operator@example.test",
+      decision: "remove",
+      reason: "Confirmed",
+    });
+    await t.mutation(internal.revert.applyTakedown, {
+      target: { kind: "artwork", artworkId: seeded.takenDown.artworkId },
+      requester: "estate@example.org",
+    });
+    await t.mutation(internal.docent.writeEnrichment, {
+      artworkId: seeded.conflicted.artworkId,
+      generation: 0,
+      docentEn: [],
+      researchConflicts: [
+        {
+          field: "artist",
+          text: "Follower of Claude Monet",
+          sourceUrl: "https://museum.example/work",
+          sourceLabel: "Museum",
+          referenceUrl: "https://www.wikidata.org/wiki/Q1",
+        },
+      ],
+    });
+    expect(await holds(t)).toEqual({
+      "Water Lilies": ["correction"],
+      Reported: ["report"],
+      "Taken down": ["takedown"],
+      Conflicted: ["conflicts"],
+    });
+  });
+
+  it("keeps each cause of a combined hold, and a review lifts every cause but corrections still open", async () => {
+    const t = harness({ transactionLimits: true });
+    const user = await seedDevice(t);
+    const { artworkId } = await t.run((ctx) =>
+      seedArtworkWithObject(ctx, {
+        artworkContent: { factSheet, docent: { en: [{ sentence: "Painted in 1916.", factIds: ["f1"] }] } },
+      }),
+    );
+    const { reportId } = await user.as.mutation(api.reports.submit, {
+      target: { kind: "docent", artworkId },
+      reason: "offensive",
+    });
+    for (const message of ["The year is wrong.", "The source is also wrong."]) {
+      await user.as.mutation(api.corrections.correctFact, { artworkId, factId: "f1", message });
+    }
+    await t.mutation(internal.review.decideReport, {
+      reportId,
+      operator: "operator@example.test",
+      decision: "remove",
+      reason: "Confirmed",
+    });
+    expect(await holds(t)).toEqual({ "Water Lilies": ["correction", "report"] });
+    const [first, second] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [first._id] });
+    expect(await holds(t)).toEqual({ "Water Lilies": ["correction"] });
+    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [second._id] });
+    expect(await holds(t)).toEqual({});
+    expect(await t.run((ctx) => ctx.db.get("artworks", artworkId))).not.toHaveProperty("factSheetHoldCauses");
+  });
+});
+
 describe("review queues", () => {
   it("lists flagged objects, tentative contributions without their vectors, and proposals ready for review", async () => {
     const t = harness();
@@ -236,6 +328,24 @@ describe("review queues", () => {
       { _id: seeded.ready, readyForReview: true },
     ]);
   });
+});
+
+it("marks a tentative contribution whose crop data deletion withdrew", async () => {
+  const t = harness();
+  const user = await seedDevice(t);
+  const ids = await t.run(async (ctx) => {
+    const venueId = await seedMuseum(ctx);
+    const crop = () => fileStorage.store(ctx, new Blob([new Uint8Array([0xff, 0xd8, 0xff])]));
+    const live = await seedContribution(ctx, { deviceId: user.deviceId, venueId, cropStorageId: await crop() });
+    const withdrawn = await seedContribution(ctx, { deviceId: user.deviceId, venueId, cropStorageId: await crop() });
+    await withdrawContributionCrop(ctx, (await ctx.db.get("contributions", withdrawn))!);
+    return { live, withdrawn };
+  });
+  const { rows } = await t.query(internal.review.listContributions, {});
+  expect(rows.map(({ _id, status, cropWithdrawn }) => ({ _id, status, cropWithdrawn }))).toEqual([
+    { _id: ids.withdrawn, status: "tentative", cropWithdrawn: true },
+    { _id: ids.live, status: "tentative", cropWithdrawn: false },
+  ]);
 });
 
 it("can list pending contributions that were accepted within document limits", async () => {

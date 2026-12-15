@@ -69,8 +69,15 @@ def test_preserves_conflicts_and_rejects_other_works():
     assert sources == [SOURCE]
     assert conflicts[0]["field"] == "artist"
     assert conflicts[0]["referenceUrl"] == SOURCE["referenceUrl"]
-    provider.chat.return_value = {"reviews": [{**ROW, "relation": "other", "conflicts": []}]}
-    assert review_references(provider, [SOURCE], {}) == ([], [])
+
+
+@pytest.mark.parametrize("relation", ["other", "uncertain"])
+def test_a_valid_rejection_is_a_complete_review(relation):
+    provider = Mock()
+    provider.chat.return_value = {"reviews": [{**ROW, "relation": relation, "conflicts": []}]}
+    unavailable = Mock()
+    assert review_references(provider, [SOURCE], {}, unavailable=unavailable) == ([], [])
+    unavailable.assert_not_called()
 
 
 def test_accepts_a_caption_copied_without_its_punctuation_or_markdown():
@@ -142,6 +149,8 @@ def test_leaves_out_a_reference_quoted_with_partial_words_numbers_or_reordered_c
     [
         None,
         {"reviews": []},
+        {"reviews": [{**ROW, "relation": "other"}]},
+        {"reviews": [{**ROW, "relation": "unknown", "conflicts": []}]},
         {"reviews": [{**ROW, "evidence": "Invented passage"}]},
         {"reviews": [{**ROW, "evidence": "ollower of Pieter Brueg"}]},
         {"reviews": [{**ROW, "conflicts": [{"field": "date", "text": "Made in 1612"}]}]},
@@ -153,7 +162,10 @@ def test_leaves_out_a_reference_quoted_with_partial_words_numbers_or_reordered_c
     ],
 )
 def test_leaves_out_a_reference_whose_review_is_missing_or_ungrounded(value):
-    assert review_references(Mock(chat=Mock(return_value=value)), [SOURCE], {}) == ([], [])
+    unavailable = Mock()
+    provider = Mock(chat=Mock(return_value=value))
+    assert review_references(provider, [SOURCE], {}, unavailable=unavailable) == ([], [])
+    unavailable.assert_called_once()
 
 
 def test_an_unreadable_review_leaves_out_only_the_references():

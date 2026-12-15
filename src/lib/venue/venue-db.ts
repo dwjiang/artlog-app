@@ -127,9 +127,10 @@ export function openVenueDb(): Promise<SQLiteDatabase> {
         for (const venue of installed.carried) {
           await writeVenue(db, venue, "IGNORE");
         }
-        await setSetting(INSTALLED_ASSET_SETTING, installed.assetKey);
         // A new asset can predate changes the replaced table had already fetched; fetch them now, not a month later.
+        // The asset counts as installed only after that, so an install that stops in between runs again.
         await removeSetting(VENUE_TABLE_CHECKED_AT);
+        await setSetting(INSTALLED_ASSET_SETTING, installed.assetKey);
       }
       if (__DEV__) console.debug("Venue table", await readVenueTableMeta(db));
       return db;

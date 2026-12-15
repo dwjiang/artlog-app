@@ -13,7 +13,7 @@ import { getSetting, setSetting } from "@/db/repos/settings";
 import { listUnsyncedVisits } from "@/db/repos/visits";
 import { convex } from "@/lib/convex-client";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
-import { convexErrorCode, isTransientError, SyncUnavailableError } from "@/lib/network-error";
+import { convexErrorCode, isNetworkError, isTransientError, SyncUnavailableError } from "@/lib/network-error";
 import { hasInternetSignal } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { createStuckRetryTracker } from "@/lib/stuck-retry-tracker";
@@ -109,6 +109,13 @@ function schedule(queue: Queue, delay: number): void {
   );
 }
 
+function clearFailures(queue: Queue): void {
+  queue.failures = 0;
+  queue.retryAt = 0;
+  queue.reportedFailures.clear();
+  queue.stuck.reset();
+}
+
 function ready(): { context: SyncContext; token: string } | null {
   return !paused && context && authToken && AppState.currentState === "active" ? { context, token: authToken } : null;
 }
@@ -124,11 +131,7 @@ async function flush(queue: Queue): Promise<unknown> {
   queue.running = queue
     .run(session.context, session.token, isCurrent)
     .then(() => {
-      if (!isCurrent()) return;
-      queue.failures = 0;
-      queue.retryAt = 0;
-      queue.reportedFailures.clear();
-      queue.stuck.reset();
+      if (isCurrent()) clearFailures(queue);
     })
     .catch((error: unknown) => {
       failure = error;
@@ -228,28 +231,39 @@ const sync: Queue = {
   stuck: createStuckRetryTracker(),
   rejections: ["invalid_visit", "invalid_save", "invalid_venue", "not_found"],
   run: async (context, _token, isCurrent) => {
-    sync.stage = "claim";
-    if (context.accountId) await completeJournalClaim(context, isCurrent);
-    if (!isCurrent()) return;
-    sync.stage = "sync";
-    await syncJournal(
-      {
-        ...savedWorks,
-        ...createJournalRepository(context.owner, isCurrent),
-        getCheckpoint: () => getSetting(`journalSync:${context.owner}`),
-        setCheckpoint: (value) => setSetting(`journalSync:${context.owner}`, value),
-        sync: (args) => convex.mutation(api.sync.syncJournal, args),
-        removeUnreferencedPhotos,
-      },
-      context,
-      isCurrent,
-    );
-    if (isCurrent()) {
-      schedule(transfers, 0);
-      schedule(recognition, 0);
+    try {
+      sync.stage = "claim";
+      if (context.accountId) await completeJournalClaim(context, isCurrent);
+      if (!isCurrent()) return;
+      sync.stage = "sync";
+      await syncJournal(
+        {
+          ...savedWorks,
+          ...createJournalRepository(context.owner, isCurrent),
+          getCheckpoint: () => getSetting(`journalSync:${context.owner}`),
+          setCheckpoint: (value) => setSetting(`journalSync:${context.owner}`, value),
+          sync: (args) => convex.mutation(api.sync.syncJournal, args),
+          removeUnreferencedPhotos,
+        },
+        context,
+        isCurrent,
+      );
+    } catch (error) {
+      if (!isNetworkError(error)) scheduleMedia(context, isCurrent);
+      throw error;
     }
+    scheduleMedia(context, isCurrent);
   },
 };
+
+// Media queues move only what belongs to saves the server already has, so a rejected journal batch holds back its own
+// saves' media and nothing else. Until an account claim finishes, the owner has no scope and the media must wait.
+function scheduleMedia(context: SyncContext, isCurrent: () => boolean): void {
+  const session = captureOwner();
+  if (!isCurrent() || session.owner !== context.owner || session.scope !== context.scope) return;
+  schedule(transfers, 0);
+  schedule(recognition, 0);
+}
 
 export async function completeJournalClaim(
   account: Pick<SyncContext, "accountId" | "scope">,
@@ -264,12 +278,11 @@ export async function completeJournalClaim(
     if (!isCurrent()) return;
   } while (!claim.complete);
   const owner = `account:${account.accountId}`;
-  if (claim.claimId) {
-    await claimLocalJournal(anonymousOwner(), owner, claim.claimId);
-  }
+  // The local claim persists the active owner in the transaction that moves the rows.
+  if (claim.claimId) await claimLocalJournal(anonymousOwner(), owner, claim.claimId);
+  else await setSetting("activeJournalOwner", owner);
   if (!isCurrent()) return;
   switchOwner(owner, account.scope);
-  await setSetting("activeJournalOwner", owner);
 }
 
 const queues = [sync, transfers, recognition];
@@ -289,10 +302,6 @@ function stop(): void {
   for (const queue of queues) {
     clearTimeout(queue.timer);
     queue.timer = undefined;
-    queue.failures = 0;
-    queue.retryAt = 0;
-    queue.reportedFailures.clear();
-    queue.stuck.reset();
   }
 }
 
@@ -364,11 +373,18 @@ export function CollectionSync(): null {
   const deviceId = device?.deviceId;
   const scope = account?.scope;
   const accountId = account?.accountId;
+  const signedIn = !!token;
+  useEffect(() => {
+    authToken = token;
+    if (!context) return;
+    // Runs holding the previous token stop at their next step; failure backoff and reports stay with the account.
+    generation++;
+    scheduleSync();
+  }, [token]);
   useEffect(() => {
     generation++;
-    authToken = token;
     context =
-      deviceId && scope && accountId !== undefined && token
+      deviceId && scope && accountId !== undefined && signedIn
         ? {
             deviceId,
             scope,
@@ -395,10 +411,10 @@ export function CollectionSync(): null {
     }
     return () => {
       stop();
+      for (const queue of queues) clearFailures(queue);
       context = null;
-      authToken = null;
     };
-  }, [deviceId, scope, accountId, token]);
+  }, [deviceId, scope, accountId, signedIn]);
   useEffect(() => {
     const unsubscribe = onCollectionChange(() => scheduleSync());
     const foreground = AppState.addEventListener("change", (state) => {

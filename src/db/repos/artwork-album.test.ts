@@ -1,10 +1,15 @@
 import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
-import { artworkPhotos } from "@/db/schema";
+import { artworkPhotos, savedWorks, visits } from "@/db/schema";
 
+import type { Id } from "../../../convex/_generated/dataModel";
 import {
   albumMediaPending,
+  albumPhotoTransfers,
+  applyAlbum,
+  publishablePhotoSelections,
+  publishableWallItems,
   saveArtworkSession,
   addArtworkPhoto,
   editArtworkPhoto,
@@ -26,6 +31,19 @@ jest.mock("@/db/client", () => ({
 }));
 jest.mock("@/lib/venue/venue-db", () => ({
   venueMetadataForIds: async () => [],
+}));
+const mockFiles = new Set<string>();
+jest.mock("expo-file-system", () => ({
+  Paths: { document: "file:///documents" },
+  File: class {
+    uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+    get exists() {
+      return mockFiles.has(this.uri);
+    }
+  },
 }));
 const owner = "device:test-installation";
 beforeAll(async () => {
@@ -130,7 +148,9 @@ it("deleting the artwork tombstones its album and retains visits", async () => {
   await softDeleteSavedWork("work", 20);
   expect(selectArtworkPhotos("work").all()).toEqual([]);
   expect(selectArtworkEncounters().all()).toEqual([]);
-  expect(pendingAlbum(owner).photos.every((row) => row.deletedAt === 20)).toBe(true);
+  const album = db.select().from(artworkPhotos).where(eq(artworkPhotos.savedLocalId, "work")).all();
+  expect(album.length).toBeGreaterThan(0);
+  expect(album.every((row) => row.deletedAt === 20 && row.syncedAt === null)).toBe(true);
   expect(await createJournalRepository(owner).detail("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).toMatchObject({
     localId: "ab7f8f54-0af5-4ac0-8839-bc5fc00e3341",
   });
@@ -258,6 +278,7 @@ it("moves a retained photo without linking its discarded visit to the destinatio
 });
 
 it("reports media a publish depends on as pending until its rows and bytes reach the server", async () => {
+  mockFiles.add("file:///documents/pending.jpg");
   await insertSavedWork({
     localId: "pending-work",
     title: "Pending",
@@ -334,4 +355,128 @@ it("links one artwork to several visits atomically", async () => {
       .map((row) => row.visitLocalId)
       .sort(),
   ).toEqual([first, second]);
+});
+
+it("pushes album rows only once the server has their save and visit", async () => {
+  const visitId = "ab7f8f54-0af5-4ac0-8839-bc5fc00e3344";
+  await upsertVisit({
+    localId: visitId,
+    venueId: "museum" as never,
+    venueName: "Museum",
+    visitedOn: "2026-09-03",
+    timeZone: "UTC",
+  });
+  await insertSavedWork({
+    localId: "waiting-work",
+    title: "Waiting",
+    artist: "",
+    savedAt: 1,
+    photoPath: "waiting.jpg",
+  });
+  linkArtworkVisit("waiting-work", visitId);
+  addArtworkPhoto({
+    localId: "waiting-detail",
+    savedLocalId: "waiting-work",
+    path: "detail.jpg",
+    capturedAt: 2,
+    kind: "detail",
+    visitLocalId: visitId,
+  });
+  const pushed = () => {
+    const { photos, encounters } = pendingAlbum(owner);
+    return {
+      photos: photos.filter((row) => row.savedLocalId === "waiting-work").map((row) => row.localId),
+      encounters: encounters.filter((row) => row.savedLocalId === "waiting-work").length,
+    };
+  };
+  const accepted = { syncedAt: 5, syncedBy: "device" as Id<"devices"> };
+  expect(pushed()).toEqual({ photos: [], encounters: 0 });
+  db.update(savedWorks).set(accepted).where(eq(savedWorks.localId, "waiting-work")).run();
+  expect(pushed()).toEqual({ photos: ["waiting-work"], encounters: 0 });
+  db.update(visits).set(accepted).where(eq(visits.localId, visitId)).run();
+  expect(pushed()).toEqual({ photos: ["waiting-work", "waiting-detail"], encounters: 1 });
+  // An edit waiting on either parent's journal sync leaves the server's copy in place.
+  db.update(savedWorks).set({ syncedAt: null }).where(eq(savedWorks.localId, "waiting-work")).run();
+  db.update(visits).set({ syncedAt: null }).where(eq(visits.localId, visitId)).run();
+  expect(pushed()).toEqual({ photos: ["waiting-work", "waiting-detail"], encounters: 1 });
+});
+
+it("leaves photos that can never transfer out of the publish gate and payloads, but keeps them in the album", async () => {
+  await insertSavedWork({ localId: "lost-work", title: "Lost", artist: "", savedAt: 1, syncedAt: 2 });
+  db.update(savedWorks).set({ cropStorageId: "crop-backup" }).where(eq(savedWorks.localId, "lost-work")).run();
+  const photo = { owner, savedLocalId: "lost-work", kind: "full" as const, capturedAt: 1, syncedAt: 3 };
+  db.insert(artworkPhotos)
+    .values([
+      { ...photo, localId: "lost", path: "lost.jpg" },
+      { ...photo, localId: "unmatched-backup", recoveryStorageId: "old-backup" },
+      { ...photo, localId: "crop-restorable", recoveryStorageId: "crop-backup" },
+      { ...photo, localId: "on-disk", path: "on-disk.jpg" },
+      { ...photo, localId: "stored", storageId: "stored-file" },
+    ])
+    .run();
+  mockFiles.add("file:///documents/on-disk.jpg");
+  // Another phone pushed this row; its bytes arrive once that phone uploads them.
+  applyAlbum(
+    [
+      {
+        _id: "from-other-phone" as Id<"artworkPhotos">,
+        _creationTime: 1,
+        owner: { kind: "device", deviceId: "other-phone" as Id<"devices"> },
+        localId: "from-other-phone",
+        savedLocalId: "lost-work",
+        saveId: "saved" as Id<"collections">,
+        kind: "detail",
+        capturedAt: 1,
+        updatedAt: 3,
+        changeVersion: 1,
+      },
+    ],
+    [],
+    owner,
+  );
+
+  for (const id of ["lost", "unmatched-backup", "stored"]) {
+    expect(albumMediaPending(owner, { photoLocalIds: [id] })).toBe(false);
+  }
+  for (const id of ["crop-restorable", "on-disk", "from-other-phone"]) {
+    expect(albumMediaPending(owner, { photoLocalIds: [id] })).toBe(true);
+  }
+  expect(
+    albumPhotoTransfers(owner)
+      .filter((row) => row.savedLocalId === "lost-work")
+      .map((row) => row.localId),
+  ).toEqual(["crop-restorable", "on-disk", "stored"]);
+  expect(
+    publishablePhotoSelections(owner, [
+      { saveLocalId: "lost-work", photoLocalIds: ["lost", "stored", "from-other-phone"] },
+      { saveLocalId: "other-work", photoLocalIds: ["unmatched-backup"] },
+    ]),
+  ).toEqual([{ saveLocalId: "lost-work", photoLocalIds: ["stored", "from-other-phone"] }]);
+  expect(
+    publishableWallItems(owner, [
+      { placementId: "a", photoLocalId: "lost" },
+      { placementId: "b", photoLocalId: "stored" },
+      { placementId: "c" },
+      { placementId: "d", photoLocalId: "from-other-phone" },
+    ]),
+  ).toEqual([
+    { placementId: "a", photoLocalId: undefined },
+    { placementId: "b", photoLocalId: "stored" },
+    { placementId: "c" },
+    { placementId: "d", photoLocalId: "from-other-phone" },
+  ]);
+  expect(
+    selectArtworkPhotos("lost-work")
+      .all()
+      .map((row) => row.localId),
+  ).toEqual(expect.arrayContaining(["lost", "unmatched-backup"]));
+
+  const lostWork = eq(savedWorks.localId, "lost-work");
+  db.update(savedWorks)
+    .set({ syncedAt: null, syncedBy: "device" as Id<"devices"> })
+    .where(lostWork)
+    .run();
+  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(3);
+  db.update(savedWorks).set({ syncedBy: null }).where(lostWork).run();
+  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toEqual([]);
 });

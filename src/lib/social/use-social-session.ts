@@ -7,6 +7,7 @@ import { isOffline } from "@/lib/network-state";
 import { useDeviceReady } from "@/lib/use-device-ready";
 
 import { api } from "../../../convex/_generated/api";
+import type { SocialStatus } from "./social-status";
 import { useSocialQuery } from "./use-social-query";
 
 export function useSocialSession() {
@@ -26,7 +27,7 @@ export function useSocialSession() {
   const accountReady =
     linked && !!token && account.data?.claimComplete === true && owner === `account:${account.data?.accountId}`;
   const profileId = accountReady ? (account.data?.profileId ?? undefined) : undefined;
-  const status = offline
+  const status: SocialStatus = offline
     ? "offline"
     : account.error
       ? "error"

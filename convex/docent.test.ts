@@ -4,7 +4,7 @@ import { guideOpening, guideResearch } from "../shared/audio/guide";
 import { guideBodyFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { docentStatusOf } from "./docent";
+import { CLAIM_MS, docentStatusOf } from "./docent";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
 import { speechMp3 } from "./lib/hls.fixtures";
 import { completion, jsonResponse } from "./lib/labelFixtures";
@@ -862,6 +862,22 @@ describe("docent.retry", () => {
     });
     expect((await artwork())?.docentFailedAt).toBe(1);
   });
+
+  it("leaves the failure to a run that already holds the claim, so the card never reads as writing without one", async () => {
+    const { t, user, scanId, artwork, work } = await confidentScan();
+    const status = async () => (await user.as.query(api.scans.get, { scanId }))?.docentStatus;
+    // A batch claim keeps the previous outcome for its release to restore.
+    const generation = await t.run(async (ctx) => {
+      const claimed = (await ctx.db.get("artworks", work.artworkId))!.enrichGeneration + 1;
+      await ctx.db.patch("artworks", work.artworkId, { enrichClaimedAt: Date.now(), enrichGeneration: claimed });
+      return claimed;
+    });
+    expect(await status()).toBe("writing");
+    await user.as.mutation(api.docent.retry, { scanId });
+    expect((await artwork())?.docentFailedAt).toBe(1);
+    await t.mutation(internal.enrich.releaseClaim, { artworkId: work.artworkId, generation });
+    expect(await status()).toBe("failed");
+  });
 });
 
 describe("docent write mutations", () => {
@@ -1486,6 +1502,9 @@ describe("docent for confirmed scan details", () => {
       user.as.mutation(api.scans.confirm, { scanId, source, fields });
     const view = () => user.as.query(api.scans.get, { scanId });
     const settle = async () => {
+      // Let the scheduled action finish before advancing to its claim expiry.
+      await vi.advanceTimersByTimeAsync(0);
+      await setup.t.finishInProgressScheduledFunctions();
       await setup.t.finishAllScheduledFunctions(vi.runAllTimers);
     };
     return { ...setup, user, scanId, confirm, view, settle };
@@ -1628,13 +1647,15 @@ describe("docent for confirmed scan details", () => {
   it("ignores a run's late write once newer details were confirmed", async () => {
     const { t, scanId, confirm } = await confirmedFixture();
     await confirm("manual", { title: "First", artist: "Someone" });
-    const context = await t.mutation(internal.docent.claimScan, { scanId, generation: 1 });
+    const claimedAt = (await t.run((ctx) => ctx.db.get("scans", scanId)))?.confirmed?.docentClaimedAt;
+    const context = await t.mutation(internal.docent.claimScan, { scanId, generation: 1, claimedAt });
     expect(context?.target).toEqual({ title: "First", artist: "Someone" });
     await confirm("manual", { title: "Second", artist: "Someone" });
     expect(
       await t.mutation(internal.docent.writeScan, {
         scanId,
         generation: 1,
+        claimedAt: context!.claimedAt,
         docentEn: [{ sentence: "A stale sentence about the first work.", factIds: ["f1"] }],
       }),
     ).toBe(false);
@@ -1642,6 +1663,29 @@ describe("docent for confirmed scan details", () => {
       generation: 2,
       fields: { title: "Second" },
     });
+  });
+
+  it("protects a retry of the same details from the expired run's research, prose and failure", async () => {
+    vi.useFakeTimers();
+    const { t, scanId, user, confirm, view, settle } = await confirmedFixture();
+    everything();
+    await confirm("manual", { title: "Wheat Field with Cypresses", artist: "Vincent van Gogh" });
+    const claimedAt = (await t.run((ctx) => ctx.db.get("scans", scanId)))!.confirmed!.docentClaimedAt!;
+    const first = { scanId, generation: 1, claimedAt };
+    vi.setSystemTime(claimedAt + CLAIM_MS - 1000);
+    expect(await t.mutation(internal.docent.claimScan, first)).toBeTruthy();
+    vi.setSystemTime(claimedAt + CLAIM_MS);
+    await t.mutation(internal.docent.expireScanClaim, first);
+    expect(await t.mutation(internal.docent.claimScan, first)).toBeNull();
+    await user.as.mutation(api.docent.retry, { scanId });
+    const factSheet = [{ id: "f1", text: facts[0].text, sourceUrl: PAGE, sourceLabel: "The Met", sourceScore: 1 }];
+    expect(await t.mutation(internal.docent.saveScanResearch, { ...first, factSheet })).toBe(false);
+    expect(await t.mutation(internal.docent.writeScan, { ...first, docentEn: [] })).toBe(false);
+    await t.mutation(internal.docent.failScan, { ...first, unavailable: true });
+    expect((await view())?.docentStatus).toBe("writing");
+    await settle();
+    vi.useRealTimers();
+    expect((await view())?.docentStatus).toBe("ready");
   });
 
   it.each(["unsupported_version", "failed"] as const)("confirms details after recognition is %s", async (status) => {
@@ -1657,6 +1701,43 @@ describe("docent for confirmed scan details", () => {
     expect(await view()).toMatchObject({
       confirmed: { source: "manual", fields: { title: "My corrected title" } },
     });
+  });
+
+  it("claims the run as the details are confirmed, so one that never starts ends as a failure to retry", async () => {
+    vi.useFakeTimers();
+    const { t, user, scanId, confirm, view, settle } = await confirmedFixture();
+    await confirm("manual", { title: "Wheat Field with Cypresses", artist: "Vincent van Gogh" });
+    expect((await t.run((ctx) => ctx.db.get("scans", scanId)))?.confirmed?.docentClaimedAt).toEqual(expect.any(Number));
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (job.name === "docent:ensureForScan") await ctx.scheduler.cancel(job._id);
+      }
+    });
+    expect((await view())?.docentStatus).toBe("writing");
+    await vi.advanceTimersByTimeAsync(CLAIM_MS);
+    await t.finishInProgressScheduledFunctions();
+    expect((await view())?.docentStatus).toBe("failed");
+    everything();
+    await user.as.mutation(api.docent.retry, { scanId });
+    expect((await view())?.docentStatus).toBe("writing");
+    await settle();
+    vi.useRealTimers();
+    expect((await view())?.docentStatus).toBe("ready");
+  });
+
+  it("shows unwritten details with no run behind them as failed", async () => {
+    const { t, scanId, view } = await confirmedFixture();
+    await t.run((ctx) =>
+      ctx.db.patch("scans", scanId, {
+        confirmed: {
+          source: "manual",
+          fields: { title: "Wheat Field with Cypresses", artist: "Vincent van Gogh" },
+          confirmedAt: 1,
+          generation: 1,
+        },
+      }),
+    );
+    expect((await view())?.docentStatus).toBe("failed");
   });
 
   it("rejects another device, an unverified label, a blank title, and a scan still identifying", async () => {
@@ -1779,6 +1860,35 @@ describe("story states", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("claims an opened work's run in the same call, so one that never starts ends as a failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const { t, work } = await fixture();
+      const { as } = await seedDevice(t);
+      const story = () => as.query(api.artworks.enrichment, { artworkId: work.artworkId });
+      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
+      expect(await story()).toMatchObject({ docentWriting: true, docentStatus: "writing", docentGeneration: 1 });
+      await t.run(async (ctx) => {
+        for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+          if (job.name === "docent:ensure") await ctx.scheduler.cancel(job._id);
+        }
+      });
+      await vi.advanceTimersByTimeAsync(CLAIM_MS);
+      await t.finishInProgressScheduledFunctions();
+      expect(await story()).toMatchObject({ docentWriting: false, docentStatus: "failed" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("neither researches nor waits on a retired work", async () => {
+    const { t, work } = await fixture();
+    await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { retiredAt: 1 }));
+    expect(await t.mutation(internal.docent.claim, { artworkId: work.artworkId })).toBeNull();
+    const stored = await t.run((ctx) => ctx.db.get("artworks", work.artworkId));
+    expect(docentStatusOf(stored!, null)).toBe("unavailable");
   });
 
   it("waits an hour before an open retries a failed run, but Try again asks at once", async () => {

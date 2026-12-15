@@ -183,6 +183,38 @@ it("does not report registration waiting for a disconnected phone to reconnect",
   expect(mockRegister).toHaveBeenCalledTimes(1);
 });
 
+it("names a registration hang by its own step while the account signs in again meanwhile", async () => {
+  mockAuth.isLoading = false;
+  mockAuth.isAuthenticated = true;
+  mockRegister.mockReturnValue(new Promise(() => {}));
+  await renderHook(useDeviceIdentity);
+  await act(() => identity.signInAnonymously(mockSignIn));
+  await act(() => jest.advanceTimersByTimeAsync(60_000));
+  expect(mockReportError).toHaveBeenCalledWith(expect.any(Error), "auth.device_registration_stalled", {
+    level: "warning",
+    data: expect.objectContaining({ step: "register" }),
+  });
+});
+
+it("starts the backoff over once a setup step succeeds", async () => {
+  mockAuth.isLoading = false;
+  mockSignIn.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+  const view = await renderHook(useDeviceIdentity);
+  await act(() => jest.advanceTimersByTimeAsync(1000));
+  await act(() => jest.advanceTimersByTimeAsync(2000));
+  expect(mockSignIn).toHaveBeenCalledTimes(3);
+
+  mockAuth.isAuthenticated = true;
+  mockRegister.mockRejectedValueOnce(new Error("offline"));
+  await view.rerender(undefined);
+  expect(mockRegister).toHaveBeenCalledTimes(1);
+  expect(mockReportError).toHaveBeenLastCalledWith(expect.any(Error), "auth.device_registration", {
+    data: { attempt: 1, retrying: true, step: "register" },
+  });
+  await act(() => jest.advanceTimersByTimeAsync(1000));
+  expect(mockRegister).toHaveBeenCalledTimes(2);
+});
+
 it("reports a failed sign-out of a revoked session under its own operation", async () => {
   mockAuth.isLoading = false;
   mockAuth.isAuthenticated = true;

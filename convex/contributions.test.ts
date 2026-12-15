@@ -5,7 +5,7 @@ import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
 import { makeSyntheticPair } from "../shared/orb/test-fixtures";
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { contribute as contributeAction, DUPLICATE_COSINE } from "./contributions";
 import { AGREEMENT_MIN_COSINE } from "./lib/agreement";
@@ -581,7 +581,7 @@ describe("contribute", () => {
         scanId,
         cropStorageId,
         generation: 0,
-        venueRevision: 1,
+        groupRevision: 1,
         keypointCount: pair.query.count,
         duplicate: false,
         previousContributionId: null,
@@ -594,7 +594,7 @@ describe("contribute", () => {
         scanId,
         cropStorageId,
         generation: 0,
-        venueRevision: 1,
+        groupRevision: 1,
         keypointCount: pair.query.count,
         duplicate: true,
         previousContributionId: first.contributionId,
@@ -704,6 +704,66 @@ describe("contribute", () => {
     });
   });
 
+  describe("an in-flight share's label group check", () => {
+    const haystacks = () =>
+      verifiedFlow({
+        fields: { title: labelField("Haystacks", "ocr"), artist: labelField("Claude Monet", "ocr") },
+      });
+
+    async function inFlight() {
+      const fixtureState = await fixture();
+      const { t, user, args } = fixtureState;
+      const { descriptors, keypoints, ...submission } = args;
+      const orb = await t.run((ctx) => storeOrb(ctx, descriptors, keypoints));
+      const archiveId = await t.run(
+        async (ctx) =>
+          (await ctx.db.get("scanEmbeddings", (await ctx.db.get("scans", args.scanId))!.embeddingId!))!.archiveId,
+      );
+      const groupRevision = async () =>
+        (await user.as.query(internal.contributions.findGroupPage, { scanId: args.scanId, fields, cursor: null }))
+          .revision;
+      const commit = (revision: number) =>
+        user.as.mutation(internal.contributions.commit, {
+          ...submission,
+          archiveId,
+          orbStorageId: orb.storageId,
+          orbSha256: orb.sha256,
+          generation: 0,
+          groupRevision: revision,
+          keypointCount: pair.query.count,
+          duplicate: false,
+          previousContributionId: null,
+        });
+      return { ...fixtureState, groupRevision, commit };
+    }
+
+    it("stays current while another label is shared, withdrawn or rejected as a duplicate at the venue", async () => {
+      const { t, venueId, groupRevision, commit } = await inFlight();
+      const scanned = await groupRevision();
+      const other = await shareAs(t, venueId, { flow: haystacks() });
+      await shareAs(t, venueId, { flow: haystacks(), user: other.user });
+      await other.user.as.mutation(api.contributions.withdraw, { contributionId: other.contributionId });
+
+      expect(await groupRevision()).toBe(scanned);
+      await expect(commit(scanned)).resolves.toMatchObject({ status: "tentative" });
+    });
+
+    it.each(["share", "withdrawal"] as const)("goes stale after a %s in its own label group", async (kind) => {
+      const { t, venueId, groupRevision, commit, rows } = await inFlight();
+      const bob = kind === "withdrawal" ? await shareAs(t, venueId) : null;
+      const scanned = await groupRevision();
+      if (bob) {
+        await bob.user.as.mutation(api.contributions.withdraw, { contributionId: bob.contributionId });
+      } else {
+        await shareAs(t, venueId);
+      }
+
+      expect(await groupRevision()).not.toBe(scanned);
+      await expect(commit(scanned)).rejects.toMatchObject({ data: { code: "contributions_changed" } });
+      expect(await rows()).toHaveLength(1);
+    });
+  });
+
   it("ignores a contribution whose scan was restarted meanwhile", async () => {
     const { t, user, args, sign, rows } = await fixture();
     await user.as.mutation(internal.contributions.authorize, {
@@ -724,7 +784,7 @@ describe("contribute", () => {
       user.as.mutation(internal.contributions.commit, {
         ...rest,
         generation: 1,
-        venueRevision: 0,
+        groupRevision: 0,
         keypointCount: pair.query.count,
         duplicate: false,
         previousContributionId: null,
@@ -769,6 +829,41 @@ describe("contribute", () => {
     await expect(contribute()).rejects.toMatchObject({
       data: { code: "rate_limited", name: "contribute" },
     });
+  });
+
+  it("answers the scan’s open rejection with the contribution, even when the phone lost its hand-off", async () => {
+    const { t, user, venueId, scanId, contribute } = await fixture();
+    const rejection = (resolution: Doc<"feedback">["resolution"]) =>
+      t.run(async (ctx) => {
+        const { objectId } = await seedArtworkWithObject(ctx);
+        return ctx.db.insert("feedback", {
+          scanId,
+          deviceId: user.deviceId,
+          embeddingId: (await ctx.db.get("scans", scanId))!.embeddingId!,
+          modelVersion: model.modelVersion,
+          venueId,
+          rejectedObjectId: objectId,
+          score: 0.8,
+          margin: 0.1,
+          orbInliers: 20,
+          probability: 0.9,
+          calibratorVersion: "lr-v1",
+          venueMismatch: false,
+          penaltyAdded: 0,
+          resolution,
+        });
+      });
+    const open = await rejection({ kind: "unresolved" });
+    const misread = await rejection({ kind: "false_rejection" });
+    const { contributionId } = await contribute();
+    const resolution = (id: Id<"feedback">) => t.run(async (ctx) => (await ctx.db.get("feedback", id))?.resolution);
+    expect(await resolution(open)).toEqual({ kind: "label", contributionId });
+    expect(await resolution(misread)).toEqual({ kind: "false_rejection" });
+    await user.as.mutation(api.feedback.resolveRejection, {
+      feedbackId: open,
+      resolution: { kind: "label", contributionId },
+    });
+    expect(await resolution(open)).toEqual({ kind: "label", contributionId });
   });
 
   it("requires a registered device throughout", async () => {

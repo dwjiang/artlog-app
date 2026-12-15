@@ -1,10 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { ConvexError } from "convex/values";
+import { useSyncExternalStore } from "react";
 import { Alert, type AlertButton } from "react-native";
 
 import type { ArtworkPhoto } from "@/db/schema";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { playErrorHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
 import type { useVisitSharing } from "@/lib/visits/use-visit-sharing";
+import { createVisitSharingController } from "@/lib/visits/visit-sharing-controller";
+import type { ShareState } from "@/lib/visits/visit-sharing-transport";
 
 import { VisitShareLayout } from "./visit-share-flow";
 
@@ -18,7 +22,7 @@ const mockToast = jest.fn();
 const mockOfferNotifications = jest.fn();
 const mockController = {
   load: jest.fn(),
-  edit: jest.fn(),
+  edit: jest.fn(() => true),
   publish: jest.fn(),
 };
 const mockPatchVisit = jest.fn();
@@ -89,13 +93,25 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
   useSafeAreaFrame: () => ({ x: 0, y: 0, width: 750, height: 1334 }),
 }));
+// A test may wire a real controller in place of the fixed state.
+let mockLiveSharing: (() => ReturnType<typeof useVisitSharing>) | undefined;
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: (...args: unknown[]) => {
     mockUseSharing(...args);
-    return mockSharing;
+    return mockLiveSharing?.() ?? mockSharing;
   },
 }));
-jest.mock("@/components/social/profile-form", () => ({ ProfileForm: () => null }));
+// Keeps typed text in its own state like the real form, so a remount shows up as a lost name.
+jest.mock("@/components/social/profile-form", () => {
+  const { useState } = jest.requireActual("react");
+  const { TextInput } = jest.requireActual("react-native");
+  return {
+    ProfileForm: () => {
+      const [name, setName] = useState("");
+      return <TextInput accessibilityLabel="Name" value={name} onChangeText={setName} />;
+    },
+  };
+});
 const mockFriend = (profileId: string, name: string, username: string) => ({
   profileId,
   name,
@@ -204,6 +220,7 @@ beforeEach(() => {
   mockGuard = { prevented: false };
   mockPage = "index";
   mockAudience = undefined;
+  mockLiveSharing = undefined;
   mockFriends = [mockFriend("maya", "Maya Chen", "maya"), mockFriend("jonah", "Jonah Park", "jonahp")];
   mockVisit.owner = "account:a";
   mockVisit.visibility = "public";
@@ -466,6 +483,71 @@ it("reuses profile and sign-in entry points before offering sharing", async () =
   });
 });
 
+describe("creating a profile while sharing reloads in the background", () => {
+  let token: string;
+  let getState: jest.Mock<Promise<ShareState>>;
+  let controller: ReturnType<typeof createVisitSharingController>;
+  // Convex Auth hands out a new token on each refresh, and the share flow reloads its state for it.
+  const refreshToken = async (view: Awaited<ReturnType<typeof render>>, reload: Promise<ShareState>) => {
+    getState.mockReturnValueOnce(reload);
+    token = "refreshed-token";
+    await view.rerender(<VisitShareLayout />);
+    await waitFor(() => expect(getState).toHaveBeenCalledTimes(2));
+  };
+  const openProfileForm = async () => {
+    const view = await render(<VisitShareLayout />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Create profile" }));
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Ada Lovelace");
+    return view;
+  };
+  const rejection = () => {
+    let reject!: (cause: unknown) => void;
+    const promise = new Promise<ShareState>((_, fail) => {
+      reject = fail;
+    });
+    return { promise, reject };
+  };
+  beforeEach(() => {
+    token = "token";
+    getState = jest
+      .fn<Promise<ShareState>, unknown[]>()
+      .mockRejectedValue(new ConvexError({ code: "profile_required" }));
+    controller = createVisitSharingController({
+      visitLocalId: "visit",
+      saveLocalIds: () => ["save"],
+      transport: { getState, publish: jest.fn() },
+      capture: () => ({ owner: "account:a", scope: "scope", token, isCurrent: () => true }),
+      subscribeOwner: () => () => {},
+      flush: async () => {},
+    });
+    const useLiveSharing = () => ({
+      ...useSyncExternalStore(controller.subscribe, controller.getSnapshot),
+      controller,
+      token,
+    });
+    mockLiveSharing = useLiveSharing;
+  });
+  afterEach(() => controller.dispose());
+
+  it("keeps the typed name while a reload runs and again asks for a profile", async () => {
+    const view = await openProfileForm();
+    const reload = rejection();
+    await refreshToken(view, reload.promise);
+    expect(screen.getByLabelText("Name")).toHaveDisplayValue("Ada Lovelace");
+    await act(async () => reload.reject(new ConvexError({ code: "profile_required" })));
+    expect(screen.getByLabelText("Name")).toHaveDisplayValue("Ada Lovelace");
+  });
+
+  it("keeps the typed name when the reload fails on the network", async () => {
+    const view = await openProfileForm();
+    const reload = rejection();
+    await refreshToken(view, reload.promise);
+    await act(async () => reload.reject(new Error("Network request failed")));
+    expect(controller.getSnapshot().profileRequired).toBe(false);
+    expect(screen.getByLabelText("Name")).toHaveDisplayValue("Ada Lovelace");
+  });
+});
+
 it("carries the wrap-up's Friends choice into the draft and through guest sign-in without changing visibility", async () => {
   mockAudience = "friends";
   mockVisit.visibility = "private";
@@ -528,7 +610,7 @@ it.each([
 it("saves only the note before posting and returns Home on success", async () => {
   mockPatchVisit.mockResolvedValue(undefined);
   mockSharing.draft = { ...mockSharing.draft!, audience: "friends" };
-  mockController.publish.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  mockController.publish.mockResolvedValueOnce("failed").mockResolvedValueOnce("published");
   await render(<VisitShareLayout />);
   expect(screen.getByLabelText("Notes")).toHaveTextContent("PRIVATE REFLECTION");
   expect(screen.queryByRole("button", { name: /Edit note|Save note/ })).toBeNull();
@@ -559,7 +641,7 @@ it("does not widen a private visit before its note is removed from the post", as
   mockVisit.visibility = "private";
   mockSharing.acknowledged = { ...mockSharing.acknowledged!, audience: "private", status: "active", postId: "post" };
   mockSharing.draft = { ...mockSharing.draft!, audience: "public", withoutReflection: true };
-  mockController.publish.mockResolvedValueOnce(false);
+  mockController.publish.mockResolvedValueOnce("failed");
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Update" }));
   expect(mockController.publish).toHaveBeenCalledTimes(1);
@@ -591,7 +673,7 @@ it("previews the refreshed note when the author includes it again after a confli
 });
 
 it("saves edits to the journal when the author leaves the note out of the post", async () => {
-  mockController.publish.mockResolvedValueOnce(true);
+  mockController.publish.mockResolvedValueOnce("published");
   const view = await render(<VisitShareLayout />);
   await fireEvent.changeText(screen.getByLabelText("Notes"), "Just for me.");
   await fireEvent.press(screen.getByRole("switch", { name: "Include visit note" }));
@@ -608,7 +690,7 @@ it("updates an already shared visit and posts a private visit without changing i
   mockVisit.visibility = "private";
   mockSharing.draft = { ...mockSharing.draft!, audience: "private" };
   mockSharing.acknowledged = { ...mockSharing.acknowledged!, status: "active", postId: "post" as never };
-  mockController.publish.mockResolvedValueOnce(true);
+  mockController.publish.mockResolvedValueOnce("published");
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Update" }));
   expect(mockPatchVisit).not.toHaveBeenCalled();
@@ -622,14 +704,14 @@ it("updates an already shared visit and posts a private visit without changing i
 });
 
 it("holds the Post slot with a busy indicator and disables Cancel until posting settles", async () => {
-  let settle!: (posted: boolean) => void;
-  mockController.publish.mockReturnValueOnce(new Promise<boolean>((resolve) => (settle = resolve)));
+  let settle!: (outcome: string) => void;
+  mockController.publish.mockReturnValueOnce(new Promise<string>((resolve) => (settle = resolve)));
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Post" }));
   expect(screen.getByRole("progressbar", { name: "Posting", busy: true })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await act(async () => settle(false));
+  await act(async () => settle("failed"));
   expect(screen.queryByRole("progressbar", { name: "Posting" })).toBeNull();
   expect(screen.getByRole("button", { name: "Post" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
@@ -730,6 +812,16 @@ describe("leaving Share visit before posting", () => {
     expect(mockController.publish).not.toHaveBeenCalled();
   });
 
+  it("closes without asking when the sharing state refused the edit", async () => {
+    mockController.edit.mockReturnValueOnce(false);
+    await render(<VisitShareLayout />);
+    await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
+    expect(mockController.edit).toHaveBeenCalledWith({ audience: "friends" });
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("asks after friends were picked on Went with", async () => {
     mockPage = "companions";
     const view = await render(<VisitShareLayout />);
@@ -742,7 +834,7 @@ describe("leaving Share visit before posting", () => {
   });
 
   it("returns Home after posting the changes without asking", async () => {
-    mockController.publish.mockResolvedValueOnce(true);
+    mockController.publish.mockResolvedValueOnce("published");
     await render(<VisitShareLayout />);
     await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
     await fireEvent.press(screen.getByRole("button", { name: "Post" }));

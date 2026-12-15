@@ -48,6 +48,16 @@ export const browsedProfile = v.object({
 });
 export const visitAudience = v.union(v.literal("private"), v.literal("friends"), v.literal("public"));
 export const publicationStatus = v.union(v.literal("private"), v.literal("active"));
+/**
+ * A listed post is counted under its tags, credits and lists its companions, notifies the people its notes name, and
+ * marks its visit Shared. Reading a post is a separate rule: `readablePublication` also checks the visit and author.
+ */
+export const isListedPublication = <
+  T extends { status: Infer<typeof publicationStatus>; removal?: unknown; audience: Infer<typeof visitAudience> },
+>(
+  publication: T,
+): publication is T & { status: "active"; audience: "friends" | "public" } =>
+  publication.status === "active" && !publication.removal && publication.audience !== "private";
 /** Where a handle is being typed, which decides who may be named there. */
 export const mentionPlace = v.union(
   v.object({ kind: v.literal("comment"), postId: v.string() }),

@@ -15,7 +15,11 @@ export function offerNotifications(ask: "notifications" | "exhibitionReminders" 
   void (async () => {
     if ((await getSetting(OFFERED_KEY)) !== undefined) return;
     if ((await notificationPermission()) !== "undetermined") return;
-    await setSetting(OFFERED_KEY, "1");
+    // The offer sheet records itself once it appears, so a push that never shows it leaves the offer for next time.
     router.push({ pathname: "/turn-on-notifications", params: { ask } });
   })().catch((cause: unknown) => reportError(cause, "notifications.offer", { level: "warning" }));
+}
+
+export async function markNotificationsOffered(): Promise<void> {
+  await setSetting(OFFERED_KEY, "1");
 }

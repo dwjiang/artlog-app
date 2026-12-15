@@ -193,6 +193,7 @@ def apply_review(value, sources, target=None):
     }
     rows = value.get("reviews") if isinstance(value, dict) else None
     accepted, conflicts = set(), []
+    incomplete = False
 
     def quoted(text, source):
         return (
@@ -206,16 +207,23 @@ def apply_review(value, sources, target=None):
             continue
         key = row.get("source")
         source = references.pop(key, None) if isinstance(key, str) else None
+        if not source:
+            continue
         listed = row.get("conflicts")
+        if row.get("relation") in ("other", "uncertain"):
+            if listed != []:
+                incomplete = True
+            continue
         if (
-            not source
-            or row.get("relation") != "same_artwork"
+            row.get("relation") != "same_artwork"
             or not isinstance(listed, list)
             or not quoted(row.get("evidence"), source)
         ):
+            incomplete = True
             continue
         cited = [c for c in listed if isinstance(c, dict) and c.get("field") in ("artist", "date")]
         if len(cited) != len(listed) or any(not quoted(c.get("text"), source) for c in cited):
+            incomplete = True
             continue
         accepted.add(id(source))
         for conflict in cited:
@@ -233,10 +241,10 @@ def apply_review(value, sources, target=None):
     kept = [
         s for s in sources if not s.get("referenceUrl") or s.get("firstParty") or id(s) in accepted
     ]
-    return kept, conflicts
+    return kept, conflicts, incomplete or bool(references)
 
 
-def review_references(provider, sources, artwork):
+def review_references(provider, sources, artwork, *, unavailable=lambda _: None):
     if not any(source.get("referenceUrl") for source in sources):
         return sources, []
     references = [f"s{i + 1}" for i, source in enumerate(sources) if source.get("referenceUrl")]
@@ -253,6 +261,11 @@ def review_references(provider, sources, artwork):
         )
     except (httpx.HTTPError, ValueError) as error:
         # An unreadable review leaves its references out; the catalogue research stands on its own.
+        unavailable(error)
         log.warning("Reference review unavailable: %s", error)
-        value = None
-    return apply_review(value, sources, artwork)
+        kept, conflicts, _ = apply_review(None, sources, artwork)
+    else:
+        kept, conflicts, incomplete = apply_review(value, sources, artwork)
+        if incomplete:
+            unavailable(ValueError("Incomplete reference review"))
+    return kept, conflicts

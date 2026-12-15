@@ -12,9 +12,9 @@ import { connectionDiagnostics } from "@/lib/convex-connection";
 import { embedder } from "@/lib/embed/embedder";
 import { captureFileUri, persistCapture, scanPreviewPath } from "@/lib/files/photos";
 import { removeFile } from "@/lib/label/crop";
-import { LabelFlowError } from "@/lib/label/flow";
+import { isFinalLabelCode, LabelFlowError } from "@/lib/label/flow";
 import { runLabelFlowForScan } from "@/lib/label/label-deps";
-import { isTransientError } from "@/lib/network-error";
+import { errorMessage, isTransientError } from "@/lib/network-error";
 import { hasInternetSignal, isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
@@ -104,6 +104,7 @@ function makeFlusher() {
     listFlushable: (version) => pending.listFlushable(version, owner),
     listPendingLabels: () => pending.listPendingLabels(owner),
     recordLabelFailure: (id, error, options) => pending.recordLabelFailure(id, error, options, owner),
+    isFinalLabelError: (error) => isFinalLabelCode(errorMessage(error)),
     clearPendingLabel: async (localId, label) => {
       await pending.clearPendingLabel(localId, label, owner);
       if (label.labelPhotoPath) {
@@ -145,15 +146,16 @@ function makeFlusher() {
 }
 let flusher: ReturnType<typeof createFlusher> | undefined;
 export const flushQueue = () => flusher?.flush() ?? Promise.resolve();
+const retryQueue = () => flusher?.retry() ?? Promise.resolve();
 
 export async function retryPendingScan(localId: string): Promise<void> {
   await pending.retryPendingScan(localId);
-  await flushQueue();
+  await retryQueue();
 }
 
 export async function retryPendingLabel(localId: string): Promise<void> {
   await pending.retryPendingLabel(localId);
-  await flushQueue();
+  await retryQueue();
 }
 
 export async function discardPendingLabel(localId: string): Promise<void> {
@@ -171,7 +173,7 @@ export async function discardPendingLabel(localId: string): Promise<void> {
   if (row.labelPhotoPath) removeFile(captureFileUri(row.labelPhotoPath));
 }
 
-/** Flushes now, on reconnect and on foreground; the flusher's own backoff covers failures in between. */
+/** Flushes now and retries on reconnect and on foreground; the flusher's own backoff covers failures in between. */
 export function startQueueFlusher(): () => void {
   let active = true;
   const currentFlusher = makeFlusher();
@@ -184,10 +186,10 @@ export function startQueueFlusher(): () => void {
     if (active) return currentFlusher.start();
   });
   const network = addNetworkStateListener((state) => {
-    if (hasInternetSignal(state)) void flushQueue();
+    if (hasInternetSignal(state)) void retryQueue();
   });
   const appState = AppState.addEventListener("change", (state) => {
-    if (state === "active") void flushQueue();
+    if (state === "active") void retryQueue();
   });
   return () => {
     active = false;

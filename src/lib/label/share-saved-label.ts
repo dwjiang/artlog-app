@@ -61,20 +61,12 @@ let flushing: Promise<void> | undefined;
 export function flushPendingShares(): Promise<void> {
   if (flushing) return flushing;
   flushing = (async () => {
-    const current = captureOwner();
-    if (!current.scope || isOffline(await getNetworkStateAsync())) {
-      return;
-    }
-    for (const { key: id, value } of await listSettings(key(current.owner, ""))) {
-      if (!current.isCurrent()) return;
-      const share = JSON.parse(value) as PendingShare;
-      const capture = await getPendingScan(share.captureLocalId, current.owner);
-      if (!capture || !(await isSaved(share, capture.localId, current.owner))) {
-        await removeSetting(id);
-        continue;
-      }
-      await shareSavedLabel({ scanId: share.scanId, capture, state: share.state }, share.savedLocalId);
-    }
+    // Callers that join a run begun for an earlier owner or scope are waiting on the current one, so it starts over.
+    let current;
+    do {
+      current = captureOwner();
+      await flushOwnerShares(current);
+    } while (!current.isCurrent());
   })()
     .catch((error: unknown) => {
       reportError(error, "label.flush_shares");
@@ -84,6 +76,37 @@ export function flushPendingShares(): Promise<void> {
       flushing = undefined;
     });
   return flushing;
+}
+
+async function flushOwnerShares(current: ReturnType<typeof captureOwner>): Promise<void> {
+  if (!current.scope || isOffline(await getNetworkStateAsync())) {
+    return;
+  }
+  for (const { key: id, value } of await listSettings(key(current.owner, ""))) {
+    if (!current.isCurrent()) return;
+    const share = readShare(value);
+    if (!share) {
+      reportError(new Error("Queued share could not be read"), "label.flush_shares");
+      await removeSetting(id);
+      continue;
+    }
+    const capture = await getPendingScan(share.captureLocalId, current.owner);
+    if (!capture || !(await isSaved(share, capture.localId, current.owner))) {
+      await removeSetting(id);
+      continue;
+    }
+    await shareSavedLabel({ scanId: share.scanId, capture, state: share.state }, share.savedLocalId);
+  }
+}
+
+// Dropping an unreadable row keeps it from stopping every later flush before the shares queued after it.
+function readShare(value: string): PendingShare | undefined {
+  try {
+    const share = JSON.parse(value) as Partial<PendingShare> | null;
+    return typeof share?.captureLocalId === "string" ? (share as PendingShare) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // The capture's album row follows the photo into whichever artwork it is merged; a delete and re-save tombstones that

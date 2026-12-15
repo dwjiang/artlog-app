@@ -2,7 +2,13 @@ import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 
 import { pageArgs, pagination } from "../shared/journal/contracts";
 import { isUuid, LIMITS, utf8Bytes } from "../shared/journal/limits";
-import { artworkDetail, sharedSelection, sharedVisitCard, visitAudience } from "../shared/social/contracts";
+import {
+  artworkDetail,
+  isListedPublication,
+  sharedSelection,
+  sharedVisitCard,
+  visitAudience,
+} from "../shared/social/contracts";
 import { normalizeHashtag } from "../shared/social/hashtags";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -105,9 +111,7 @@ export const listShared = query({
       .query("sharedVisits")
       .withIndex("by_profile_status_history", (q) => q.eq("profileId", profile._id).eq("status", "active"))
       .take(1000);
-    return publications
-      .filter((publication) => !publication.removal && publication.audience !== "private")
-      .map((publication) => publication.visitLocalId);
+    return publications.filter(isListedPublication).map((publication) => publication.visitLocalId);
   },
 });
 export const publish = action({

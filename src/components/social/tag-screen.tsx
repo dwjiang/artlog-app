@@ -5,6 +5,8 @@ import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
+import { pageStatus } from "@/lib/social/cursor-pages";
+import { canReadPublic } from "@/lib/social/social-status";
 import type { SharedVisit } from "@/lib/social/types";
 import { useBlock } from "@/lib/social/use-block";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
@@ -27,7 +29,7 @@ export function TagScreen({ tag }: { tag: string }) {
 
 function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
   const blocking = useBlock(session);
-  const ready = !session.offline && ["ready", "signed-out", "profile-required"].includes(session.status);
+  const ready = canReadPublic(session.status);
   const summary = useSocialQuery(api.tags.get, ready ? { tag } : "skip", session.key);
   const unavailable = summary.data === null;
   const feed = useCursorPages(
@@ -86,14 +88,12 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
             <SocialGate session={session} />
           ) : unavailable ? (
             <SocialState title="Tag unavailable." icon="number" />
-          ) : feed.done && !feed.loading && !feed.error ? (
+          ) : pageStatus(feed) === "done" ? (
             <SocialState title={`No posts with #${tag} yet.`} icon="number" />
           ) : undefined
         }
         ListFooterComponent={
-          ready && !unavailable && !(feed.refreshing && feed.items.length > 0 && !feed.error) ? (
-            <PageFooter {...feed} count={feed.items.length} skeleton="feed" />
-          ) : undefined
+          ready && !unavailable ? <PageFooter {...feed} count={feed.items.length} skeleton="feed" /> : undefined
         }
         onEndReached={ready ? feed.loadMore : undefined}
         onEndReachedThreshold={0.4}

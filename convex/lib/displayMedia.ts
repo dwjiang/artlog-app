@@ -4,6 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { fileStorage } from "./fileStorage";
 import { eligibleContribution, eligibleObject } from "./recognitionEligibility";
+import { isVenueOptedOut } from "./venueOptOut";
 
 export async function contributionSource(ctx: QueryCtx, save: Doc<"collections">) {
   if (
@@ -64,10 +65,8 @@ export async function isCurrentAsset(
     return (
       !!object
       && (await eligibleObject(ctx, object, object.ownerId))
-      && !object.reverted
-      && !object.mergedInto
       && !!artwork
-      && (!object.ownerId || (!!venue && !venue.optOut))
+      && (!object.ownerId || (!!venue && !(await isVenueOptedOut(ctx, venue))))
       && (!save.artworkId || save.artworkId === artwork._id)
     );
   }

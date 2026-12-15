@@ -29,6 +29,11 @@ export function draftFromConfirmed(fields: ConfirmedFields): SnapshotDraft {
   };
 }
 
+/** Whether the owner changed the details a card opened with; whitespace around a value is not a change. */
+export function draftChanged(draft: SnapshotDraft, baseline: SnapshotDraft): boolean {
+  return SNAPSHOT_FIELDS.some((field) => draft[field].trim() !== baseline[field].trim());
+}
+
 export function canSave(draft: SnapshotDraft): boolean {
   return Object.values(draft).every((value) => value.length <= LIMITS.snapshot);
 }

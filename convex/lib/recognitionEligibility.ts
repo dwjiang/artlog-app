@@ -79,9 +79,14 @@ export async function eligibleContribution(ctx: QueryCtx, row: Doc<"contribution
   );
 }
 
+// A merged alias is hidden like a reverted object; only identify follows it, one hop, to the object it merged into.
+export function isLiveObject(object: Pick<Doc<"objects">, "reverted" | "mergedInto">): boolean {
+  return !object.reverted && !object.mergedInto;
+}
+
 // The object row on its own: reverts, merges, takedowns, and reviewed proposal provenance.
 export async function eligibleObjectRecord(ctx: QueryCtx, object: Doc<"objects">): Promise<boolean> {
-  if (object.reverted || object.mergedInto) return false;
+  if (!isLiveObject(object)) return false;
   if (
     (await ctx.db
       .query("takedowns")

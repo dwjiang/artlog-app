@@ -162,6 +162,18 @@ it("renames the username after normalizing what was typed", async () => {
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
+it("waits for a changed username's availability check before saving", async () => {
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
+  await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
+  expect(screen.getByText("Checking username…")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(await screen.findByText("Username available")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  // The saved username isn't checked again.
+  await fireEvent.changeText(screen.getByLabelText("Username"), "alex");
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
 it("blocks saving a username someone else has", async () => {
   mockAvailable.mockImplementation((username: string) => username !== "taken_name");
   await render(<EditProfileForm profile={profile} scope="account:a" />);

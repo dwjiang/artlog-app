@@ -27,7 +27,7 @@ import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { WELCOME_SEEN_SETTING } from "@/lib/account/introduction";
 import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/lib/account/local-profile";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { profileSetupRoute, takeProfileSetupOffer } from "@/lib/account/profile-setup-offer";
+import { profileSetupRoute, takeProfileSetupOfferFor } from "@/lib/account/profile-setup-offer";
 import { useAccount } from "@/lib/account/use-account";
 import { reportError } from "@/lib/observability";
 import { shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
@@ -105,11 +105,11 @@ export function WelcomeScreen() {
     // Signed in on the sign-in page: a new account continues into profile setup, an existing one is done.
     if (!guest || !account.account?.linked || account.busy || finishing.current) return;
     finishing.current = true;
-    const { hasProfile } = account.account;
+    const linkedAccount = account.account;
     void setSetting(WELCOME_SEEN_SETTING, "true")
       .catch((cause: unknown) => reportError(cause, "account.welcome.save"))
       .then(() => {
-        const offer = hasProfile === false ? takeProfileSetupOffer() : undefined;
+        const offer = takeProfileSetupOfferFor(linkedAccount);
         if (offer) router.replace(profileSetupRoute(offer));
         else router.back();
       });
@@ -126,8 +126,7 @@ export function WelcomeScreen() {
       saved = "picture";
       await setLocalProfilePicture(picture);
       commit();
-      await setSetting(WELCOME_SEEN_SETTING, "true");
-      router.back();
+      await close();
     } catch (cause) {
       reportError(cause, "account.welcome.save");
       setError(`Your ${saved} couldn’t be saved. Please try again.`);
@@ -327,7 +326,7 @@ export function WelcomeScreen() {
               icon="chevron.left"
               tone="surface"
               size={17}
-              disabled={saving}
+              disabled={saving || account.busy}
               onPress={() => goTo(Math.max(index - 1, 0))}
             />
           </GlassSurface>

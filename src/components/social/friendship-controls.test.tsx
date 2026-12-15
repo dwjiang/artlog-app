@@ -159,11 +159,12 @@ it("holds a loading action until the friendship loads, and offers Unblock while 
   expect(screen.getByLabelText("Loading friendship…")).toBeOnTheScreen();
   await view.rerender(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   expect(screen.getByLabelText("Loading friendship…")).toBeOnTheScreen();
-  mockState = { state: "none", blocked: true };
+  mockState = { state: "none", blocked: true, blockRevision: 4 };
   await view.rerender(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   expect(screen.getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual(["Unblock"]);
   await fireEvent.press(screen.getByRole("button", { name: "Unblock" }));
-  expect(mockUnblock).toHaveBeenCalledTimes(1);
+  // The revision comes from the relationship that shows the button, not from another copy the screen may lack.
+  expect(mockUnblock).toHaveBeenCalledWith(4);
 });
 
 it("labels your own and a known friend’s rows without a relationship query and lets a stranger be added", async () => {
@@ -186,6 +187,19 @@ it("labels your own and a known friend’s rows without a relationship query and
   expect(mockUseFriendship).toHaveBeenCalledWith("stranger", ready, undefined);
   await fireEvent.press(screen.getByRole("button", { name: "Add" }));
   expect(mockAct).toHaveBeenCalledWith("request");
+});
+
+it("offers no row action for a blocked person and answers a received request with Accept or Ignore", async () => {
+  const ready = { ...guest, status: "ready" as const, profileId: "me" as never };
+  mockState = { state: "none", requesterId: null, blocked: true, revision: 1, blockRevision: 1 };
+  const view = await render(<CompactFriendshipControls profileId={"blocked" as never} session={ready} declinable />);
+  expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+  mockState = { state: "pending", requesterId: "asker", blocked: false, revision: 1, blockRevision: 0 };
+  await view.rerender(<CompactFriendshipControls profileId={"asker" as never} session={ready} declinable />);
+  await fireEvent.press(screen.getByRole("button", { name: "Ignore request" }));
+  expect(mockAct).toHaveBeenLastCalledWith("decline");
+  await fireEvent.press(screen.getByRole("button", { name: "Accept" }));
+  expect(mockAct).toHaveBeenLastCalledWith("accept");
 });
 
 it("hands a relationship the list already holds to the friendship hook", async () => {

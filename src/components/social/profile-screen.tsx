@@ -16,6 +16,7 @@ import { VisitAudienceFilter, type VisitAudienceFilterValue } from "@/components
 import { Gallery } from "@/constants/theme";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { isIOS26OrLater } from "@/lib/ios-version";
+import { pageStatus } from "@/lib/social/cursor-pages";
 import type { SharedVisit } from "@/lib/social/types";
 import { useBlock } from "@/lib/social/use-block";
 import { isMutualFriend, useFriends } from "@/lib/social/use-friends";
@@ -88,8 +89,11 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
     : relationship.data?.state === "accepted"
       ? ["friends", "public"]
       : [];
-  // Ending a friendship removes the Friends choice, so a stale choice falls back to every visit.
-  const audience = chosenAudience === "all" || audiences.includes(chosenAudience) ? chosenAudience : "all";
+  // Ending a friendship removes the Friends choice, so the filter returns to every visit and stays there if the
+  // friendship comes back. While the relationship loads, the choice is only hidden.
+  const audienceGone = chosenAudience !== "all" && !audiences.includes(chosenAudience);
+  if (audienceGone && relationship.data) setAudience("all");
+  const audience = audienceGone ? "all" : chosenAudience;
   const visits = useCursorPages(
     api.sharedVisits.listByProfile,
     canReadVisits ? { profileId: profileId as Id<"profiles">, ...(audience === "all" ? {} : { audience }) } : "skip",
@@ -158,8 +162,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const fullBleed = { marginLeft: -left, marginRight: -right };
   // Until the profile arrives, the same layout draws ghosts in place of the header, actions, and the open section.
   const person = profile.data;
-  const unblock = () => {
-    if (person && relationship.data) blocking.unblock(person, relationship.data.blockRevision);
+  const unblock = (blockRevision: number) => {
+    if (person) blocking.unblock(person, blockRevision);
   };
   // Unrequested pages don't keep the header loading while pagination is idle.
   const countingVisits = !person || (canReadVisits && audience === "all" && visits.loading && !visits.error);
@@ -198,7 +202,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
               icon="hand.raised"
               destructive={!blocked}
               disabled={blocking.pending !== undefined}
-              onPress={() => (blocked ? unblock() : blocking.block(person))}
+              onPress={() => (blocked ? unblock(relationship.data!.blockRevision) : blocking.block(person))}
             >
               {blocked ? "Unblock…" : "Block…"}
             </Stack.Toolbar.MenuAction>
@@ -329,10 +333,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
                 />
               </Fragment>
             ))}
-            {visits.done
-              && !visits.loading
+            {pageStatus(visits) === "done"
               && visits.items.length === 0
-              && !visits.error
               && (audience === "all" ? (
                 <EmptyState
                   title="No shared visits yet."

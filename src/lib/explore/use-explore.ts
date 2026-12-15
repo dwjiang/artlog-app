@@ -10,7 +10,7 @@ import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
 import { useBatchedSocialQuery, useSocialQuery } from "@/lib/social/use-social-query";
 import { useDeviceReady } from "@/lib/use-device-ready";
 import type { Coordinate, VenueRow } from "@/lib/venue/resolve";
-import { useVenue } from "@/lib/venue/use-venue";
+import { useVenue, type Located } from "@/lib/venue/use-venue";
 import { museumsInRegion, museumsNear, onVenueMetadataChange, regionAt } from "@/lib/venue/venue-db";
 import { regionName } from "@/lib/venue/venue-location";
 import { calendarDate } from "@/shared/journal/limits";
@@ -27,19 +27,15 @@ import {
   withFriends,
   type FriendSaves,
 } from "./catalog";
+import { exploreView, type ExploreRead, type ExploreView } from "./explore-view";
 import type { ExploreCatalog, ExploreData } from "./types";
 
 type Catalog = FunctionReturnType<typeof api.exhibitions.inRegion>;
 
-export type ExploreView<T = ExploreCatalog> = {
-  status: "loading" | "offline" | "error" | "empty" | "ready";
-  /** Set only while `status` is "ready". */
-  data?: T;
-  retry: () => void;
-};
-
-// The browsing city selection lasts for the app session.
+// The browsing city selection lasts for the app session. `choices` counts every choice, so a follow that waited for
+// location can tell when the person chose again meanwhile.
 let chosenCity: string | undefined;
+let choices = 0;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -50,7 +46,24 @@ function subscribe(listener: () => void) {
 /** Browses `cityId`, or follows the phone's location again without one. */
 export function chooseCity(cityId: string | undefined) {
   chosenCity = cityId;
+  choices += 1;
   for (const listener of listeners) listener();
+}
+
+/**
+ * Follows the phone again once `locate` finds it. The city being browsed stays when the phone can't be found, or when
+ * the person chooses a city while `locate` runs.
+ */
+export async function followPhoneWhenLocated(locate: () => Promise<Located>): Promise<Located> {
+  const choice = choices;
+  const located = await locate();
+  if (choice === choices && !(located && "failure" in located)) chooseCity(undefined);
+  return located;
+}
+
+/** Drops a pick that the city list no longer offers, unless another choice already replaced it. */
+function forgetCity(cityId: string) {
+  if (chosenCity === cityId) chooseCity(undefined);
 }
 
 const NO_FRIEND_SAVES: FriendSaves = [];
@@ -190,6 +203,12 @@ export function useExplore(): ExploreView<ExploreData> {
   const listed = useMemo(() => namedRegions(regions.data ?? []), [regions.data]);
   const cities = useMemo(() => exploreCities(listed), [listed]);
   const picked = cities.some((city) => city.id === chosen) ? chosen : undefined;
+  // A pick the loaded list no longer offers is dropped, so Explore keeps following the phone rather than jumping back
+  // to it if the city is listed again.
+  const unlisted = regions.data !== undefined && picked !== chosen ? chosen : undefined;
+  useEffect(() => {
+    if (unlisted !== undefined) forgetCity(unlisted);
+  }, [unlisted]);
   // Waits for the phone's region so Explore doesn't open one city and then jump to another.
   const cityId =
     picked ?? (home === undefined ? undefined : defaultCity(listed, { fix, home: home ?? undefined, timeZone }));
@@ -228,26 +247,21 @@ export function useExplore(): ExploreView<ExploreData> {
     units,
     friendSaves,
   ]);
-  const failed = [regions, cityMuseums, neighbors, catalog].find((read) => read.error);
-  const retry = () => (failed ?? catalog).refresh();
-  if (offline && !data) return { status: "offline", retry };
-  if (failed) return { status: "error", retry };
-  if (regions.data && listed.length === 0) return { status: "empty", retry };
-  return data ? { status: "ready", data, retry } : { status: "loading", retry };
+  return exploreView(data, [regions, cityMuseums, neighbors, catalog], {
+    offline,
+    empty: !!regions.data && listed.length === 0,
+  });
 }
 
 function useCatalogView(
-  result: { data?: Catalog; error?: Error; refresh: () => void },
+  result: ExploreRead & { data?: Catalog },
   { today, offline, fix, units, friendSaves }: ReturnType<typeof useCatalogContext>,
 ): ExploreView {
   const data = useMemo(
     () => result.data && withFriends(catalogData(result.data, today, fix, units), friendSaves),
     [result.data, today, fix, units, friendSaves],
   );
-  const retry = result.refresh;
-  if (offline && !data) return { status: "offline", retry };
-  if (result.error) return { status: "error", retry };
-  return data ? { status: "ready", data, retry } : { status: "loading", retry };
+  return exploreView(data, [result], { offline });
 }
 
 /**

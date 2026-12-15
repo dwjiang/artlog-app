@@ -36,15 +36,15 @@ describe("exhibition status", () => {
     expect(exhibitionStatus(show("a", "2026-10-05", "2027-02-28"), TODAY).label).toBe("Opens tomorrow");
   });
 
-  it("calls a show that opened in the last two weeks just opened", () => {
-    expect(exhibitionStatus(show("a", "2026-09-25", "2026-12-12"), TODAY)).toEqual({
+  it("calls a show that opened in the last 30 days just opened", () => {
+    expect(exhibitionStatus(show("a", "2026-09-12", "2027-01-18"), TODAY)).toEqual({
       tone: "muted",
       label: "Just opened",
     });
   });
 
   it("gives the closing date of a show that is on view for a while", () => {
-    expect(exhibitionStatus(show("a", "2026-09-12", "2027-01-18"), TODAY)).toEqual({
+    expect(exhibitionStatus(show("a", "2026-08-20", "2027-01-18"), TODAY)).toEqual({
       tone: "muted",
       label: "Until Jan 18",
     });
@@ -109,8 +109,14 @@ describe("exhibitions by timing", () => {
     ]);
   });
 
-  it("lists shows that opened within 30 days, newest first", () => {
-    expect(ids("opened")).toEqual(["opened-later", "opened-earlier"]);
+  it("lists the shows opened within the 30 days the status calls just opened, newest first", () => {
+    const thirtyDaysIn = show("thirty-days-in", "2026-09-04", "2027-01-18");
+    const thirtyOneDaysIn = show("thirty-one-days-in", "2026-09-03", "2027-01-18");
+    const opened = exhibitionsByTiming([...all, thirtyDaysIn, thirtyOneDaysIn], "opened", TODAY);
+    expect(opened.map((exhibition) => exhibition.id)).toEqual(["opened-later", "opened-earlier", "thirty-days-in"]);
+    expect(exhibitionStatus(thirtyDaysIn, TODAY).label).toBe("Just opened");
+    expect(exhibitionStatus(thirtyOneDaysIn, TODAY).label).toBe("Until Jan 18");
+    expect(exhibitionStatus(openedEarlier, TODAY).label).toBe("Just opened");
   });
 
   it("lists shows that have not opened yet, soonest first", () => {

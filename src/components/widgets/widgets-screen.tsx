@@ -51,7 +51,10 @@ export function WidgetsScreen() {
   const finish = widgetFrames.find((option) => option.value === preferences.frame)!;
   const caption = widgetCaptions.find((option) => option.value === preferences.caption)!;
   const { source } = preferences;
-  const selectedVisit = source.kind === "visit" ? visits.find((visit) => visit.localId === source.id) : undefined;
+  const selectedVisit =
+    source.kind === "visit" && !collection.sourceUnavailable
+      ? visits.find((visit) => visit.localId === source.id)
+      : undefined;
   const selectedArtwork = source.kind === "artwork" ? allArtworks.find((art) => art.id === source.id) : undefined;
   const sourceDescription =
     preferences.source.kind === "collection"

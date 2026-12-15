@@ -39,8 +39,8 @@ export async function requireJournalOwner(ctx: ReadCtx, scope: string) {
   await requireClaimComplete(ctx, resolved.device._id);
   return resolved;
 }
-export async function requireAccount(ctx: ReadCtx) {
-  const resolved = await resolveOwner(ctx);
+export async function requireAccount(ctx: ReadCtx, scope?: string) {
+  const resolved = await resolveOwner(ctx, scope);
   if (resolved.owner.kind !== "account") {
     throw new ConvexError({ code: "sign_in_required" });
   }
@@ -48,8 +48,8 @@ export async function requireAccount(ctx: ReadCtx) {
 }
 export const isUsableProfile = (profile: Doc<"profiles"> | null | undefined): profile is Doc<"profiles"> =>
   !!profile?.active && !profile.removal;
-export async function requireProfile(ctx: ReadCtx) {
-  const account = await requireAccount(ctx);
+export async function requireProfile(ctx: ReadCtx, scope?: string) {
+  const account = await requireAccount(ctx, scope);
   const profile = await ctx.db
     .query("profiles")
     .withIndex("by_accountId", (q) => q.eq("accountId", account.accountId))
@@ -59,9 +59,12 @@ export async function requireProfile(ctx: ReadCtx) {
   }
   return { ...account, profile };
 }
-export async function activeProfile(ctx: ReadCtx, profileId: Id<"profiles">) {
-  const profile = await ctx.db.get("profiles", profileId);
+/** The profile while other people may see it: usable, and its account not yet deleted. */
+export async function activeOrNull(ctx: ReadCtx, profile: Doc<"profiles"> | null | undefined) {
   return isUsableProfile(profile) && (await ctx.db.get("accounts", profile.accountId)) ? profile : null;
+}
+export async function activeProfile(ctx: ReadCtx, profileId: Id<"profiles">) {
+  return activeOrNull(ctx, await ctx.db.get("profiles", profileId));
 }
 export function findOwnedVisit(ctx: ReadCtx, owner: JournalOwner, localId: string) {
   return ctx.db
@@ -119,10 +122,10 @@ export async function optionalProfile(ctx: ReadCtx) {
   if (!userId) return null;
   const device = await findDeviceForUser(ctx, userId);
   if (device?.banned) throw new ConvexError({ code: "device_banned" });
-  if (!device?.accountId || !(await ctx.db.get("accounts", device.accountId))) return null;
+  if (!device?.accountId) return null;
   const profile = await ctx.db
     .query("profiles")
     .withIndex("by_accountId", (q) => q.eq("accountId", device.accountId!))
     .unique();
-  return isUsableProfile(profile) ? profile : null;
+  return activeOrNull(ctx, profile);
 }

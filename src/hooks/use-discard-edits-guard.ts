@@ -3,8 +3,8 @@ import { useState } from "react";
 import { Alert } from "react-native";
 
 /** Asks before throwing edits away; `discard` runs only if the person chooses to discard them. */
-export function confirmDiscardEdits(discard: () => void) {
-  Alert.alert("Discard your edits?", undefined, [
+export function confirmDiscardEdits(discard: () => void, message?: string) {
+  Alert.alert("Discard your edits?", message, [
     { text: "Keep Editing", style: "cancel" },
     { text: "Discard Edits", style: "destructive", onPress: discard },
   ]);

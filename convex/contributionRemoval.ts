@@ -11,7 +11,7 @@ import { fileStorage, revokeFileDownload } from "./lib/fileStorage";
 import { readObjectOrb, patchObjectDetails } from "./lib/objectDetails";
 import { deleteOrbIfUnreferenced } from "./lib/orbStorage";
 import { eligibleContribution } from "./lib/recognitionEligibility";
-import { applyReference, earlier } from "./lib/tentativeEntries";
+import { applyReference, bumpGroupRevision, earlier } from "./lib/tentativeEntries";
 import { deleteVector } from "./lib/vectorStore";
 import { beginRevert } from "./revert";
 import { deleteEmbedding } from "./scanEmbeddings";
@@ -58,12 +58,7 @@ export async function removeContribution(
     await fileStorage.delete(ctx, row.cropStorageId);
   }
   if (row.orbStorageId) await deleteOrbIfUnreferenced(ctx, row.orbStorageId);
-  const venue = await ctx.db.get("museums", row.venueId);
-  if (venue) {
-    await ctx.db.patch("museums", venue._id, {
-      contributionRevision: venue.contributionRevision + 1,
-    });
-  }
+  await bumpGroupRevision(ctx, row);
   if (object?.identityStatus === "tentative" && !object.reverted) {
     await queueEntryRebuild(ctx, object._id);
   }
@@ -83,10 +78,7 @@ export async function withdrawContributionCrop(ctx: MutationCtx, row: Doc<"contr
     await ctx.db.patch("objects", object._id, { supportRevision: object.supportRevision + 1 });
     if (object.identityStatus === "tentative" && !object.reverted) await queueEntryRebuild(ctx, object._id);
   }
-  const venue = await ctx.db.get("museums", row.venueId);
-  if (venue) {
-    await ctx.db.patch("museums", venue._id, { contributionRevision: venue.contributionRevision + 1 });
-  }
+  await bumpGroupRevision(ctx, row);
 }
 
 export async function queueEntryRebuild(ctx: MutationCtx, objectId: Id<"objects">) {
@@ -156,10 +148,6 @@ export const rebuildPage = internalMutation({
     } else {
       await ctx.db.patch("artworks", object.artworkId, { retiredAt: Date.now() });
       await beginRevert(ctx, object, "no_eligible_contributions");
-      await ctx.scheduler.runAfter(0, internal.revert.revertObjectById, {
-        objectId: object._id,
-        reason: "no_eligible_contributions",
-      });
     }
     await ctx.db.delete("entryRebuilds", jobId);
     return null;

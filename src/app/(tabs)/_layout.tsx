@@ -18,7 +18,8 @@ export const unstable_settings = {
 
 export default function TabsLayout() {
   const listening = useHasListeningTrack();
-  const [hidden, setHidden] = useState(false);
+  const [hiders, setHiders] = useState(0);
+  const hidden = hiders > 0;
   const accessoryConfigured = !hidden && listening;
   useEffect(() => {
     if (Platform.OS !== "ios") return;
@@ -35,7 +36,7 @@ export default function TabsLayout() {
   return (
     <UnseenNotificationCount value={unseen}>
       <VisitBandLayout value={{ windowTop: top, tabBarHidden: hidden }}>
-        <TabBarVisibility value={setHidden}>
+        <TabBarVisibility value={setHiders}>
           <NativeTabs
             minimizeBehavior="never"
             // Where tabs can become a sidebar (the open iPhone Duo), they must: the wide tab bar there shows only Search.

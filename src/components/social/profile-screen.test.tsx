@@ -169,6 +169,35 @@ it("offers a friend’s Friends and Public visits and no filter to strangers", a
   expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend", audience: "friends" });
 });
 
+it("drops the Friends filter when the friendship ends, even if it returns", async () => {
+  mockVisits = [visit];
+  mockRelationship = { state: "accepted", blocked: false };
+  const view = await render(<ProfileScreen profileId="friend" />);
+  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  await fireEvent.press(within(screen.getByLabelText("Visibility")).getByRole("button", { name: "Friends" }));
+  expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend", audience: "friends" });
+  mockRelationship = { state: "none", blocked: false };
+  await view.rerender(<ProfileScreen profileId="friend" />);
+  expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend" });
+  mockRelationship = { state: "accepted", blocked: false };
+  await view.rerender(<ProfileScreen profileId="friend" />);
+  expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend" });
+});
+
+it("keeps the Friends filter while the relationship reloads", async () => {
+  mockVisits = [visit];
+  mockRelationship = { state: "accepted", blocked: false };
+  const view = await render(<ProfileScreen profileId="friend" />);
+  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  await fireEvent.press(within(screen.getByLabelText("Visibility")).getByRole("button", { name: "Friends" }));
+  mockRelationship = undefined as never;
+  await view.rerender(<ProfileScreen profileId="friend" />);
+  expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend" });
+  mockRelationship = { state: "accepted", blocked: false };
+  await view.rerender(<ProfileScreen profileId="friend" />);
+  expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend", audience: "friends" });
+});
+
 it("requests only the selected friend’s shared visits and stops after a block", async () => {
   mockRelationship = { state: "accepted", blocked: false };
   const view = await render(<ProfileScreen profileId="friend" />);

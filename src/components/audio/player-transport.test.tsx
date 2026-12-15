@@ -132,6 +132,19 @@ it.each(["artwork", "render", "session"])("discards a scrub when the %s changes 
   expect(mockSeek).toHaveBeenCalledWith(6);
 });
 
+it("stops previewing a drag once playback fails and the slider is disabled under it", async () => {
+  const { rerender } = await render(<PlayerTransport view="player" onView={jest.fn()} />);
+  const slider = screen.getByRole("adjustable", { name: "Narration position" });
+  await fireEvent(slider, "slidingStart", 12);
+  await fireEvent(slider, "valueChange", 45);
+  expect(screen.getByText("0:45")).toBeOnTheScreen();
+  mockAudio.phase = "error";
+  await rerender(<PlayerTransport view="player" onView={jest.fn()} />);
+  expect(screen.getByRole("adjustable", { name: "Narration position" })).toHaveProp("disabled", true);
+  expect(screen.getByText("0:12")).toBeOnTheScreen();
+  expect(screen.queryByText("0:45")).toBeNull();
+});
+
 it("ticks each time a drag carries the position into another section, and only while dragging", async () => {
   mockAudio.sentences = guide;
   await render(<PlayerTransport view="player" onView={jest.fn()} />);

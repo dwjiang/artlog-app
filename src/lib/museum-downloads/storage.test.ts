@@ -110,6 +110,47 @@ it("deletes a package folder that the bundled model can no longer read instead o
   expect([...mockFiles.keys()].some((uri) => uri.includes("museum-1-v1"))).toBe(false);
 });
 
+it("deletes an unfinished package for another model, keeping a complete package ready", async () => {
+  let fresh!: typeof museumDownloads;
+  jest.isolateModules(() => {
+    fresh = jest.requireActual<typeof import("./storage")>("./storage").museumDownloads;
+  });
+  const complete = { manifest: { ...manifest, version: "v2" }, folder: "museum-1-v2" };
+  const unfinished = {
+    manifest: { ...manifest, version: "v3", modelVersion: "previous-model" },
+    folder: "museum-1-v3",
+  };
+  const other = { ...manifest, id: "museum-2" as never };
+  const orphan = { manifest: { ...other, modelVersion: "previous-model" }, folder: "museum-2-v2" };
+  for (const folder of ["museum-1-v2", "museum-1-v3", "museum-2-v2"]) {
+    mockFiles.set(`file:///documents/museum-downloads/${folder}`, true);
+    mockFiles.set(`file:///documents/museum-downloads/${folder}/0.json`, true);
+  }
+  mockSetting = JSON.stringify({
+    catalog: [],
+    downloads: {
+      [manifest.id]: {
+        museum: unfinished.manifest,
+        status: "paused",
+        error: "connection",
+        active: complete,
+        pending: unfinished,
+        completed: 0,
+      },
+      [other.id]: { museum: other, status: "paused", pending: orphan, completed: 0 },
+    },
+  });
+  await fresh.hydrate();
+  expect(fresh.getSnapshot().downloads).toEqual({
+    [manifest.id]: { museum: unfinished.manifest, status: "ready", active: complete, completed: 1 },
+  });
+  expect([...mockFiles.keys()]).toEqual([
+    "file:///documents/museum-downloads/museum-1-v2",
+    "file:///documents/museum-downloads/museum-1-v2/0.json",
+  ]);
+  expect(JSON.parse(mockSetting).downloads).toEqual(fresh.getSnapshot().downloads);
+});
+
 it("finishes a package whose preview thumbnail the museum refuses, keeping the previews it could fetch", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   mockQuery.mockResolvedValue(manifest);

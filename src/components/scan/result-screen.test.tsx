@@ -3,16 +3,18 @@ import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
 import * as SQLite from "expo-sqlite";
 import type { ReactNode } from "react";
-import { AppState, Dimensions } from "react-native";
+import { Alert, AppState, Dimensions } from "react-native";
 
 import { db } from "@/db/client";
-import { enqueuePendingScan, pendingScansQuery } from "@/db/repos/pending-scans";
+import { enqueuePendingScan, getPendingScan, pendingScansQuery } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
 import * as visits from "@/db/repos/visits";
 import { savedWorks } from "@/db/schema";
 import { updatePhotoSession } from "@/lib/capture/photo-draft";
+import { IDENTIFY_STALL_MS } from "@/lib/capture/stages";
 import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { clearLabelDraft } from "@/lib/label/draft";
+import { retryPendingScan } from "@/lib/queue/queue";
 import { resolveWithLabel } from "@/lib/result/feedback";
 import { getMatchPreview } from "@/lib/result/match-preview";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
@@ -29,6 +31,7 @@ import {
   haystacks,
   lilies,
   missScan,
+  pendingScan,
   SCAN_ID,
   softScan,
   unsupportedScan,
@@ -66,6 +69,8 @@ const mockSaveMutation = jest.fn();
 const mockAuth = { isAuthenticated: true };
 let mockUuid = 0;
 let mockFocused = true;
+/** Bumping this re-runs focus effects, as returning from a pushed screen does. */
+let mockFocusCount = 0;
 const mockNetwork = { isInternetReachable: true };
 let client: ConvexReactClient;
 const results = new Map<string, unknown>();
@@ -130,6 +135,7 @@ jest.mock("expo-router", () => {
       replace: mockReplace,
       dismissAll: mockDismissAll,
     }),
+    useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect, mockFocusCount]),
     Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
   };
 });
@@ -509,6 +515,38 @@ it.each([softScan, missScan, failedScan])(
     );
   },
 );
+
+it("offers the photo-only save again once edits to a soft match are undone", async () => {
+  results.set("scans:get", softScan);
+  await render(result());
+  await screen.findByRole("button", { name: "Save photo for later" });
+  await openDetails();
+  await fireEvent.changeText(screen.getByLabelText("Title"), "The Bridge at Giverny");
+  expect(screen.queryByRole("button", { name: "Save photo for later" })).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText("Title"), "The Japanese Footbridge");
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
+});
+
+it("forgets edits whose card the server replaced", async () => {
+  results.set("scans:get", softScan);
+  await render(result());
+  await openDetails();
+  await fireEvent.changeText(await screen.findByLabelText("Title"), "The Bridge at Giverny");
+  expect(screen.queryByRole("button", { name: "Save photo for later" })).toBeNull();
+  await publish(missScan);
+  expect(await screen.findByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
+});
+
+it("forgets edits whose card went away while the scan reloaded", async () => {
+  results.set("scans:get", softScan);
+  await render(result());
+  await openDetails();
+  await fireEvent.changeText(await screen.findByLabelText("Title"), "The Bridge at Giverny");
+  await publish(undefined);
+  expect(await screen.findByLabelText("Identifying…")).toBeOnTheScreen();
+  await publish(softScan);
+  expect(await screen.findByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
+});
 
 it("opens another match's preview from its row without choosing it or sending feedback", async () => {
   results.set("scans:get", softScan);
@@ -963,6 +1001,112 @@ it("starts a fresh card when the same screen receives another scan id", async ()
   expect(screen.getByLabelText("Title").props.editable).toBe(true);
 });
 
+it("offers a retry for a scan the server keeps identifying online, and follows the scan once it answers", async () => {
+  const localId = "stalled-scan";
+  await identifiedCapture(localId);
+  results.set("scans:get", pendingScan);
+  jest.useFakeTimers();
+  try {
+    await render(result(localId));
+    expect(await screen.findByLabelText("Identifying…")).toBeOnTheScreen();
+    await act(() => jest.advanceTimersByTime(IDENTIFY_STALL_MS));
+    expect(screen.getByText("Identification failed.")).toBeOnTheScreen();
+    expect(screen.getByText("Something went wrong while identifying this painting.")).toBeOnTheScreen();
+    await publish(confidentScan);
+    expect(await screen.findByText("Match")).toBeOnTheScreen();
+    await publish(pendingScan);
+    expect(await screen.findByLabelText("Identifying…")).toBeOnTheScreen();
+    await act(() => jest.advanceTimersByTime(IDENTIFY_STALL_MS));
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(mockReplace).toHaveBeenCalledWith({
+        pathname: "/result/[scanId]",
+        params: { scanId: `local-${localId}` },
+      }),
+    );
+    expect(retryPendingScan).toHaveBeenCalledWith(localId);
+    expect(await getPendingScan(localId)).toMatchObject({ status: "failed", lastError: "Identification failed" });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+async function editStalledScan() {
+  results.set("scans:get", pendingScan);
+  const view = await render(result());
+  await screen.findByLabelText("Identifying…");
+  await act(() => jest.advanceTimersByTime(IDENTIFY_STALL_MS));
+  await fireEvent.press(await screen.findByRole("button", { name: "Add Details (Optional)" }));
+  await fireEvent.changeText(await screen.findByLabelText("Title"), "Blue room");
+  return view;
+}
+
+describe("manual details entered while identification is stalled", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("retries only after the owner agrees to discard the draft", async () => {
+    await editStalledScan();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    const keep = jest.mocked(Alert.alert).mock.calls[0][2]?.find((button) => button.text === "Keep Editing");
+    expect(keep).toBeDefined();
+    await act(() => keep?.onPress?.());
+    expect(screen.getByDisplayValue("Blue room")).toBeOnTheScreen();
+    expect(retryPendingScan).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    const buttons = jest.mocked(Alert.alert).mock.calls[1][2];
+    await act(() => buttons?.find((button) => button.text === "Discard Edits")?.onPress?.());
+    expect(retryPendingScan).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the draft through a disconnect and a late match without attaching that match to the save", async () => {
+    const view = await editStalledScan();
+    mockNetwork.isInternetReachable = false;
+    await view.rerender(result());
+    expect(screen.getByRole("button", { name: "Save to collection" })).toBeEnabled();
+    mockNetwork.isInternetReachable = true;
+    await publish(confidentScan);
+    await fireEvent.press(screen.getByRole("button", { name: "View result" }));
+    const buttons = jest.mocked(Alert.alert).mock.calls[0][2];
+    expect(buttons).toContainEqual(expect.objectContaining({ text: "Keep Editing" }));
+    await act(() => buttons?.find((button) => button.style === "cancel")?.onPress?.());
+    await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+    await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+    expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({ title: "Blue room", objectId: null });
+  });
+
+  it("shows the late match when the owner chooses to discard the draft", async () => {
+    await editStalledScan();
+    await publish(confidentScan);
+    await fireEvent.press(screen.getByRole("button", { name: "View result" }));
+    const buttons = jest.mocked(Alert.alert).mock.calls[0][2];
+    await act(() => buttons?.find((button) => button.text === "Discard Edits")?.onPress?.());
+    expect(screen.getByText("Match")).toBeOnTheScreen();
+  });
+});
+
+it("keeps identifying a pending scan while offline", async () => {
+  mockNetwork.isInternetReachable = false;
+  results.set("scans:get", pendingScan);
+  jest.useFakeTimers();
+  try {
+    await render(result());
+    expect(await screen.findByLabelText("Identifying…")).toBeOnTheScreen();
+    await act(() => jest.advanceTimersByTime(IDENTIFY_STALL_MS));
+    expect(screen.getByLabelText("Identifying…")).toBeOnTheScreen();
+    expect(screen.queryByText("Identification failed.")).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it("shows a failed card when the server refuses the scan", async () => {
   results.set("scans:get", null);
   await render(result());
@@ -1134,11 +1278,53 @@ it("saves confirmed label details as the work and shares the label, as the notic
       scanId: SCAN_ID,
       capture: expect.objectContaining({ localId: "capture-1" }),
       state: expect.objectContaining({
-        title: expect.objectContaining({ value: "Water Lilies", locked: true }),
-        date: expect.objectContaining({ value: "1916", unlocked: false }),
+        title: expect.objectContaining({ value: "Water Lilies", original: "Water Lilies" }),
+        date: expect.objectContaining({ value: "1916", original: "1915" }),
       }),
     }),
   );
+});
+
+it("drops the sharing notice, and shares nothing, once the save moves to another museum's visit", async () => {
+  const elsewhere = "7d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a";
+  await visits.upsertVisit({
+    visitedOn: "1970-01-01",
+    timeZone: "UTC",
+    localId: elsewhere,
+    venueId: "museum-moma" as Id<"museums">,
+    venueName: "MoMA",
+    startedAt: 1,
+  });
+  results.set("scans:get", confirmedFromLabel);
+  const { contributeLabel } = jest.requireMock<typeof import("@/lib/label/contribute")>("@/lib/label/contribute");
+  const view = await render(result());
+  expect(await screen.findByText(SHARING_NOTICE)).toBeOnTheScreen();
+  updatePhotoSession("device:test-installation", "photos/c1.jpg", { visit: { kind: "visit", localId: elsewhere } });
+  mockFocusCount++;
+  await view.rerender(result());
+  await waitFor(() => expect(screen.queryByText(SHARING_NOTICE)).toBeNull());
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await expectReturnedToCamera();
+  expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({ title: "Water Lilies", visitLocalId: elsewhere });
+  expect(contributeLabel).not.toHaveBeenCalled();
+});
+
+it("does not enable a contribution behind a private save when the visit changes back", async () => {
+  results.set("scans:get", confirmedFromLabel);
+  const { contributeLabel } = jest.requireMock<typeof import("@/lib/label/contribute")>("@/lib/label/contribute");
+  const visit = "aea0b816-f46f-5312-a657-f92d1af2cb76";
+  const choice = { kind: "visit", localId: visit } as const;
+  const view = await render(result());
+  expect(await screen.findByText(SHARING_NOTICE)).toBeOnTheScreen();
+  updatePhotoSession("device:test-installation", "photos/c1.jpg", { visit: { kind: "none" } });
+  mockFocusCount++;
+  await view.rerender(result());
+  await waitFor(() => expect(screen.queryByText(SHARING_NOTICE)).toBeNull());
+  updatePhotoSession("device:test-installation", "photos/c1.jpg", { visit: choice });
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await expectReturnedToCamera();
+  expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({ visitLocalId: visit });
+  expect(contributeLabel).not.toHaveBeenCalled();
 });
 
 it("keeps typed details private, shows their background being written and reopens them for editing", async () => {

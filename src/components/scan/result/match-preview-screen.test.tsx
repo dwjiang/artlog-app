@@ -84,3 +84,24 @@ it("offers a way back when the preview it was opened for is gone", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Go back" }));
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
+
+it("chooses nothing once the screen that opened the preview has closed it", async () => {
+  const onChoose = jest.fn();
+  await render(<MatchPreviewScreen previewId={storeMatchPreview({ candidate: bridge, photoUri, onChoose })} />);
+  storeMatchPreview({ candidate: haystacks, photoUri, onChoose: jest.fn() });
+  await fireEvent.press(screen.getByRole("button", { name: CHOOSE_MATCH }));
+  expect(onChoose).not.toHaveBeenCalled();
+  expect(mockBack).not.toHaveBeenCalled();
+  expect(screen.getByText("This match is no longer open.")).toBeOnTheScreen();
+});
+
+it("hands the opener a single choice when Choose is pressed twice", async () => {
+  const onChoose = jest.fn();
+  await render(<MatchPreviewScreen previewId={storeMatchPreview({ candidate: bridge, photoUri, onChoose })} />);
+  const choose = screen.getByRole("button", { name: CHOOSE_MATCH });
+  await fireEvent.press(choose);
+  await fireEvent.press(choose);
+  expect(onChoose).toHaveBeenCalledTimes(1);
+  expect(mockBack).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("This match is no longer open.")).toBeNull();
+});

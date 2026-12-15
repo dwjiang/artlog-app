@@ -104,6 +104,14 @@ it("asks which museum while several nearby are undecided, and starts the visit f
   expect(mockStartVisit).not.toHaveBeenCalled();
 });
 
+it("counts a single undecided museum nearby in the singular", async () => {
+  mockVenue = undefined;
+  mockReady = { kind: "choose" };
+  mockOptions = [met];
+  await render(<NowCard />);
+  expect(screen.getByText("1 museum nearby")).toBeOnTheScreen();
+});
+
 it("stays off Home when no visit can start here and none is open", async () => {
   mockReady = undefined;
   await render(<NowCard />);

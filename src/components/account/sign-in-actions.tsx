@@ -1,29 +1,68 @@
 import { useNetworkState } from "expo-network";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { LoadingRing } from "@/components/loading-ring";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import type { useAccount } from "@/lib/account/use-account";
 import { isOffline } from "@/lib/network-state";
+import { reportError } from "@/lib/observability";
+import { ACCOUNT_UPDATE_FAILED } from "@/shared/social/errors";
 
 import { LegalNotice } from "./legal-notice";
 import { ProviderSignInButton, SIGN_IN_BUTTON_HEIGHT } from "./provider-sign-in-button";
 
 type SignInState = Pick<
   ReturnType<typeof useAccount>,
-  "available" | "googleAvailable" | "busy" | "error" | "ready" | "signInWithApple" | "signInWithGoogle"
+  "available" | "googleAvailable" | "busy" | "error" | "ready" | "deviceFailed" | "signInWithApple" | "signInWithGoogle"
 >;
 
-export function SignInActions({ state }: { state: SignInState }) {
-  const network = useNetworkState();
+type Provider = "apple" | "google";
+// Busy spans a sign-in and the linked journal's hand-off, which has no provider when the sheet opened already linked.
+type Status =
+  | { kind: "offline" }
+  | { kind: "connecting" }
+  | { kind: "failed" }
+  | { kind: "ready" }
+  | { kind: "busy"; provider?: Provider };
+
+// Nothing reports a journal hand-off that never comes, so a wait this long fails like any other sign-in.
+const HAND_OFF_LIMIT_MS = 20_000;
+
+export function SignInActions({
+  state,
+  waitingForJournal = false,
+}: {
+  state: SignInState;
+  waitingForJournal?: boolean;
+}) {
+  const offline = isOffline(useNetworkState());
   const [buttonHeight, setButtonHeight] = useState(SIGN_IN_BUTTON_HEIGHT);
-  const [provider, setProvider] = useState<"apple" | "google">();
-  const signingIn = state.busy ? provider : undefined;
-  // Offline, the device never becomes ready, so say so instead of spinning until the sheet is dismissed.
-  const offline = isOffline(network);
-  const disabled = state.busy || !state.ready || offline;
+  const [provider, setProvider] = useState<Provider>();
+  const handingOff = waitingForJournal && !state.busy;
+  const handOffStalled = useDebouncedValue(handingOff, HAND_OFF_LIMIT_MS, false) && handingOff;
+  useEffect(() => {
+    if (handOffStalled && !offline) {
+      reportError(new Error("Journal hand-off timed out"), "auth.journal_hand_off", { level: "warning" });
+    }
+  }, [handOffStalled, offline]);
+  const status: Status = handOffStalled
+    ? { kind: "failed" }
+    : state.busy || waitingForJournal
+      ? { kind: "busy", provider }
+      : // Offline, the device never becomes ready, so say so instead of spinning until the sheet is dismissed.
+        offline
+        ? { kind: "offline" }
+        : state.ready
+          ? { kind: "ready" }
+          : state.deviceFailed
+            ? { kind: "failed" }
+            : { kind: "connecting" };
+  const error = state.error ?? (status.kind === "failed" ? ACCOUNT_UPDATE_FAILED : undefined);
+  const signingIn = status.kind === "busy" ? status.provider : undefined;
+  const disabled = status.kind !== "ready";
   const googleDisabled = disabled || !state.googleAvailable;
   return (
     <View style={styles.root}>
@@ -53,16 +92,16 @@ export function SignInActions({ state }: { state: SignInState }) {
           }}
         />
       </View>
-      {state.busy ? null : offline ? (
+      {status.kind === "offline" ? (
         <Text style={styles.footnote}>Connect to the internet to sign in.</Text>
-      ) : !state.ready ? (
+      ) : status.kind === "connecting" || (status.kind === "busy" && !status.provider) ? (
         <View style={styles.progress}>
           <LoadingRing accessibilityLabel="Connecting to your account" />
         </View>
       ) : null}
-      {state.error && (
+      {error && (
         <Text selectable accessibilityRole="alert" style={styles.error}>
-          {state.error}
+          {error}
         </Text>
       )}
       <LegalNotice />

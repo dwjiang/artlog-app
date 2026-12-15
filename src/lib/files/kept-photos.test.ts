@@ -1,4 +1,4 @@
-import { keepPhotos, shrinkLibraryPhoto } from "./kept-photos";
+import { forgetRemovedPhotos, keepPhotos, shrinkLibraryPhoto } from "./kept-photos";
 
 const mockExisting = new Set<string>();
 const mockEvents: string[] = [];
@@ -10,13 +10,21 @@ const mockRequestPermissions = jest.fn();
 const mockSaveToPhotos = jest.fn();
 const mockReportError = jest.fn();
 const mockSettings = new Map<string, string>();
+const mockHeaderSizes = new Map<string, { width: number; height: number }>();
+const mockDecode = jest.fn();
 let mockMoveFailure = false;
 jest.mock("@/db/repos/settings", () => ({
   getSetting: async (key: string) => mockSettings.get(key),
   setSetting: async (key: string, value: string) => {
     mockSettings.set(key, value);
   },
+  listSettings: async (prefix: string) =>
+    [...mockSettings].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
+  removeSetting: async (key: string) => {
+    mockSettings.delete(key);
+  },
 }));
+jest.mock("./read-image-header", () => ({ readImageHeaderSize: (uri: string) => mockHeaderSizes.get(uri) }));
 
 jest.mock("./photos", () => ({ captureFileUri: (path: string) => `file:///documents/${path}` }));
 jest.mock("@/lib/settings/save-to-photos", () => ({ getSaveToPhotos: () => mockSaveToPhotos() }));
@@ -70,6 +78,7 @@ jest.mock("expo-image-manipulator", () => {
     ImageManipulator: {
       manipulate: (input: string | object) => ({
         renderAsync: async () => {
+          if (typeof input === "string") mockDecode(input);
           if (typeof input === "string" && !mockExisting.has(input)) throw new Error("missing file");
           return image(mockSizes.get(input as string) ?? { width: 0, height: 0 });
         },
@@ -92,6 +101,7 @@ beforeEach(() => {
   mockEvents.length = 0;
   mockSizes.clear();
   mockSettings.clear();
+  mockHeaderSizes.clear();
   mockMoveFailure = false;
   mockExisting.add(original);
   mockSizes.set(original, { width: 6048, height: 8064 });
@@ -232,4 +242,43 @@ it("recovers an interrupted file replacement on the next pass", async () => {
   expect(mockExisting.has(original)).toBe(true);
   expect(mockCreateAsset).not.toHaveBeenCalled();
   expect(mockSizes.get(original)).toEqual({ width: 1920, height: 2560 });
+});
+
+it("reports an original held back from Photos so a later pass retries it, without decoding it when its header is readable", async () => {
+  mockCreateAsset.mockRejectedValue(new Error("Photos unavailable"));
+  mockHeaderSizes.set(original, { width: 6048, height: 8064 });
+
+  await expect(keepPhotos([{ path: "photos/scan.jpeg", kind: "full" }])).resolves.toEqual(
+    new Set(["photos/scan.jpeg"]),
+  );
+  await keepPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
+
+  expect(mockCreateAsset).toHaveBeenCalledTimes(2);
+  expect(mockDecode).not.toHaveBeenCalled();
+  expect(mockExisting.has(original)).toBe(true);
+});
+
+it("settles a photo whose header is within the kept size without decoding it", async () => {
+  mockHeaderSizes.set(original, { width: 2560, height: 1920 });
+
+  await expect(keepPhotos([{ path: "photos/scan.jpeg", kind: "full" }])).resolves.toEqual(new Set());
+
+  expect(mockDecode).not.toHaveBeenCalled();
+  expect(mockSettings.get("kept-photo:photos/scan.jpeg")).toBe("1000:123");
+});
+
+it("forgets receipts for removed photos but keeps those still on the phone or mid-replace", async () => {
+  mockExisting.add("file:///documents/photos/swapping.jpeg.original");
+  mockSettings.set("kept-photo:photos/scan.jpeg", "1000:123");
+  mockSettings.set("kept-photo:photos/swapping.jpeg", "exported");
+  mockSettings.set("kept-photo:photos/removed.jpeg", "exported");
+  mockSettings.set("existing-photo-originals", "[]");
+
+  await forgetRemovedPhotos();
+
+  expect([...mockSettings.keys()]).toEqual([
+    "kept-photo:photos/scan.jpeg",
+    "kept-photo:photos/swapping.jpeg",
+    "existing-photo-originals",
+  ]);
 });

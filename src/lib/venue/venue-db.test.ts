@@ -11,6 +11,7 @@ let mockBundled: string;
 const mockQuery = jest.fn();
 const mockSnapshot = jest.fn();
 const mockReportError = jest.fn();
+let mockRemoveFailure: Error | undefined;
 
 jest.mock("@/lib/observability", () => ({
   reportError: (...args: unknown[]) => mockReportError(...args),
@@ -24,6 +25,7 @@ jest.mock("@/db/repos/settings", () => ({
     mockSettings.set(key, value);
   },
   removeSetting: async (key: string) => {
+    if (mockRemoveFailure) throw mockRemoveFailure;
     mockSettings.delete(key);
   },
 }));
@@ -130,6 +132,7 @@ beforeEach(() => {
   mockBundled = path.join(mockRoot, "bundle.db");
   table(mockBundled, 1);
   mockSettings.clear();
+  mockRemoveFailure = undefined;
   mockReportError.mockClear();
   mockSnapshot.mockReset();
   mockQuery.mockResolvedValue({ venues: [], checkpoint: 1, hasMore: false });
@@ -435,6 +438,22 @@ it("drops fetched changes with a replaced bundled table and fetches them again o
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
   expect(mockQuery).toHaveBeenLastCalledWith({ since: 1 });
   expect(await venueDb.venueNameById("new-gallery" as never)).toBe("Harbor Gallery");
+});
+
+it("fetches changes a new asset predates at once even when its first install stops before clearing the check time", async () => {
+  const live = await venueDb.openVenueDb();
+  await live.closeAsync();
+  mockSettings.set(venueDb.VENUE_TABLE_CHECKED_AT, String(Date.now()));
+  mockSettings.set("venueTableAssetHash", "previous-bundle");
+  loadModules();
+  mockRemoveFailure = new Error("disk I/O error");
+  await expect(venueDb.openVenueDb()).rejects.toThrow("disk I/O error");
+
+  mockRemoveFailure = undefined;
+  await venueDb.openVenueDb();
+  mockQuery.mockResolvedValue({ venues: [gallery], checkpoint: 7, hasMore: false });
+  await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
+  expect(mockQuery).toHaveBeenLastCalledWith({ since: 1 });
 });
 
 it("opens the shipped production asset with art museums discoverable and excluded museums retained for history", async () => {

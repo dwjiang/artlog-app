@@ -6,8 +6,7 @@ import { useWantToSee } from "@/lib/explore/want-to-see";
 import { reportError } from "@/lib/observability";
 
 import { EXHIBITION_REMINDER_PREFIX, exhibitionReminders, type ReminderShow } from "./exhibition-reminders";
-import { useNotificationPermission } from "./permission";
-import { useNotificationPreferences } from "./preferences";
+import { useReminderGate } from "./reminder-gate";
 
 /**
  * Keeps local reminders in step with the shows in Want to see, so saves from another device, changed dates and the
@@ -17,13 +16,9 @@ export function ExhibitionReminderSync() {
   const wantToSee = useWantToSee();
   const ids = useMemo(() => [...wantToSee.saved].sort(), [wantToSee.saved]);
   const { data } = useExhibitions(ids, { friends: false });
-  const permission = useNotificationPermission();
-  const { preferences } = useNotificationPreferences();
-  const wanted = permission === "granted" && preferences?.exhibitionReminders === true;
-  const disabled =
-    permission === "denied" || permission === "undetermined" || preferences?.exhibitionReminders === false;
+  const gate = useReminderGate("exhibitionReminders");
   // Only scheduling needs the saved catalog; a known opt-out cancels even while offline.
-  const settled = disabled || (wanted && wantToSee.ready && (ids.length === 0 || !!data));
+  const settled = gate === "off" || (gate === "on" && wantToSee.ready && (ids.length === 0 || !!data));
   // A content key, so location updates that rebuild the catalog leave the reminders alone.
   const shows = useMemo(
     () =>
@@ -48,7 +43,7 @@ export function ExhibitionReminderSync() {
     writes.current = writes.current
       .then(async () => {
         const now = Date.now();
-        const saved = wanted ? (JSON.parse(shows) as ReminderShow[]) : [];
+        const saved = gate === "on" ? (JSON.parse(shows) as ReminderShow[]) : [];
         const requests = saved.flatMap((show) => exhibitionReminders(show, now));
         requested = requests.length;
         const keep = new Set(requests.map((request) => request.identifier));
@@ -78,6 +73,6 @@ export function ExhibitionReminderSync() {
       .catch((cause: unknown) =>
         reportError(cause, "explore.reminders", { level: "warning", data: { step, requested, cancelled } }),
       );
-  }, [settled, wanted, shows]);
+  }, [settled, gate, shows]);
   return null;
 }

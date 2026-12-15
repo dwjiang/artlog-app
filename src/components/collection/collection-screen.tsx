@@ -24,15 +24,22 @@ function CollectionSession() {
   const [attempt, setAttempt] = useState(0);
   const [data, setData] = useState<ReturnType<typeof useCollectionData>>();
   const [mode, setMode] = useState<"collection" | "visits">("collection");
+  const [editing, setEditing] = useState(false);
+  // The wall editor hides the tab bar and its Done button lives on the wall, so no pane switch may leave it.
+  const showPane = useCallback(
+    (next: "collection" | "visits") => {
+      if (!editing) setMode(next);
+    },
+    [editing],
+  );
   const { view } = useLocalSearchParams<{ view?: string }>();
   useFocusEffect(
     useCallback(() => {
       if (view !== "wall" && view !== "visits") return;
-      setMode(view === "wall" ? "collection" : "visits");
+      showPane(view === "wall" ? "collection" : "visits");
       router.setParams({ view: undefined });
-    }, [view]),
+    }, [view, showPane]),
   );
-  const [editing, setEditing] = useState(false);
   const [search, setSearch] = useState("");
   return (
     <>
@@ -41,7 +48,7 @@ function CollectionSession() {
         <OwnedCollection
           data={data}
           mode={mode}
-          setMode={setMode}
+          setMode={showPane}
           editing={editing}
           setEditing={setEditing}
           search={search}

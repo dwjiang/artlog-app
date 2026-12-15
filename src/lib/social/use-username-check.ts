@@ -9,6 +9,11 @@ import { useSocialQuery } from "./use-social-query";
 
 export type UsernameCheck = "empty" | "invalid" | "not_allowed" | "checking" | "available" | "taken" | "unchecked";
 
+// A failed check stays submittable because the server still refuses a taken name; a running check is not.
+export function canSubmitUsername(check: UsernameCheck): boolean {
+  return check === "available" || check === "unchecked";
+}
+
 export function useUsernameCheck(username: string, scope: string): UsernameCheck {
   const valid = isUsername(username);
   const allowed = valid && isAllowedIdentity(username);

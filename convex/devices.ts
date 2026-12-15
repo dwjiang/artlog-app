@@ -12,7 +12,6 @@ import { limitKey } from "./lib/rateLimits";
 import { challengePurpose, devicePlatform } from "./lib/validators";
 import schema from "./schema";
 
-const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const NEW_DEVICE_TRUST_WEIGHT = 0.5;
 
 const deviceDoc = v.object({
@@ -149,7 +148,9 @@ export async function consumeChallenge(
     && challenge.authUserId === device.authUserId
     && challenge.purpose === purpose
     && challenge.usedAt === undefined
-    && now - challenge._creationTime < CHALLENGE_TTL_MS;
+    // The retention sweep deletes the row at this same deadline, so validity and cleanup cannot drift apart.
+    && challenge.expiresAt !== undefined
+    && now < challenge.expiresAt;
   if (!valid) throw new ConvexError({ code: "challenge_invalid" });
   await ctx.db.patch("attestChallenges", challenge._id, { usedAt: now });
 }

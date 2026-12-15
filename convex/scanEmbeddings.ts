@@ -65,6 +65,10 @@ export const expire = internalAction({
     withErrorReporting("scanEmbeddings.expire", async () => {
       let more = true;
       while (more) more = await ctx.runMutation(internal.scanEmbeddings.expireBatch, {});
+      let cursor: string | null = null;
+      do {
+        cursor = await ctx.runMutation(internal.placements.reassessReadyProposals, { cursor });
+      } while (cursor !== null);
       return null;
     }),
 });

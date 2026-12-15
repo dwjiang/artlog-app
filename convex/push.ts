@@ -1,6 +1,11 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
-import { groupNotifications, notificationSentence, type NotificationSummary } from "../shared/social/notifications";
+import {
+  BADGE_SCAN,
+  groupNotifications,
+  notificationSentence,
+  type NotificationSummary,
+} from "../shared/social/notifications";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -19,9 +24,9 @@ const MAX_SEND_ATTEMPTS = 3;
 const RETRY_BASE_MS = 30_000;
 // Expo suggests reading receipts about 15 minutes after sending and keeps them for a day.
 const RECEIPT_DELAY_MS = 15 * 60_000;
+const MAX_RECEIPT_CHECKS = 3;
 export const LIKE_PUSH_INTERVAL_MS = 60 * 60_000;
 const LIKE_SCAN = 100;
-const BADGE_SCAN = 100;
 const COMMENT_CHARACTERS = 180;
 const TOKEN = /^Expo(?:nent)?PushToken\[[\w-]{1,200}\]$/;
 
@@ -50,6 +55,12 @@ const deliveryArgs = {
   destinations: v.array(destination),
 };
 const receipt = v.object({ id: v.string(), token: v.string() });
+// A like batch claims the throttle in prepare and hands it back if no destination accepts the push.
+const likeThrottle = v.object({
+  engagementId: v.id("visitEngagement"),
+  pushedAt: v.number(),
+  previous: v.optional(v.number()),
+});
 
 export const register = mutation({
   args: {
@@ -108,15 +119,15 @@ export const prepare = internalMutation({
     if (tokens.length === 0) return null;
     const [item] = await resolveNotifications(ctx, recipient, [row], false);
     if (!item) return null;
-    const notificationIds =
+    const batch =
       row.event.kind === "visitLike"
         ? await likesSinceLastPush(ctx, recipient, row.event.publicationId)
-        : [notificationId];
-    if (!notificationIds?.length) return null;
+        : { notificationIds: [notificationId] };
+    if (!batch) return null;
     await ctx.scheduler.runAfter(0, internal.push.send, {
       recipientId: recipient._id,
       topic,
-      notificationIds,
+      ...batch,
       destinations: tokens,
       attempt: 1,
     });
@@ -136,8 +147,11 @@ export const eligibleMessages = internalQuery({
       const row = await ctx.db.get("notifications", id);
       if (row?.recipientId === recipientId) rows.push(row);
     }
-    const content = await compose(ctx, await resolveNotifications(ctx, recipient, rows, false));
+    const items = await resolveNotifications(ctx, recipient, rows, false);
+    const content = await compose(ctx, items);
     if (!content) return [];
+    // Expo has no idempotency key, so a resend after a lost answer would otherwise show up twice on the phone.
+    const collapseId = content.collapseId ?? `notification:${items[0].id}`;
     const badge = await unseenCount(ctx, recipient);
     const eligible: Message[] = [];
     for (const { deviceId, scopeRevision, to } of destinations) {
@@ -154,21 +168,27 @@ export const eligibleMessages = internalQuery({
         .query("pushTokens")
         .withIndex("by_deviceId", (q) => q.eq("deviceId", deviceId))
         .unique();
-      if (token?.token === to && token[topic]) eligible.push({ to, badge, ...content });
+      if (token?.token === to && token[topic]) eligible.push({ to, badge, ...content, collapseId });
     }
     return eligible;
   },
 });
 
 export const send = internalAction({
-  args: { ...deliveryArgs, attempt: v.number() },
+  args: { ...deliveryArgs, attempt: v.number(), likeThrottle: v.optional(likeThrottle) },
   returns: v.null(),
-  handler: async (ctx, { attempt, ...delivery }) => {
+  handler: async (ctx, { attempt, likeThrottle, ...delivery }) => {
+    const release = async () => {
+      if (likeThrottle) await ctx.runMutation(internal.push.releaseLikeThrottle, likeThrottle);
+    };
     let response: unknown;
     let messages: Message[];
     try {
       messages = await ctx.runQuery(internal.push.eligibleMessages, delivery);
-      if (messages.length === 0) return null;
+      if (messages.length === 0) {
+        await release();
+        return null;
+      }
       response = await postJson(
         SEND_URL,
         messages.map(({ url, ...fields }) => ({ ...fields, sound: "default", data: { url } })),
@@ -178,9 +198,11 @@ export const send = internalAction({
         await ctx.scheduler.runAfter(RETRY_BASE_MS * 2 ** (attempt - 1), internal.push.send, {
           ...delivery,
           attempt: attempt + 1,
+          likeThrottle,
         });
       } else {
         await reportBackendError(error, "push.send");
+        await release();
       }
       return null;
     }
@@ -194,21 +216,68 @@ export const send = internalAction({
       ticket.status === "ok" ? [{ id: ticket.id, token }] : [],
     );
     await settle(ctx, outcomes, "push.send");
-    if (receipts.length > 0) await ctx.scheduler.runAfter(RECEIPT_DELAY_MS, internal.push.checkReceipts, { receipts });
+    if (receipts.length === 0) await release();
+    else await ctx.scheduler.runAfter(RECEIPT_DELAY_MS, internal.push.checkReceipts, { receipts });
+    return null;
+  },
+});
+
+export const releaseLikeThrottle = internalMutation({
+  args: likeThrottle.fields,
+  returns: v.null(),
+  handler: async (ctx, { engagementId, pushedAt, previous }) => {
+    const counts = await ctx.db.get("visitEngagement", engagementId);
+    if (counts?.likePushedAt === pushedAt) {
+      await ctx.db.patch("visitEngagement", engagementId, { likePushedAt: previous });
+    }
+    return null;
+  },
+});
+
+/** Runs the like batch a throttled like deferred to the end of its hour. */
+export const prepareDeferredLikes = internalMutation({
+  args: { publicationId: v.id("sharedVisits") },
+  returns: v.null(),
+  handler: async (ctx, { publicationId }) => {
+    const counts = await engagement(ctx, publicationId);
+    if (counts?.deferredLikePushAt !== undefined) {
+      await ctx.db.patch("visitEngagement", counts._id, { deferredLikePushAt: undefined });
+    }
+    const publication = await ctx.db.get("sharedVisits", publicationId);
+    const recipient = publication && (await ctx.db.get("profiles", publication.profileId));
+    if (!recipient?.active) return null;
+    const tokens = await recipientTokens(ctx, recipient.accountId, "reactions");
+    if (tokens.length === 0) return null;
+    const batch = await likesSinceLastPush(ctx, recipient, publicationId);
+    if (!batch) return null;
+    await ctx.scheduler.runAfter(0, internal.push.send, {
+      recipientId: recipient._id,
+      topic: "reactions",
+      ...batch,
+      destinations: tokens,
+      attempt: 1,
+    });
     return null;
   },
 });
 
 // Apple answers after the ticket, so most unregistered tokens and every credential problem surface only here.
 export const checkReceipts = internalAction({
-  args: { receipts: v.array(receipt) },
+  args: { receipts: v.array(receipt), attempt: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { receipts }) => {
+  handler: async (ctx, { receipts, attempt = 1 }) => {
+    const recheck = async (pending: typeof receipts) => {
+      await ctx.scheduler.runAfter(RECEIPT_DELAY_MS, internal.push.checkReceipts, {
+        receipts: pending,
+        attempt: attempt + 1,
+      });
+    };
     let response: unknown;
     try {
       response = await postJson(RECEIPTS_URL, { ids: receipts.map(({ id }) => id) });
     } catch (error) {
-      await reportBackendError(error, "push.receipts");
+      if (retryable(error) && attempt < MAX_RECEIPT_CHECKS) await recheck(receipts);
+      else await reportBackendError(error, "push.receipts");
       return null;
     }
     const data = (response as { data?: Record<string, Ticket | undefined> }).data ?? {};
@@ -217,6 +286,9 @@ export const checkReceipts = internalAction({
       return ticket ? [{ token, ticket }] : [];
     });
     await settle(ctx, outcomes, "push.receipts");
+    // Expo leaves out receipts it has not produced yet.
+    const pending = receipts.filter(({ id }) => !data[id]);
+    if (pending.length > 0 && attempt < MAX_RECEIPT_CHECKS) await recheck(pending);
     return null;
   },
 });
@@ -314,12 +386,18 @@ async function compose(
   }
 }
 
-/** At most one like push per visit an hour; the next one counts every like since, newest liker first. */
+/**
+ * At most one like push per visit an hour; the next one counts every like since, newest liker first. Likes that land
+ * inside the hour defer one batch to its end.
+ */
 async function likesSinceLastPush(ctx: MutationCtx, recipient: Doc<"profiles">, publicationId: Id<"sharedVisits">) {
   const counts = await engagement(ctx, publicationId);
   const now = Date.now();
   const pushedAt = counts?.likePushedAt;
-  if (pushedAt !== undefined && now - pushedAt < LIKE_PUSH_INTERVAL_MS) return null;
+  const throttled = pushedAt !== undefined && now - pushedAt < LIKE_PUSH_INTERVAL_MS;
+  const deferredAt = counts?.deferredLikePushAt;
+  // The pending batch carries every like throttled before it runs; one an hour overdue never ran.
+  if (throttled && deferredAt !== undefined && now - deferredAt < LIKE_PUSH_INTERVAL_MS) return null;
   // Each batch stops at the grace cutoff; newer likes remain eligible for the next batch.
   const since = pushedAt === undefined ? 0 : pushedAt - PUSH_GRACE_MS;
   const through = now - PUSH_GRACE_MS;
@@ -347,8 +425,15 @@ async function likesSinceLastPush(ctx: MutationCtx, recipient: Doc<"profiles">, 
     if (row) notificationIds.push(row._id);
   }
   if (notificationIds.length === 0) return null;
-  if (counts) await ctx.db.patch("visitEngagement", counts._id, { likePushedAt: now });
-  return notificationIds;
+  if (!counts) return { notificationIds };
+  if (throttled) {
+    const at = pushedAt + LIKE_PUSH_INTERVAL_MS;
+    await ctx.db.patch("visitEngagement", counts._id, { deferredLikePushAt: at });
+    await ctx.scheduler.runAt(at, internal.push.prepareDeferredLikes, { publicationId });
+    return null;
+  }
+  await ctx.db.patch("visitEngagement", counts._id, { likePushedAt: now });
+  return { notificationIds, likeThrottle: { engagementId: counts._id, pushedAt: now, previous: pushedAt } };
 }
 
 // Matches the bell on Home, where likes on one visit count once.

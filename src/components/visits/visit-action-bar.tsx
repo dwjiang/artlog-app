@@ -42,7 +42,13 @@ export function VisitActionBar({
     >
       <ActionStack
         textActions={
-          <GalleryButton label="Discard visit" destructive fullWidth disabled={saving} onPress={onDiscard} />
+          <GalleryButton
+            label="Discard visit"
+            destructive
+            fullWidth
+            disabled={saving || disabled}
+            onPress={onDiscard}
+          />
         }
       >
         <GalleryButton

@@ -18,16 +18,20 @@ jest.mock("convex/react", () => ({
   ...jest.requireActual("convex/react"),
   useMutation: (mutation: never) =>
     jest.requireActual("convex/server").getFunctionName(mutation) === "visitCompanions:leave" ? mockLeave : jest.fn(),
+  useAction: () => jest.fn(),
+  useConvexConnectionState: () => ({ isWebSocketConnected: true }),
 }));
 const mockToast = jest.fn();
 jest.mock("@/lib/ui/toast", () => ({
+  ...jest.requireActual("@/lib/ui/toast"),
   showToast: (...args: unknown[]) => mockToast(...args),
   showErrorToast: (...args: unknown[]) => mockToast(...args),
 }));
+let mockSessionKey: string;
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => ({
     status: "ready",
-    key: "viewer",
+    key: mockSessionKey,
     token: "visit-token",
     profileId: "viewer",
     offline: false,
@@ -114,6 +118,7 @@ const restArgs = () => mockPages.mock.calls.at(-1)?.[1];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSessionKey = "viewer";
   mockVisit = { data: visit };
   mockPages.mockReturnValue(pages());
 });
@@ -324,4 +329,15 @@ it("lets a companion remove themselves from the visit", async () => {
   ]);
   expect(mockLeave).toHaveBeenCalledWith({ postId: "post-a" });
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Removed from this visit."));
+});
+
+it("opens the comments a notification asked for once, not again when the session changes", async () => {
+  const view = await render(<VisitScreen postId="post-a" openComments />);
+  await fireEvent.press(screen.getByRole("button", { name: "Close comments" }));
+  expect(screen.queryByRole("button", { name: "Close comments" })).toBeNull();
+  // Going offline and back online changes the session key, which remounts the card.
+  mockSessionKey = "viewer-online-again";
+  await view.rerender(<VisitScreen postId="post-a" openComments />);
+  expect(screen.getByText("The small details always win.")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Close comments" })).toBeNull();
 });

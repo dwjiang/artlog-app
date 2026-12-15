@@ -34,6 +34,29 @@ export type PhotoSessionDraft = {
   visit?: CaptureVisitChoice;
   saveInput?: SaveResultInput;
 };
+
+/** Any review left on a photo blocks saving until the owner keeps it or saves it separately. */
+export function hasUnreviewedPhotos(photos: readonly DraftPhoto[]): boolean {
+  return photos.some((photo) => !!photo.review);
+}
+
+export function keepPhoto({ review: _review, recognized: _recognized, ...photo }: DraftPhoto): DraftPhoto {
+  return photo;
+}
+
+/** Only a full view is checked against the artwork, so its review follows the kind. */
+export function withPhotoKind(photo: DraftPhoto, kind: PhotoKind): DraftPhoto {
+  if (photo.kind === kind) return photo;
+  const kept = keepPhoto(photo);
+  // A full view that skipped the recognition check waits for the owner's confirmation, like one past the check cap.
+  return kind === "full" ? { ...kept, kind, review: "uncertain" } : { ...kept, kind };
+}
+
+/** A check runs only inside the add-photos operation that wrote `checking`, so once that ends it can't finish. */
+export function settleInterruptedCheck(photo: DraftPhoto): DraftPhoto {
+  return photo.review === "checking" ? { ...photo, review: "uncertain" } : photo;
+}
+
 function key(owner: string, draftId: string) {
   return `photoDraft:${owner}:${draftId}`;
 }
@@ -49,13 +72,16 @@ export function readPhotoSession(owner: string, draftId: string): PhotoSessionDr
     return {
       ...parsed,
       photos: Array.isArray(parsed.photos)
-        ? parsed.photos.filter(
-            (photo) =>
-              typeof photo?.localId === "string"
-              && typeof photo?.path === "string"
-              && ["full", "detail", "label"].includes(photo?.kind)
-              && Number.isFinite(photo?.capturedAt),
-          )
+        ? parsed.photos
+            .filter(
+              (photo) =>
+                typeof photo?.localId === "string"
+                && typeof photo?.path === "string"
+                && ["full", "detail", "label"].includes(photo?.kind)
+                && Number.isFinite(photo?.capturedAt),
+            )
+            // Only a full view carries a review, and no check outlives the operation that started it.
+            .map((photo) => (photo.kind === "full" ? settleInterruptedCheck(photo) : keepPhoto(photo)))
         : [],
     };
   } catch (error) {

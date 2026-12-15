@@ -26,8 +26,12 @@ import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
 import { extractCaptureMeta } from "@/lib/capture/exif";
 import {
   clearPhotoDraft,
+  hasUnreviewedPhotos,
+  keepPhoto,
   readPhotoDraft,
   readPhotoSession,
+  settleInterruptedCheck,
+  withPhotoKind,
   writePhotoDraft,
   type DraftPhoto,
 } from "@/lib/capture/photo-draft";
@@ -36,6 +40,7 @@ import { keepPhotos, shrinkLibraryPhoto } from "@/lib/files/kept-photos";
 import { captureFileUri, persistArtworkPhoto } from "@/lib/files/photos";
 import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { reportError } from "@/lib/observability";
+import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
 import { showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
@@ -47,8 +52,11 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { CameraPermission } from "./camera-permission";
 import { CaptureContextButton } from "./capture-context-button";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
+import { useCameraSession } from "./use-camera-session";
 
 const MAX_CHECKS_PER_BATCH = 5;
+
+type PhotoOperation = "camera" | "library" | "saving" | "separating";
 
 export function AddPhotosScreen() {
   const params = useLocalSearchParams<{
@@ -103,12 +111,24 @@ function PhotoSession({
     () => readPhotoDraft(owner, draftId).find((photo) => photo.review)?.localId ?? "",
   );
   const [removed, setRemoved] = useState<DraftPhoto>();
-  const [operation, setOperation] = useState<"camera" | "library" | "saving" | "separating">();
-  const [ready, setReady] = useState(false);
+  const [operation, setOperation] = useState<PhotoOperation>();
+  const camera = useCameraSession();
   const [error, setError] = useState<string>();
   const busy = operation !== undefined;
   const focused = useIsFocused();
+  // The ref holds the lock between a press and the render that disables the buttons.
   const busyRef = useRef(false);
+  const begin = (next: PhotoOperation) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setOperation(next);
+    setError(undefined);
+    return true;
+  };
+  const finish = () => {
+    busyRef.current = false;
+    setOperation(undefined);
+  };
   const [appState, setAppState] = useState(AppState.currentState);
   useEffect(() => {
     const subscription = AppState.addEventListener("change", setAppState);
@@ -134,11 +154,8 @@ function PhotoSession({
     setPhotos(next);
   }
   async function acquire(source: "camera" | "library") {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    if (!begin(source)) return;
     const session = captureOwner();
-    setOperation(source);
-    setError(undefined);
     try {
       const sources: { uri: string; capturedAt: number }[] = [];
       if (source === "camera") {
@@ -181,7 +198,7 @@ function PhotoSession({
           capturedAt,
           ...(kind === "full" ? { review: check ? "checking" : "uncertain" } : {}),
         };
-        next.push(photo);
+        const index = next.push(photo) - 1;
         // Persist each photo before asking the camera for another one.
         update([...next]);
         if (check) {
@@ -189,7 +206,7 @@ function PhotoSession({
           const target = savedId ? await getSavedWork(savedId, owner) : undefined;
           const result = await checkAlbumPhoto(photo, target?.objectId ?? objectId);
           if (!session.isOwnerCurrent()) return;
-          Object.assign(photo, result);
+          next[index] = { ...photo, ...result };
           update([...next]);
         }
       }
@@ -198,11 +215,12 @@ function PhotoSession({
       reportError(error, "capture.add_photo", { data: { source } });
       setError("Could not add this photo. Try again.");
     } finally {
-      busyRef.current = false;
-      setOperation(undefined);
+      finish();
+      setPhotos((current) => current.map(settleInterruptedCheck));
     }
   }
-  const saveCapture = readPhotoSession(owner, draftId).saveInput?.capture;
+  const saveCapture = input?.capture;
+  const disclosed = useDisclosedContribution(saveCapture, savedId ? undefined : input?.contribution);
   // The visit's day is the scan's, as the context chip shows it; an added photo's own date (a library pick may be weeks old) does not move it.
   const contextCapturedAt = saveCapture?.capturedAt ?? photos[0]?.capturedAt;
   // The same choice the context chip shows, so a separate save lands in the visit the chip names. A save kept out of a
@@ -227,13 +245,11 @@ function PhotoSession({
   }
   async function done() {
     if (busyRef.current || newArtwork.completion) return;
-    if (photos.some((photo) => photo.review)) {
+    if (hasUnreviewedPhotos(photos)) {
       setError("Review the unconfirmed photos before saving.");
       return;
     }
-    busyRef.current = true;
-    setOperation("saving");
-    setError(undefined);
+    begin("saving");
     const session = captureOwner();
     try {
       if (savedId) {
@@ -268,22 +284,20 @@ function PhotoSession({
         await newArtwork.save({
           ...input,
           capture,
-          contribution: input.contribution ? { ...input.contribution, capture } : undefined,
+          contribution:
+            disclosed && input.contribution?.scanId === disclosed.scanId ? { ...disclosed, capture } : undefined,
         });
       }
     } catch (error) {
       reportError(error, "capture.save_photos");
       setError("Could not save the photos. Your draft is still here.");
     } finally {
-      busyRef.current = false;
-      setOperation(undefined);
+      finish();
     }
   }
   async function saveSeparately(photo: DraftPhoto) {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    if (!begin("separating")) return;
     const session = captureOwner();
-    setOperation("separating");
     try {
       const existing = photo.recognized
         ? (await listSavedWorks(owner)).find((work) => work.objectId === photo.recognized!.objectId)
@@ -335,13 +349,12 @@ function PhotoSession({
       reportError(error, "capture.save_separate_photo");
       setError("Could not save this photo separately. Your draft is still here.");
     } finally {
-      busyRef.current = false;
-      setOperation(undefined);
+      finish();
     }
   }
   const photoCount = photos.length + (savedId ? 0 : 1);
   const artist = target?.artist || input?.draft.artist;
-  const shares = !savedId && !!saveCapture && !!readPhotoSession(owner, draftId).saveInput?.contribution;
+  const message = error || newArtwork.error || camera.error;
   return (
     <SafeAreaScrollView
       style={styles.screen}
@@ -391,7 +404,7 @@ function PhotoSession({
           currentPhoto
             ? update(
                 photos.map((photo) =>
-                  photo.localId === currentPhoto.localId ? { ...photo, kind: value as PhotoKind } : photo,
+                  photo.localId === currentPhoto.localId ? withPhotoKind(photo, value as PhotoKind) : photo,
                 ),
               )
             : setKind(value as PhotoKind)
@@ -405,7 +418,7 @@ function PhotoSession({
           contentFit="contain"
         />
       ) : (
-        <CameraPermission compact loading={active && !ready && !error && !busy}>
+        <CameraPermission compact loading={active && !camera.ready && !camera.error && !busy}>
           <Sentry.Mask style={styles.camera}>
             <TapToFocusCamera
               device="back"
@@ -413,13 +426,13 @@ function PhotoSession({
               isActive={active}
               resizeMode="cover"
               orientationSource="interface"
-              onStarted={() => setReady(true)}
-              onStopped={() => setReady(false)}
+              onStarted={camera.started}
+              onStopped={camera.stopped}
               onError={(error) => {
                 reportError(error, "camera.start", {
                   data: { screen: "add_photos" },
                 });
-                setError("Camera unavailable. Add photos from your library.");
+                camera.failed("Camera unavailable. Add photos from your library.");
               }}
             />
           </Sentry.Mask>
@@ -450,11 +463,7 @@ function PhotoSession({
                 label="Keep with this artwork"
                 disabled={busy}
                 onPress={() =>
-                  update(
-                    photos.map((photo) =>
-                      photo.localId === currentPhoto.localId ? { ...photo, review: undefined } : photo,
-                    ),
-                  )
+                  update(photos.map((photo) => (photo.localId === currentPhoto.localId ? keepPhoto(photo) : photo)))
                 }
               />
               <GalleryButton
@@ -508,7 +517,7 @@ function PhotoSession({
             fullWidth
             busy={operation === "camera"}
             busyLabel={addingLabel}
-            disabled={!ready || busy || photos.length >= 99}
+            disabled={!camera.ready || busy || photos.length >= 99}
             onPress={() => {
               void acquire("camera");
             }}
@@ -577,9 +586,9 @@ function PhotoSession({
           }}
         />
       )}
-      {(error || newArtwork.error) && (
+      {message && (
         <ThemedText accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-          {error || newArtwork.error}
+          {message}
         </ThemedText>
       )}
       {photoCount > 0 && (
@@ -589,14 +598,14 @@ function PhotoSession({
           fullWidth
           busy={operation === "saving"}
           busyLabel="Saving photos…"
-          disabled={busy || !photoCount || photos.some((photo) => !!photo.review)}
+          disabled={busy || !photoCount || hasUnreviewedPhotos(photos)}
           onPress={() => {
             void done();
           }}
         />
       )}
       <ThemedText style={[styles.hint, { textAlign: "center" }]}>
-        {shares ? SHARING_NOTICE : "Only you can see these photos."}
+        {disclosed ? SHARING_NOTICE : "Only you can see these photos."}
       </ThemedText>
     </SafeAreaScrollView>
   );

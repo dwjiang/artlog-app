@@ -40,8 +40,9 @@ export function SavedRecognition({
     };
   }, []);
 
-  async function run(kind: "search" | "accept", objectId?: ObjectId) {
-    if (running.current || disabled) return;
+  const run = async (kind: "search" | "accept", objectId?: ObjectId) => {
+    // The error toast outlives the screen, so its Retry can arrive after the screen has closed.
+    if (!mounted.current || running.current || disabled) return;
     running.current = true;
     setBusy(kind === "search" ? "search" : objectId);
     onBusyChange(true);
@@ -62,7 +63,7 @@ export function SavedRecognition({
         onBusyChange(false);
       }
     }
-  }
+  };
 
   return (
     <View style={{ gap: Spacing.two }}>

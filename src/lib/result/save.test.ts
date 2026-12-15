@@ -11,7 +11,7 @@ import type { Quad } from "@/lib/capture/stages";
 import { contributeLabel } from "@/lib/label/contribute";
 import { formStateFromFlow } from "@/lib/label/fields";
 
-import { saveErrorMessage, saveResult } from "./save";
+import { chosenSaveContextChanged, saveErrorMessage, saveResult } from "./save";
 import { draftFromCandidate } from "./snapshot";
 import { toResultViewState } from "./state";
 
@@ -21,7 +21,7 @@ jest.mock("@/lib/label/contribute", () => ({
   contributionErrorMessage: () => "Couldn’t save to the shared index right now",
 }));
 const mockVisitByDefault = jest.fn();
-const mockVisitForSave = jest.fn();
+const mockLinkVisitForSave = jest.fn();
 let mockUuid = 0;
 
 jest.mock("@/db/client", () => ({
@@ -40,7 +40,7 @@ jest.mock("@/lib/account/collection-sync", () => ({
 let mockOpenVisitId: string | undefined;
 jest.mock("@/lib/venue/use-venue", () => ({
   visitByDefault: (...args: unknown[]) => mockVisitByDefault(...args),
-  visitForSave: (...args: unknown[]) => mockVisitForSave(...args),
+  linkVisitForSave: (...args: unknown[]) => mockLinkVisitForSave(...args),
   openVisitLocalId: () => mockOpenVisitId,
 }));
 jest.mock("@/lib/venue/venue-db", () => ({
@@ -179,6 +179,51 @@ it("does not share if saving fails or the capture moves to a different visit con
   expect(contributeLabel).not.toHaveBeenCalled();
 });
 
+describe("knowing before the save whether it shares the label", () => {
+  const otherMuseumVisit = "6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+  const discardedVisit = "6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e50";
+  beforeAll(async () => {
+    await upsertVisit({
+      localId: otherMuseumVisit,
+      venueId: "museum-other" as never,
+      venueName: "Other Museum",
+      visitedOn: "1970-01-01",
+      timeZone: "UTC",
+    });
+    await upsertVisit({
+      localId: discardedVisit,
+      venueId: capture.venueId,
+      venueName: "The Met",
+      visitedOn: "1970-01-01",
+      timeZone: "UTC",
+    });
+    discardVisit(discardedVisit);
+  });
+
+  it.each([
+    ["its own visit", {}, undefined, false],
+    ["its museum, which starts the visit", { visitLocalId: null }, undefined, false],
+    ["another museum's visit", {}, { kind: "visit", localId: otherMuseumVisit }, true],
+    ["no visit", {}, { kind: "none" }, true],
+    ["its museum after its visit was discarded", { visitLocalId: discardedVisit }, undefined, true],
+  ] as const)("agrees with the save for %s", async (_case, fields, visit, changed) => {
+    const moved = { ...capture, ...fields };
+    if (visit) updatePhotoSession(capture.owner, capture.photoPath, { visit });
+    expect(await chosenSaveContextChanged(moved)).toBe(changed);
+    const result = await saveResult({
+      capture: moved,
+      draft: draftFromCandidate(lilies),
+      contribution: { ...contribution, capture: { ...contribution.capture, ...fields } },
+    });
+    expect(result.contribution === undefined).toBe(changed);
+  });
+
+  it("shares nothing when the chosen visit is gone", async () => {
+    updatePhotoSession(capture.owner, capture.photoPath, { visit: { kind: "visit", localId: "deleted-visit" } });
+    expect(await chosenSaveContextChanged(capture)).toBe(true);
+  });
+});
+
 beforeAll(async () => {
   await upsertVisit({
     visitedOn: "1970-01-01",
@@ -190,7 +235,7 @@ beforeAll(async () => {
   });
 });
 
-/** The visit `visitForSave` starts for a venue-only capture: the controller's row, as the app's would be. */
+/** The visit `linkVisitForSave` starts for a venue-only capture: the controller's row, as the app's would be. */
 const STARTED_VISIT = "2b1c7e0a-0d3f-4c6e-9a1b-5d7e8f9a0b1c";
 
 beforeEach(() => {
@@ -206,7 +251,7 @@ beforeEach(() => {
   });
   mockVisitByDefault.mockReturnValue(true);
   mockOpenVisitId = undefined;
-  mockVisitForSave.mockImplementation(async (venueId: never, capturedAt: number) => {
+  mockLinkVisitForSave.mockImplementation(async (venueId: never, capturedAt: number) => {
     const visit = {
       localId: STARTED_VISIT,
       venueId,
@@ -218,7 +263,7 @@ beforeEach(() => {
     await upsertVisit(visit);
     // The controller opens the visit it starts, as the app's would.
     mockOpenVisitId = STARTED_VISIT;
-    return visit;
+    return { visit, outcome: "started" };
   });
 });
 
@@ -304,7 +349,7 @@ it("starts the museum visit for a venue-only capture, dated by the shutter, and 
   });
   await synced;
   expect(mockVisitByDefault).toHaveBeenCalledWith("museum-met", 1234);
-  expect(mockVisitForSave).toHaveBeenCalledWith("museum-met", 1234);
+  expect(mockLinkVisitForSave).toHaveBeenCalledWith("museum-met", 1234);
   expect(await getSavedWork(localId)).toMatchObject({
     title: "The Japanese Footbridge",
     venueId: "museum-met",
@@ -323,6 +368,20 @@ it("starts the museum visit for a venue-only capture, dated by the shutter, and 
   });
 });
 
+it("reports a join when the visit opened while the save waited, as the controller's plan decided", async () => {
+  const visitStartedMeanwhile = mockLinkVisitForSave.getMockImplementation()!;
+  mockLinkVisitForSave.mockImplementationOnce(async (...args: [never, number]) => ({
+    ...(await visitStartedMeanwhile(...args)),
+    outcome: "joined",
+  }));
+  const { completion } = await saveResult({
+    capture: { ...capture, visitLocalId: null, visitId: null },
+    view: toResultViewState(confidentScan),
+    draft: draftFromCandidate(lilies),
+  });
+  expect(completion.visitOutcome).toBe("joined");
+});
+
 it("saves a venue-only capture with no visit but its museum after the person ended the visit there today, still confirming the scan", async () => {
   mockVisitByDefault.mockReturnValue(false);
   const venueOnly = { ...capture, visitLocalId: null, visitId: null };
@@ -339,7 +398,7 @@ it("saves a venue-only capture with no visit but its museum after the person end
     contribution,
   });
   await synced;
-  expect(mockVisitForSave).not.toHaveBeenCalled();
+  expect(mockLinkVisitForSave).not.toHaveBeenCalled();
   expect(await getSavedWork(localId)).toMatchObject({
     visitLocalId: null,
     venueId: "museum-met",
@@ -378,7 +437,7 @@ it("keeps a museum save out of its visit when asked, still confirming the scan a
     { withoutVisit: true },
   );
   await synced;
-  expect(mockVisitForSave).not.toHaveBeenCalled();
+  expect(mockLinkVisitForSave).not.toHaveBeenCalled();
   expect(await getSavedWork(localId)).toMatchObject({
     visitLocalId: null,
     venueId: "museum-met",
@@ -404,7 +463,7 @@ it("starts the visit when the draft chooses the museum, even after an ending the
     draft: draftFromCandidate(lilies),
   });
   await synced;
-  expect(mockVisitForSave).toHaveBeenCalledWith("museum-met", 1234);
+  expect(mockLinkVisitForSave).toHaveBeenCalledWith("museum-met", 1234);
   expect(await getSavedWork(localId)).toMatchObject({
     visitLocalId: STARTED_VISIT,
     venueId: "museum-met",
@@ -436,7 +495,7 @@ it("does not start a visit when saving fails before the artwork is written", asy
       draft: draftFromCandidate(lilies),
     }),
   ).rejects.toThrow("Review your added photos before saving.");
-  expect(mockVisitForSave).not.toHaveBeenCalled();
+  expect(mockLinkVisitForSave).not.toHaveBeenCalled();
 });
 
 it("saves a typed title on an unidentified card with no object", async () => {
@@ -654,7 +713,7 @@ it("saves a capture whose visit was discarded with its museum and no visit", asy
   await result.synced;
   expect(await getSavedWork(result.localId)).toMatchObject({ visitLocalId: null, venueId: "museum-met" });
   expect(result.completion.visitOutcome).toBeUndefined();
-  expect(mockVisitForSave).not.toHaveBeenCalled();
+  expect(mockLinkVisitForSave).not.toHaveBeenCalled();
 });
 
 it("tells the user to pick another visit when the chosen draft visit no longer exists", async () => {
@@ -769,7 +828,7 @@ it("stops confirming a scan when saving a venue-only capture without its venue",
     view: toResultViewState(confidentScan),
     draft: draftFromCandidate(lilies),
   });
-  expect(mockVisitForSave).not.toHaveBeenCalled();
+  expect(mockLinkVisitForSave).not.toHaveBeenCalled();
   await result.synced;
   expect(mockMutation).toHaveBeenCalledWith(
     "collections:saveToCollection",

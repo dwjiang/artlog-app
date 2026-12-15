@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { Alert, type AlertButton } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import type { SocialSession } from "@/lib/social/use-social-session";
-import { dismissToast } from "@/lib/ui/toast";
+import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { LeaderboardScreen } from "./leaderboard-screen";
@@ -23,7 +23,7 @@ const mockSession = {
   key: "guest",
   profileId: undefined as Id<"profiles"> | undefined,
 };
-let mockVisibility = "off";
+let mockVisibility: string | undefined = "off";
 let mockRefreshing = false;
 let mockRows = [
   {
@@ -39,6 +39,7 @@ let mockRows = [
 ];
 const mockSettings = new Map<string, string>();
 let mockSheetDismiss: (() => void) | undefined;
+let mockSheetPresented: boolean | undefined;
 let mockSheetModifiers: { $type: string; isDisabled?: boolean }[] = [];
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -65,6 +66,7 @@ jest.mock("@expo/ui/swift-ui", () => {
       children: ReactNode;
     }) => {
       mockSheetDismiss = onDismiss;
+      mockSheetPresented = isPresented;
       return isPresented ? <View>{children}</View> : null;
     },
     Menu: ({ label, children }: { label: ReactNode; children: ReactNode }) => (
@@ -147,6 +149,7 @@ beforeEach(() => {
   mockSession.profileId = undefined;
   mockVisibility = "off";
   mockRefreshing = false;
+  mockSheetPresented = undefined;
   mockRows = [
     {
       profile: {
@@ -312,8 +315,75 @@ it("holds Cancel while a participation save is pending so a dismissed sheet neve
     finish();
   });
   await waitFor(() => expect(screen.queryByRole("header", { name: "Participation" })).toBeNull());
+  // Save closes the sheet the way Cancel does: the native sheet is told to dismiss, not torn down while presented.
+  expect(mockSheetPresented).toBe(false);
+  await act(() => mockSheetDismiss?.());
   await fireEvent.press(screen.getByRole("button", { name: "Join the leaderboard" }));
   expect(screen.getByRole("header", { name: "Participation" })).toBeOnTheScreen();
+});
+
+it("holds the sheet against a swipe while an unchanged participation choice saves", async () => {
+  mockSession.status = "ready";
+  mockVisibility = "global";
+  let finish!: () => void;
+  mockChange.mockReturnValueOnce(
+    new Promise<null>((resolve) => {
+      finish = () => resolve(null);
+    }),
+  );
+  const swipeLocked = () =>
+    mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
+  await render(<LeaderboardScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
+  expect(swipeLocked()).toBe(false);
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(swipeLocked()).toBe(true);
+  await act(async () => {
+    finish();
+  });
+  expect(mockChange).toHaveBeenCalledWith({ visibility: "global" });
+});
+
+it("keeps a cancelled sheet closed when its failed save is retried from the toast", async () => {
+  mockSession.status = "ready";
+  mockChange.mockRejectedValueOnce(new Error("offline"));
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  const toast = await renderHook(useToast);
+  await render(<LeaderboardScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Join the leaderboard" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Friends only" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(toast.result.current).toMatchObject({ action: { label: "Retry" } });
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
+  await act(() => buttons.find((button) => button.text === "Discard Edits")?.onPress?.());
+  expect(mockSheetPresented).toBe(false);
+  let finish!: () => void;
+  mockChange.mockReturnValueOnce(
+    new Promise<null>((resolve) => {
+      finish = () => resolve(null);
+    }),
+  );
+  await act(() => toast.result.current?.action?.onPress());
+  expect(mockChange).toHaveBeenLastCalledWith({ visibility: "friends" });
+  expect(mockSheetPresented).toBe(false);
+  expect(screen.queryByRole("header", { name: "Participation" })).toBeNull();
+  await act(async () => {
+    finish();
+  });
+  expect(mockSheetPresented).toBe(false);
+  alert.mockRestore();
+});
+
+it("claims no participation choice before the saved one loads", async () => {
+  mockSession.status = "ready";
+  mockVisibility = undefined;
+  await render(<LeaderboardScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
+  for (const name of ["Off", "Friends only", "Friends & Global"]) {
+    expect(screen.getByRole("button", { name })).not.toBeSelected();
+  }
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
 it("keeps a failed participation change available for retry", async () => {
@@ -375,4 +445,15 @@ it("refreshes the board when pulled and keeps an empty board's message while it 
   expect(lastRefreshControl().refreshing).toBe(true);
   expect(screen.getByText("No friends on this leaderboard yet.")).toBeOnTheScreen();
   expect(screen.queryByLabelText("Opening leaderboard…")).toBeNull();
+});
+
+it("opens the stored audience without first reading the default Friends board", async () => {
+  mockSession.status = "ready";
+  mockSettings.set("leaderboard-choice", JSON.stringify({ audience: "global", metric: "artworks" }));
+  await render(<LeaderboardScreen />);
+  expect(
+    await screen.findByRole("button", { name: "Rank 1, Ada, 4 artworks. Open public profile." }),
+  ).toBeOnTheScreen();
+  expect(mockQuery).toHaveBeenCalledWith("leaderboards:list", { audience: "global", metric: "artworks" });
+  expect(mockQuery).not.toHaveBeenCalledWith("leaderboards:list", { audience: "friends", metric: "visits" });
 });

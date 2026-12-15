@@ -211,6 +211,19 @@ it("keeps dismissed likers within a 150-query budget and rechecks access when re
   }
 });
 
+it("rejects a delayed dismissal or Undo from a different account scope", async () => {
+  const t = harness();
+  const previous = await socialUser(t, "previous");
+  const viewer = await socialUser(t, "viewer");
+  const { profileId } = await socialUser(t, "other");
+  const stale = { profileId, scope: previous.scope };
+  const changed = { data: { code: "sync_scope_changed" } };
+  await expect(viewer.as.mutation(api.suggestions.dismiss, stale)).rejects.toMatchObject(changed);
+  await viewer.as.mutation(api.suggestions.dismiss, { profileId, scope: viewer.scope });
+  await expect(viewer.as.mutation(api.suggestions.restore, stale)).rejects.toMatchObject(changed);
+  await viewer.as.mutation(api.suggestions.restore, { profileId, scope: viewer.scope });
+});
+
 it("leaves out friends, incoming and day-old requests, blocks and dismissals, and restores a dismissal", async () => {
   const t = harness();
   const viewer = await socialUser(t, "viewer");

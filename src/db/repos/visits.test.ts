@@ -1,9 +1,18 @@
+import { eq } from "drizzle-orm";
+
 import { db } from "@/db/client";
-import { artworkEncounters, artworkPhotos, pendingScans, savedWorks, visits } from "@/db/schema";
+import { artworkEncounters, artworkPhotos, pendingScans, savedWorks, settings, visits } from "@/db/schema";
 import { onCollectionChange } from "@/lib/account/sync-events";
+import { parseSeenVisits, seenVisitsKey } from "@/lib/journal/visit-seen";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import { addArtworkPhoto, linkArtworkVisit } from "./artwork-album";
+import {
+  acknowledgeAlbum,
+  addArtworkPhoto,
+  linkArtworkVisit,
+  pendingAlbum,
+  selectArtworkEncounters,
+} from "./artwork-album";
 import * as repo from "./visits";
 
 jest.mock("@/db/client", () => ({
@@ -22,6 +31,27 @@ const visit = {
 beforeEach(async () => {
   await db.delete(savedWorks);
   await db.delete(visits);
+});
+
+it("uses the latest saved day for a museum move and clamps it to the destination's today", async () => {
+  jest.useFakeTimers().setSystemTime(Date.parse("2024-02-29T10:00:00Z"));
+  try {
+    const museum = { venueId: "island" as Id<"museums">, venueName: "Island Museum", timeZone: "Pacific/Niue" };
+    await repo.upsertVisit(visit);
+    await repo.upsertVisit({ ...visit, localId: second });
+    await repo.moveVisit(first, {
+      venueId,
+      venueName: visit.venueName,
+      timeZone: visit.timeZone,
+      visitedOn: "2024-02-20",
+    });
+    await repo.moveVisit(first, museum);
+    await repo.moveVisit(second, museum);
+    expect(await repo.getVisit(first)).toMatchObject({ ...museum, visitedOn: "2024-02-20" });
+    expect(await repo.getVisit(second)).toMatchObject({ ...museum, visitedOn: "2024-02-28" });
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it("ends repeat visits at their latest capture, ignoring other visits and removed photos or encounters", async () => {
@@ -250,6 +280,46 @@ it("applies a discard made on another device", async () => {
   expect(await repo.getVisit(first, undefined, { discarded: true })).toMatchObject({ deletedAt: 5, syncedAt: 6 });
 });
 
+it("unlinks artworks from a visit discarded on another device, including a link whose push is in flight", async () => {
+  const owner = "account:me";
+  const remote = {
+    visibility: "public" as const,
+    _id: "remote" as never,
+    _creationTime: 1,
+    owner: { kind: "device" as const, deviceId: "device" as never },
+    localId: first,
+    venueId,
+    venueName: "Museum",
+    visitedOn: visit.visitedOn,
+    timeZone: "UTC",
+    updatedAt: 2,
+    updatedBy: "device" as never,
+    changeVersion: 1,
+  };
+  await repo.upsertVisitsFromRemote([remote], owner);
+  const work = { owner, title: "Painting", artist: "Artist", savedAt: 1, syncedAt: 1 };
+  await db.insert(savedWorks).values([
+    { ...work, localId: "synced-link" },
+    { ...work, localId: "new-link" },
+  ]);
+  await db.insert(artworkEncounters).values([
+    { owner, savedLocalId: "synced-link", visitLocalId: first, syncedAt: 3 },
+    { owner, savedLocalId: "new-link", visitLocalId: first },
+  ]);
+  const inFlight = pendingAlbum(owner);
+  await repo.upsertVisitsFromRemote([{ ...remote, deletedAt: 5, updatedAt: 6, changeVersion: 2 }], owner);
+  // The server answers the in-flight live link with the discard's tombstone unchanged, so no later page repeats it.
+  acknowledgeAlbum(inFlight, owner);
+  expect(selectArtworkEncounters(owner).all()).toEqual([]);
+  expect(await db.select().from(artworkEncounters)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ savedLocalId: "synced-link", deletedAt: 5, syncedAt: 3 }),
+      expect.objectContaining({ savedLocalId: "new-link", deletedAt: 5, syncedAt: expect.any(Number) }),
+    ]),
+  );
+  expect(pendingAlbum(owner).encounters).toEqual([]);
+});
+
 it("defaults new visits to Public and preserves an explicit Private choice across later saves", async () => {
   await repo.upsertVisit(visit);
   expect(await repo.getVisit(first)).toMatchObject({ visibility: "public" });
@@ -282,6 +352,74 @@ it("finds the visit at a museum on a day, latest started first, and only open on
   expect(await repo.findVisitOnDay(venueId, "2024-02-29", undefined, { open: true })).toBeUndefined();
   expect(await repo.findVisitOnDay(venueId, "2024-02-29", "account:other")).toBeUndefined();
   expect(await repo.findVisitOnDay(venueId, "2024-03-01")).toBeUndefined();
+});
+
+it("lists the visits still open, never one logged by hand without times, ended, discarded or another owner's", async () => {
+  const owner = "account:me";
+  const noon = Date.parse("2024-02-29T12:00Z");
+  const [ended, discarded, theirs] = [3, 4, 5].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  await repo.upsertVisit({ ...visit, startedAt: noon }, owner);
+  await repo.upsertVisit({ ...visit, localId: second }, owner);
+  await repo.upsertVisit({ ...visit, localId: ended, startedAt: noon, endedAt: noon + 1 }, owner);
+  await repo.upsertVisit({ ...visit, localId: discarded, startedAt: noon }, owner);
+  repo.discardVisit(discarded, owner);
+  await repo.upsertVisit({ ...visit, localId: theirs, startedAt: noon }, "account:other");
+  expect(await repo.listOpenVisits(owner)).toEqual([expect.objectContaining({ localId: first, startedAt: noon })]);
+});
+
+it("counts a visit the server sends already ended as seen, so only one that ends on this device is new", async () => {
+  const owner = "account:seen";
+  const noon = Date.parse("2024-02-29T12:00Z");
+  const [arrivedEnded, endedElsewhere, endsHere] = [3, 4, 5].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const remote = {
+    visibility: "public" as const,
+    _id: "remote" as never,
+    _creationTime: 1,
+    owner: { kind: "device" as const, deviceId: "device" as never },
+    venueId,
+    venueName: "Museum",
+    visitedOn: visit.visitedOn,
+    timeZone: "UTC",
+    startedAt: noon,
+    updatedAt: noon + 10,
+    updatedBy: "device" as never,
+    changeVersion: 1,
+  };
+  const seen = async () =>
+    new Set(
+      parseSeenVisits(
+        (
+          await db
+            .select()
+            .from(settings)
+            .where(eq(settings.key, seenVisitsKey(owner)))
+        )[0]?.value,
+      ),
+    );
+  await repo.upsertVisitsFromRemote(
+    [
+      { ...remote, localId: arrivedEnded, endedAt: noon + 5 },
+      { ...remote, localId: endedElsewhere },
+      { ...remote, localId: endsHere },
+    ],
+    owner,
+  );
+  expect(await seen()).toEqual(new Set([arrivedEnded]));
+
+  await repo.patchVisit(endsHere, { endedAt: noon + 7 }, owner);
+  const { revision } = (await repo.getVisit(endsHere, owner))!;
+  await repo.markVisitsSynced(
+    [{ localId: endsHere, visitId: "remote" as never, revision, updatedAt: noon + 20, updatedBy: "device" as never }],
+    owner,
+  );
+  await repo.upsertVisitsFromRemote(
+    [
+      { ...remote, localId: endedElsewhere, endedAt: noon + 6, updatedAt: noon + 30 },
+      { ...remote, localId: endsHere, endedAt: noon + 7, updatedAt: noon + 30 },
+    ],
+    owner,
+  );
+  expect(await seen()).toEqual(new Set([arrivedEnded, endedElsewhere]));
 });
 
 it("moves a visit to another museum and day with its saves and unsent scans, keeping its clock times", async () => {

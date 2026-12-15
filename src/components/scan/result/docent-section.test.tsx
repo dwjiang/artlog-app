@@ -175,6 +175,21 @@ describe("while the backend is still writing", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("waits afresh for a new run after a stalled one wrote its story", async () => {
+    const onRetry = jest.fn(async () => {});
+    const view = await render(<DocentSection title="About this work" status="writing" onRetry={onRetry} />);
+    await act(() => {
+      jest.advanceTimersByTime(DOCENT_WAIT_MS);
+    });
+    expect(mockToast).toHaveBeenCalledTimes(1);
+    await view.rerender(
+      <DocentSection title="About this work" status="ready" docent={docent} factSheet={factSheet} onRetry={onRetry} />,
+    );
+    await view.rerender(<DocentSection title="About this work" status="writing" onRetry={onRetry} />);
+    expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps one toast when a stalled run then fails on the server", async () => {
     const onRetry = jest.fn(async () => {});
     const view = await render(<DocentSection title="About this work" status="writing" onRetry={onRetry} />);

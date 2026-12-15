@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { AppState, type AppStateStatus } from "react-native";
 
 import * as visits from "@/db/repos/visits";
 import { anonymousOwner, switchOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { onCollectionChange } from "@/lib/account/sync-events";
+import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { useNoteEdited, VisitNotes } from "./visit-notes";
 
@@ -47,6 +48,7 @@ beforeEach(async () => {
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+  dismissToast();
 });
 
 async function notifyVisitChange() {
@@ -223,6 +225,40 @@ it("keeps a failed draft visible and retries without more typing", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Retry save" }));
   await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("Keep this draft"));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("tells the person when the note could not be saved as it closed, and retries it from the toast", async () => {
+  const toast = await renderHook(useToast);
+  const save = jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("Storage unavailable"));
+  const view = await render(<Notes />);
+  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
+  await fireEvent.changeText(await screen.findByLabelText("Notes"), "Parting thought");
+  await view.unmount();
+  await waitFor(() => expect(toast.result.current?.message).toBe("Couldn’t save your note."));
+  save.mockRestore();
+  await act(() => toast.result.current?.action?.onPress());
+  await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("Parting thought"));
+});
+
+it("does not report a failed save that the closing save of the newest text recovers", async () => {
+  const toast = await renderHook(useToast);
+  let fail!: (cause: Error) => void;
+  jest.spyOn(visits, "patchVisit").mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  const view = await render(<Notes />);
+  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
+  const input = await screen.findByLabelText("Notes");
+  await fireEvent.changeText(input, "First draft");
+  await fireEvent(input, "blur");
+  await fireEvent.changeText(input, "Newest draft");
+  await view.unmount();
+  await act(async () => fail(new Error("Storage unavailable")));
+  await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("Newest draft"));
+  expect(toast.result.current).toBeUndefined();
 });
 
 it("saves the previous owner’s draft only to their journal when switching accounts", async () => {

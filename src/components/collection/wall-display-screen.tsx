@@ -6,7 +6,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { FormSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
@@ -16,6 +16,7 @@ import { reportError } from "@/lib/observability";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { constrainLayout, wallAspect, type WallFrame } from "@/lib/wall/wall-layout";
+import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
 import { WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
 
 import { ArtworkQueryState } from "./artwork-query-state";
@@ -65,9 +66,13 @@ function WallDisplay({ work }: { work: SavedWork }) {
       await wall.repository.publishLayout();
     } catch (cause) {
       reportError(cause, "wall.layout.publish", { data: failureDetails(cause) });
-      wall.setError("Your wall change was not saved. Tap Retry to save these changes.");
+      wall.setError(wallSaveError(cause, "Your wall change was not saved. Tap Retry to save these changes."));
     }
   }
+  const discardLayout = () => {
+    wall.repository.discardDrafts();
+    wall.setError(undefined);
+  };
   function change(patch: { frame?: WallFrame; photoLocalId?: string }) {
     if (!wall.draft || !hung || wall.pending) return;
     const { photoLocalId, ...layout } = patch;
@@ -160,14 +165,19 @@ function WallDisplay({ work }: { work: SavedWork }) {
           <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
             {wall.error}
           </Text>
-          <GalleryButton
-            label="Retry"
-            disabled={wall.pending}
-            onPress={() => {
-              if (wall.layoutDraft) void saveLayout();
-              else void wall.refresh();
-            }}
-          />
+          <View style={styles.actions}>
+            <GalleryButton
+              label="Retry"
+              disabled={wall.pending}
+              onPress={() => {
+                if (wall.layoutDraft) void saveLayout();
+                else void wall.refresh();
+              }}
+            />
+            {wall.layoutDraft && isWallConflict(wall.error) && (
+              <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discardLayout} />
+            )}
+          </View>
         </View>
       )}
       {wall.pending && <LoadingRing accessibilityLabel="Saving wall changes…" />}
@@ -187,4 +197,5 @@ const styles = StyleSheet.create({
   },
   label: { fontSize: 16, fontWeight: "600", color: Gallery.ink },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
+  actions: { flexDirection: "row", flexWrap: "wrap", columnGap: Spacing.three },
 });

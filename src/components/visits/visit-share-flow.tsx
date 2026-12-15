@@ -106,8 +106,9 @@ function ShareProvider({ visit }: { visit: VisitSummary }) {
   }, [controller, token, generation, visit.owner]);
   const [edited, setEdited] = useState(false);
   const edit: Sharing["controller"]["edit"] = (patch) => {
-    setEdited(true);
-    controller.edit(patch);
+    const applied = controller.edit(patch);
+    if (applied) setEdited(true);
+    return applied;
   };
   return (
     <ShareContext value={{ sharing, visit, edit, edited }}>
@@ -140,7 +141,7 @@ function GuestVisitSignIn({ visitId }: { visitId: string }) {
 async function publishVisit(notes: VisitNotesHandle | null, controller: Sharing["controller"]) {
   if (!notes) return false;
   const reviewed = notes.text().trim();
-  return (await notes.save()) && controller.publish(reviewed);
+  return (await notes.save()) && (await controller.publish(reviewed)) === "published";
 }
 export function VisitShareScreen() {
   const { sharing, visit, edit, edited } = useShareFlow();
@@ -173,7 +174,9 @@ export function VisitShareScreen() {
   if (!visit.owner.startsWith("account:")) {
     return <GuestVisitSignIn visitId={visit.localId} />;
   }
-  if (sharing.profileRequired) {
+  // The form stays until it reports the profile created: a background reload that settles first must not unmount it,
+  // which would drop the typed fields or skip the photo upload.
+  if (sharing.profileRequired || creatingProfile) {
     return creatingProfile ? (
       <ProfileForm
         introduction="Create a profile so people can recognize you. You choose what to share before you post."

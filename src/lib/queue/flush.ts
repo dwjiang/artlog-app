@@ -20,7 +20,13 @@ export type FlushDependencies = {
   listFlushable(modelVersion: string): Promise<PendingScan[]>;
   listPendingLabels(): Promise<PendingScan[]>;
   clearPendingLabel(localId: string, label: LabelInput): Promise<void>;
-  recordLabelFailure: FlushDependencies["recordFailure"];
+  recordLabelFailure(
+    localId: string,
+    error: string,
+    options: { countAttempt: boolean; final: boolean },
+  ): Promise<{ status: PendingScanStatus; attempts: number }>;
+  /** A label failure that running the same label again would repeat. */
+  isFinalLabelError?(error: unknown): boolean;
   markIdentifying(localId: string): Promise<boolean>;
   recordResult(localId: string, response: IdentifyResponse): Promise<void>;
   recordFailure: (
@@ -41,6 +47,7 @@ export type FlushDependencies = {
 export type Flusher = {
   start(): Promise<void>;
   flush(): Promise<void>;
+  retry(): Promise<void>;
   stop(): void;
 };
 
@@ -57,8 +64,8 @@ export function createFlusher(deps: FlushDependencies): Flusher {
   let rerun = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const backoff = {
-    identify: { transientFailures: 0, pauseUntil: 0, stuck: createStuckRetryTracker() },
-    label: { transientFailures: 0, pauseUntil: 0, stuck: createStuckRetryTracker() },
+    identify: { transientFailures: 0, pauseUntil: 0, serverRetryAt: 0, stuck: createStuckRetryTracker() },
+    label: { transientFailures: 0, pauseUntil: 0, serverRetryAt: 0, stuck: createStuckRetryTracker() },
   };
   const retryAt = new Map<string, number>();
   let active = false;
@@ -190,10 +197,12 @@ export function createFlusher(deps: FlushDependencies): Flusher {
         } catch (error) {
           if (!isCurrent()) return;
           const transient = isTransientError(error);
-          const recordFailure = labelTask ? deps.recordLabelFailure : deps.recordFailure;
-          const { status, attempts } = await recordFailure(row.localId, errorMessage(error), {
-            countAttempt: !transient,
-          });
+          const { status, attempts } = labelTask
+            ? await deps.recordLabelFailure(row.localId, errorMessage(error), {
+                countAttempt: !transient,
+                final: !transient && !!deps.isFinalLabelError?.(error),
+              })
+            : await deps.recordFailure(row.localId, errorMessage(error), { countAttempt: !transient });
           if (!transient) {
             reportError(error, `queue.${task}`, { data: { attempts, status, step } });
           }
@@ -202,8 +211,11 @@ export function createFlusher(deps: FlushDependencies): Flusher {
               task,
               reason: "transient_failure",
             });
-            taskBackoff.pauseUntil =
-              Date.now() + Math.max(backoffMs(++taskBackoff.transientFailures), rateLimitRetryAfterMs(error) ?? 0);
+            taskBackoff.serverRetryAt = Date.now() + (rateLimitRetryAfterMs(error) ?? 0);
+            taskBackoff.pauseUntil = Math.max(
+              Date.now() + backoffMs(++taskBackoff.transientFailures),
+              taskBackoff.serverRetryAt,
+            );
             // Transient failures are never reported, so a server answer that keeps pausing the queue is reported once.
             if (taskBackoff.stuck.recordFailure(error)) {
               reportError(new Error("Scan queue is stuck"), `queue.${task}.stuck`, {
@@ -266,6 +278,12 @@ export function createFlusher(deps: FlushDependencies): Flusher {
       return flush();
     },
     flush,
+    // Reconnect, foreground and manual retries are fresh chances: they end a backoff pause early, but a server retry
+    // delay still holds and the failure count stays, so a repeated failure resumes the longer pause.
+    retry() {
+      for (const taskBackoff of Object.values(backoff)) taskBackoff.pauseUntil = taskBackoff.serverRetryAt;
+      return flush();
+    },
     stop() {
       active = false;
       generation++;
