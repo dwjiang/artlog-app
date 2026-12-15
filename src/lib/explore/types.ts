@@ -31,6 +31,8 @@ export type Exhibition = {
   image?: { uri: string; label: string };
   /** What the show mainly displays, when the listing read could tell. */
   category?: ExhibitionCategory;
+  /** A one- or two-sentence summary from the show's pages; only shows looked up by ID carry it. */
+  description?: string;
   /** Friends who want to see it, most recent first. */
   friends: ExploreFriend[];
 };

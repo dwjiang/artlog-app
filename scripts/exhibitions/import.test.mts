@@ -212,6 +212,22 @@ await test("checks a supplied category on import and readback while allowing old
   assert.throws(() => prepareImport(withCategory("unknown"), museums), /category/);
 });
 
+await test("checks a supplied description on import and readback while allowing older files to omit it", () => {
+  const withDescription = (description: unknown) => ({
+    ...input,
+    exhibitions: [{ ...input.exhibitions[0], description }, ...input.exhibitions.slice(1)],
+  });
+  const rows = prepareImport(withDescription("Photographs of coastal light."), museums).records;
+  assert.equal(rows[0].description, "Photographs of coastal light.");
+  assert.ok(!("description" in rows[1]));
+  verifyReadback(rows, rows);
+  verifyReadback(prepareImport(input, museums).records, rows);
+  assert.throws(() => verifyReadback(rows, [{ ...rows[0], description: "Paintings." }, ...rows.slice(1)]), /differs/);
+  for (const invalid of [" Padded.", "Two\nlines.", "x".repeat(301), "", 42]) {
+    assert.throws(() => prepareImport(withDescription(invalid), museums), /description/);
+  }
+});
+
 await test("carries a show's preview image through import and requires it back exactly", () => {
   const withImage = structuredClone(input);
   withImage.exhibitions[0] = { ...withImage.exhibitions[0], imageUrl: "https://cdn.museum-0.example/tides.jpg" };
