@@ -67,6 +67,7 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
     >
       <ArtworkFrame
         uri={work.thumbnailUrl && pageSizedImage(work.thumbnailUrl)}
+        title={work.title}
         accessibilityLabel={`${work.title} by ${work.artist}`}
         unavailableText="No public-domain image"
         onError={(message) =>

@@ -33,6 +33,23 @@ it("puts the owner's photo above the museum image with the work's details, choos
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
+it("replaces only the failed picture's badge with its unavailable message", async () => {
+  await render(
+    <MatchPreviewScreen previewId={storeMatchPreview({ candidate: bridge, photoUri, onChoose: jest.fn() })} />,
+  );
+  await fireEvent(screen.getByLabelText("Museum image of The Japanese Footbridge"), "error", {
+    nativeEvent: { error: "Unavailable" },
+  });
+  expect(screen.getByText("Museum image unavailable")).toBeOnTheScreen();
+  expect(screen.queryByText("Museum image", { includeHiddenElements: true })).toBeNull();
+  expect(screen.getByText("Your photo", { includeHiddenElements: true })).toBeOnTheScreen();
+  await fireEvent(screen.getByLabelText("Your photo of this painting"), "error", {
+    nativeEvent: { error: "Unavailable" },
+  });
+  expect(screen.getByText("Photo unavailable")).toBeOnTheScreen();
+  expect(screen.queryByText("Your photo", { includeHiddenElements: true })).toBeNull();
+});
+
 it("names a visitor's photo as the source of a tentative match", async () => {
   const tentative = { ...bridge, identityStatus: "tentative" as const };
   await render(

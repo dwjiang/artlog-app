@@ -3,6 +3,7 @@ import { useNetworkState } from "expo-network";
 import { useState } from "react";
 import { StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 
+import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ImageSkeleton } from "@/components/loading-skeleton";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
@@ -41,7 +42,6 @@ export function SavedWorkImage({
         ? width / frame.aspectRatio
         : 0);
   const compact = width < 120 * fontScale || height < 96 * fontScale;
-  const status = path ? "Image unavailable" : "No photo";
   return (
     <View
       style={[styles.container, style]}
@@ -71,11 +71,13 @@ export function SavedWorkImage({
         />
       ) : !path && syncing ? (
         <PhotoDownload title={title} compact={compact} />
+      ) : !path ? (
+        <ImagePlaceholder subject="artwork" seed={title} label={`${title}: no photo`} style={StyleSheet.absoluteFill} />
       ) : (
         <View
           accessible
           accessibilityRole="image"
-          accessibilityLabel={`${title}: ${status.toLowerCase()}`}
+          accessibilityLabel={`${title}: image unavailable`}
           style={[StyleSheet.absoluteFill, styles.placeholder, compact && { padding: 0 }]}
         >
           <Image
@@ -91,7 +93,7 @@ export function SavedWorkImage({
               themeColor="textSecondary"
               style={{ textAlign: "center" }}
             >
-              {status}
+              Image unavailable
             </ThemedText>
           )}
         </View>

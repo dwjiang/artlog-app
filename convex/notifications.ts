@@ -1,4 +1,4 @@
-import { ConvexError, type Infer, v } from "convex/values";
+import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 
 import { pageArgs, pagination } from "../shared/journal/contracts";
 import { displayMedia, publicProfile, relationship } from "../shared/social/contracts";
@@ -23,6 +23,7 @@ const base = {
 const visit = {
   postId: v.string(),
   venue: v.string(),
+  artworkTitle: v.optional(v.string()),
   media: v.optional(displayMedia),
 };
 const notification = v.union(
@@ -35,7 +36,7 @@ const notification = v.union(
   v.object({ ...base, kind: v.literal("commentMention"), ...visit, body: v.string(), owner: publicProfile }),
 );
 export type Notification = Infer<typeof notification>;
-type VisitSummary = { postId: string; venue: string; media?: Infer<typeof displayMedia> };
+type VisitSummary = ObjectType<typeof visit>;
 
 export async function seenAt(ctx: QueryCtx, profileId: Id<"profiles">) {
   const read = await ctx.db
@@ -70,11 +71,10 @@ export async function resolveNotifications(
         const first = withMedia
           ? (await projectArtworkPage(ctx, access.publication, access.visit, { limit: 1 })).page[0]
           : undefined;
-        const media = first?.photos?.[0] ?? first?.artwork.media;
         const summary = {
           postId: access.publication.postId,
           venue: access.visit.venueName,
-          ...(media ? { media } : {}),
+          ...(first ? { artworkTitle: first.artwork.title, media: first.photos?.[0] ?? first.artwork.media } : {}),
         };
         found = { publication: access.publication, owner: access.profile, summary };
       }

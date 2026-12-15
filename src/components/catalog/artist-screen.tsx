@@ -5,6 +5,7 @@ import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ArtworkTile } from "@/components/collection/collection-artworks";
+import { ImagePlaceholder } from "@/components/image-placeholder";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ProfileHeader } from "@/components/social/profile-header";
@@ -166,7 +167,7 @@ function CatalogTile({ work, saved, width }: { work: CatalogArtwork; saved?: Sav
           }}
         />
       ) : (
-        <View style={[styles.placeholder, { width, height: width }]} />
+        <ImagePlaceholder subject="artwork" seed={work.title} style={[styles.placeholder, { width, height: width }]} />
       )}
       <View style={styles.caption}>
         <Text variant="secondary" style={styles.title}>
@@ -203,7 +204,7 @@ const styles = StyleSheet.create({
   heading: { paddingHorizontal: Spacing.content },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP, rowGap: 22, paddingHorizontal: Spacing.content },
   single: { flexDirection: "column" },
-  placeholder: { backgroundColor: Gallery.fill, borderRadius: Radius.thumbnail },
+  placeholder: { borderRadius: Radius.thumbnail },
   caption: { gap: 2 },
   title: { fontWeight: "600" },
   saved: { color: Gallery.accent, fontWeight: "600" },

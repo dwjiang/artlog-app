@@ -6,6 +6,7 @@ import { AppState, StyleSheet, View } from "react-native";
 
 import { DisplayMedia } from "@/components/artwork/display-media";
 import { GalleryButton } from "@/components/collection/gallery-button";
+import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaSectionList } from "@/components/safe-area-scroll";
@@ -251,7 +252,9 @@ function NotificationRow({
             </>
           )}
         </View>
-        {"venue" in first && <VisitThumbnail media={first.media} label={first.venue} token={session.token} />}
+        {"venue" in first && (
+          <VisitThumbnail media={first.media} label={first.artworkTitle ?? first.venue} token={session.token} />
+        )}
       </MotionPressable>
       {first.kind === "friendRequest" && first.relationship.state === "pending" && (
         <View style={styles.controls}>
@@ -279,20 +282,12 @@ function AvatarPair({ people: [lead, next] }: { people: Item["actor"][] }) {
   );
 }
 
-// A square crop of the visit's first artwork, like the feed's first slot; artwork without media shows the fill.
+// A square crop of the visit's first artwork, like the feed's first slot; a visit without artwork shows its museum.
 function VisitThumbnail({ media, label, token }: { media?: Media; label: string; token?: string | null }) {
-  const ratio = media && media.width > 0 && media.height > 0 ? media.width / media.height : 1;
+  if (!media) return <ImagePlaceholder subject="museum" seed={label} style={styles.thumbnail} />;
   return (
     <View style={styles.thumbnail}>
-      {media && media.kind !== "placeholder" && (
-        <DisplayMedia
-          media={media}
-          label={label}
-          token={token}
-          width={ratio >= 1 ? LEAD * ratio : LEAD}
-          height={ratio >= 1 ? LEAD : LEAD / ratio}
-        />
-      )}
+      <DisplayMedia media={media} label={label} token={token} width={LEAD} height={LEAD} fit="cover" />
     </View>
   );
 }

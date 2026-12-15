@@ -1,5 +1,9 @@
 import { v } from "convex/values";
 
+import { EXHIBITION_CATEGORIES } from "../../shared/exhibitions/category";
+
+export const exhibitionCategory = v.union(...EXHIBITION_CATEGORIES.map((category) => v.literal(category)));
+
 export const exhibitionViewingPeriod = v.object({
   startDate: v.union(v.string(), v.null()),
   endDate: v.string(),
@@ -16,6 +20,8 @@ const verifiedExhibitionFields = {
   imageUrl: v.optional(v.string()),
   /** Image checks are versioned separately from the captured title/date evidence. */
   imageCheckedAt: v.optional(v.number()),
+  /** The model's reading of what the show mainly displays; a judgment, not quoted evidence. */
+  category: v.optional(exhibitionCategory),
 };
 
 export const verifiedExhibition = v.object(verifiedExhibitionFields);
@@ -60,6 +66,7 @@ export const exploreRegionCatalog = v.object({
       title: v.string(),
       sourceUrl: v.string(),
       imageUrl: v.optional(v.string()),
+      category: v.optional(exhibitionCategory),
       viewingPeriods: v.array(exhibitionViewingPeriod),
     }),
   ),

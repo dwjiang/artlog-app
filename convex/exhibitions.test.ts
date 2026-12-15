@@ -99,6 +99,40 @@ describe("verified exhibition import", () => {
     expect(exported.page[0]).toMatchObject(updated);
   });
 
+  it("keeps a show's category through a read that names none and takes the next one named", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition({ category: "photography" })] });
+    const reread = exhibition({ checkedAt: NOW, sourceSha256: "b".repeat(64) });
+    await t.action(internal.exhibitions.upsertBatch, { records: [reread] });
+    const read = async () =>
+      (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page[0];
+    expect((await read()).category).toBe("photography");
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [{ ...reread, checkedAt: NOW + 1, category: "history_archives" }],
+    });
+    expect((await read()).category).toBe("history_archives");
+  });
+
+  it("fills in hand-judged categories only for shows the listing model has not given one", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition(), exhibition({ title: "Read Later", category: "painting" })],
+    });
+    const rows = (await t.run((ctx) => ctx.db.query("exhibitions").collect())).toSorted((a, b) =>
+      a.title.localeCompare(b.title),
+    );
+    expect(
+      await t.mutation(internal.exhibitions.fillCategories, {
+        categories: rows.map((row) => ({ exhibitionId: row._id, category: "photography" as const })),
+      }),
+    ).toEqual({ filled: 1 });
+    const after = await t.run((ctx) => ctx.db.query("exhibitions").collect());
+    expect(Object.fromEntries(after.map((row) => [row.title, row.category]))).toEqual({
+      "Between Worlds": "photography",
+      "Read Later": "painting",
+    });
+  });
+
   it("rolls back all rows when any venue is missing", async () => {
     const { t } = await fixture();
     await expect(
@@ -484,6 +518,18 @@ describe("Explore region catalog", () => {
     expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([
       ["Between Worlds", imageUrl],
       ["No preview", undefined],
+    ]);
+  });
+
+  it("returns a show's category when the listing read named one", async () => {
+    const { t } = await fixture({ region: REGION });
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [lookedUp({ category: "ceramics_craft" }), lookedUp({ title: "Unread" })],
+    });
+    const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
+    expect(exhibitions.map((row) => [row.title, row.category])).toEqual([
+      ["Between Worlds", "ceramics_craft"],
+      ["Unread", undefined],
     ]);
   });
 

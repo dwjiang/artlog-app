@@ -196,6 +196,22 @@ await test("maps production museum IDs to stable venue keys and preserves all 53
   assert.ok(!("museumId" in prepared.records[0]));
 });
 
+await test("checks a supplied category on import and readback while allowing older files to omit it", () => {
+  const withCategory = (category: unknown) => ({
+    ...input,
+    exhibitions: [{ ...input.exhibitions[0], category }, ...input.exhibitions.slice(1)],
+  });
+  const rows = prepareImport(withCategory("photography"), museums).records;
+  assert.equal(rows[0].category, "photography");
+  assert.ok(!("category" in rows[1]));
+  verifyReadback(rows, rows);
+  const older = prepareImport(input, museums).records;
+  verifyReadback(older, rows);
+  assert.throws(() => verifyReadback(rows, older), /differs/);
+  assert.throws(() => verifyReadback(rows, [{ ...rows[0], category: "painting" }, ...rows.slice(1)]), /differs/);
+  assert.throws(() => prepareImport(withCategory("unknown"), museums), /category/);
+});
+
 await test("carries a show's preview image through import and requires it back exactly", () => {
   const withImage = structuredClone(input);
   withImage.exhibitions[0] = { ...withImage.exhibitions[0], imageUrl: "https://cdn.museum-0.example/tides.jpg" };

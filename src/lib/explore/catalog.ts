@@ -102,6 +102,7 @@ export function catalogData(
           endsOn: period.endDate,
           sourceUrl: row.sourceUrl,
           image: row.imageUrl ? { uri: row.imageUrl, label: row.title } : undefined,
+          category: row.category,
           friends: [],
         },
       ];

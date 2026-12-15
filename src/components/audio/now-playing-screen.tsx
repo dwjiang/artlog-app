@@ -9,6 +9,7 @@ import { ScrollView, type ScrollViewInstance, StyleSheet, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
+import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ReportableHeading } from "@/components/reportable-heading";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
@@ -18,7 +19,7 @@ import { useListening } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
 
 import { AddSavedWorks } from "./add-saved-works";
-import { AudioIcon, AudioIconButton } from "./audio-icon";
+import { AudioIconButton } from "./audio-icon";
 import { GuideFollowAlong } from "./guide-follow-along";
 import { ListeningQueue } from "./listening-queue";
 import { PlayerTransport, type PlayerView } from "./player-transport";
@@ -236,11 +237,7 @@ function ArtworkPrint({ work, inset = Spacing.four }: { work: ListeningWork; ins
         </View>
       ) : (
         space.width > 0
-        && space.height > 0 && (
-          <View style={[styles.noArtwork, styles.placed, fit(1)]}>
-            <AudioIcon name="photo" size={70} color={Gallery.muted} />
-          </View>
-        )
+        && space.height > 0 && <ImagePlaceholder subject="artwork" seed={work.title} style={[styles.placed, fit(1)]} />
       )}
     </View>
   );
@@ -280,7 +277,6 @@ const styles = StyleSheet.create({
     ],
   },
   placed: { position: "absolute" },
-  noArtwork: { backgroundColor: Gallery.fill, alignItems: "center", justifyContent: "center" },
   label: { paddingHorizontal: Spacing.content, paddingBottom: Spacing.two, gap: Spacing.one },
   title: { fontSize: 28, lineHeight: 34 },
   footer: {

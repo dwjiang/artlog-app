@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { placeholderTone } from "@/components/image-placeholder";
 import type { SocialSession } from "@/lib/social/use-social-session";
 
 import { NotificationsScreen } from "./notifications-screen";
@@ -107,6 +108,22 @@ beforeEach(() => {
     error: undefined,
   };
   mockList = { data: { seenAt: 1_000, items }, loading: false, refresh: jest.fn() };
+});
+
+it.each([
+  ["missing", media],
+  ["broken", { kind: "catalog", url: "https://museum.example/art.jpg", width: 240, height: 120 }],
+] as const)("keeps the artwork's color for a %s visit image", async (_, image) => {
+  const artworkTitle = "Starry Night";
+  const like = { ...items[0], venue: "The Met", artworkTitle, media: image };
+  mockList.data = { seenAt: 0, items: [like] };
+  await render(<NotificationsScreen />);
+  if (image.kind === "catalog") {
+    await fireEvent(screen.getByLabelText(artworkTitle), "error", { nativeEvent: { error: "Unavailable" } });
+  }
+  expect(screen.getByRole("image", { name: `${artworkTitle}: image unavailable` })).toHaveStyle({
+    backgroundColor: placeholderTone(artworkTitle).ground,
+  });
 });
 
 it("splits unseen rows into New, collapses likes per visit, and marks the page seen", async () => {

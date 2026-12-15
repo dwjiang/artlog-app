@@ -1,3 +1,4 @@
+import type { ExhibitionCategory } from "@/shared/exhibitions/category";
 import type { AvatarId } from "@/shared/social/avatars";
 
 export type ExploreFriend = { profileId: string; name: string; avatar: AvatarId; photoUrl?: string };
@@ -28,6 +29,8 @@ export type Exhibition = {
   sourceUrl: string;
   /** The page's link-preview image, when it has one. */
   image?: { uri: string; label: string };
+  /** What the show mainly displays, when the listing read could tell. */
+  category?: ExhibitionCategory;
   /** Friends who want to see it, most recent first. */
   friends: ExploreFriend[];
 };

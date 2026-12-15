@@ -85,6 +85,7 @@ function MatchPictures({ candidate, photoUri }: { candidate: ResultCandidate; ph
   const theirs = (
     <ArtworkFrame
       uri={pageSizedImage(candidate.thumbnailUrl)}
+      title={candidate.title}
       // Two frames share the screen, so each stops short of the usual third of it.
       maxHeight={photoUri && !landscape ? height * 0.28 : undefined}
       accessibilityLabel={`${source} of ${candidate.title}`}
