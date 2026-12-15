@@ -7,16 +7,15 @@ import { internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { resolveMentions } from "./lib/mentions";
-import { safetyChecksOn } from "./lib/moderation";
 import { requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
 
 export const authorize = internalQuery({
   args: {},
-  returns: v.object({ profileId: v.id("profiles"), bio: v.optional(v.string()), safetyChecks: v.boolean() }),
+  returns: v.object({ profileId: v.id("profiles"), bio: v.optional(v.string()) }),
   handler: async (ctx) => {
-    const { profile, accountId } = await requireProfile(ctx);
-    return { profileId: profile._id, bio: profile.bio, safetyChecks: await safetyChecksOn(ctx, accountId) };
+    const { profile } = await requireProfile(ctx);
+    return { profileId: profile._id, bio: profile.bio };
   },
 });
 
@@ -52,7 +51,7 @@ export const save = internalMutation({
     }
     const photoStorageId = input.photo === undefined ? profile.photoStorageId : (input.photo ?? undefined);
     if (photoStorageId) await retainFile(ctx, photoStorageId, true);
-    // An omitted bio keeps the current one, which someone with safety checks off can't resubmit.
+    // An omitted bio keeps the current one; builds that ask for safety checks omit it while they're off.
     const bio = input.bio === undefined ? profile.bio : fields.bio;
     const bioMentions = await resolveMentions(ctx, bio ?? "", profile._id, profile.bioMentions);
     await ctx.db.patch("profiles", profile._id, {

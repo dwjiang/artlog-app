@@ -38,7 +38,6 @@ import { reportError } from "@/lib/observability";
 import { formatRelativeTime } from "@/lib/queue/relative-time";
 import { withPendingLike } from "@/lib/social/presentation";
 import { reportHref } from "@/lib/social/report";
-import { useSafetyChecks } from "@/lib/social/safety-checks";
 import type { PublicProfile } from "@/lib/social/types";
 import { useBlock } from "@/lib/social/use-block";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
@@ -215,8 +214,7 @@ function Comments({
   const addComment = useAction(api.visitReactions.addComment);
   const deleteComment = useMutation(api.visitReactions.deleteComment);
   const setCommentLike = useMutation(api.visitReactions.setCommentLike);
-  const safety = useSafetyChecks(session);
-  const canWrite = session.status === "ready" && safety.enabled;
+  const canWrite = session.status === "ready";
   const blocking = useBlock(session);
   const list = useRef<ScrollViewInstance>(null);
   const [draft, setDraft] = useState("");
@@ -605,20 +603,12 @@ function Comments({
         ) : (
           <View style={styles.join}>
             <Text style={[styles.body, { flex: 1 }]}>
-              {session.status === "ready"
-                ? "Turn on safety checks to comment."
-                : session.status === "profile-required"
-                  ? "Create a profile to comment."
-                  : "Sign in to comment."}
+              {session.status === "profile-required" ? "Create a profile to comment." : "Sign in to comment."}
             </Text>
-            {session.status === "ready" ? (
-              <GalleryButton label="Turn on" disabled={safety.busy} onPress={() => void safety.turnOn()} />
-            ) : (
-              <GalleryButton
-                label={session.status === "profile-required" ? "Create profile" : "Sign in"}
-                onPress={onJoin}
-              />
-            )}
+            <GalleryButton
+              label={session.status === "profile-required" ? "Create profile" : "Sign in"}
+              onPress={onJoin}
+            />
           </View>
         )}
       </View>

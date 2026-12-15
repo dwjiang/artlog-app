@@ -145,8 +145,6 @@ beforeEach(() => {
     profileId: "profile-a" as never,
     offline: false,
     accountReady: true,
-    safetyChecks: true,
-    safetyChecksAnswered: true,
     prefetch: { public: false, profile: false },
     refresh: jest.fn(),
     error: undefined,

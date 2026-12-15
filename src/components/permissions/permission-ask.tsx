@@ -4,14 +4,13 @@ import { StyleSheet, View } from "react-native";
 import { AppIcon } from "@/components/app-icon";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
-import { SAFETY_CHECKS_LIMIT, SAFETY_CHECKS_USE } from "@/lib/social/safety-checks";
 
 export type PermissionKind = "camera" | "photos" | "location" | "notifications";
 /**
- * Safety checks ask for consent in-app; no iPhone prompt follows them. Exhibition reminders is the notification ask
- * that Want to see raises, since a saved show's only notifications are its reminders.
+ * Exhibition reminders is the notification ask that Want to see raises, since a saved show's only notifications are
+ * its reminders.
  */
-export type AskKind = PermissionKind | "safetyChecks" | "exhibitionReminders";
+export type AskKind = PermissionKind | "exhibitionReminders";
 
 type AskReason = { symbol: string; text: string };
 
@@ -63,13 +62,6 @@ const PERMISSION_COPY: Record<AskKind, PermissionCopy> = {
     headline: "Get show reminders.",
     use: { symbol: "calendar", text: "Reminds you when a saved show opens and a week before it closes." },
     limit: "Choose which in Settings.",
-  },
-  safetyChecks: {
-    name: "Safety checks",
-    symbol: "checkmark.shield.fill",
-    headline: "Keep posts safe.",
-    use: { symbol: "text.bubble", text: SAFETY_CHECKS_USE },
-    limit: SAFETY_CHECKS_LIMIT,
   },
 };
 

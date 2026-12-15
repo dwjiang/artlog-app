@@ -18,7 +18,7 @@ import { action, internalQuery, query, type QueryCtx } from "./_generated/server
 import { internalMutation } from "./functions";
 import { acceptedRelationships, blockedEitherWay, findBlock } from "./lib/friendships";
 import { linkedMentions, resolveMentions } from "./lib/mentions";
-import { requireAllowedBio, safetyChecksOn } from "./lib/moderation";
+import { requireAllowedBio } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
 import { activeProfile, isUsableProfile, optionalProfile, requireAccount, requireProfile } from "./lib/ownership";
 import { projectBrowsedProfile, projectProfile } from "./lib/projections";
@@ -38,17 +38,17 @@ export const create = action({
   handler: (ctx, input): Promise<Infer<typeof publicProfile>> =>
     withErrorReporting("profiles.create", async () => {
       validateProfile(input);
-      const { safetyChecks } = await ctx.runQuery(internal.profiles.requireSignedIn, {});
-      await requireAllowedBio(input.bio, safetyChecks);
+      await ctx.runQuery(internal.profiles.requireSignedIn, {});
+      await requireAllowedBio(input.bio);
       return ctx.runMutation(internal.profiles.insert, input);
     }),
 });
 export const requireSignedIn = internalQuery({
   args: {},
-  returns: v.object({ safetyChecks: v.boolean() }),
+  returns: v.null(),
   handler: async (ctx) => {
-    const { accountId } = await requireAccount(ctx);
-    return { safetyChecks: await safetyChecksOn(ctx, accountId) };
+    await requireAccount(ctx);
+    return null;
   },
 });
 export const insert = internalMutation({
