@@ -1,5 +1,10 @@
 import { db } from "@/db/client";
-import { findArtworkPhoto } from "@/db/repos/artwork-album";
+import {
+  albumMediaPending,
+  findArtworkPhoto,
+  publishablePhotoSelections,
+  publishableWallItems,
+} from "@/db/repos/artwork-album";
 import * as saved from "@/db/repos/saved-works";
 import { artworkPhotos, savedWorks, settings } from "@/db/schema";
 
@@ -26,6 +31,10 @@ jest.mock("expo-file-system", () => ({
     get exists() {
       return mockFiles.has(this.uri);
     }
+    async move(target: { uri: string }) {
+      if (!mockFiles.delete(this.uri)) throw new Error("missing original");
+      mockFiles.add(target.uri);
+    }
   },
 }));
 jest.mock("@/lib/convex-client", () => ({
@@ -42,6 +51,7 @@ const context = { owner, scope: "scope", deviceId: "device" as Id<"devices">, ac
 const deps = { ...saved, upload: mockUpload, download: mockDownload, removeFile: mockRemove };
 
 beforeEach(() => {
+  db.delete(artworkPhotos).run();
   db.delete(savedWorks).run();
   db.delete(settings).run();
   jest.clearAllMocks();
@@ -92,6 +102,36 @@ it("downloads a backed-up crop whose old local path survived but whose file is m
   });
   expect(mockUpload).not.toHaveBeenCalled();
   expect(mockRemove).not.toHaveBeenCalled();
+});
+
+it("keeps a selected photo pending and restores its interrupted resize before upload", async () => {
+  savedWork();
+  const path = "artwork-photos/detail.jpg";
+  const uri = `file:///documents/${path}`;
+  mockFiles.add(`${uri}.original`);
+  db.insert(artworkPhotos)
+    .values({
+      owner,
+      localId: "detail",
+      savedLocalId: "water-lilies",
+      kind: "detail",
+      capturedAt: 100,
+      path,
+      syncedAt: 200,
+    })
+    .run();
+  const selection = { saveLocalId: "water-lilies", photoLocalIds: ["detail"] };
+  const placement = { placementId: "a", photoLocalId: "detail" };
+  expect(publishablePhotoSelections(owner, [selection])).toEqual([selection]);
+  expect(publishableWallItems(owner, [placement])).toEqual([placement]);
+  expect(albumMediaPending(owner, selection)).toBe(true);
+  mockUpload.mockImplementationOnce(async () => {
+    expect(mockFiles.has(uri)).toBe(true);
+    return { storageId: "uploaded", photoUpdatedAt: 50 };
+  });
+  await syncArtworkAlbums(context, "token", () => true);
+  expect(findArtworkPhoto("detail", owner)?.storageId).toBe("uploaded");
+  expect(albumMediaPending(owner, selection)).toBe(false);
 });
 
 it("downloads a backed-up album photo after its file disappears and leaves its identity and caption intact", async () => {

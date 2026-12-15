@@ -18,13 +18,14 @@ export function followPhone(audio: HTMLAudioElement, apiRoot: string) {
 
   const sync = (drift: number) => {
     if (!target) return;
+    const sinceReport = performance.now() - receivedAt;
+    const lease = target.leaseMs ?? Number.POSITIVE_INFINITY;
     if (target.src !== src) {
-      void load(target).catch(() => undefined);
+      if (sinceReport < lease) void load(target).catch(() => undefined);
+      else if (hls) unload();
       return;
     }
     if (audio.readyState < audio.HAVE_METADATA) return;
-    const sinceReport = performance.now() - receivedAt;
-    const lease = target.leaseMs ?? Number.POSITIVE_INFINITY;
     // A phone that stops renewing a playing report has stopped or stalled, so the page holds where the lease ran out.
     const playing = target.playing && sinceReport < lease;
     const elapsed = target.playing ? (Math.min(sinceReport, lease) / 1000) * target.rate : 0;

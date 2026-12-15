@@ -11,6 +11,7 @@ import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
+import { profileTextArgs } from "@/lib/social/profile-text";
 import type { PublicProfile } from "@/lib/social/types";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
@@ -88,10 +89,7 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
       const pictureArgs = await profilePictureArgs(picture);
       if (!owner.isOwnerCurrent() || !mounted.current) return;
       await save({
-        name: name.trim(),
-        // Omit untouched fields so a save doesn't revert edits made on another device.
-        ...(bio.trim() !== initial.bio ? { bio: bio.trim() } : {}),
-        ...(usernameChanged ? { username } : {}),
+        ...profileTextArgs(initial, { name, username, bio }),
         ...pictureArgs,
       });
       if (owner.isOwnerCurrent() && mounted.current) {

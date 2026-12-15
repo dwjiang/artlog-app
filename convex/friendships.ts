@@ -19,8 +19,7 @@ const args = { profileId: v.id("profiles"), revision: v.number() };
 const REQUESTED_STAYS_MS = 24 * 60 * 60 * 1000;
 // Revocations stay available after the counterpart is removed so a stale edge cannot hold a friend slot.
 async function participants(ctx: QueryCtx, profileId: Id<"profiles">, revocation = false, scope?: string) {
-  const actor = await requireProfile(ctx);
-  if (scope !== undefined && actor.scope !== scope) throw new ConvexError({ code: "sync_scope_changed" });
+  const actor = await requireProfile(ctx, scope);
   if (actor.profile._id === profileId) {
     throw new ConvexError({ code: "invalid_relationship" });
   }

@@ -12,7 +12,7 @@ const mockSettings = new Map<string, string>();
 let mockOffline = false;
 let mockDeviceError: Error | undefined;
 const mockRetryDevice = jest.fn();
-let mockSession: { status: string; key: string; profileId?: string; token?: string };
+let mockSession: { status: string; key: string; profileId?: string; token?: string; scope?: string };
 let mockResults: Record<string, unknown>;
 let mockSaved = new Map<string, { localId: string; cropPath?: string }>();
 const mockSearchVenues = jest.fn();
@@ -535,7 +535,7 @@ it("suggests people to add, falling back to the newest profiles without the view
   expect(screen.getByText("@monireyes")).toBeOnTheScreen();
   expect(screen.queryByText("Invite friends")).toBeNull();
 
-  mockSession = { status: "ready", key: "account", profileId: "me", token: "token" };
+  mockSession = { status: "ready", key: "account", profileId: "me", token: "token", scope: "scope" };
   mockResults["suggestions:list"] = {
     friendCount: 0,
     people: [{ profile: monica, reason: { kind: "museum", venueName: "Art Institute of Chicago" } }],
@@ -577,7 +577,7 @@ it.each(["resolve", "reject"] as const)(
           settle = () => (outcome === "resolve" ? resolve(null) : reject(new Error("Dismissal failed")));
         }),
     );
-    mockSession = { status: "ready", key: "account", profileId: "me", token: "token" };
+    mockSession = { status: "ready", key: "account", profileId: "me", token: "token", scope: "scope" };
     mockResults["suggestions:list"] = {
       friendCount: 0,
       people: [{ profile: monica, reason: { kind: "museum", venueName: "MoMA" } }],

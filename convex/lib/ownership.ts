@@ -39,8 +39,8 @@ export async function requireJournalOwner(ctx: ReadCtx, scope: string) {
   await requireClaimComplete(ctx, resolved.device._id);
   return resolved;
 }
-export async function requireAccount(ctx: ReadCtx) {
-  const resolved = await resolveOwner(ctx);
+export async function requireAccount(ctx: ReadCtx, scope?: string) {
+  const resolved = await resolveOwner(ctx, scope);
   if (resolved.owner.kind !== "account") {
     throw new ConvexError({ code: "sign_in_required" });
   }
@@ -48,8 +48,8 @@ export async function requireAccount(ctx: ReadCtx) {
 }
 export const isUsableProfile = (profile: Doc<"profiles"> | null | undefined): profile is Doc<"profiles"> =>
   !!profile?.active && !profile.removal;
-export async function requireProfile(ctx: ReadCtx) {
-  const account = await requireAccount(ctx);
+export async function requireProfile(ctx: ReadCtx, scope?: string) {
+  const account = await requireAccount(ctx, scope);
   const profile = await ctx.db
     .query("profiles")
     .withIndex("by_accountId", (q) => q.eq("accountId", account.accountId))

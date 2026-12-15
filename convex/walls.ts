@@ -30,10 +30,7 @@ const ownerWall = v.object({
 });
 
 async function wallOwner(ctx: QueryCtx, scope?: string) {
-  const result = await requireProfile(ctx);
-  if (scope !== undefined && result.scope !== scope) {
-    throw new ConvexError({ code: "sync_scope_changed" });
-  }
+  const result = await requireProfile(ctx, scope);
   await requireClaimComplete(ctx, result.device._id);
   return result;
 }

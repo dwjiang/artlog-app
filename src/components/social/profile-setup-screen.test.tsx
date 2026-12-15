@@ -67,7 +67,7 @@ beforeEach(() => {
   mockSuggestion = "alex_morgan";
   mockTaken = new Set();
   mockMine = undefined;
-  mockCreate.mockResolvedValue({});
+  mockCreate.mockImplementation(async (input) => input);
   mockSavePhoto.mockResolvedValue({});
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///profile.jpg");
   jest.mocked(profilePhotoBytes).mockResolvedValue(new ArrayBuffer(3));
@@ -231,6 +231,23 @@ it("keeps showing an existing profile when the connection drops", async () => {
   expect(screen.queryByRole("header", { name: "Your username" })).toBeNull();
 });
 
+it.each([
+  ["a rejected username", new ConvexError({ code: "username_taken" }), "alex_morgan", "Alex Morgan"],
+  ["an interrupted claim", new Error("Connection lost while action was in flight"), "other", "Other name"],
+] as const)("shows the actual profile created elsewhere after %s", async (_, failure, username, name) => {
+  mockCreate.mockRejectedValueOnce(failure);
+  const view = await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  await screen.findByText("Username available");
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("alert")).toBeOnTheScreen();
+  mockMine = { username, name };
+  mockSession.status = "ready";
+  await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();
+  expect(screen.getByText(name)).toBeOnTheScreen();
+  expect(mockSavePhoto).not.toHaveBeenCalled();
+});
+
 it("keeps the steps going when the username saved but its reply was lost", async () => {
   mockCreate.mockRejectedValueOnce(new Error("Connection lost while action was in flight"));
   const view = await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
@@ -238,6 +255,9 @@ it("keeps the steps going when the username saved but its reply was lost", async
   await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Your username couldn’t be saved. Try again.");
   mockSession = { ...mockSession, status: "ready" };
+  await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  mockMine = { username: "alex_morgan", name: "Alex Morgan" };
   await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
   expect(screen.getByRole("header", { name: "Your name" })).toBeOnTheScreen();
   expect(screen.queryByRole("alert")).toBeNull();

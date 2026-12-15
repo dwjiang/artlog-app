@@ -36,7 +36,9 @@ export function useSuggestions(session: SocialSession) {
   const change = async (person: Suggestion, action: "dismiss" | "restore", owner = captureOwner()) => {
     const { profileId } = person.profile;
     const write = `${identity}:${profileId}`;
-    if (session.status !== "ready" || !session.token || !owner.isOwnerCurrent() || writing.current.has(write)) return;
+    const { token, scope } = session;
+    if (session.status !== "ready" || !token || !scope) return;
+    if (!owner.isOwnerCurrent() || writing.current.has(write)) return;
     writing.current.add(write);
     const settle = (status?: HiddenSuggestion) =>
       setHidden((previous) => {
@@ -49,7 +51,7 @@ export function useSuggestions(session: SocialSession) {
     settle(action === "dismiss" ? "dismissing" : "restoring");
     try {
       // Bind each write and its Undo/Retry to the initiating account, including after a reconnect.
-      await relationshipClient(session.token).mutation(api.suggestions[action], { profileId }, { skipQueue: true });
+      await relationshipClient(token).mutation(api.suggestions[action], { profileId, scope }, { skipQueue: true });
       if (!owner.isOwnerCurrent()) return;
       if (action === "restore") {
         settle();

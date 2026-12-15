@@ -369,6 +369,25 @@ describe("one artwork moves or resizes at a time", () => {
     expect(onArrange.mock.calls).toEqual([[{ art: { ...piece.layout, x: 0.2 } }]]);
   });
 
+  it("keeps the first corner's resize when a second corner fails", async () => {
+    const onArrange = jest.fn(() => true);
+    await render(
+      <WallGallery {...props} selectedId="art" pieces={[piece]} onSelect={jest.fn()} onArrange={onArrange} />,
+    );
+    const first = createGestureController("resize-art-bottom-right");
+    const second = createGestureController("resize-art-top-left");
+    await act(() => {
+      first.begin();
+      first.activate();
+      first.update({ translationX: 12, translationY: 12 });
+      second.begin();
+      second.fail();
+      first.end({ translationX: 39, translationY: 39 });
+    });
+    expect(onArrange).toHaveBeenCalledTimes(1);
+    expect(onArrange).toHaveBeenCalledWith({ art: { ...piece.layout, width: 0.5 } });
+  });
+
   it("keeps a resizing artwork under the finger when its saved layout changes", async () => {
     const wall = { ...props, selectedId: "art", onSelect: jest.fn(), onArrange: jest.fn(() => true) };
     const view = await render(<WallGallery {...wall} pieces={[piece]} />);

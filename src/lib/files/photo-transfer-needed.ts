@@ -4,8 +4,12 @@ import type { ArtworkPhoto } from "@/db/schema";
 import { reportTransferFailure } from "@/lib/account/photo-transfer-failures";
 import { tagFailure } from "@/lib/failure-step";
 
-export function photoFileExists(path: string | null): boolean {
-  return !!path && new File(Paths.document, path).exists;
+import { originalFile } from "./photo-original";
+
+export function photoSourceExists(path: string | null, kind: "album" | "crop"): boolean {
+  if (!path) return false;
+  const file = new File(Paths.document, path);
+  return file.exists || (kind === "album" && originalFile(file.uri).exists);
 }
 
 /**
@@ -13,9 +17,9 @@ export function photoFileExists(path: string | null): boolean {
  * stays out of the sweeps instead of failing each one and holding the whole transfer queue in backoff.
  */
 export function photoTransferNeeded(path: string | null, storageId: string | null, kind: "crop" | "album"): boolean {
-  if (storageId) return !photoFileExists(path);
+  if (storageId) return !photoSourceExists(path, kind);
   if (!path) return false;
-  if (photoFileExists(path)) return true;
+  if (photoSourceExists(path, kind)) return true;
   const missing = new Error("Photo file is missing");
   tagFailure(missing, { step: "read_source", source_exists: false });
   reportTransferFailure(missing, kind, "upload");
@@ -34,7 +38,7 @@ export function photoUnrecoverable(
   return (
     !photo.storageId
     && (photo.path !== null || photo.recoveryStorageId !== null)
-    && !photoFileExists(photo.path)
+    && !photoSourceExists(photo.path, "album")
     && (!photo.recoveryStorageId || photo.recoveryStorageId !== cropStorageId)
   );
 }

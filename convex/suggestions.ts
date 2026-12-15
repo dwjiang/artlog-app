@@ -267,10 +267,10 @@ export const inCommonWith = query({
 });
 
 export const dismiss = mutation({
-  args: { profileId: v.id("profiles") },
+  args: { profileId: v.id("profiles"), scope: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { profileId }) => {
-    const { profile, accountId } = await requireProfile(ctx);
+  handler: async (ctx, { profileId, scope }) => {
+    const { profile, accountId } = await requireProfile(ctx, scope);
     if (profileId === profile._id) throw new ConvexError({ code: "invalid_relationship" });
     if (await findDismissal(ctx, profile._id, profileId)) return null;
     await limitKey(ctx, "relationshipChange", accountId);
@@ -280,10 +280,10 @@ export const dismiss = mutation({
 });
 
 export const restore = mutation({
-  args: { profileId: v.id("profiles") },
+  args: { profileId: v.id("profiles"), scope: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { profileId }) => {
-    const { profile } = await requireProfile(ctx);
+  handler: async (ctx, { profileId, scope }) => {
+    const { profile } = await requireProfile(ctx, scope);
     const row = await findDismissal(ctx, profile._id, profileId);
     if (row) await ctx.db.delete("suggestionDismissals", row._id);
     return null;

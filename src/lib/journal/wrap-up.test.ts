@@ -46,6 +46,29 @@ it("keeps a newer pending visit and another owner's prompt when an old sheet clo
   expect(await getSetting("wrapUpVisit:account:other")).toBe("visit-1");
 });
 
+it("preserves a newer review when an older visit retries closing on a later launch", async () => {
+  const owner = "account:me";
+  const older = "e7257140-7164-58eb-88ac-f010276ded02";
+  const newer = "0b1e4c8a-2d3f-4e5a-9b6c-7d8e9f0a1b2c";
+  for (const localId of [older, newer]) {
+    await upsertVisit(
+      {
+        localId,
+        venueId: "museum" as never,
+        venueName: "Museum",
+        visitedOn: "2026-09-01",
+        timeZone: "UTC",
+        startedAt: Date.UTC(2026, 8, 1, localId === older ? 10 : 11),
+      },
+      owner,
+    );
+    await markWrapUp(owner, localId);
+  }
+  await patchVisit(newer, { endedAt: Date.UTC(2026, 8, 1, 12) }, owner, { sync: false });
+  await markWrapUp(owner, older);
+  expect(await getSetting("wrapUpVisit:account:me")).toBe(newer);
+});
+
 it("offers a queued review only once its visit has closed, and not for a discarded or missing visit", async () => {
   const localId = "e7257140-7164-58eb-88ac-f010276ded02";
   await upsertVisit(

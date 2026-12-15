@@ -7,6 +7,7 @@ import type { ArtworkPhoto } from "@/db/schema";
 import { reportError } from "@/lib/observability";
 import { getSaveToPhotos } from "@/lib/settings/save-to-photos";
 
+import { enqueuePhotoWork, originalFile } from "./photo-original";
 import { captureFileUri } from "./photos";
 import { readImageHeaderSize } from "./read-image-header";
 import { removeFileIfExists } from "./remove-file";
@@ -73,7 +74,7 @@ async function addToPhotos(uri: string, receipt: string): Promise<boolean> {
 
 async function keepPhoto({ path, kind }: KeptPhoto): Promise<KeepOutcome> {
   const uri = captureFileUri(path);
-  const backup = new File(`${uri}.original`);
+  const backup = originalFile(uri);
   let temporary: File | undefined;
   try {
     const file = new File(uri);
@@ -127,18 +128,9 @@ async function keepPhoto({ path, kind }: KeptPhoto): Promise<KeepOutcome> {
   }
 }
 
-let queue: Promise<unknown> = Promise.resolve();
-
-// Serialize startup recovery, saves and receipt cleanup so the same original cannot be exported or replaced concurrently.
-function enqueue<T>(work: () => Promise<T>): Promise<T> {
-  const run = queue.then(work);
-  queue = run.catch(() => undefined);
-  return run;
-}
-
 /** Resolves with the paths a later pass must revisit: originals still held at full size. */
 export function keepPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
-  return enqueue(async () => {
+  return enqueuePhotoWork(async () => {
     const held = new Set<string>();
     for (const photo of photos) {
       if ((await keepPhoto(photo)) === "held") held.add(photo.path);
@@ -149,10 +141,10 @@ export function keepPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
 
 /** Drops receipts whose photo is gone, after any queued replace has finished or restored its original. */
 export function forgetRemovedPhotos(): Promise<void> {
-  return enqueue(async () => {
+  return enqueuePhotoWork(async () => {
     for (const { key } of await listSettings(RECEIPT)) {
       const uri = captureFileUri(key.slice(RECEIPT.length));
-      if (!new File(uri).exists && !new File(`${uri}.original`).exists) await removeSetting(key);
+      if (!new File(uri).exists && !originalFile(uri).exists) await removeSetting(key);
     }
   });
 }

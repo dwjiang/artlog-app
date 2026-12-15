@@ -23,7 +23,7 @@ beforeEach(() => jest.clearAllMocks());
 
 it("creates a profile only after submission and normalizes the name and username", async () => {
   const onCreated = jest.fn();
-  mockCreate.mockResolvedValue({});
+  mockCreate.mockImplementation(async (input) => input);
   await render(<WallProfileSheet onCreated={onCreated} onDismiss={jest.fn()} />);
   expect(screen.getByRole("button", { name: "Create public profile" })).toBeDisabled();
   await fireEvent.changeText(screen.getByLabelText("Name"), "  Alex Chen  ");

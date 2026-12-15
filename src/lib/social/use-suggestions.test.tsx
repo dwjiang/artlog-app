@@ -27,7 +27,14 @@ jest.mock("./use-social-query", () => ({
   useSocialQuery: () => ({ data: { friendCount: 1, people: mockPeople }, loading: false, refresh: jest.fn() }),
 }));
 
-const session = { status: "ready", key: "a", token: "token-a", profileId: "viewer-a", offline: false } as SocialSession;
+const session = {
+  status: "ready",
+  key: "a",
+  scope: "scope-a",
+  token: "token-a",
+  profileId: "viewer-a",
+  offline: false,
+} as SocialSession;
 const person = (name: string): Suggestion => ({
   profile: {
     profileId: name as never,
@@ -58,7 +65,7 @@ it("resets dismissals when the viewer changes and ignores the old Undo action", 
   const undo = result.current.toast!.action!.onPress;
   expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["priya"]);
   await act(() => switchOwner("account:b", "scope-b"));
-  await rerender({ ...session, key: "b", token: "token-b", profileId: "viewer-b" as never });
+  await rerender({ ...session, key: "b", scope: "scope-b", token: "token-b", profileId: "viewer-b" as never });
   expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["maya", "priya"]);
   await act(async () => undo());
   expect(mockMutations["suggestions:restore"]).not.toHaveBeenCalled();
@@ -76,7 +83,7 @@ it.each(["resolve", "reject"] as const)("ignores an old viewer's late %s after a
   await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
   expect(mockOptions).toHaveBeenCalledWith(expect.objectContaining({ auth: "token-a" }));
   await act(() => switchOwner("account:b", "scope-b"));
-  await rerender({ ...session, key: "b", token: "token-b", profileId: "viewer-b" as never });
+  await rerender({ ...session, key: "b", scope: "scope-b", token: "token-b", profileId: "viewer-b" as never });
   await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
   const { toast } = result.current;
   await act(async () => settle());
@@ -90,11 +97,11 @@ it("hides a dismissed person at once and brings them back with Undo", async () =
   const { result } = await renderHook(useHarness);
   await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
   expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["priya"]);
-  expect(mockMutations["suggestions:dismiss"]).toHaveBeenCalledWith({ profileId: "maya" });
+  expect(mockMutations["suggestions:dismiss"]).toHaveBeenCalledWith({ profileId: "maya", scope: "scope-a" });
   expect(result.current.toast).toMatchObject({ message: "Suggestion hidden.", action: { label: "Undo" } });
 
   await act(async () => result.current.toast!.action!.onPress());
-  expect(mockMutations["suggestions:restore"]).toHaveBeenCalledWith({ profileId: "maya" });
+  expect(mockMutations["suggestions:restore"]).toHaveBeenCalledWith({ profileId: "maya", scope: "scope-a" });
   expect(result.current.suggestions.people.map((p) => p.profile.name)).toEqual(["maya", "priya"]);
 });
 

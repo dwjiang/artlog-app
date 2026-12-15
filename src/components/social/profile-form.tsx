@@ -10,8 +10,10 @@ import { Gallery } from "@/constants/theme";
 import { useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
-import { profilePhotoBytes } from "@/lib/social/profile-photo";
-import { shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
+import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
+import { matchesProfileText, profileTextArgs } from "@/lib/social/profile-text";
+import type { PublicProfile } from "@/lib/social/types";
+import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
 import { canSubmitUsername, useUsernameCheck } from "@/lib/social/use-username-check";
 import { LIMITS } from "@/shared/journal/limits";
@@ -35,7 +37,7 @@ export function ProfileForm(props: ProfileFormProps) {
 
 function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   const create = useAction(api.profiles.create);
-  const savePhoto = useAction(api.profilePhotos.save);
+  const saveProfile = useAction(api.profilePhotos.save);
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
   const [picking, setPicking] = useState(false);
@@ -51,40 +53,66 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
-  const busy = state.phase === "saving";
-  // A create can commit even when its reply is lost. Its username then reads as taken, so once the account shows the
-  // profile, its create error no longer applies and a retry skips creating it.
-  const recovered = !state.created && state.phase === "failed" && session.profileId !== undefined;
-  const profileCreated = state.created || recovered;
-  const error = state.phase === "failed" && !recovered ? state.message : undefined;
-  const shown = shownPicture({ avatar: localProfile.avatar }, picture);
+  const [recovered, setRecovered] = useState<PublicProfile>();
+  // A lost create reply can leave a newer draft on screen. Compare it with what actually saved before retrying.
+  const checking = !state.created && !recovered && state.phase === "failed" && !!session.profileId;
+  const mine = useSocialQuery(api.profiles.mine, checking ? {} : "skip", session.key);
+  if (checking && mine.data) {
+    setRecovered(mine.data);
+    setState({ created: false, phase: "idle" });
+  }
+  const busy = state.phase === "saving" || (checking && !mine.error);
+  const editable = !busy && !state.created;
+  const error = mine.error
+    ? "Couldn’t load your profile."
+    : !checking && state.phase === "failed"
+      ? state.message
+      : undefined;
+  const shown = shownPicture(recovered ?? { avatar: localProfile.avatar }, picture);
   const check = useUsernameCheck(username, session.key);
-  const usernameBlocked = !canSubmitUsername(check);
+  const usernameSaved = state.created || username === recovered?.username;
+  const draft = { name: name.trim(), username, bio: bio.trim() };
+  const unchanged = recovered && !picture && matchesProfileText(recovered, draft);
+  const canSubmit = !!draft.name && (usernameSaved || canSubmitUsername(check));
   const submit = async () => {
-    if (busy || !name.trim() || (!profileCreated && usernameBlocked)) return;
+    if (busy) return;
+    if (checking) {
+      mine.refresh();
+      return;
+    }
+    if (!canSubmit) return;
+    if (unchanged) {
+      onCreated();
+      return;
+    }
     const owner = captureOwner();
     const current = () => owner.isOwnerCurrent() && mounted.current;
-    let created = profileCreated;
-    let step: "profile.photo.read" | "profile.create" | "profile.photo.save" = "profile.photo.read";
+    let { created } = state;
+    let step: "profile.photo.read" | "profile.create" | "profile.photo.save" | "profile.update" = "profile.photo.read";
     setState({ created, phase: "saving" });
     try {
-      const bytes = picture?.kind === "photo" ? await profilePhotoBytes(picture.uri) : undefined;
+      const pictureArgs = await profilePictureArgs(picture);
       if (!current()) return;
-      if (!created) {
-        step = "profile.create";
-        await create({
-          name: name.trim(),
-          username,
-          bio: bio.trim(),
-          avatar: shown.avatar,
-        });
-        created = true;
-        if (!current()) return;
-        setState({ created, phase: "saving" });
-      }
-      if (bytes) {
-        step = "profile.photo.save";
-        await savePhoto({ name: name.trim(), photo: bytes });
+      if (recovered) {
+        step = "profile.update";
+        await saveProfile({ ...profileTextArgs(recovered, draft), ...pictureArgs });
+      } else {
+        if (!created) {
+          step = "profile.create";
+          const profile = await create({ ...draft, avatar: shown.avatar });
+          if (!current()) return;
+          if (!matchesProfileText(profile, draft)) {
+            setRecovered(profile);
+            setState({ created: false, phase: "idle" });
+            return;
+          }
+          created = true;
+          setState({ created, phase: "saving" });
+        }
+        if (pictureArgs.photo) {
+          step = "profile.photo.save";
+          await saveProfile({ name: draft.name, photo: pictureArgs.photo });
+        }
       }
       if (!current()) return;
       setState({ created, phase: "idle" });
@@ -99,7 +127,10 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
           ? "Your profile is ready, but the photo could not upload. Retry or continue without it."
           : step === "profile.photo.read"
             ? "Your photo couldn’t be read. Choose another picture and try again."
-            : (socialErrorMessage(cause) ?? "Your profile could not be created. Your edits are kept. Try again."),
+            : (socialErrorMessage(cause)
+              ?? (recovered
+                ? "Your changes couldn’t be saved. Try again."
+                : "Your profile could not be created. Your edits are kept. Try again.")),
       });
     }
   };
@@ -112,12 +143,16 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
       contentContainerStyle={{ padding: 20, gap: 20 }}
     >
       <View style={{ gap: 10 }}>
-        <Text variant="pageTitle">Create a public profile.</Text>
-        <Text style={{ color: Gallery.muted, fontSize: 15, lineHeight: 22 }}>{introduction}</Text>
+        <Text variant="pageTitle">{recovered ? "Your profile is ready." : "Create a public profile."}</Text>
+        <Text style={{ color: Gallery.muted, fontSize: 15, lineHeight: 22 }}>
+          {recovered
+            ? `Your username is @${recovered.username}. Save your edits or continue with your current profile.`
+            : introduction}
+        </Text>
       </View>
       <View style={{ alignItems: "center", gap: 8 }}>
         <ProfileAvatar name={name || "You"} photoUrl={shown.photoUrl} avatar={shown.avatar} size={72} />
-        <GalleryButton label="Change picture" disabled={busy || profileCreated} onPress={() => setPicking(true)} />
+        <GalleryButton label="Change picture" disabled={!editable} onPress={() => setPicking(true)} />
       </View>
       <ProfilePicturePicker
         visible={picking}
@@ -129,21 +164,15 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
           setPicking(false);
         }}
       />
-      <ProfileField
-        label="Name"
-        value={name}
-        onChangeText={setName}
-        maxLength={LIMITS.name}
-        editable={!busy && !profileCreated}
-      />
+      <ProfileField label="Name" value={name} onChangeText={setName} maxLength={LIMITS.name} editable={editable} />
       <UsernameField
         value={username}
         onChangeText={setUsername}
         check={check}
-        hint={profileCreated ? "Username saved" : undefined}
-        editable={!busy && !profileCreated}
+        hint={usernameSaved ? "Username saved" : undefined}
+        editable={editable}
       />
-      <BioField label="Bio (optional)" value={bio} onChangeText={setBio} editable={!busy && !profileCreated} />
+      <BioField label="Bio (optional)" value={bio} onChangeText={setBio} editable={editable} />
       <Text style={{ fontSize: 13, lineHeight: 18, color: Gallery.muted }}>
         Your name, picture and bio appear on your public profile. Visits and private notes are separate.
       </Text>
@@ -154,16 +183,20 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
       )}
       <ActionStack
         textActions={
-          profileCreated
-          && error && <GalleryButton label="Continue without photo" fullWidth disabled={busy} onPress={onCreated} />
+          recovered && !unchanged ? (
+            <GalleryButton label="Continue without changes" fullWidth disabled={busy} onPress={onCreated} />
+          ) : (
+            state.created
+            && error && <GalleryButton label="Continue without photo" fullWidth disabled={busy} onPress={onCreated} />
+          )
         }
       >
         <GalleryButton
-          label={error ? "Try again" : "Create public profile"}
+          label={unchanged ? "Continue" : error ? "Try again" : recovered ? "Save changes" : "Create public profile"}
           variant="filled"
           fullWidth
           busy={busy}
-          disabled={!name.trim() || (!profileCreated && usernameBlocked)}
+          disabled={!checking && !canSubmit}
           onPress={() => {
             void submit();
           }}

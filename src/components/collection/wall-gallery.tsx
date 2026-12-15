@@ -45,9 +45,8 @@ const PIXEL = PixelRatio.get();
 
 type Placement = Pick<WallLayout, "x" | "y" | "width">;
 type Point = { x: number; y: number };
-// One artwork moves or resizes at a time. A second finger on another artwork is ignored until the first gesture ends,
-// so it cannot take over the dwell preview or clear the arrangement the first one is saving.
-type WallGesture = { kind: "idle" } | { kind: "moving" | "resizing"; id: string };
+// Only the detector that began a move or resize may finish it, even on the same artwork.
+type WallGesture = { kind: "idle" } | { kind: "moving" | WallCorner; id: string };
 type ActiveKind = Exclude<WallGesture["kind"], "idle">;
 
 function samePlacement(a: Placement, b: Placement) {
@@ -493,9 +492,9 @@ function ResizeCorner({
   const top = corner.startsWith("top");
   useEffect(
     () => () => {
-      scheduleOnUI(endGesture, gesture, piece.localId, "resizing");
+      scheduleOnUI(endGesture, gesture, piece.localId, corner);
     },
-    [gesture, piece.localId],
+    [corner, gesture, piece.localId],
   );
   function resized(event: { translationX: number; translationY: number }) {
     "worklet";
@@ -516,19 +515,19 @@ function ResizeCorner({
     .minDistance(0)
     .blocksExternalGesture(pan, ...(scrollGesture ? [scrollGesture] : []))
     .onStart(() => {
-      startGesture(gesture, piece.localId, "resizing");
+      startGesture(gesture, piece.localId, corner);
     })
     .onUpdate((event) => {
-      if (owns(gesture, piece.localId, "resizing")) resized(event);
+      if (owns(gesture, piece.localId, corner)) resized(event);
     })
     .onEnd((event, success) => {
-      if (!success || !owns(gesture, piece.localId, "resizing")) return;
+      if (!success || !owns(gesture, piece.localId, corner)) return;
       const next = { [piece.localId]: resized(event) };
       arrangement.set(next);
       scheduleOnRN(onArrange, next);
     })
     .onFinalize((_event, success) => {
-      if (endGesture(gesture, piece.localId, "resizing") && !success) placement.glide(layout);
+      if (endGesture(gesture, piece.localId, corner) && !success) placement.glide(layout);
     });
   const position = useAnimatedStyle(() => {
     const current = placement.size.get();

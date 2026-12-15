@@ -151,7 +151,10 @@ await test("reloads a live narration once hls.js gives up on it", async (t) => {
       error: new Error("404"),
     } as ErrorData);
 
-  phone.follow({ ...narration, src: "narration/playlist?artworkId=a1&render=r1", live: true });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const report = { ...narration, src: "narration/playlist?artworkId=a1&render=r1", live: true, leaseMs: 8000 };
+  phone.follow(report);
   fail(false);
   t.mock.timers.tick(2000);
   assert.equal(players.length, 1);
@@ -161,6 +164,13 @@ await test("reloads a live narration once hls.js gives up on it", async (t) => {
   assert.equal(players.length, 2);
   t.mock.timers.tick(2000);
   assert.equal(players.length, 2);
+
+  fail(true);
+  now = report.leaseMs;
+  t.mock.timers.tick(6000);
+  assert.equal(players.length, 2);
+  phone.follow(report);
+  assert.equal(players.length, 3);
 });
 
 async function playLoaded(t: TestContext, report: typeof narration & { leaseMs?: number }) {
