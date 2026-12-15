@@ -315,9 +315,10 @@ describe("model descriptions", () => {
           { title: 42, description: "Not a title." },
         ],
       },
-      ["Tides of Light", "Paper Worlds", "Long Show"],
+      ["Tides of Light", "Paper Worlds", "Long Show", "Omitted"],
     );
-    expect(parsed && Object.fromEntries(parsed)).toEqual({ "tides of light": "Photographs of coastal light." });
+    expect(parsed && Object.fromEntries(parsed.byTitle)).toEqual({ "tides of light": "Photographs of coastal light." });
+    expect(parsed?.missing).toEqual(["omitted"]);
     expect(parseDescriptions({ candidates: [] }, ["Tides of Light"])).toBeNull();
   });
 });

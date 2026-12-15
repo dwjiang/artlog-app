@@ -381,6 +381,12 @@ export default defineSchema({
     dueAt: v.number(),
     checkedAt: v.optional(v.number()),
     pageHash: v.optional(v.string()),
+    // When several runs share a title, the earliest can expire without a change to the listing text.
+    firstRunEndAt: v.optional(v.number()),
+    // Match pending descriptions to the verified shows from this read, even after another listing check.
+    descriptionRetry: v.optional(
+      v.object({ checkedAt: v.number(), attempts: v.number(), titleKeys: v.optional(v.array(v.string())) }),
+    ),
     failures: v.number(),
     leasedUntil: v.optional(v.number()),
   })
