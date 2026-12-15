@@ -37,6 +37,7 @@ const saved: ShareState = {
   postId: null,
   removed: false,
   reflection: "",
+  withoutReflection: false,
   saveLocalIds: [],
   revision: 0,
   companions: [],

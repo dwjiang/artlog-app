@@ -24,11 +24,19 @@ export const Gallery = {
   success: "#2F6846",
   warning: "#865A15",
   destructive: "#B42318",
-  badge: "#FF3B30",
   softBorder: "#DCE1E8",
   accentBorder: "#C4D0F4",
   sage: "#CDD0CA",
   colors: WALL_COLORS,
+  /** Missing-picture tiles: blue, peach, mint, lilac, butter and stone, each with a deeper tone for its symbol. */
+  placeholders: [
+    { ground: "#E3EAFB", symbol: "#B7C6EE" },
+    { ground: "#F9E2D4", symbol: "#EDBEA2" },
+    { ground: "#DCEFE5", symbol: "#A9D6BE" },
+    { ground: "#E8E4F7", symbol: "#C4BAEA" },
+    { ground: "#F8EDC9", symbol: "#E6CF84" },
+    { ground: "#EEECE6", symbol: "#D3CEC1" },
+  ],
 } as const;
 
 export const Colors = {

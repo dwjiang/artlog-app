@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { Text } from "react-native";
 
 import { reportError } from "@/lib/observability";
 
@@ -45,6 +46,21 @@ it("ends loading on failure, keeps an accessible fallback, and retries a new sou
   expect(screen.getByRole("image", { name: "Artwork: image unavailable" })).toBeOnTheScreen();
   await view.rerender(<LoadingImage {...props} uri="file:///replacement.jpg" />);
   expect(screen.getByRole("progressbar")).toBeOnTheScreen();
+});
+
+it("draws the caller's fallback in place of the unavailable view when the image fails", async () => {
+  await render(
+    <LoadingImage
+      uri="https://museum.example/gone.jpg"
+      label="Photo of the museum"
+      style={{ width: 120, height: 160 }}
+      fallback={<Text>Museum placeholder</Text>}
+    />,
+  );
+  await fireEvent(screen.getByLabelText("Photo of the museum"), "error", { nativeEvent: { error: "Unavailable" } });
+  expect(screen.getByText("Museum placeholder")).toBeOnTheScreen();
+  expect(screen.queryByRole("image", { name: "Photo of the museum: image unavailable" })).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
 });
 
 it("passes the native error string and remote source to privacy-safe diagnostics", async () => {

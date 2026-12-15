@@ -505,7 +505,7 @@ describe("placements, vectors and descriptors", () => {
   });
 
   // Exercise the full import size, including archive uploads, under transaction limits.
-  it("updates a full vector batch with multiple views within transaction limits", { timeout: 60_000 }, async () => {
+  it("updates a full vector batch with multiple views within transaction limits", async () => {
     const t = harness({ transactionLimits: true });
     await t.mutation(internal.ingest.upsertMuseums, { rows: [met] });
     await t.mutation(internal.ingest.upsertArtworks, { rows: [wheatField] });

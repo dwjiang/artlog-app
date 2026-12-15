@@ -7,6 +7,8 @@ import {
   listingLinks,
   listingText,
   nextDueAt,
+  parseDescriptions,
+  parseExtraction,
   retryAt,
   showPage,
   showPages,
@@ -247,6 +249,77 @@ describe("verified shows", () => {
         viewingPeriods: [{ startDate: "2026-10-01", endDate: "2026-10-31" }],
       }),
     ]);
+  });
+
+  it("gives a show the category any of its runs names", async () => {
+    const pages = await capturePages([{ url: PAGE, text }], NOW);
+    const paperDates = "January 10 – March 1, 2027 and April 5 – May 30, 2027";
+    const shows = verifiedShows({
+      museum: { museumId: "m1", name: "Verified Museum", timeZone: "America/Los_Angeles", sourceUrls: [PAGE] },
+      pages,
+      candidates: [
+        candidate("Paper Worlds", paperDates, "2027-01-10", "2027-03-01"),
+        { ...candidate("Paper Worlds", paperDates, "2027-04-05", "2027-05-30"), category: "drawing_prints" },
+        candidate("Tides of Light", "October 1 – October 31, 2026", "2026-10-01", "2026-10-31"),
+      ],
+      asOfDate: "2026-10-09",
+    });
+    expect(shows.map(({ title, category }) => ({ title, category }))).toEqual([
+      { title: "Paper Worlds", category: "drawing_prints" },
+      { title: "Tides of Light", category: undefined },
+    ]);
+  });
+});
+
+describe("model answers", () => {
+  const answer = (category?: unknown) => ({
+    title: "Tides of Light",
+    url: PAGE,
+    startDate: "2026-10-01",
+    endDate: "2026-10-31",
+    dateText: "October 1 – October 31, 2026",
+    titleEvidence: "Tides of Light",
+    venueEvidence: "Verified Museum",
+    dateEvidence: "Tides of Light, October 1 – October 31, 2026",
+    kind: "temporary_exhibition",
+    venueMatch: true,
+    datePrecision: "day",
+    ...(category === undefined ? {} : { category }),
+  });
+
+  it("keeps a named category and leaves the show generic when the category is unknown, unlisted or missing", () => {
+    const parsed = parseExtraction({
+      candidates: [answer("photography"), answer("unknown"), answer("tapestry"), answer(42), answer()],
+      outcomeReason: "",
+    });
+    expect(parsed?.map((candidate) => candidate.category)).toEqual([
+      "photography",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
+describe("model descriptions", () => {
+  it("keeps one trimmed line per title asked about, by title key, and drops empty or overlong ones", () => {
+    const parsed = parseDescriptions(
+      {
+        descriptions: [
+          { title: "tides of  light", description: "  Photographs of\n coastal light. " },
+          { title: "Tides of Light", description: "A second answer." },
+          { title: "Paper Worlds", description: "" },
+          { title: "Long Show", description: "x".repeat(301) },
+          { title: "Ghost Show", description: "Not asked about." },
+          { title: 42, description: "Not a title." },
+        ],
+      },
+      ["Tides of Light", "Paper Worlds", "Long Show", "Omitted"],
+    );
+    expect(parsed && Object.fromEntries(parsed.byTitle)).toEqual({ "tides of light": "Photographs of coastal light." });
+    expect(parsed?.missing).toEqual(["omitted"]);
+    expect(parseDescriptions({ candidates: [] }, ["Tides of Light"])).toBeNull();
   });
 });
 

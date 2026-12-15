@@ -415,7 +415,7 @@ describe("went with", () => {
         ),
       ).toHaveLength(80);
     }
-  }, 30_000);
+  });
 
   it("drops companions when the friendship ends", async () => {
     const t = harness();

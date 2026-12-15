@@ -11,12 +11,11 @@ const mockSavePhoto = jest.fn();
 jest.mock("convex/react", () => ({
   useAction: (action: unknown) =>
     jest.requireActual("convex/server").getFunctionName(action) === "profiles:create" ? mockCreate : mockSavePhoto,
-  useMutation: () => jest.fn(),
 }));
 let mockProfileId: string | undefined;
 let mockUsernameAvailable = true;
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ key: "account:a", safetyChecks: true, profileId: mockProfileId }),
+  useSocialSession: () => ({ key: "account:a", profileId: mockProfileId }),
 }));
 jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: () => ({ data: mockUsernameAvailable }),
@@ -75,7 +74,6 @@ it("creates the profile before uploading its selected photo and completing setup
   });
   expect(mockSavePhoto).toHaveBeenCalledWith({
     name: "Alex",
-    bio: "",
     photo: new ArrayBuffer(3),
   });
   expect(mockCreate.mock.invocationCallOrder[0]).toBeLessThan(mockSavePhoto.mock.invocationCallOrder[0]);
@@ -93,6 +91,7 @@ it("retries a failed photo upload without creating the profile twice", async () 
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(mockCreate).toHaveBeenCalledTimes(1);
   expect(mockSavePhoto).toHaveBeenCalledTimes(2);
+  expect(mockSavePhoto).toHaveBeenLastCalledWith({ name: "Alex", photo: new ArrayBuffer(3) });
   expect(onCreated).toHaveBeenCalledTimes(1);
 });
 
@@ -154,6 +153,6 @@ it("finishes setup when a create's reply is lost after the profile was made", as
   expect(screen.queryByText(/could not be created/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Create public profile" }));
   expect(mockCreate).toHaveBeenCalledTimes(1);
-  expect(mockSavePhoto).toHaveBeenCalledWith({ name: "Alex", bio: "", photo: new ArrayBuffer(3) });
+  expect(mockSavePhoto).toHaveBeenCalledWith({ name: "Alex", photo: new ArrayBuffer(3) });
   expect(onCreated).toHaveBeenCalledTimes(1);
 });

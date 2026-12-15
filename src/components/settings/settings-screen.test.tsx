@@ -10,17 +10,12 @@ const mockOpenBrowser = jest.fn();
 const mockSignOut = jest.fn();
 const mockSignIn = jest.fn();
 const mockDelete = jest.fn();
-let mockAccount:
-  | { linked: boolean; deviceCount: number; email?: string; safetyChecks?: boolean | null }
-  | null
-  | undefined = null;
+let mockAccount: { linked: boolean; deviceCount: number; email?: string } | null | undefined = null;
 let mockBusy = false;
 let mockOperation: "auth.sign_out" | "auth.delete_account" | undefined;
 let mockDeviceFailed = false;
 let mockSessionStatus = "ready";
 let mockOffline = false;
-let mockSafetyChecks = false;
-const mockSetSafetyChecks = jest.fn(async () => true);
 
 jest.mock("./leaderboard-preference", () => ({
   LeaderboardPreference: () => null,
@@ -30,8 +25,6 @@ jest.mock("@/lib/social/use-social-session", () => ({
     status: mockSessionStatus,
     key: "settings",
     offline: mockOffline,
-    accountReady: !mockOffline && (mockSessionStatus === "ready" || mockSessionStatus === "profile-required"),
-    safetyChecks: mockSafetyChecks,
   }),
 }));
 jest.mock("@/lib/social/use-social-query", () => ({
@@ -62,7 +55,7 @@ jest.mock("@/lib/account/use-account", () => ({
 }));
 jest.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true }),
-  useMutation: () => mockSetSafetyChecks,
+  useMutation: () => jest.fn(),
   useQuery: (fn: unknown, args: unknown) => {
     if (args === "skip") return undefined;
     const name = jest.requireActual("convex/server").getFunctionName(fn);
@@ -93,7 +86,6 @@ beforeEach(async () => {
   mockDeviceFailed = false;
   mockSessionStatus = "ready";
   mockOffline = false;
-  mockSafetyChecks = false;
 });
 
 it("shows grouped settings and opens the matching detail", async () => {
@@ -238,102 +230,6 @@ it("shows account details and controls without device counts or sync copy", asyn
   expect(mockSignOut).toHaveBeenCalledTimes(1);
   await fireEvent.press(screen.getByRole("button", { name: "Edit Profile" }));
   expect(mockPush).toHaveBeenLastCalledWith("/edit-profile");
-});
-
-it("turns safety checks on after naming OpenAI, and confirms before turning them off", async () => {
-  mockAccount = { linked: true, deviceCount: 1, safetyChecks: false };
-  const view = await render(<SettingsDetailScreen section="account" />);
-  expect(
-    screen.getByText(
-      /^Our moderation provider, OpenAI, checks your comments, visit notes and bio .* you can’t post them\.$/,
-    ),
-  ).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
-  const [title, message, buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
-  expect([title, message]).toEqual([
-    "Turn on safety checks?",
-    "Our moderation provider, OpenAI, checks your comments, visit notes and bio for harmful content before others see them. It gets only the text, not your name or account.",
-  ]);
-  await act(() => buttons?.find((button) => button.text === "Turn On")?.onPress?.());
-  expect(mockSetSafetyChecks).toHaveBeenLastCalledWith({ enabled: true });
-
-  mockSafetyChecks = true;
-  mockAccount.safetyChecks = true;
-  await view.rerender(<SettingsDetailScreen section="account" />);
-  expect(screen.getByRole("switch", { name: "Safety checks" })).toBeChecked();
-  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
-  expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.[0]).toBe("Turn off safety checks?");
-  await confirmDestructive();
-  expect(mockSetSafetyChecks).toHaveBeenLastCalledWith({ enabled: false });
-});
-
-it.each([true, false])(
-  "keeps the saved safety-checks value %s while offline and resumes on reconnect",
-  async (enabled) => {
-    mockAccount = { linked: true, deviceCount: 1, safetyChecks: enabled };
-    mockSafetyChecks = enabled;
-    const view = await render(<SettingsDetailScreen section="account" />);
-    expect(screen.getByRole("switch", { name: "Safety checks" })).toBeEnabled();
-
-    mockOffline = true;
-    mockSessionStatus = "offline";
-    mockSafetyChecks = false;
-    await view.rerender(<SettingsDetailScreen section="account" />);
-    const toggle = screen.getByRole("switch", { name: "Safety checks", checked: enabled });
-    expect(toggle).toBeDisabled();
-    await fireEvent.press(toggle);
-    expect(Alert.alert).not.toHaveBeenCalled();
-    expect(mockSetSafetyChecks).not.toHaveBeenCalled();
-
-    mockOffline = false;
-    mockSessionStatus = "ready";
-    mockAccount.safetyChecks = !enabled;
-    mockSafetyChecks = !enabled;
-    await view.rerender(<SettingsDetailScreen section="account" />);
-    expect(screen.getByRole("switch", { name: "Safety checks", checked: !enabled })).toBeEnabled();
-  },
-);
-
-it("keeps known consent visible but disables changes while the account session is loading", async () => {
-  mockAccount = { linked: true, deviceCount: 1, safetyChecks: true };
-  mockSessionStatus = "loading";
-  await render(<SettingsDetailScreen section="account" />);
-  const toggle = screen.getByRole("switch", { name: "Safety checks", checked: true });
-  expect(toggle).toBeDisabled();
-  await fireEvent.press(toggle);
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(mockSetSafetyChecks).not.toHaveBeenCalled();
-});
-
-it("disables safety-check changes until the current choice finishes saving", async () => {
-  mockAccount = { linked: true, deviceCount: 1, safetyChecks: false };
-  let finish!: (enabled: boolean) => void;
-  mockSetSafetyChecks.mockReturnValueOnce(new Promise<boolean>((resolve) => (finish = resolve)));
-  await render(<SettingsDetailScreen section="account" />);
-  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
-  await act(() =>
-    jest
-      .mocked(Alert.alert)
-      .mock.calls.at(-1)?.[2]
-      ?.find((button) => button.text === "Turn On")
-      ?.onPress?.(),
-  );
-  expect(screen.getByRole("switch", { name: "Safety checks" })).toBeDisabled();
-  await act(() => finish(true));
-  expect(screen.getByRole("switch", { name: "Safety checks" })).toBeEnabled();
-});
-
-it("asks once when safety checks are toggled again before the first question is answered", async () => {
-  mockAccount = { linked: true, deviceCount: 1, safetyChecks: false };
-  await render(<SettingsDetailScreen section="account" />);
-  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
-  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
-  const turnOn = jest.mocked(Alert.alert).mock.calls[0][2]?.find((button) => button.text === "Turn On");
-  await act(() => turnOn?.onPress?.());
-  expect(mockSetSafetyChecks).toHaveBeenCalledTimes(1);
-  await fireEvent.press(screen.getByRole("switch", { name: "Safety checks" }));
-  expect(Alert.alert).toHaveBeenCalledTimes(2);
 });
 
 it("offers profile creation from account settings when the account has no profile yet", async () => {

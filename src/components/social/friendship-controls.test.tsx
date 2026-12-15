@@ -27,8 +27,6 @@ const guest: SocialSession = {
   token: null,
   profileId: undefined,
   accountReady: false,
-  safetyChecks: false,
-  safetyChecksAnswered: false,
   prefetch: { public: false, profile: false },
   offline: false,
   error: undefined,

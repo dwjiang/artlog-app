@@ -1,9 +1,6 @@
 import { Stack, useRouter } from "expo-router";
 import { useVerticalBarEdgeIOS } from "expo-status-bar";
-import { StyleSheet, View } from "react-native";
 
-import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
-import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { isIOS26OrLater } from "@/lib/ios-version";
 import { isJudgesDemo } from "@/lib/judges-demo";
@@ -26,16 +23,18 @@ export function HomeToolbar({ requests, unseen, feed, onFeedChange }: HomeToolba
   const router = useRouter();
   const requestsBadge = countBadge(requests);
   const unseenBadge = countBadge(unseen);
+  // Before iOS 26, UIKit ignores bar-item badges. Pending requests can outlast their unseen notifications.
+  const showIconIndicators = !isIOS26OrLater();
   const actions = [
     { icon: "trophy", label: "Leaderboards", href: "/leaderboards", badge: undefined },
     {
-      icon: "person.badge.plus",
+      icon: showIconIndicators && requestsBadge ? "person.badge.clock.fill" : "person.badge.plus",
       label: requestsBadge ? `Find Friends, ${requests} ${requests === 1 ? "request" : "requests"}` : "Find Friends",
       href: "/people",
       badge: requestsBadge,
     },
     {
-      icon: "bell",
+      icon: showIconIndicators && unseenBadge ? "bell.badge" : "bell",
       label: unseenBadge ? `Notifications, ${unseenBadge} new` : "Notifications",
       href: "/notifications",
       badge: unseenBadge,
@@ -73,56 +72,19 @@ export function HomeToolbar({ requests, unseen, feed, onFeedChange }: HomeToolba
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
-        {actions.map(({ icon, label, href, badge }) =>
-          isIOS26OrLater() ? (
-            <Stack.Toolbar.Button
-              key={href}
-              icon={icon}
-              accessibilityLabel={label}
-              tintColor={Gallery.ink}
-              onPress={() => router.push(href)}
-            >
-              {badge && <Stack.Toolbar.Badge>{badge}</Stack.Toolbar.Badge>}
-            </Stack.Toolbar.Button>
-          ) : (
-            // UIKit bar-item badges require iOS 26, so older bars host the same actions with visible counts.
-            <Stack.Toolbar.View key={href}>
-              <View style={styles.button}>
-                <GalleryIconButton icon={icon} label={label} onPress={() => router.push(href)} />
-                {badge && (
-                  <View
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                    pointerEvents="none"
-                    style={styles.badge}
-                  >
-                    <Text allowFontScaling={false} style={styles.count}>
-                      {badge}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </Stack.Toolbar.View>
-          ),
-        )}
+        {/* Native bar items on every iOS: React views hosted in iOS 17 and 18 header bars missed taps. */}
+        {actions.map(({ icon, label, href, badge }) => (
+          <Stack.Toolbar.Button
+            key={href}
+            icon={icon}
+            accessibilityLabel={label}
+            tintColor={Gallery.ink}
+            onPress={() => router.push(href)}
+          >
+            {badge && <Stack.Toolbar.Badge>{badge}</Stack.Toolbar.Badge>}
+          </Stack.Toolbar.Button>
+        ))}
       </Stack.Toolbar>
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  button: { width: 44, height: 44 },
-  badge: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 4,
-    borderRadius: 9,
-    backgroundColor: Gallery.badge,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  count: { color: Gallery.paper, fontSize: 11, lineHeight: 14, fontWeight: "600" },
-});

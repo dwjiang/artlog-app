@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import { router } from "expo-router";
 
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 
@@ -25,11 +26,16 @@ jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 })
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({ visits: [mockVisit], loading: false }),
 }));
-jest.mock("./visit-globe", () => ({ VisitGlobe: () => null }));
 
 it("shows the whole museum name in the page and gives it to the bar for scrolling", async () => {
   await render(<VisitPlaceScreen />);
 
   expect(screen.getByRole("header", { name: NAME })).toBeOnTheScreen();
   expect(mockSetOptions).toHaveBeenCalledWith({ title: NAME });
+});
+
+it("starts another visit with the same museum selected", async () => {
+  await render(<VisitPlaceScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Add another visit" }));
+  expect(router.push).toHaveBeenCalledWith({ pathname: "/visit-create", params: { venueId: "guggenheim" } });
 });

@@ -46,7 +46,6 @@ jest.mock("@/lib/collection/use-collection-data", () => ({
     return failed ? { ...data, loading: false, error: new Error("Local read failed") } : data;
   },
 }));
-jest.mock("@/components/visits/globe-canvas", () => ({ GlobeCanvas: () => null }));
 jest.mock("@/lib/venue/venue-db", () => ({
   venueMetadataForIds: async () => [],
   onVenueMetadataChange: () => () => {},
@@ -164,7 +163,6 @@ it("retries a failed local collection read without leaving Visits", async () => 
   await render(<CollectionScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
   expect(screen.getByText(/Your visits could not load/)).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "List" }));
   await fireEvent.changeText(screen.getByLabelText("Search your visits"), "museum");
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("No visits found.")).toBeVisible();
@@ -185,7 +183,6 @@ it("keeps loaded visits through repeated failed retries and replaces them after 
   await upsertVisit(visit);
   await render(<CollectionScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  await fireEvent.press(await screen.findByRole("button", { name: "List" }));
   expect(await screen.findByText("Review Museum")).toBeVisible();
   const field = screen.getByLabelText("Search your visits");
   await act(() => mockSetCollectionFailure(true));
@@ -236,7 +233,7 @@ it("opens Visits with the header where the scrolled wall left it", async () => {
   const scrollToOffset = jest.spyOn(FlatList.prototype, "scrollToOffset");
   try {
     await openVisitsFromScrolledWall();
-    expect(await screen.findByRole("button", { name: "List" })).toBeVisible();
+    expect(await screen.findByText("Pane Museum")).toBeVisible();
     expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: 83, animated: false });
   } finally {
     scrollToOffset.mockRestore();
@@ -382,7 +379,6 @@ describe("with saved works", () => {
   it("opens a visit timeline with whole visits and keeps imports in All Artworks", async () => {
     await render(<CollectionScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-    await fireEvent.press(screen.getByRole("button", { name: "List" }));
     expect(screen.getByText("Metropolitan Museum of Art")).toBeOnTheScreen();
     expect(screen.getByText("de Young")).toBeOnTheScreen();
     expect(screen.queryByText("Imported")).toBeNull();
@@ -426,7 +422,6 @@ it("shows empty visits and calendar month groups, and searches them by country o
   });
   await render(<CollectionScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  await fireEvent.press(screen.getByRole("button", { name: "List" }));
   expect(screen.getByText("February 2024")).toBeOnTheScreen();
   expect(screen.getByText("Empty Museum")).toBeOnTheScreen();
   expect(screen.getByText(/Location unavailable · 0 artworks/)).toBeOnTheScreen();

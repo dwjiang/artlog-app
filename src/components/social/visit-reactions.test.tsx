@@ -1,7 +1,7 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react-native";
 import type { FunctionReference } from "convex/server";
 import type { ReactNode } from "react";
-import { ActionSheetIOS, Alert, type AlertButton } from "react-native";
+import { ActionSheetIOS } from "react-native";
 
 import type { SocialSession } from "@/lib/social/use-social-session";
 import { playErrorHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
@@ -76,21 +76,13 @@ jest.mock("expo-clipboard", () => ({ setStringAsync: (text: string) => mockCopy(
 const mockBlock = jest.fn();
 jest.mock("@/lib/social/use-block", () => ({ useBlock: () => ({ block: mockBlock }) }));
 let mockSheetModifiers: { $type: string; isDisabled?: boolean }[] = [];
-jest.mock("@expo/ui", () => {
+jest.mock("@expo/ui/swift-ui", () => {
   const { View } = jest.requireActual("react-native");
   return {
-    ...jest.requireActual("@/__mocks__/@expo/ui"),
-    BottomSheet: ({
-      isPresented,
-      modifiers = [],
-      children,
-    }: {
-      isPresented: boolean;
-      modifiers?: typeof mockSheetModifiers;
-      children: ReactNode;
-    }) => {
+    ...jest.requireActual("@/__mocks__/@expo/ui/swift-ui"),
+    Group: ({ modifiers = [], children }: { modifiers?: typeof mockSheetModifiers; children: ReactNode }) => {
       mockSheetModifiers = modifiers;
-      return isPresented ? <View>{children}</View> : null;
+      return <View>{children}</View>;
     },
   };
 });
@@ -110,8 +102,6 @@ beforeEach(() => {
     token: "token",
     status: "ready",
     accountReady: true,
-    safetyChecks: true,
-    safetyChecksAnswered: true,
     prefetch: { public: false, profile: false },
     offline: false,
     error: undefined,
@@ -198,42 +188,6 @@ it("retries a failed visit like with the like it asked for, even after the faile
   ]);
 });
 
-it("asks someone without safety checks to turn them on, naming OpenAI, before they can comment or reply", async () => {
-  mockSession = { ...mockSession, safetyChecks: false };
-  mockComments = [
-    {
-      commentId: "comment",
-      body: "Beautiful light.",
-      createdAt: 1,
-      isAuthor: false,
-      likeCount: 0,
-      liked: false,
-      author: { profileId: "friend", name: "Jules Morgan", username: "jules" },
-      mentions: [],
-    },
-  ];
-  const alert = jest
-    .spyOn(Alert, "alert")
-    .mockImplementation((_title, _message, buttons?: AlertButton[]) =>
-      buttons?.find((button) => button.text === "Turn On")?.onPress?.(),
-    );
-  await render(<VisitReactions visit={visit} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Open 2 comments" }));
-  expect(screen.getByText("Beautiful light.")).toBeOnTheScreen();
-  expect(screen.queryByLabelText("Add a comment")).toBeNull();
-  expect(screen.queryByText("Reply")).toBeNull();
-  expect(screen.getByText("Turn on safety checks to comment.")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Turn on" }));
-  expect(alert).toHaveBeenCalledWith(
-    "Turn on safety checks?",
-    "Our moderation provider, OpenAI, checks your comments, visit notes and bio for harmful content before others see them. It gets only the text, not your name or account.",
-    expect.any(Array),
-    expect.anything(),
-  );
-  await waitFor(() => expect(mockMutate).toHaveBeenCalledWith("accounts:setSafetyChecks", { enabled: true }));
-  alert.mockRestore();
-});
-
 it("lets guests read comments and asks them to sign in before reacting", async () => {
   mockSession = {
     ...mockSession,
@@ -270,6 +224,27 @@ it("lets guests read comments and asks them to sign in before reacting", async (
     params: { context: "reactions" },
   });
   expect(mockMutate).not.toHaveBeenCalled();
+});
+
+// A modal route presented while the native sheet is still closing can't be dismissed afterwards.
+function sheetShownAtPush() {
+  const shown: boolean[] = [];
+  mockPush.mockImplementationOnce(() => {
+    shown.push(screen.queryByRole("header", { name: /^Comments/ }) !== null);
+  });
+  return shown;
+}
+
+it.each([
+  ["Create profile", "profile-required", "/create-profile"],
+  ["Sign in", "signed-out", { pathname: "/sign-in", params: { context: "reactions" } }],
+] as const)("opens %s from the comments only after the sheet has closed", async (label, status, route) => {
+  mockSession = { ...mockSession, status, profileId: undefined };
+  const shown = sheetShownAtPush();
+  await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent.press(screen.getByRole("button", { name: label }));
+  expect(mockPush).toHaveBeenCalledWith(route);
+  expect(shown).toEqual([false]);
 });
 
 it("preserves a failed comment draft and reuses its request ID on retry", async () => {
@@ -427,6 +402,7 @@ function chooseAction(label: string) {
 it("reports someone else’s comment from its touch-and-hold menu after closing the sheet", async () => {
   mockComments = [comment("theirs", "Rude words.", theirs)];
   const sheet = chooseAction("Report Comment");
+  const shown = sheetShownAtPush();
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent(screen.getByLabelText(/Rude words\.$/), "longPress");
   expect(sheet.mock.calls[0][0]).toMatchObject({
@@ -435,6 +411,7 @@ it("reports someone else’s comment from its touch-and-hold menu after closing 
   });
   expect(screen.queryByText("Rude words.")).toBeNull();
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/report", params: { kind: "comment", id: "theirs" } });
+  expect(shown).toEqual([false]);
   sheet.mockRestore();
 });
 

@@ -1,4 +1,4 @@
-import { ConvexError, type Infer, v } from "convex/values";
+import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 
 import { pageArgs, pagination } from "../shared/journal/contracts";
 import { isUuid, LIMITS, utf8Bytes } from "../shared/journal/limits";
@@ -16,9 +16,15 @@ import { action, internalAction, query, type QueryCtx } from "./_generated/serve
 import { internalMutation } from "./functions";
 import { acceptedRelationships, relationshipSnapshot } from "./lib/friendships";
 import { resolveMentions } from "./lib/mentions";
-import { flaggedUserTexts, requireSafetyChecks } from "./lib/moderation";
+import { flaggedUserTexts } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
-import { activeProfile, optionalProfile, requireProfile } from "./lib/ownership";
+import {
+  activeProfile,
+  nextChangeVersion,
+  optionalProfile,
+  requireClaimComplete,
+  requireProfile,
+} from "./lib/ownership";
 import { projectArtworkDetail, recordTitles } from "./lib/projections";
 import { projectArtworkStory, publicArtworkStory } from "./lib/publicArtworkStory";
 import { readablePublication, requireSharedVisit, requireSharedVisitItem } from "./lib/publicationAccess";
@@ -49,6 +55,7 @@ import {
   tagHistory,
 } from "./lib/sharedPublications";
 import { isSelectedCompanion, selectCompanions } from "./lib/visitCompanions";
+import schema from "./schema";
 
 const withdrawArgs = { profileId: v.id("profiles") };
 export const withdrawProfile = internalAction({
@@ -65,21 +72,24 @@ export const withdrawProfileBatch = internalMutation({
   handler: (ctx, { profileId }) => withdrawProfilePosts(ctx, profileId),
 });
 
-// `withoutReflection` posts the visit while its notes stay private, for someone who hasn't turned on safety checks.
+// `withoutReflection` posts the visit while its notes stay private.
 const selectionArgs = {
   visitLocalId: v.string(),
   withoutReflection: v.optional(v.boolean()),
+  // Older clients sync visibility before publishing, so they already expect the requested audience.
+  expectedAudience: v.optional(visitAudience),
   ...sharedSelection.fields,
 };
-async function readPublicationRequest(ctx: QueryCtx, input: Infer<typeof sharedSelection> & { visitLocalId: string }) {
-  const { profile, owner, accountId } = await requireProfile(ctx);
+const publicationResult = publicationState.extend({ updatedVisit: v.optional(schema.doc("visits")) });
+async function readPublicationRequest(ctx: QueryCtx, input: ObjectType<typeof selectionArgs>) {
+  const { profile, owner, accountId, device } = await requireProfile(ctx);
   const publication = await publicationForVisit(ctx, profile._id, input.visitLocalId);
   if (publication?.removal) throw new ConvexError({ code: "not_found" });
   checkPublicationRevision(input.revision, publication?.publicationRevision ?? 0);
   const { visit, saves } = await selectedSaves(ctx, owner, input);
-  // The device saves the audience before publishing; a mismatch means another device changed it in between.
-  if (visit.visibility !== input.audience) throw new ConvexError({ code: "conflict" });
-  return { profile, accountId, publication, visit, saves };
+  if (visit.visibility !== (input.expectedAudience ?? input.audience)) throw new ConvexError({ code: "conflict" });
+  if (visit.visibility !== input.audience) await requireClaimComplete(ctx, device._id);
+  return { profile, accountId, device, publication, visit, saves };
 }
 export const getState = query({
   args: { visitLocalId: v.string() },
@@ -106,8 +116,8 @@ export const listShared = query({
 });
 export const publish = action({
   args: selectionArgs,
-  returns: publicationState,
-  handler: (ctx, input): Promise<Infer<typeof publicationState>> =>
+  returns: publicationResult,
+  handler: (ctx, input): Promise<Infer<typeof publicationResult>> =>
     withErrorReporting("sharedVisits.publish", async () => {
       const titles = await ctx.runMutation(internal.sharedVisits.preparePublication, input);
       if (!input.withoutReflection) {
@@ -122,8 +132,6 @@ export const preparePublication = internalMutation({
   returns: v.array(v.string()),
   handler: async (ctx, input) => {
     const { accountId, saves } = await readPublicationRequest(ctx, input);
-    // Private posts are checked too: a later visibility change widens the post without publishing it again.
-    if (!input.withoutReflection && input.reflection.trim()) await requireSafetyChecks(ctx, accountId);
     // Commit the attempt before moderation, so rejected text also consumes the quota.
     await limitKey(ctx, "publishVisit", accountId);
     return recordTitles(ctx, saves);
@@ -132,9 +140,21 @@ export const preparePublication = internalMutation({
 // The reflection must equal the visit's (`selectedSaves` checks it), so the text the action moderated is what goes out.
 export const savePublication = internalMutation({
   args: selectionArgs,
-  returns: publicationState,
+  returns: publicationResult,
   handler: async (ctx, input) => {
-    const { profile, publication, visit, saves } = await readPublicationRequest(ctx, input);
+    const { profile, publication, visit, saves, device } = await readPublicationRequest(ctx, input);
+    // Readers authorize against the visit. Widening it before replacing the post would expose its old note and photos.
+    let updatedVisit;
+    if (visit.visibility !== input.audience) {
+      const change = {
+        visibility: input.audience,
+        updatedAt: Math.max(Date.now(), visit.updatedAt + 1),
+        updatedBy: device._id,
+        changeVersion: await nextChangeVersion(ctx, visit.owner),
+      };
+      await ctx.db.patch("visits", visit._id, change);
+      updatedVisit = { ...visit, ...change };
+    }
     const reflection = input.withoutReflection ? "" : (visit.reflection ?? "");
     const mentions = await resolveMentions(ctx, reflection, profile._id, publication?.mentions);
     const fields = {
@@ -182,7 +202,8 @@ export const savePublication = internalMutation({
         });
       }
     }
-    return stateForPublication(ctx, (await ctx.db.get("sharedVisits", publicationId))!, visit);
+    const post = (await ctx.db.get("sharedVisits", publicationId))!;
+    return { ...(await stateForPublication(ctx, post, updatedVisit ?? visit)), updatedVisit };
   },
 });
 export const get = query({

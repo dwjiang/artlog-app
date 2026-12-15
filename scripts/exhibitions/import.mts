@@ -5,6 +5,9 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { isExhibitionCategory, type ExhibitionCategory } from "../../shared/exhibitions/category.ts";
+import { exhibitionDescription, MAX_DESCRIPTION_CHARS } from "../../shared/exhibitions/description.ts";
+
 type ViewingPeriod = { startDate: string | null; endDate: string };
 export type ImportRecord = {
   venueKey: string;
@@ -14,6 +17,8 @@ export type ImportRecord = {
   checkedAt: number;
   timeZone: string;
   viewingPeriods: ViewingPeriod[];
+  category?: ExhibitionCategory;
+  description?: string;
   imageUrl?: string;
   imageCheckedAt?: number;
 };
@@ -155,6 +160,12 @@ export function prepareImport(inputValue: unknown, directoryValue: unknown, now 
     if (!/^[a-f0-9]{64}$/.test(sourceSha256)) throw new Error(`${label}.sourceSha256 must be a lowercase SHA-256`);
     const checkedAt = integer(row.checkedAt, `${label}.checkedAt`, 1);
     if (checkedAt > now + 60_000) throw new Error(`${label}.checkedAt cannot be in the future`);
+    if (row.category !== undefined && !isExhibitionCategory(row.category)) {
+      throw new Error(`${label}.category must be a recognized exhibition category`);
+    }
+    if (row.description !== undefined && exhibitionDescription(row.description) !== row.description) {
+      throw new Error(`${label}.description must be one trimmed line of at most ${MAX_DESCRIPTION_CHARS} characters`);
+    }
     const imageCheckedAt =
       row.imageCheckedAt === undefined ? undefined : integer(row.imageCheckedAt, `${label}.imageCheckedAt`, 1);
     if (imageCheckedAt !== undefined && imageCheckedAt > now + 60_000) {
@@ -191,6 +202,8 @@ export function prepareImport(inputValue: unknown, directoryValue: unknown, now 
       checkedAt,
       timeZone,
       viewingPeriods,
+      ...(row.category === undefined ? {} : { category: row.category }),
+      ...(row.description === undefined ? {} : { description: row.description as string }),
       ...(row.imageUrl === undefined ? {} : { imageUrl: url(row.imageUrl, `${label}.imageUrl`) }),
       ...(imageCheckedAt === undefined ? {} : { imageCheckedAt }),
     };
@@ -373,6 +386,8 @@ function fields(value: unknown): ImportRecord {
       const period = object(value, "readback viewing period");
       return { startDate: period.startDate as string | null, endDate: period.endDate as string };
     }),
+    ...(row.category === undefined ? {} : { category: row.category as ExhibitionCategory }),
+    ...(row.description === undefined ? {} : { description: row.description as string }),
     ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl as string }),
     ...(row.imageCheckedAt === undefined ? {} : { imageCheckedAt: row.imageCheckedAt as number }),
   };
@@ -386,6 +401,8 @@ export function verifyReadback(records: ImportRecord[], value: unknown): void {
     const key = identity(row);
     const imported = expected.get(key);
     if (!imported) continue;
+    if (imported.category === undefined) delete row.category;
+    if (imported.description === undefined) delete row.description;
     if (imported.imageUrl === undefined && imported.imageCheckedAt === undefined) {
       delete row.imageUrl;
       delete row.imageCheckedAt;

@@ -63,14 +63,27 @@ npx convex run ingest:counts --prod --env-file .context/production-target.env
 npx convex run health:ping --prod --env-file .context/production-target.env
 ```
 
-For an explicitly authorized backend deployment:
+Python imports use production `CONVEX_URL` and `CONVEX_DEPLOY_KEY` in their own
+job process with a target-specific checkpoint. Preserve development `.env.local`.
+
+## Backend deploys
+
+A push to `main` that changes the backend runs
+[the deploy workflow](../../.github/workflows/convex-deploy.yml): typecheck and
+Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
+`convex-production` GitHub environment, which admits only `main`. Pull requests
+run the same checks without deploying. The checks include
+[compatibility with installed builds](app-updates.md#breaking-backend-changes),
+which can make the deploy raise the minimum iOS build first.
+A deploy replaces every function, so do
+not deploy a branch to production; the next merge would revert it. A deploy does
+not run the data jobs below. When schema validation rejects production data, fix
+the data, then re-run the workflow. A manual deploy of `main` needs explicit
+authorization:
 
 ```sh
 npx convex deploy --env-file .context/production-target.env
 ```
-
-Python imports use production `CONVEX_URL` and `CONVEX_DEPLOY_KEY` in their own
-job process with a target-specific checkpoint. Preserve development `.env.local`.
 
 ## Derived catalog data
 
@@ -164,7 +177,9 @@ Give App Review the username in the review notes.
 Production builds need the production Convex URL, a venue asset exported from
 that deployment, the bundled model asset, Apple signing, and App Store Connect
 configuration. Build and submission commands require explicit authorization.
-Verify the selected installed build on an iPhone in light mode: sign-in,
+Ship with `npm run release:ios`, which checks these, builds `origin/main`, tags
+the commit `ios-build-<build number>`, and submits to TestFlight. Every
+distributed build needs that tag. Verify the selected installed build on an iPhone in light mode: sign-in,
 production App Attest, scanning, saving, sharing, and deletion. Backend import
 readback does not establish device capture or attestation behavior.
 

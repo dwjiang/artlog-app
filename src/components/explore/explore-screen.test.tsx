@@ -1,7 +1,7 @@
 import type { MenuProps } from "@expo/ui/swift-ui";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import * as Notifications from "expo-notifications";
-import { AppState, Linking } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 
 import { chooseCity } from "@/lib/explore/use-explore";
 import { offerNotifications } from "@/lib/notifications/offer";
@@ -182,10 +182,14 @@ jest.mock("convex/react", () => ({
             ),
           };
         } else {
-          const exhibitions = [...bayArea.exhibitions, ...cornwall.exhibitions].filter((show) =>
+          const exhibitions = [
+            ...bayArea.exhibitions,
+            ...cornwall.exhibitions,
+            ...mockNeighborCatalog.exhibitions,
+          ].filter((show) =>
             args.museumId ? show.museumId === args.museumId : args.exhibitionIds?.includes(show.exhibitionId),
           );
-          const museums = [...bayArea.museums, ...cornwall.museums].filter(
+          const museums = [...bayArea.museums, ...cornwall.museums, ...mockNeighborCatalog.museums].filter(
             (museum) =>
               museum.museumId === args.museumId || exhibitions.some((show) => show.museumId === museum.museumId),
           );
@@ -254,6 +258,8 @@ const onViewOrder = () =>
   screen
     .getAllByRole("button", { name: /^(Tides of Memory|Fog Studies|Signal and Noise|Collection in Focus), / })
     .map((show) => String(show.props.accessibilityLabel).split(", ")[0]);
+/** A native toolbar menu's title, which the mock draws as its first text. */
+const menuTitle = (menu: ReturnType<typeof screen.getByRole>) => within(menu).getAllByText(/./)[0];
 /** The city menu's location row, named by its title and then any subtitle. */
 const locationRow = (title: string) => screen.getByRole("checkbox", { name: new RegExp(`^${title}( |$)`) });
 
@@ -269,6 +275,7 @@ const neighborVenue = ({ museumId, name, city, lat, lng }: (typeof centralCalifo
 });
 
 beforeEach(() => {
+  jest.spyOn(Platform, "Version", "get").mockReturnValue("26.5");
   mockPush.mockClear();
   mockRefresh.mockClear();
   mockSavedRefresh.mockClear();
@@ -664,6 +671,43 @@ describe("Explore", () => {
     expect(screen.getByRole("checkbox", { name: "United Kingdom" })).not.toBeChecked();
   });
 
+  it.each(["17.7", "18.7"])("picks a city or follows the phone from a native city menu on iOS %s", async (version) => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+    mockFix = { lat: 37.870804, lng: -122.26634 };
+    mockHome = "sf-bay-area";
+    await render(<ExploreScreen />);
+    expect(menuTitle(await screen.findByLabelText("City, San Francisco Bay Area, My Location"))).toHaveTextContent(
+      "San Francisco Bay Area",
+    );
+    const myLocation = screen.getByRole("button", { name: "My Location" });
+    expect(myLocation).toBeSelected();
+    expect(myLocation).toHaveProp("accessibilityHint", "San Francisco Bay Area");
+    expect(screen.getByRole("button", { name: "San Francisco Bay Area" })).not.toBeSelected();
+
+    await fireEvent.press(screen.getByRole("button", { name: "United Kingdom" }));
+    expect(menuTitle(screen.getByLabelText("City, United Kingdom"))).toHaveTextContent("United Kingdom");
+    expect(screen.getByRole("button", { name: "United Kingdom" })).toBeSelected();
+    expect(screen.getByRole("button", { name: "My Location" })).not.toBeSelected();
+
+    await fireEvent.press(screen.getByRole("button", { name: "My Location" }));
+    expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
+  });
+
+  it.each(["17.7", "18.7"])("asks for location from the native city menu on iOS %s", async (version) => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+    mockPermission = { granted: false, canAskAgain: false };
+    const openSettings = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
+    // React Native's Linking mock keeps its calls from earlier tests.
+    openSettings.mockClear();
+    await render(<ExploreScreen />);
+    const useMyLocation = screen.getByRole("button", { name: "Use My Location" });
+    expect(useMyLocation).toHaveProp("accessibilityHint", "Turn on in Settings");
+
+    await fireEvent.press(useMyLocation);
+
+    expect(openSettings).toHaveBeenCalledTimes(1);
+  });
+
   it("opens on every show on view, not only those ending soon", async () => {
     await render(<ExploreScreen />);
 
@@ -681,6 +725,21 @@ describe("Explore", () => {
 
     expect(screen.getByText("Opening soon")).toBeOnTheScreen();
     expect(card("River Rooms")).toBeOnTheScreen();
+  });
+
+  it("says when a timing lists no shows and offers the one that does", async () => {
+    mockRegions = [...regions, { region: "london", lat: 51.5, lng: -0.12 }];
+    await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "London" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Open now" }));
+
+    expect(screen.getByRole("header", { name: "No exhibitions on view." })).toBeOnTheScreen();
+    expect(card("River Rooms")).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "See what’s opening soon" }));
+
+    expect(card("River Rooms")).toBeOnTheScreen();
+    expect(screen.queryByRole("header", { name: "No exhibitions on view." })).toBeNull();
   });
 
   it("leads with the shows nearest the phone across its own country, and with those closing soonest in a metro", async () => {
@@ -773,6 +832,18 @@ describe("Exhibitions list", () => {
     expect(screen.queryByRole("button", { name: /^Orchard Light/ })).toBeNull();
   });
 
+  it("offers the timing with shows when the chosen one lists none", async () => {
+    mockRegions = [...regions, { region: "london", lat: 51.5, lng: -0.12 }];
+    mockParams = { timing: "opened" };
+    await act(() => chooseCity("london"));
+    await render(<ExhibitionListScreen />);
+
+    expect(screen.getByRole("header", { name: "No exhibitions opened in the last 30 days." })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "See what’s opening soon" }));
+
+    expect(screen.getByRole("button", { name: /^River Rooms, Opens/ })).toBeOnTheScreen();
+  });
+
   it("opens on every show on view without a timing from Explore", async () => {
     await render(<ExhibitionListScreen />);
 
@@ -819,6 +890,12 @@ describe("Exhibition", () => {
     await fireEvent.press(screen.getByRole("link", { name: "Image from sfmoma.org" }));
 
     expect(mockOpenBrowser).toHaveBeenCalledWith("https://www.sfmoma.org/exhibitions/signal");
+  });
+
+  it("describes the show when its pages did", async () => {
+    await render(<ExhibitionScreen exhibitionId="signal" />);
+
+    expect(screen.getByText("Paintings and video that turn radio static into images.")).toBeOnTheScreen();
   });
 });
 
@@ -928,6 +1005,17 @@ describe("museum pictures", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Look Around · Apple Maps" }));
 
     expect(mockOpenLookAround).toHaveBeenCalledWith(37.870804, -122.26634);
+  });
+
+  it("says a museum lists no exhibitions yet", async () => {
+    mockNeighborCatalog = {
+      museums: [{ museumId: "quiet", name: "Quiet Gallery", city: "Berkeley", lat: 37.87, lng: -122.27 }],
+      exhibitions: [],
+    };
+    await render(<MuseumScreen museumId="quiet" />);
+
+    expect(screen.getByRole("header", { name: "Exhibitions" })).toBeOnTheScreen();
+    expect(screen.getByRole("header", { name: "No exhibitions listed yet." })).toBeOnTheScreen();
   });
 
   it("leaves a show's artwork in its row instead of heading the museum page with it", async () => {

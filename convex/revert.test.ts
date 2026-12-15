@@ -392,7 +392,7 @@ describe("applyTakedown", () => {
 });
 
 describe("cascade transaction limits", () => {
-  it("cleans 25 objects with 60 views each before completing an opt-out", { timeout: 30_000 }, async () => {
+  it("cleans 25 objects with 60 views each before completing an opt-out", async () => {
     vi.useFakeTimers();
     const t = harness({ transactionLimits: true });
     const venueId = await t.run((ctx) => seedMuseum(ctx));

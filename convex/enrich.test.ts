@@ -228,59 +228,55 @@ describe("enrich.claimBatch", () => {
     expect(claimed(await sweep(t))).toContain(ids.hanging);
   });
 
-  it(
-    "reaches pending work after 4,200 enriched contributions within transaction limits",
-    { timeout: 30_000 },
-    async () => {
-      const t = harness({ transactionLimits: true });
-      for (let batch = 0; batch < 21; batch++) {
-        await t.run(async (ctx) => {
-          for (let i = 0; i < 200; i++) {
-            const key = `enriched-${batch}-${i}`;
-            const artworkId = await ctx.db.insert("artworks", {
-              identityStatus: "established" as const,
-              key,
-              title: "Work",
-              artist: "Artist",
-              rightsStatus: "unknown",
-              multiplicity: "unique",
-              factSheetUpdatedAt: 1,
-              enrichGeneration: 0,
-            });
-            await patchArtworkContent(
-              ctx,
-              { _id: artworkId },
-              { docent: { en: [{ sentence: "The harbor fills the canvas.", factIds: ["f1"] }] } },
-            );
-            const objectId = await ctx.db.insert("objects", {
-              identityStatus: "established" as const,
-              key,
-              artworkId,
-              source: "user",
-              sourceId: key,
-              ...newObjectCounters,
-              reverted: false,
-            });
-            await patchContributionState(ctx, objectId, {});
-          }
-        });
-      }
-      const expected = await t.run(async (ctx) => {
-        const venueId = await seedMuseum(ctx);
-        const contribution = await seedArtworkWithObject(ctx, {
-          object: { source: "user" },
-        });
-        const hanging = await seedArtworkWithObject(ctx, {
-          placement: { venueId, onView: true, source: "feed", confidence: 1 },
-        });
-        return [contribution.artworkId, hanging.artworkId];
+  it("reaches pending work after 4,200 enriched contributions within transaction limits", async () => {
+    const t = harness({ transactionLimits: true });
+    for (let batch = 0; batch < 21; batch++) {
+      await t.run(async (ctx) => {
+        for (let i = 0; i < 200; i++) {
+          const key = `enriched-${batch}-${i}`;
+          const artworkId = await ctx.db.insert("artworks", {
+            identityStatus: "established" as const,
+            key,
+            title: "Work",
+            artist: "Artist",
+            rightsStatus: "unknown",
+            multiplicity: "unique",
+            factSheetUpdatedAt: 1,
+            enrichGeneration: 0,
+          });
+          await patchArtworkContent(
+            ctx,
+            { _id: artworkId },
+            { docent: { en: [{ sentence: "The harbor fills the canvas.", factIds: ["f1"] }] } },
+          );
+          const objectId = await ctx.db.insert("objects", {
+            identityStatus: "established" as const,
+            key,
+            artworkId,
+            source: "user",
+            sourceId: key,
+            ...newObjectCounters,
+            reverted: false,
+          });
+          await patchContributionState(ctx, objectId, {});
+        }
       });
-      const first = await t.mutation(internal.enrich.claimBatch, { limit: 1 });
-      expect(first.artworks).toEqual([]);
-      expect(first.after).not.toBeNull();
-      expect(claimed(await sweep(t, 100, first.after!))).toEqual(expected);
-    },
-  );
+    }
+    const expected = await t.run(async (ctx) => {
+      const venueId = await seedMuseum(ctx);
+      const contribution = await seedArtworkWithObject(ctx, {
+        object: { source: "user" },
+      });
+      const hanging = await seedArtworkWithObject(ctx, {
+        placement: { venueId, onView: true, source: "feed", confidence: 1 },
+      });
+      return [contribution.artworkId, hanging.artworkId];
+    });
+    const first = await t.mutation(internal.enrich.claimBatch, { limit: 1 });
+    expect(first.artworks).toEqual([]);
+    expect(first.after).not.toBeNull();
+    expect(claimed(await sweep(t, 100, first.after!))).toEqual(expected);
+  });
 });
 
 it("previews pending work without claims or generations and resolves object keys", async () => {

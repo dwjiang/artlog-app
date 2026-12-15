@@ -89,6 +89,11 @@ export function ExhibitionScreen({ exhibitionId }: { exhibitionId: string }) {
           onToggle={() => wantToSee.toggle(exhibition)}
           museum={museum}
         />
+        {exhibition.description && (
+          <Text variant="body" selectable>
+            {exhibition.description}
+          </Text>
+        )}
         {exhibition.friends.length > 0 && (
           <View style={styles.section}>
             <Text variant="section" accessibilityRole="header">

@@ -11,7 +11,6 @@ import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
-import { useSafetyChecks } from "@/lib/social/safety-checks";
 import type { PublicProfile } from "@/lib/social/types";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
@@ -54,26 +53,15 @@ function AccountProfileScreen() {
       />
     );
   }
-  return (
-    <EditProfileForm key={session.key} profile={profile.data} scope={session.key} safetyChecks={session.safetyChecks} />
-  );
+  return <EditProfileForm key={session.key} profile={profile.data} scope={session.key} />;
 }
 
-export function EditProfileForm({
-  profile,
-  scope,
-  safetyChecks,
-}: {
-  profile: PublicProfile;
-  scope: string;
-  safetyChecks: boolean;
-}) {
+export function EditProfileForm({ profile, scope }: { profile: PublicProfile; scope: string }) {
   const save = useAction(api.profilePhotos.save);
   const [initial] = useState({ name: profile.name, username: profile.username, bio: profile.bio ?? "" });
   const [name, setName] = useState(initial.name);
   const [username, setUsername] = useState(initial.username);
   const [bio, setBio] = useState(initial.bio);
-  const checks = useSafetyChecks({ safetyChecks });
   const { picture, choose } = useProfilePictureDraft();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -101,9 +89,8 @@ export function EditProfileForm({
       if (!owner.isOwnerCurrent() || !mounted.current) return;
       await save({
         name: name.trim(),
-        // Without safety checks the bio can't change, so it's left out and stays as it is.
-        ...(checks.enabled ? { bio: bio.trim() } : {}),
-        // Sending an unchanged username would revert a rename made on another device since this form opened.
+        // Omit untouched fields so a save doesn't revert edits made on another device.
+        ...(bio.trim() !== initial.bio ? { bio: bio.trim() } : {}),
         ...(usernameChanged ? { username } : {}),
         ...pictureArgs,
       });
@@ -137,7 +124,7 @@ export function EditProfileForm({
         hint={usernameChanged ? undefined : "Friends and your profile QR code keep working if you change it."}
         editable={!busy}
       />
-      <BioField label="Bio" value={bio} onChangeText={setBio} editable={!busy} checks={checks} />
+      <BioField label="Bio" value={bio} onChangeText={setBio} editable={!busy} />
       <Text style={{ color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
         Your picture, name and bio appear on your public profile.
       </Text>

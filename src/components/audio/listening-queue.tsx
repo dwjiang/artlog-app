@@ -70,7 +70,7 @@ function QueueList({ current, onAdd }: { current: ListeningTrack; onAdd: () => v
           </View>
         )}
         <View accessible style={styles.current}>
-          <ArtworkThumbnail uri={current.work.imageUri} size={56} />
+          <ArtworkThumbnail uri={current.work.imageUri} title={current.work.title} size={56} />
           <View style={styles.text}>
             <Text style={styles.currentTitle}>{current.work.title}</Text>
             <Text variant="secondary" themeColor="textSecondary">
@@ -227,7 +227,7 @@ function TrackRow({
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      <ArtworkThumbnail uri={track.work.imageUri} size={44} />
+      <ArtworkThumbnail uri={track.work.imageUri} title={track.work.title} size={44} />
       <View style={[styles.rowBody, !last && styles.separator]}>
         <View style={styles.text}>
           <Text numberOfLines={2} style={styles.rowTitle}>

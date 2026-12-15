@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { getSetting, setSetting } from "@/db/repos/settings";
-import { anonymousOwner, subscribeOwner } from "@/lib/account/owner-store";
+import { anonymousOwner, useInstallationOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
 import type { PublicProfile } from "./types";
@@ -105,7 +105,7 @@ const others = (entries: RecentSearch[], entry: RecentSearch) =>
 
 /** The artworks, artists, museums, exhibitions, tags and people opened from Search, newest first. */
 export function useRecentSearches() {
-  const installation = useSyncExternalStore(subscribeOwner, anonymousOwner, anonymousOwner);
+  const installation = useInstallationOwner();
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   useEffect(() => {
     if (history?.installation !== installation) load(installation);

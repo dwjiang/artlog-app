@@ -44,7 +44,7 @@ it("reveals the image when loaded and removes the ghost after failure", async ()
   expect(screen.getByRole("progressbar")).toBeOnTheScreen();
   await fireEvent(screen.getByRole("image", { name: "Saved title" }), "error");
   expect(screen.queryByRole("progressbar")).toBeNull();
-  expect(screen.getByText("Image unavailable")).toBeOnTheScreen();
+  expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
 });
 
 it("sizes eligible catalog images by dimensions and allows normal caching", async () => {
@@ -103,7 +103,7 @@ it("renders accessible square placeholders for absent and broken images and reco
   });
   await view.rerender(<DisplayMedia media={catalog} label="Saved title" width={100} />);
   await fireEvent(screen.getByRole("image"), "error", { error: "Unavailable" });
-  expect(screen.getByText("Image unavailable")).toBeOnTheScreen();
+  expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
   await view.rerender(
     <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" width={100} />,
   );

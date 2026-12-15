@@ -10,6 +10,7 @@ import {
   type TextInstance,
 } from "react-native";
 
+import { placeholderTone } from "@/components/image-placeholder";
 import { Gallery } from "@/constants/theme";
 import type { SharedArtwork } from "@/lib/social/types";
 
@@ -236,6 +237,18 @@ it("shows shared photos at full size and their feed copies in the thumbnail stri
   expect(size("Starry Night, photo 1")).toBeNull();
   expect(size("Starry Night, thumbnail 1")).toBe("feed");
   expect(size("Starry Night, thumbnail 2")).toBeNull();
+});
+
+it("keeps the artwork's color and distinct labels for a failed photo and thumbnail", async () => {
+  await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
+  for (const label of ["Starry Night, photo 1", "Starry Night, thumbnail 1"]) {
+    await fireEvent(screen.getByRole("image", { name: label, includeHiddenElements: true }), "error");
+    expect(screen.getByRole("image", { name: `${label}: image unavailable`, includeHiddenElements: true })).toHaveStyle(
+      {
+        backgroundColor: placeholderTone("Starry Night").ground,
+      },
+    );
+  }
 });
 
 it("sizes shared photos like a scan's picture and keeps the thumbnails just below them", async () => {

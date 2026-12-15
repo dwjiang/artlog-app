@@ -7,12 +7,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionStack } from "@/components/action-stack";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
-import { PermissionAsk } from "@/components/permissions/permission-ask";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
 import { useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { answerSafetyChecks } from "@/lib/account/safety-checks-answer";
 import { convexErrorCode } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
@@ -30,8 +28,8 @@ import { ProfileField, UsernameField } from "./profile-fields";
 import { ProfilePicturePicker } from "./profile-picture-picker";
 import { SocialGate } from "./social-state";
 
-const PROFILE_STEPS = ["username", "name", "photo"] as const;
-type Step = (typeof PROFILE_STEPS)[number] | "safety";
+const STEPS = ["username", "name", "photo"] as const;
+type Step = (typeof STEPS)[number];
 // "existing" is a profile that was there before setup opened; "done" is one this setup finished.
 type Stage = Step | "done" | "existing";
 type Claim = { owner: string; name: string; username: string };
@@ -56,7 +54,7 @@ export function ProfileSetupScreen({
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
   const [picking, setPicking] = useState(false);
-  const [operation, setOperation] = useState<"username" | "name" | "picture" | "allow" | "decline">();
+  const [operation, setOperation] = useState<"username" | "name" | "picture">();
   const [error, setError] = useState<string>();
   const [savedName, setSavedName] = useState("");
   // The last username sent, so a claim that saved but lost its reply still continues setup.
@@ -83,19 +81,12 @@ export function ProfileSetupScreen({
   const done = stage === "done" || stage === "existing";
   const mine = useSocialQuery(api.profiles.mine, done ? {} : "skip", session.key);
   const busy = operation !== undefined;
-  // An account that never answered, such as one signed into after signing out, is asked last. Fixed once known, so
-  // saving the answer cannot drop the step from under the person.
-  const [asksSafety, setAsksSafety] = useState<boolean>();
-  if (asksSafety === undefined && session.safetyChecksAnswered !== undefined) {
-    setAsksSafety(!session.safetyChecksAnswered);
-  }
-  const steps: readonly Step[] = asksSafety ? [...PROFILE_STEPS, "safety"] : PROFILE_STEPS;
 
   function close() {
     router.back();
   }
   const advance = (from: Step) => {
-    const next = steps[steps.indexOf(from) + 1];
+    const next = STEPS[STEPS.indexOf(from) + 1];
     setError(undefined);
     if (next) {
       setStage(next);
@@ -105,7 +96,7 @@ export function ProfileSetupScreen({
     setStage("done");
   };
   const goBack = (from: Step) => {
-    const previous = steps[steps.indexOf(from) - 1];
+    const previous = STEPS[STEPS.indexOf(from) - 1];
     if (!previous) return;
     setError(undefined);
     setStage(previous);
@@ -199,22 +190,6 @@ export function ProfileSetupScreen({
     }
   }
 
-  async function answerSafety(enabled: boolean) {
-    if (busy || session.offline) return;
-    const owner = captureOwner();
-    setOperation(enabled ? "allow" : "decline");
-    setError(undefined);
-    try {
-      await answerSafetyChecks(enabled, true);
-      if (owner.isOwnerCurrent() && mounted.current) advance("safety");
-    } catch (cause) {
-      reportError(cause, "profile.safety_checks");
-      if (owner.isOwnerCurrent() && mounted.current) setError("Your choice couldn’t be saved. Please try again.");
-    } finally {
-      if (mounted.current) setOperation(undefined);
-    }
-  }
-
   if (done) {
     const profile = mine.data;
     const shownUsername = profile?.username ?? (stage === "done" ? chosenUsername : undefined);
@@ -288,7 +263,7 @@ export function ProfileSetupScreen({
         <View style={styles.barSpacer} />
       )}
       <View style={styles.chip}>
-        <Text style={styles.chipText}>{`Step ${steps.indexOf(stage) + 1} of ${steps.length}`}</Text>
+        <Text style={styles.chipText}>{`Step ${STEPS.indexOf(stage) + 1} of ${STEPS.length}`}</Text>
       </View>
       <GalleryButton label="Not Now" fullWidth={false} disabled={busy} onPress={close} />
     </View>
@@ -379,42 +354,6 @@ export function ProfileSetupScreen({
             void confirmName();
           }}
         />
-      </SetupPage>
-    );
-  }
-
-  if (stage === "safety") {
-    return (
-      <SetupPage bar={bar}>
-        <PermissionAsk kind="safetyChecks" />
-        {errorText}
-        {offlineNote}
-        {/* No iPhone prompt follows this step, so it holds the choice itself. */}
-        <ActionStack>
-          <GalleryButton
-            label="Allow"
-            variant="filled"
-            fullWidth
-            disabled={busy || session.offline}
-            busy={operation === "allow"}
-            busyLabel="Saving…"
-            onPress={() => {
-              void answerSafety(true);
-            }}
-          />
-          <GalleryButton
-            label="Don’t Allow"
-            variant="filled"
-            tone="neutral"
-            fullWidth
-            disabled={busy || session.offline}
-            busy={operation === "decline"}
-            busyLabel="Saving…"
-            onPress={() => {
-              void answerSafety(false);
-            }}
-          />
-        </ActionStack>
       </SetupPage>
     );
   }

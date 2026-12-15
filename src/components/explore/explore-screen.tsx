@@ -9,13 +9,14 @@ import { TabPageTitle } from "@/components/tab-page-title";
 import { ThemedText as Text } from "@/components/themed-text";
 import { TabTitles } from "@/constants/tabs";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
-import { defaultTiming, NO_EXHIBITIONS, timingLabel, type ExhibitionTiming } from "@/lib/explore/exhibition-timing";
+import { defaultTiming, timingLabel, type ExhibitionTiming } from "@/lib/explore/exhibition-timing";
 import { cityExhibitions, friendPicks, nearbyMuseums } from "@/lib/explore/lists";
 import { museumById, useExplore } from "@/lib/explore/use-explore";
 
 import { CityMenu } from "./city-menu";
 import { EXHIBITION_CARD_WIDTH, ExhibitionCard } from "./exhibition-card";
 import { ExhibitionRow } from "./exhibition-row";
+import { NoExhibitions } from "./explore-empty";
 import { ExploreSectionHeading, ExploreShelf } from "./explore-section";
 import { ExploreStateMessage } from "./explore-state";
 import { MUSEUM_TILE_WIDTH, MuseumTile } from "./museum-tile";
@@ -87,7 +88,7 @@ export function ExploreScreen() {
                 )}
               />
             ) : (
-              <Text style={styles.empty}>{NO_EXHIBITIONS[timing]}</Text>
+              <NoExhibitions data={data} timing={timing} onChange={setTiming} />
             )}
           </View>
           {picks.length > 0 && (
@@ -148,7 +149,6 @@ const styles = StyleSheet.create({
   content: { paddingBottom: Spacing.five },
   sections: { gap: Spacing.five },
   section: { gap: Spacing.compact },
-  empty: { ...Typography.secondary, color: Gallery.muted, paddingHorizontal: Spacing.content },
   note: { flexDirection: "row", gap: Spacing.one + Spacing.half, paddingHorizontal: Spacing.content },
   noteText: { ...Typography.secondary, color: Gallery.muted, flexShrink: 1 },
 });

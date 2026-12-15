@@ -1,0 +1,84 @@
+name: Convex production deploy
+
+on:
+  push:
+    branches: [main]
+    paths: &backend-paths
+      - "convex/**"
+      - "shared/**"
+      - "convex.json"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/convex-api/**"
+      - "scripts/release/checks.mts"
+      - ".github/workflows/convex-deploy.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: *backend-paths
+
+# Serializes main so an older commit never deploys after a newer one.
+concurrency:
+  group: convex-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      raise-to: ${{ steps.compat.outputs.raise-to }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm ci
+      # Installed app builds keep calling the API they shipped with; see docs/operations/app-updates.md.
+      - name: Check compatibility with installed app builds
+        id: compat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            PR_LABELS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[].labels[].name]')
+          fi
+          if jq -e 'any(.[]?; . == "breaking-api")' <<<"$PR_LABELS" >/dev/null; then
+            npm run convex:compat || echo "::warning::The breaking-api label allows these changes."
+          else
+            npm run convex:compat
+          fi
+      - run: npm run typecheck
+      - run: npm run test:convex
+      - run: npm run test:convex-api
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The environment holds the production deploy key and only admits main.
+    environment: convex-production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm ci
+      # Open apps get the update screen before the functions they call change.
+      - name: Raise the minimum iOS build
+        if: needs.check.outputs.raise-to != ''
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          BUILD: ${{ needs.check.outputs.raise-to }}
+        run: |
+          npx convex run appCompatibility:raiseMinimum "$(jq -n --arg build "$BUILD" '{build: $build}')"
+      - run: npx convex deploy --typecheck enable
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}

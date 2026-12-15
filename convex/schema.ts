@@ -407,6 +407,12 @@ export default defineSchema({
     dueAt: v.number(),
     checkedAt: v.optional(v.number()),
     pageHash: v.optional(v.string()),
+    // When several runs share a title, the earliest can expire without a change to the listing text.
+    firstRunEndAt: v.optional(v.number()),
+    // Match pending descriptions to the verified shows from this read, even after another listing check.
+    descriptionRetry: v.optional(
+      v.object({ checkedAt: v.number(), attempts: v.number(), titleKeys: v.optional(v.array(v.string())) }),
+    ),
     failures: v.number(),
     leasedUntil: v.optional(v.number()),
   })
@@ -509,6 +515,9 @@ export default defineSchema({
     appVersion: v.string(),
     osVersion: v.string(),
   }).index("by_owner", ["owner"]),
+
+  // One row per raise; the newest row is the minimum.
+  minimumIosBuilds: defineTable({ build: v.string() }),
 
   contributions: defineTable({
     deviceId: v.id("devices"),
@@ -796,7 +805,7 @@ export default defineSchema({
     provider: accountProvider,
     providerUserId: v.string(),
     email: v.optional(v.string()),
-    // Consent to send comments, posted visit notes and bios to OpenAI moderation (5.1.2(i)); absent until answered.
+    // Installed builds that ask for safety checks store the answer here; absent until answered.
     safetyChecks: v.optional(v.boolean()),
   }).index("by_provider_userId", ["provider", "providerUserId"]),
 

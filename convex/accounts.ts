@@ -403,6 +403,7 @@ export const me = query({
     profileId: v.union(v.id("profiles"), v.null()),
     // False while this device's sign-in is still moving its guest journal into the account.
     claimComplete: v.boolean(),
+    // Installed builds that ask for safety checks read their answer here.
     safetyChecks: v.union(v.boolean(), v.null()),
     // Empty until the device registers.
     scope: v.string(),
@@ -441,7 +442,10 @@ export const me = query({
   },
 });
 
-/** `ifUnset` lets an allow given before sign-in fill an unanswered account without overriding the answer it holds. */
+/**
+ * Installed builds that ask for safety checks record the answer here; moderation runs whatever it holds.
+ * `ifUnset` lets an allow given before sign-in fill an unanswered account without overriding the answer it holds.
+ */
 export const setSafetyChecks = mutation({
   args: { enabled: v.boolean(), ifUnset: v.optional(v.boolean()) },
   returns: v.boolean(),

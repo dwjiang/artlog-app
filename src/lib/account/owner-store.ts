@@ -74,6 +74,10 @@ export function useLocalOwner(): string {
   return useSyncExternalStore(subscribeOwner, getLocalOwner, getLocalOwner);
 }
 
+export function useInstallationOwner(): string {
+  return useSyncExternalStore(subscribeOwner, anonymousOwner, anonymousOwner);
+}
+
 export function useOwnerGeneration(): number {
   return useSyncExternalStore(
     subscribeOwner,

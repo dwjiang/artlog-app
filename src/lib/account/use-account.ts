@@ -22,7 +22,6 @@ import { eraseLocalData } from "./erase-local-data";
 import { googleSignIn, googleSignInAvailable } from "./google-sign-in";
 import { anonymousOwner, switchOwner } from "./owner-store";
 import { offerProfileSetup } from "./profile-setup-offer";
-import { carrySafetyChecksAnswer, takeSafetyChecksAnswer } from "./safety-checks-answer";
 
 type AccountOperation = "auth.apple_sign_in" | "auth.google_sign_in" | "auth.sign_out" | "auth.delete_account";
 type AccountState =
@@ -104,13 +103,11 @@ export function useAccount() {
     const identity = { provider, providerUserId };
     const signed = await signPayload({ action: "linkAccount", ...identity });
     if (!signed) throw new ConvexError({ code: "sign_in_unavailable" });
-    const safetyChecksAnswer = await takeSafetyChecksAnswer();
     await convex.mutation(api.accounts.linkAccount, {
       ...identity,
       nonce: signed.nonce,
       assertionBase64: signed.assertionBase64,
     });
-    await carrySafetyChecksAnswer(safetyChecksAnswer);
     offerProfileSetup(name ? { name } : {});
   }
 

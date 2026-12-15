@@ -1,12 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { db } from "@/db/client";
 import { linkArtworkVisit, selectArtworkEncounters } from "@/db/repos/artwork-album";
-import { insertSavedWork } from "@/db/repos/saved-works";
+import * as savedWorksRepo from "@/db/repos/saved-works";
 import { getSetting } from "@/db/repos/settings";
 import { upsertVisit } from "@/db/repos/visits";
 import { artworkEncounters, savedWorks, settings } from "@/db/schema";
-import { getLocalOwner } from "@/lib/account/owner-store";
+import { anonymousOwner, getLocalOwner, switchOwner } from "@/lib/account/owner-store";
+import { reportError } from "@/lib/observability";
 import { showToast } from "@/lib/ui/toast";
 
 import { VisitlessSavesCard } from "./visitless-saves-card";
@@ -35,17 +36,41 @@ const visit = {
 };
 
 async function save(localId: string, savedAt: number, venue?: { venueId: never; venueName: string }) {
-  await insertSavedWork({ localId, title: localId, artist: "Artist", savedAt, cropPath: null, ...venue });
+  await savedWorksRepo.insertSavedWork({
+    localId,
+    title: localId,
+    artist: "Artist",
+    savedAt,
+    cropPath: null,
+    ...venue,
+  });
 }
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  switchOwner(anonymousOwner(), "test-scope");
   jest.spyOn(Date, "now").mockReturnValue(now);
   db.delete(artworkEncounters).run();
   db.delete(savedWorks).run();
   db.delete(settings).run();
 });
 afterEach(() => jest.restoreAllMocks());
+
+it("shows the account’s saves after a guest read failed", async () => {
+  const owner = "account:alex";
+  await savedWorksRepo.insertSavedWork({ localId: "a", title: "A", artist: "Artist", savedAt: now }, owner);
+  const guestQuery = savedWorksRepo.listSavedWorks();
+  const failure = new Error("Local read failed");
+  jest.spyOn(guestQuery, "execute").mockRejectedValueOnce(failure);
+  jest.spyOn(savedWorksRepo, "listSavedWorks").mockReturnValueOnce(guestQuery);
+  await render(<VisitlessSavesCard />);
+  expect(reportError).toHaveBeenCalledWith(failure, "journal.visitless-saves.load", { level: "warning" });
+
+  await act(() => switchOwner(owner));
+
+  expect(screen.getByText("1 artwork saved today")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Make it a visit" })).toBeEnabled();
+});
 
 it("gathers today’s saves that missed a visit and files them under their museum’s visit", async () => {
   const aic = { venueId: "id-aic" as never, venueName: "Art Institute of Chicago" };

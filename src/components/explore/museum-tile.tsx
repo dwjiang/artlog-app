@@ -41,7 +41,7 @@ export function MuseumPhoto({
     );
   }
   const credit = card && image?.source.kind === "commons" ? photoCredit(image.source.photo) : "";
-  return <ExploreImage image={image} icon="building.columns" credit={credit} style={style} />;
+  return <ExploreImage image={image} subject="museum" seed={museum.name} credit={credit} style={style} />;
 }
 
 export const MUSEUM_TILE_WIDTH = 264;

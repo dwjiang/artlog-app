@@ -1,5 +1,12 @@
-import { BottomSheet, RNHostView } from "@expo/ui";
-import { interactiveDismissDisabled } from "@expo/ui/swift-ui/modifiers";
+import { BottomSheet, Group, Host, RNHostView } from "@expo/ui/swift-ui";
+import {
+  frame,
+  interactiveDismissDisabled,
+  padding,
+  presentationBackground,
+  presentationDetents,
+  presentationDragIndicator,
+} from "@expo/ui/swift-ui/modifiers";
 import { useAction, useConvexConnectionState, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { setStringAsync } from "expo-clipboard";
@@ -33,7 +40,6 @@ import { formatRelativeTime } from "@/lib/queue/relative-time";
 import { pageStatus } from "@/lib/social/cursor-pages";
 import { withPendingLike } from "@/lib/social/presentation";
 import { reportHref } from "@/lib/social/report";
-import { useSafetyChecks } from "@/lib/social/safety-checks";
 import { needsToJoin } from "@/lib/social/social-status";
 import type { PublicProfile } from "@/lib/social/types";
 import { useBlock } from "@/lib/social/use-block";
@@ -78,14 +84,22 @@ export function VisitReactionsSheet({
   visit,
   summary,
   session,
+  presented,
   onDismiss,
+  onDismissed,
+  onLeave,
   onJoin,
 }: {
   kind: "comments" | "likes";
   visit: ReactionVisit;
   summary?: ReactionSummary;
   session: SocialSession;
+  /** `false` animates the sheet out while it stays mounted; `onDismissed` fires once it has fully closed. */
+  presented: boolean;
   onDismiss: () => void;
+  onDismissed: () => void;
+  /** Closes the sheet, then calls `open` once it has fully closed. */
+  onLeave: (open: () => void) => void;
   onJoin: () => void;
 }) {
   const title = kind === "comments" ? "Comments" : "Likes";
@@ -102,44 +116,57 @@ export function VisitReactionsSheet({
   const { isWebSocketConnected } = useConvexConnectionState();
   const locked = write.kind === "posting" && isWebSocketConnected;
   return (
-    <BottomSheet
-      isPresented
-      onDismiss={onDismiss}
-      snapPoints={[{ fraction: 0.78 }, "full"]}
-      containerColor={background}
-      contentPadding={{ top: 16, left: 0, right: 0, bottom: 0 }}
-      modifiers={[interactiveDismissDisabled(locked)]}
-    >
-      <RNHostView onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}>
-        <View style={{ backgroundColor: background }}>
-          <View style={styles.heading} onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}>
-            <View style={{ width: 44 }} />
-            <Text accessibilityRole="header" style={styles.title}>
-              {title}{" "}
-              <Text style={styles.total}>
-                {summary ? (kind === "comments" ? summary.commentCount : summary.likeCount) : ""}
-              </Text>
-            </Text>
-            <CloseButton label={`Close ${kind}`} disabled={locked} onPress={onDismiss} />
-          </View>
-          {kind === "comments" ? (
-            <Comments
-              visit={visit}
-              session={session}
-              height={listSpace}
-              locked={locked}
-              write={write}
-              onWrite={setWrite}
-              onJoin={onJoin}
-              onDismiss={onDismiss}
-            />
-          ) : (
-            <Likes postId={visit.postId} session={session} height={listSpace} onDismiss={onDismiss} />
-          )}
-          <ToastLayer offset={0} />
-        </View>
-      </RNHostView>
-    </BottomSheet>
+    <Host style={{ position: "absolute" }} pointerEvents="none">
+      <BottomSheet
+        isPresented={presented}
+        onIsPresentedChange={(value) => {
+          if (!value) onDismiss();
+        }}
+        onDismiss={onDismissed}
+      >
+        <Group
+          modifiers={[
+            frame({ maxWidth: Infinity, alignment: "topLeading" }),
+            padding({ top: 16 }),
+            presentationDragIndicator("visible"),
+            presentationDetents([{ fraction: 0.78 }, "large"]),
+            presentationBackground(background),
+            interactiveDismissDisabled(locked),
+          ]}
+        >
+          <RNHostView onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}>
+            <View style={{ backgroundColor: background }}>
+              <View style={styles.heading} onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}>
+                <View style={{ width: 44 }} />
+                <Text accessibilityRole="header" style={styles.title}>
+                  {title}{" "}
+                  <Text style={styles.total}>
+                    {summary ? (kind === "comments" ? summary.commentCount : summary.likeCount) : ""}
+                  </Text>
+                </Text>
+                <CloseButton label={`Close ${kind}`} disabled={locked} onPress={onDismiss} />
+              </View>
+              {kind === "comments" ? (
+                <Comments
+                  visit={visit}
+                  session={session}
+                  height={listSpace}
+                  locked={locked}
+                  write={write}
+                  onWrite={setWrite}
+                  onJoin={onJoin}
+                  onDismiss={onDismiss}
+                  onLeave={onLeave}
+                />
+              ) : (
+                <Likes postId={visit.postId} session={session} height={listSpace} onDismiss={onDismiss} />
+              )}
+              <ToastLayer offset={0} />
+            </View>
+          </RNHostView>
+        </Group>
+      </BottomSheet>
+    </Host>
   );
 }
 
@@ -185,6 +212,7 @@ function Comments({
   onWrite: setWrite,
   onJoin,
   onDismiss,
+  onLeave,
 }: {
   visit: ReactionVisit;
   session: SocialSession;
@@ -194,6 +222,7 @@ function Comments({
   onWrite: (write: ComposerWrite) => void;
   onJoin: () => void;
   onDismiss: () => void;
+  onLeave: (open: () => void) => void;
 }) {
   const router = useRouter();
   const comments = useCursorPages(
@@ -207,8 +236,7 @@ function Comments({
   const addComment = useAction(api.visitReactions.addComment);
   const deleteComment = useMutation(api.visitReactions.deleteComment);
   const setCommentLike = useMutation(api.visitReactions.setCommentLike);
-  const safety = useSafetyChecks(session);
-  const canWrite = session.status === "ready" && safety.enabled;
+  const canWrite = session.status === "ready";
   const blocking = useBlock(session);
   const list = useRef<ScrollViewInstance>(null);
   const [draft, setDraft] = useState("");
@@ -359,7 +387,7 @@ function Comments({
       actions.push({
         name: "report",
         label: "Report Comment",
-        run: () => leaveTo(reportHref("comment", item.commentId)),
+        run: () => onLeave(() => router.push(reportHref("comment", item.commentId))),
       });
     }
     if (session.status === "ready") {
@@ -593,20 +621,12 @@ function Comments({
         ) : (
           <View style={styles.join}>
             <Text style={[styles.body, { flex: 1 }]}>
-              {session.status === "ready"
-                ? "Turn on safety checks to comment."
-                : session.status === "profile-required"
-                  ? "Create a profile to comment."
-                  : "Sign in to comment."}
+              {session.status === "profile-required" ? "Create a profile to comment." : "Sign in to comment."}
             </Text>
-            {session.status === "ready" ? (
-              <GalleryButton label="Turn on" disabled={safety.busy} onPress={() => void safety.turnOn()} />
-            ) : (
-              <GalleryButton
-                label={session.status === "profile-required" ? "Create profile" : "Sign in"}
-                onPress={onJoin}
-              />
-            )}
+            <GalleryButton
+              label={session.status === "profile-required" ? "Create profile" : "Sign in"}
+              onPress={onJoin}
+            />
           </View>
         )}
       </View>

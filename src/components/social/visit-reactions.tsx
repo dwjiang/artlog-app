@@ -1,7 +1,7 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { MotionPressable } from "@/components/motion-pressable";
@@ -47,9 +47,25 @@ function LiveReactions({
   const [sheet, setSheet] = useState<"comments" | "likes" | null>(openComments ? "comments" : null);
   const likes = usePendingLikes((postId, liked) => setLike({ postId, liked }));
   const likeTarget = likes.target(visit.postId);
-  const join = () => {
+  const [leaving, setLeaving] = useState(false);
+  // A modal route presented while the native sheet is still closing can't be dismissed afterwards, so it waits.
+  const afterSheet = useRef<() => void>(undefined);
+  const leaveSheet = (open: () => void) => {
+    afterSheet.current = open;
+    setLeaving(true);
+  };
+  const sheetClosed = () => {
+    const open = afterSheet.current;
+    afterSheet.current = undefined;
+    setLeaving(false);
     setSheet(null);
-    router.push(session.status === "profile-required" ? "/create-profile" : signInRoute("reactions"));
+    open?.();
+  };
+  const join = () => {
+    const open = () =>
+      router.push(session.status === "profile-required" ? "/create-profile" : signInRoute("reactions"));
+    if (sheet) leaveSheet(open);
+    else open();
   };
   const like = () => {
     if (needsToJoin(session.status)) {
@@ -87,7 +103,10 @@ function LiveReactions({
           visit={visit}
           summary={summary.data}
           session={session}
+          presented={!leaving}
           onDismiss={() => setSheet(null)}
+          onDismissed={sheetClosed}
+          onLeave={leaveSheet}
           onJoin={join}
         />
       )}

@@ -1,8 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
-import * as settings from "@/db/repos/settings";
-
 import { takeProfileSetupOffer } from "./profile-setup-offer";
 import { useAccount } from "./use-account";
 
@@ -84,10 +82,8 @@ jest.mock("@/lib/observability", () => ({
   addBreadcrumb: (...args: unknown[]) => mockBreadcrumb(...args),
 }));
 
-beforeEach(async () => {
-  jest.restoreAllMocks();
+beforeEach(() => {
   jest.resetAllMocks();
-  await settings.removeSetting("safety-checks");
   takeProfileSetupOffer();
   mockAccount = { linked: false, deviceCount: 0 };
   mockAvailable.mockResolvedValue(true);
@@ -133,74 +129,6 @@ it("passes the challenge to native Apple sign-in and links after provider verifi
     expect.arrayContaining([["auth.apple_sign_in.start"], ["auth.apple_sign_in.success"]]),
   );
   expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it("carries an onboarding allow to the account without overriding an answer it already has", async () => {
-  await settings.setSetting("safety-checks", "on");
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-  expect(mockMutation).toHaveBeenLastCalledWith("accounts:setSafetyChecks", { enabled: true, ifUnset: true });
-  expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it("applies an onboarding decline even when the account allowed safety checks before", async () => {
-  await settings.setSetting("safety-checks", "off");
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-  expect(mockMutation).toHaveBeenLastCalledWith("accounts:setSafetyChecks", { enabled: false });
-  expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it("does not carry a failed consent upload to the next account that signs in", async () => {
-  await settings.setSetting("safety-checks", "on");
-  const failure = new Error("Consent write failed");
-  mockMutation.mockImplementation(async (name: string) => {
-    if (name === "accounts:setSafetyChecks") throw failure;
-    return { nonce: "apple-nonce" };
-  });
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(result.current.error).toBeUndefined();
-  expect(mockReportError).toHaveBeenCalledWith(failure, "social.safety_checks.carry");
-
-  await act(() => result.current.signOut());
-  mockMutation.mockResolvedValue({ nonce: "apple-nonce" });
-  await act(() => result.current.signInWithGoogle());
-  expect(mockMutation.mock.calls.filter(([name]) => name === "accounts:setSafetyChecks")).toHaveLength(1);
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-});
-
-it("consumes the guest answer before linking so an interrupted link cannot carry it to another account", async () => {
-  await settings.setSetting("safety-checks", "on");
-  let finish!: () => void;
-  mockMutation.mockImplementation((name: string) =>
-    name === "accounts:linkAccount"
-      ? new Promise<void>((resolve) => (finish = resolve))
-      : Promise.resolve({ nonce: "apple-nonce" }),
-  );
-  const { result } = await renderHook(useAccount);
-  let signIn!: Promise<void>;
-  await act(async () => {
-    signIn = result.current.signInWithApple();
-  });
-  await waitFor(() => expect(mockMutation).toHaveBeenCalledWith("accounts:linkAccount", expect.anything()));
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-  await act(async () => {
-    finish();
-    await signIn;
-  });
-});
-
-it("does not link an account when its guest consent cannot be consumed", async () => {
-  const failure = new Error("Disk unavailable");
-  jest.spyOn(settings, "takeSetting").mockRejectedValueOnce(failure);
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(mockMutation).not.toHaveBeenCalledWith("accounts:linkAccount", expect.anything());
-  expect(mockMutation).not.toHaveBeenCalledWith("accounts:setSafetyChecks", expect.anything());
-  expect(result.current.error).toContain("try again");
 });
 
 it("verifies Google before linking its attested identity and offering profile setup", async () => {

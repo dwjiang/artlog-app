@@ -43,7 +43,19 @@ jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => mockSession.tok
 jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
 jest.mock("expo-router", () => {
   const { mockStack } = jest.requireActual("@/components/stack-toolbar-mock");
-  const { Platform, Text } = jest.requireActual("react-native");
+  const { Platform, Pressable, Text } = jest.requireActual("react-native");
+  // A bar button shows its symbol, named here as text.
+  mockStack.Toolbar.Button = ({
+    icon,
+    accessibilityLabel,
+    onPress,
+    children,
+  }: PropsWithChildren<{ icon: string; accessibilityLabel: string; onPress: () => void }>) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress}>
+      <Text>{icon}</Text>
+      {children}
+    </Pressable>
+  );
   // UIKit ignores toolbar badges before iOS 26.
   mockStack.Toolbar.Badge = ({ children }: { children: string }) =>
     Number.parseInt(String(Platform.Version), 10) >= 26 ? <Text>{children}</Text> : null;
@@ -134,8 +146,6 @@ beforeEach(() => {
     profileId: "profile-a" as never,
     offline: false,
     accountReady: true,
-    safetyChecks: true,
-    safetyChecksAnswered: true,
     prefetch: { public: false, profile: false },
     refresh: jest.fn(),
     error: undefined,
@@ -163,38 +173,56 @@ it("switches between loaded feeds without flashing loading placeholders", async 
   }
 });
 
-it.each(["17.7", "18.7", "26.5"])("shows counts and opens each toolbar destination on iOS %s", async (version) => {
+it.each(["17.7", "18.7", "26.5"])("labels counts and opens each toolbar destination on iOS %s", async (version) => {
   jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
   mockUnseen = 2;
   await renderHome();
   await deliver({ "profiles:requests:first": [{ profileId: "friend" }] });
-  const friends = screen.getByRole("button", { name: "Find Friends, 1 request" });
-  expect(screen.getByText("1", { includeHiddenElements: true })).toBeOnTheScreen();
-  await fireEvent.press(friends);
+  await fireEvent.press(screen.getByRole("button", { name: "Find Friends, 1 request" }));
   expect(mockPush).toHaveBeenLastCalledWith("/people");
-  const notifications = screen.getByRole("button", { name: "Notifications, 2 new" });
-  expect(screen.getByText("2", { includeHiddenElements: true })).toBeOnTheScreen();
-  await fireEvent.press(notifications);
+  await fireEvent.press(screen.getByRole("button", { name: "Notifications, 2 new" }));
   expect(mockPush).toHaveBeenLastCalledWith("/notifications");
   await fireEvent.press(screen.getByRole("button", { name: "Leaderboards" }));
   expect(mockPush).toHaveBeenLastCalledWith("/leaderboards");
 });
 
-it.each(["17.7", "18.7", "26.5"])("caps counts and removes zero badges on iOS %s", async (version) => {
-  jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+it("caps badge counts and removes zero badges on iOS 26", async () => {
   mockUnseen = 100;
   await renderHome();
   await deliver({
     "profiles:requests:first": Array.from({ length: 120 }, (_, index) => ({ profileId: `friend-${index}` })),
   });
-  expect(screen.getByRole("button", { name: "Find Friends, 120 requests" })).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Notifications, 99+ new" })).toBeOnTheScreen();
-  expect(screen.getAllByText("99+", { includeHiddenElements: true })).toHaveLength(2);
+  const friends = screen.getByRole("button", { name: "Find Friends, 120 requests" });
+  expect(friends).toHaveTextContent(/99\+/);
+  expect(within(friends).getByText("person.badge.plus")).toBeOnTheScreen();
+  const notifications = screen.getByRole("button", { name: "Notifications, 99+ new" });
+  expect(notifications).toHaveTextContent(/99\+/);
+  expect(within(notifications).getByText("bell")).toBeOnTheScreen();
   mockUnseen = 0;
   await deliver({ "profiles:requests:first": [] });
   expect(within(screen.getByRole("button", { name: "Find Friends" })).queryByText(/\d/)).toBeNull();
   expect(within(screen.getByRole("button", { name: "Notifications" })).queryByText(/\d/)).toBeNull();
-  expect(screen.queryAllByText("99+", { includeHiddenElements: true })).toHaveLength(0);
+});
+
+it.each(["17.7", "18.7"])("keeps pending requests visible after notifications are seen on iOS %s", async (version) => {
+  jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+  mockUnseen = 100;
+  await renderHome();
+  await deliver({ "profiles:requests:first": [{ profileId: "friend" }] });
+  const friends = screen.getByRole("button", { name: "Find Friends, 1 request" });
+  expect(friends).not.toHaveTextContent(/\d/);
+  expect(within(friends).getByText("person.badge.clock.fill")).toBeOnTheScreen();
+  const notifications = screen.getByRole("button", { name: "Notifications, 99+ new" });
+  expect(notifications).not.toHaveTextContent(/\d/);
+  expect(within(notifications).getByText("bell.badge")).toBeOnTheScreen();
+
+  mockUnseen = 0;
+  await screen.rerender(<HomeScreen />);
+  expect(within(screen.getByRole("button", { name: "Notifications" })).getByText("bell")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Find Friends, 1 request" })).toHaveTextContent("person.badge.clock.fill");
+
+  await deliver({ "profiles:requests:first": [] });
+  expect(screen.getByRole("button", { name: "Find Friends" })).toHaveTextContent("person.badge.plus");
 });
 
 it("retains loaded later pages separately for each feed", async () => {

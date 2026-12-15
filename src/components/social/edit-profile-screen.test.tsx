@@ -16,12 +16,10 @@ jest.mock("@/db/client", () => ({
 const mockBack = jest.fn();
 const mockAvailable = jest.fn();
 const mockMine = jest.fn();
-const mockSetSafetyChecks = jest.fn();
 jest.mock("convex/react", () => ({
   ...jest.requireActual("convex/react"),
   useConvexAuth: () => ({ isAuthenticated: true }),
   useAction: () => mockSave,
-  useMutation: () => mockSetSafetyChecks,
 }));
 // Like Expo Router's removal prevention: a blocked back goes to the screen's callback, whose `repeat` goes back.
 let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
@@ -51,7 +49,6 @@ jest.mock("@/lib/social/use-social-query", () => ({
             profileId: "profile",
             claimComplete: true,
             scope: "scope-a",
-            safetyChecks: true,
           },
         };
       case "profiles:mine":
@@ -109,7 +106,7 @@ it("keeps a profile draft and its pending save when startup sync restores the sa
 
 it("saves trimmed profile text while preserving an unchanged photo and username", async () => {
   mockAvailable.mockReturnValue(false);
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   expect(screen.getByText("Friends and your profile QR code keep working if you change it.")).toBeOnTheScreen();
   await fireEvent.changeText(screen.getByLabelText("Name"), " Alex Chen ");
   await fireEvent.changeText(screen.getByLabelText("Bio"), " A love of art. ");
@@ -121,31 +118,10 @@ it("saves trimmed profile text while preserving an unchanged photo and username"
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
-it("keeps an existing bio unsent while safety checks are off and offers to turn them on", async () => {
-  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
-  await render(
-    <EditProfileForm profile={{ ...profile, bio: "Prints and posters." }} scope="account:a" safetyChecks={false} />,
-  );
-  expect(screen.queryByLabelText("Bio")).toBeNull();
-  expect(screen.getByText("Prints and posters.")).toBeOnTheScreen();
-  expect(screen.getByText("Turn on safety checks to edit your bio.")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Turn on" }));
-  expect(alert).toHaveBeenCalledWith(
-    "Turn on safety checks?",
-    expect.any(String),
-    expect.any(Array),
-    expect.anything(),
-  );
-  await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
-  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-  expect(mockSave).toHaveBeenCalledWith({ name: "Alex Chen" });
-  alert.mockRestore();
-});
-
 it("suggests tags in use while a bio's tag is typed and saves the chosen one", async () => {
   jest.useFakeTimers();
   mockTagSearch.mockReturnValue([{ tag: "impressionism", postCount: 5 }]);
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   const bio = screen.getByLabelText("Bio");
   await fireEvent.changeText(bio, "Loves #imp");
   await fireEvent(bio, "selectionChange", { nativeEvent: { selection: { start: 10, end: 10 } } });
@@ -158,31 +134,36 @@ it("suggests tags in use while a bio's tag is typed and saves the chosen one", a
   expect(mockSave).toHaveBeenCalledWith({ name: "Alex Morgan", bio: "Loves #impressionism" });
 });
 
-it("keeps a rename made elsewhere while the form is open", async () => {
-  const view = await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
-  await view.rerender(
-    <EditProfileForm profile={{ ...profile, username: "alex_elsewhere" }} scope="account:a" safetyChecks />,
-  );
+it("preserves a rename and bio deletion made elsewhere during a name edit", async () => {
+  const view = await render(<EditProfileForm profile={{ ...profile, bio: "Prints" }} scope="account:a" />);
+  await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
+  await view.rerender(<EditProfileForm profile={{ ...profile, username: "alex_elsewhere" }} scope="account:a" />);
   expect(screen.getByText("Friends and your profile QR code keep working if you change it.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(mockSave).toHaveBeenCalledWith({ name: "Alex Chen" });
+});
+
+it("clears a bio when the person deletes it in this form", async () => {
+  await render(<EditProfileForm profile={{ ...profile, bio: "Prints" }} scope="account:a" />);
+  await fireEvent.changeText(screen.getByLabelText("Bio"), "");
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(mockSave).toHaveBeenCalledWith({ name: "Alex Morgan", bio: "" });
 });
 
 it("renames the username after normalizing what was typed", async () => {
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.changeText(screen.getByLabelText("Username"), "Alex Chen");
   expect(await screen.findByText("Username available")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(mockSave).toHaveBeenCalledWith({
     name: "Alex Morgan",
-    bio: "",
     username: "alexchen",
   });
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
 it("waits for a changed username's availability check before saving", async () => {
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
   expect(screen.getByText("Checking username…")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -195,7 +176,7 @@ it("waits for a changed username's availability check before saving", async () =
 
 it("blocks saving a username someone else has", async () => {
   mockAvailable.mockImplementation((username: string) => username !== "taken_name");
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.changeText(screen.getByLabelText("Username"), "taken_name");
   expect(await screen.findByText("That username is taken. Try another.")).toBeOnTheScreen();
   const save = screen.getByRole("button", { name: "Save" });
@@ -205,7 +186,7 @@ it("blocks saving a username someone else has", async () => {
 });
 
 it("blocks an offensive or staff username without asking the server", async () => {
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   for (const username of ["fuck_you", "artlog_support", "alex-morgan"]) {
     await fireEvent.changeText(screen.getByLabelText("Username"), username);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -218,7 +199,7 @@ it("blocks an offensive or staff username without asking the server", async () =
 
 it("shows why the server refused an offensive name", async () => {
   mockSave.mockRejectedValue(new ConvexError({ code: "profile_not_allowed" }));
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.changeText(screen.getByLabelText("Name"), "Shithead");
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("That name, username, or bio isn’t allowed. Try different words.")).toBeOnTheScreen();
@@ -227,15 +208,15 @@ it("shows why the server refused an offensive name", async () => {
 
 it("swaps the photo for a painting and keeps the choice after a save failure", async () => {
   mockSave.mockRejectedValue(new Error("offline"));
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
   await fireEvent.press(screen.getByRole("button", { name: "Senecio, Paul Klee" }));
   await fireEvent.press(pickerSave());
   await fireEvent.press(barSave());
-  expect(mockSave).toHaveBeenCalledWith({ name: "Alex Morgan", bio: "", avatar: "klee", photo: null });
+  expect(mockSave).toHaveBeenCalledWith({ name: "Alex Morgan", avatar: "klee", photo: null });
   expect(screen.getByText(/Your profile was not saved/)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-  expect(mockSave).toHaveBeenLastCalledWith({ name: "Alex Morgan", bio: "", avatar: "klee", photo: null });
+  expect(mockSave).toHaveBeenLastCalledWith({ name: "Alex Morgan", avatar: "klee", photo: null });
   expect(mockBack).not.toHaveBeenCalled();
 });
 
@@ -248,7 +229,7 @@ it("does not upload a selected photo into a different account after preparation"
         finish = resolve;
       }),
   );
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
   await fireEvent.press(screen.getByRole("button", { name: "Choose photo" }));
   await fireEvent.press(pickerSave());
@@ -266,7 +247,7 @@ it("blocks picture changes while a save is in flight", async () => {
         finish = resolve;
       }),
   );
-  await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+  await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(screen.getByRole("button", { name: "Change picture" })).toBeDisabled();
   await act(() => finish(profile));
@@ -283,14 +264,14 @@ describe("with unsaved edits", () => {
   afterEach(() => alert.mockRestore());
 
   it("closes on Cancel without asking while nothing changed", async () => {
-    await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(mockBack).toHaveBeenCalledTimes(1);
     expect(alert).not.toHaveBeenCalled();
   });
 
   it("asks before Cancel throws away an edited bio, and closes only once discarded", async () => {
-    await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
     await fireEvent.changeText(screen.getByLabelText("Bio"), "Prints and posters.");
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
@@ -301,7 +282,7 @@ describe("with unsaved edits", () => {
   });
 
   it("closes after saving edits without asking", async () => {
-    await render(<EditProfileForm profile={profile} scope="account:a" safetyChecks />);
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
     await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
     await fireEvent.press(screen.getByRole("button", { name: "Save" }));
     expect(mockBack).toHaveBeenCalledTimes(1);

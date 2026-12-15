@@ -35,7 +35,12 @@ export function ExhibitionCard({
         onPress={() => openExhibition(exhibition.id)}
         style={styles.content}
       >
-        <ExploreImage image={exhibition.image} style={styles.image} />
+        <ExploreImage
+          image={exhibition.image}
+          subject={exhibition.category}
+          seed={exhibition.title}
+          style={styles.image}
+        />
         <View style={[cardText.text, styles.text]}>
           <Text style={cardText.title} numberOfLines={2}>
             {exhibition.title}

@@ -534,38 +534,34 @@ it("keeps shared index activity separate from artwork totals", async () => {
   ).toBe(0);
 });
 
-it(
-  "finds the highest scores beyond the first 1,000 profiles with a bounded top-100 read",
-  { timeout: 60_000 },
-  async () => {
-    const t = harness({ transactionLimits: { documentsRead: 500 } });
-    const viewer = await socialUser(t, "Viewer");
-    const template = (await t.run((ctx) => ctx.db.get("profiles", viewer.profileId)))!;
-    const { _id, _creationTime, ...profile } = template;
-    for (let start = 0; start < 1005; start += 20) {
-      await t.run(async (ctx) => {
-        for (let i = start; i < Math.min(start + 20, 1005); i++) {
-          const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `rank-${i}` });
-          await ctx.db.insert("profiles", { ...profile, accountId, username: `rank_${i}`, name: `Rank ${i}` });
-          const score = (await ctx.db
-            .query("leaderboardScores")
-            .withIndex("by_account_metric", (q) => q.eq("accountId", accountId).eq("metric", "visits"))
-            .unique())!;
-          await ctx.db.patch("leaderboardScores", score._id, { score: i + 1 });
-        }
-      });
-    }
-    const query = { metric: "visits" as const, audience: "global" as const };
-    const result = await viewer.as.query(api.leaderboards.list, query);
-    expect(result.rows).toHaveLength(100);
-    expect(result.rows[0]).toMatchObject({ profile: { name: "Rank 1004" }, score: 1005, rank: 1 });
+it("finds the highest scores beyond the first 1,000 profiles with a bounded top-100 read", async () => {
+  const t = harness({ transactionLimits: { documentsRead: 500 } });
+  const viewer = await socialUser(t, "Viewer");
+  const template = (await t.run((ctx) => ctx.db.get("profiles", viewer.profileId)))!;
+  const { _id, _creationTime, ...profile } = template;
+  for (let start = 0; start < 1005; start += 20) {
     await t.run(async (ctx) => {
-      const leader = (await ctx.db
-        .query("profiles")
-        .withIndex("by_username", (q) => q.eq("username", "rank_1004"))
-        .unique())!;
-      await ctx.db.patch("profiles", leader._id, { leaderboardVisibility: "off" });
+      for (let i = start; i < Math.min(start + 20, 1005); i++) {
+        const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `rank-${i}` });
+        await ctx.db.insert("profiles", { ...profile, accountId, username: `rank_${i}`, name: `Rank ${i}` });
+        const score = (await ctx.db
+          .query("leaderboardScores")
+          .withIndex("by_account_metric", (q) => q.eq("accountId", accountId).eq("metric", "visits"))
+          .unique())!;
+        await ctx.db.patch("leaderboardScores", score._id, { score: i + 1 });
+      }
     });
-    expect((await viewer.as.query(api.leaderboards.list, query)).rows[0]).toMatchObject({ score: 1004 });
-  },
-);
+  }
+  const query = { metric: "visits" as const, audience: "global" as const };
+  const result = await viewer.as.query(api.leaderboards.list, query);
+  expect(result.rows).toHaveLength(100);
+  expect(result.rows[0]).toMatchObject({ profile: { name: "Rank 1004" }, score: 1005, rank: 1 });
+  await t.run(async (ctx) => {
+    const leader = (await ctx.db
+      .query("profiles")
+      .withIndex("by_username", (q) => q.eq("username", "rank_1004"))
+      .unique())!;
+    await ctx.db.patch("profiles", leader._id, { leaderboardVisibility: "off" });
+  });
+  expect((await viewer.as.query(api.leaderboards.list, query)).rows[0]).toMatchObject({ score: 1004 });
+});

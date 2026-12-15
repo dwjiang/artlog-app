@@ -128,7 +128,7 @@ export function MiniPlayer() {
   return (
     <View style={styles.row}>
       <PlayerSummary audio={audio} accessibilityLabel={["Open player", title, description].filter(Boolean).join(", ")}>
-        <ArtworkThumbnail uri={imageUri} size={32} />
+        <ArtworkThumbnail uri={imageUri} title={title} size={32} />
         <View style={{ flex: 1, gap: 2 }}>
           {/* Native colors follow the glass accessory's contrast, even while the app stays in light mode. */}
           <Text
