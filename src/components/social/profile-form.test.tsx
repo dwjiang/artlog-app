@@ -10,10 +10,9 @@ const mockSavePhoto = jest.fn();
 jest.mock("convex/react", () => ({
   useAction: (action: unknown) =>
     jest.requireActual("convex/server").getFunctionName(action) === "profiles:create" ? mockCreate : mockSavePhoto,
-  useMutation: () => jest.fn(),
 }));
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ key: "account:a", safetyChecks: true }),
+  useSocialSession: () => ({ key: "account:a" }),
 }));
 jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: () => ({ data: true }),
@@ -57,7 +56,6 @@ it("creates the profile before uploading its selected photo and completing setup
   });
   expect(mockSavePhoto).toHaveBeenCalledWith({
     name: "Alex",
-    bio: "",
     photo: new ArrayBuffer(3),
   });
   expect(mockCreate.mock.invocationCallOrder[0]).toBeLessThan(mockSavePhoto.mock.invocationCallOrder[0]);
@@ -75,6 +73,7 @@ it("retries a failed photo upload without creating the profile twice", async () 
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(mockCreate).toHaveBeenCalledTimes(1);
   expect(mockSavePhoto).toHaveBeenCalledTimes(2);
+  expect(mockSavePhoto).toHaveBeenLastCalledWith({ name: "Alex", photo: new ArrayBuffer(3) });
   expect(onCreated).toHaveBeenCalledTimes(1);
 });
 

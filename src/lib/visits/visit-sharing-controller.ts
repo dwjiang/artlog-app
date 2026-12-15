@@ -1,5 +1,7 @@
 import { ConvexError } from "convex/values";
 
+import { upsertVisitsFromRemote } from "@/db/repos/visits";
+import { requestCollectionSync } from "@/lib/account/sync-events";
 import { convexErrorCode } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 import type { RequestContext } from "@/lib/wall/wall-transport";
@@ -67,7 +69,7 @@ export function createVisitSharingController({
   }
   async function run(
     operation: "load" | "publish",
-    work: (context: RequestContext, current: () => boolean) => Promise<void>,
+    work: (context: RequestContext, current: () => boolean, owner: string) => Promise<void | false>,
   ): Promise<boolean> {
     if (state.busy || disposed) return false;
     const session = capture();
@@ -100,7 +102,7 @@ export function createVisitSharingController({
       await Promise.race([flush(), cancelled]);
       if (!current()) return false;
       step = "request";
-      await Promise.race([work(context, current), cancelled]);
+      if ((await Promise.race([work(context, current, session.owner), cancelled])) === false) return false;
       if (current()) addBreadcrumb(`visit.sharing.${operation}.completed`);
       return current();
     } catch (cause) {
@@ -131,9 +133,16 @@ export function createVisitSharingController({
       }
     }
   }
-  function accept(acknowledged: ShareState, preserveDraft = true) {
+  function accept(acknowledged: ShareState, previous = state.draft) {
     const available = new Set(saveLocalIds());
-    const previous = preserveDraft ? state.draft : null;
+    // An opt-in covers only the note the author reviewed and the exclusion they chose to override.
+    const newerExclusion = acknowledged.withoutReflection && previous?.revision !== acknowledged.revision;
+    const staleNote =
+      previous !== null
+      && !previous.withoutReflection
+      && (previous.reflection.trim() !== acknowledged.reflection.trim()
+        || (previous.withoutReflection === false && newerExclusion));
+    const withoutReflection = previous?.withoutReflection ?? (acknowledged.withoutReflection || undefined);
     const draft = previous
       ? {
           ...previous,
@@ -159,10 +168,18 @@ export function createVisitSharingController({
     draft.photoSelections = draft.photoSelections?.filter((row) => draft.saveLocalIds.includes(row.saveLocalId));
     emit({
       acknowledged,
-      draft: { ...draft, reflection: acknowledged.reflection },
+      draft: {
+        ...draft,
+        reflection: acknowledged.reflection,
+        withoutReflection: staleNote || withoutReflection,
+      },
+      error: staleNote
+        ? "The note or its sharing setting changed. Turn on “Include visit note” to review it again."
+        : undefined,
       profileRequired: false,
       conflict: false,
     });
+    return staleNote;
   }
   return {
     subscribe: (listener: () => void) => {
@@ -190,7 +207,10 @@ export function createVisitSharingController({
       }),
     edit(
       patch: Partial<
-        Pick<ShareSelection, "audience" | "saveLocalIds" | "photoSelections" | "color" | "pattern" | "companionIds">
+        Pick<
+          ShareSelection,
+          "audience" | "saveLocalIds" | "photoSelections" | "color" | "pattern" | "companionIds" | "withoutReflection"
+        >
       >,
     ) {
       if (!state.draft || state.busy || disposed) return;
@@ -217,22 +237,29 @@ export function createVisitSharingController({
         }
       }
       draft.photoSelections = draft.photoSelections?.filter((row) => draft.saveLocalIds.includes(row.saveLocalId));
-      emit({ draft });
+      emit({ draft, ...(patch.withoutReflection === false ? { error: undefined } : {}) });
     },
-    /** `withoutReflection` posts the visit while its notes stay private. */
-    publish: ({ withoutReflection = false }: { withoutReflection?: boolean } = {}) => {
-      if (!state.draft || state.acknowledged?.removed) return Promise.resolve(false);
-      return run("publish", async (context, current) => {
-        // Posting reads the saved visit first, so notes edited on the share screen are published as they synced.
+    publish: (reviewedReflection?: string) => {
+      if (!state.draft || !state.acknowledged || state.acknowledged.removed) return Promise.resolve(false);
+      const expectedAudience = state.acknowledged.audience;
+      const draft = { ...state.draft, reflection: reviewedReflection ?? state.draft.reflection };
+      return run("publish", async (context, current, owner) => {
         const fresh = await transport.getState({ visitLocalId }, context);
         if (!current()) return;
-        accept(fresh);
+        const staleNote = accept(fresh, draft);
         if (fresh.removed) throw new ConvexError({ code: "not_found" });
-        const result = await transport.publish(
-          withoutReflection ? { ...state.draft!, withoutReflection } : state.draft!,
-          context,
-        );
-        if (current()) accept(result, false);
+        if (staleNote) return false;
+        if (fresh.audience !== expectedAudience) throw new ConvexError({ code: "conflict" });
+        const result = await transport.publish({ ...state.draft!, expectedAudience }, context);
+        if (!current()) return;
+        accept(result, null);
+        if (result.updatedVisit) {
+          // Publishing already succeeded. A failed local write can be recovered by the next journal pull.
+          await upsertVisitsFromRemote([result.updatedVisit], owner).catch((cause: unknown) => {
+            reportError(cause, "visit.publish.visibility");
+            requestCollectionSync();
+          });
+        }
       });
     },
   };

@@ -26,7 +26,6 @@ import {
   Typography,
 } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
-import { patchVisit } from "@/db/repos/visits";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useOwnerGeneration } from "@/lib/account/owner-store";
@@ -36,8 +35,6 @@ import { useVisits } from "@/lib/journal/use-visits";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { reportError } from "@/lib/observability";
-import { confirmAlert, useSafetyChecks } from "@/lib/social/safety-checks";
-import { useSocialSession } from "@/lib/social/use-social-session";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playErrorHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { horizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -140,24 +137,10 @@ function GuestVisitSignIn({ visitId }: { visitId: string }) {
     </VisitPage>
   );
 }
-/**
- * Saves the notes, then publishes under `audience`. The server publishes a visit only to its own visibility, so the visit
- * takes the audience for the request and gets its previous visibility back if posting fails.
- */
-async function publishAs(
-  audience: VisitVisibility,
-  visit: VisitSummary,
-  notes: VisitNotesHandle | null,
-  controller: Sharing["controller"],
-  withoutReflection: boolean,
-) {
-  if (!(await notes?.save())) return false;
-  const previous = visit.visibility;
-  const changed = previous !== audience;
-  if (changed) await patchVisit(visit.localId, { visibility: audience }, visit.owner);
-  if (await controller.publish({ withoutReflection })) return true;
-  if (changed) await patchVisit(visit.localId, { visibility: previous }, visit.owner);
-  return false;
+async function publishVisit(notes: VisitNotesHandle | null, controller: Sharing["controller"]) {
+  if (!notes) return false;
+  const reviewed = notes.text().trim();
+  return (await notes.save()) && controller.publish(reviewed);
 }
 export function VisitShareScreen() {
   const { sharing, visit, edit, edited } = useShareFlow();
@@ -167,7 +150,6 @@ export function VisitShareScreen() {
   const [postError, setPostError] = useState<string>();
   const submitting = useRef(false);
   const notes = useRef<VisitNotesHandle>(null);
-  const safety = useSafetyChecks(useSocialSession());
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -278,31 +260,15 @@ export function VisitShareScreen() {
   // No try/finally here: the React Compiler skips a component that has one, and would leave the toolbar unmemoized.
   async function post() {
     if (submitting.current) return;
-    let withoutReflection = false;
-    if (!safety.enabled && notes.current?.text().trim()) {
-      const choice = await confirmAlert(
-        "Post without your note?",
-        "Visit notes need safety checks before they can be posted.",
-        [
-          { text: "Turn On Checks", isPreferred: true },
-          { text: "Post Without Note" },
-          { text: "Cancel", style: "cancel" },
-        ],
-      );
-      if (choice === "Post Without Note") withoutReflection = true;
-      else if (choice !== "Turn On Checks" || !(await safety.turnOn())) return;
-    }
     submitting.current = true;
     setPosting(true);
     setPostError(undefined);
     const { audience } = draft!;
-    const posted = await publishAs(audience, visit, notes.current, controller, withoutReflection).catch(
-      (cause: unknown) => {
-        reportError(cause, "visit.publish.visibility");
-        setPostError("Your visit could not be posted. Your selection is kept. Try again.");
-        return false;
-      },
-    );
+    const posted = await publishVisit(notes.current, controller).catch((cause: unknown) => {
+      reportError(cause, "visit.publish.visibility");
+      setPostError("Your visit could not be posted. Your selection is kept. Try again.");
+      return false;
+    });
     if (posted) {
       playSuccessHaptic();
       // Home opens on the feed the post belongs to; feeds order posts by visit date, not by when they were posted.
@@ -441,9 +407,13 @@ export function VisitShareScreen() {
           />
           <VisitNotes
             ref={notes}
-            visit={{ ...visit, visibility: draft.audience }}
+            visit={{ ...visit, visibility: draft.audience, reflection: draft.reflection }}
             autoSave={false}
             editable={!posting && !sharing.busy}
+            sharing={{
+              included: !draft.withoutReflection,
+              onChange: (included) => edit({ withoutReflection: !included }),
+            }}
             companionIds={draft?.companionIds}
             onDraftChange={onDraftChange}
           />

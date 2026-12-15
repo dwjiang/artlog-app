@@ -1,6 +1,7 @@
 import { waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
+import { upsertVisitsFromRemote } from "@/db/repos/visits";
 import { captureOwner, subscribeOwner, switchOwner } from "@/lib/account/owner-store";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 import { STARTER_WALLS } from "@/shared/wall/defaults";
@@ -8,6 +9,7 @@ import { STARTER_WALLS } from "@/shared/wall/defaults";
 import { createVisitSharingController } from "./visit-sharing-controller";
 import type { ShareState, VisitSharingTransport } from "./visit-sharing-transport";
 
+jest.mock("@/db/repos/visits", () => ({ upsertVisitsFromRemote: jest.fn(async () => {}) }));
 jest.mock("@/lib/observability", () => ({
   reportError: jest.fn(),
   addBreadcrumb: jest.fn(),
@@ -18,6 +20,7 @@ const initial: ShareState = {
   postId: null,
   removed: false,
   reflection: "",
+  withoutReflection: false,
   saveLocalIds: [],
   revision: 0,
   companions: [],
@@ -73,6 +76,7 @@ it("selects at most 50 artworks, uses the saved public notes, and allows zero", 
   expect(transport.publish).toHaveBeenCalledWith(
     {
       audience: "public",
+      expectedAudience: "public",
       visitLocalId: "visit",
       saveLocalIds: [],
       reflection: "For friends",
@@ -158,9 +162,95 @@ it("posts the notes as the visit last saved them", async () => {
   transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Before" });
   await controller.load();
   transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Edited on the share screen" });
-  expect(await controller.publish()).toBe(true);
+  expect(await controller.publish("Edited on the share screen")).toBe(true);
   expect(transport.publish).toHaveBeenCalledWith(
     expect.objectContaining({ reflection: "Edited on the share screen" }),
+    expect.anything(),
+  );
+});
+
+it("keeps an omitted journal note private through updates and retries unless explicitly included", async () => {
+  transport.getState.mockResolvedValue({
+    ...initial,
+    status: "active",
+    postId: "post",
+    reflection: "Journal only",
+    withoutReflection: true,
+    revision: 1,
+  });
+  await controller.load();
+  expect(controller.getSnapshot().draft?.withoutReflection).toBe(true);
+  controller.edit({ color: "#45524B" });
+  transport.publish.mockRejectedValueOnce(new Error("offline"));
+  expect(await controller.publish()).toBe(false);
+  expect(transport.publish).toHaveBeenCalledWith(
+    expect.objectContaining({ withoutReflection: true, color: "#45524B" }),
+    expect.anything(),
+  );
+  controller.edit({ withoutReflection: false });
+  expect(await controller.publish()).toBe(true);
+  expect(transport.publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ withoutReflection: false, reflection: "Journal only" }),
+    expect.anything(),
+  );
+});
+
+it("honors a note exclusion made on another device while the share form was open", async () => {
+  const post = { ...initial, postId: "post", status: "active", revision: 1, reflection: "Journal only" };
+  transport.getState.mockResolvedValueOnce(post);
+  await controller.load();
+  controller.edit({ saveLocalIds: ["save-1"] });
+  transport.getState.mockResolvedValueOnce({ ...post, revision: 2, withoutReflection: true });
+  expect(await controller.publish()).toBe(true);
+  expect(transport.publish).toHaveBeenCalledWith(
+    expect.objectContaining({ revision: 2, withoutReflection: true, saveLocalIds: ["save-1"] }),
+    expect.anything(),
+  );
+});
+
+it.each([
+  { revision: 2, reflection: "A new private note" },
+  { revision: 2, reflection: "Original" },
+  { revision: 1, reflection: "A new private note" },
+])("asks again when an inclusion goes stale at $revision with $reflection", async (change) => {
+  const post = {
+    ...initial,
+    postId: "post",
+    status: "active",
+    revision: 1,
+    reflection: "Original",
+    withoutReflection: true,
+  };
+  transport.getState.mockResolvedValueOnce(post).mockResolvedValue({ ...post, ...change });
+  await controller.load();
+  controller.edit({ withoutReflection: false, color: "#45524B" });
+  expect(await controller.publish()).toBe(false);
+  expect(transport.publish).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().draft).toMatchObject({ ...change, withoutReflection: true, color: "#45524B" });
+  expect(controller.getSnapshot().error).toMatch(/note/i);
+  controller.edit({ withoutReflection: false });
+  expect(await controller.publish()).toBe(true);
+  expect(transport.publish).toHaveBeenCalledWith(
+    expect.objectContaining({ ...change, withoutReflection: false }),
+    expect.anything(),
+  );
+});
+
+it("keeps an explicit inclusion for the author's own saved edit", async () => {
+  const post = {
+    ...initial,
+    postId: "post",
+    status: "active",
+    revision: 1,
+    reflection: "Original",
+    withoutReflection: true,
+  };
+  transport.getState.mockResolvedValueOnce(post).mockResolvedValueOnce({ ...post, reflection: "Edited here" });
+  await controller.load();
+  controller.edit({ withoutReflection: false });
+  expect(await controller.publish("Edited here")).toBe(true);
+  expect(transport.publish).toHaveBeenCalledWith(
+    expect.objectContaining({ reflection: "Edited here", withoutReflection: false }),
     expect.anything(),
   );
 });
@@ -176,14 +266,17 @@ it("preserves selection and reflection on network failure", async () => {
   });
 });
 
-it("reports a conflict and posts over it with the latest notes while keeping the selected artworks", async () => {
+it("keeps the selected artworks and requires review of a changed note after a conflict", async () => {
   transport.getState.mockResolvedValue({ ...initial, reflection: "Keep this" });
   await controller.load();
   controller.edit({ saveLocalIds: [] });
   transport.publish.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
   expect(await controller.publish()).toBe(false);
   expect(controller.getSnapshot().conflict).toBe(true);
-  transport.getState.mockResolvedValueOnce({ ...initial, revision: 7, reflection: "Other device" });
+  transport.getState.mockResolvedValue({ ...initial, revision: 7, reflection: "Other device" });
+  expect(await controller.publish()).toBe(false);
+  expect(controller.getSnapshot().draft?.withoutReflection).toBe(true);
+  controller.edit({ withoutReflection: false });
   expect(await controller.publish()).toBe(true);
   expect(controller.getSnapshot().conflict).toBe(false);
   expect(transport.publish).toHaveBeenLastCalledWith(
@@ -262,8 +355,33 @@ it("starts from the visit's audience and posts the one chosen", async () => {
   await controller.load();
   expect(controller.getSnapshot().draft?.audience).toBe("public");
   controller.edit({ audience: "friends" });
+  const updatedVisit = { localId: "visit", visibility: "friends" };
+  transport.publish.mockResolvedValueOnce({ ...initial, audience: "friends", updatedVisit });
   await controller.publish();
-  expect(transport.publish).toHaveBeenCalledWith(expect.objectContaining({ audience: "friends" }), expect.anything());
+  expect(transport.publish).toHaveBeenCalledWith(
+    expect.objectContaining({ audience: "friends", expectedAudience: "public" }),
+    expect.anything(),
+  );
+  expect(upsertVisitsFromRemote).toHaveBeenCalledWith([updatedVisit], "account:a");
+});
+
+it("does not replace a freshly narrowed audience without warning", async () => {
+  await controller.load();
+  transport.getState.mockResolvedValueOnce({ ...initial, audience: "private" });
+  expect(await controller.publish()).toBe(false);
+  expect(controller.getSnapshot().conflict).toBe(true);
+  expect(transport.publish).not.toHaveBeenCalled();
+});
+
+it("keeps a successful post when caching its new visibility fails", async () => {
+  const failure = new Error("Storage unavailable");
+  jest.mocked(upsertVisitsFromRemote).mockRejectedValueOnce(failure);
+  await controller.load();
+  controller.edit({ audience: "friends" });
+  transport.publish.mockResolvedValueOnce({ ...initial, audience: "friends", updatedVisit: { visibility: "friends" } });
+  expect(await controller.publish()).toBe(true);
+  expect(controller.getSnapshot().acknowledged?.audience).toBe("friends");
+  expect(reportError).toHaveBeenCalledWith(failure, "visit.publish.visibility");
 });
 
 it("seeds the requested audience without publishing and preserves subsequent edits and the published audience", async () => {
