@@ -39,23 +39,24 @@ export function ConvexConnectionWatch(): null {
   useEffect(() => {
     authState.current = { isLoading, isAuthenticated };
   }, [isLoading, isAuthenticated]);
+  // An outage lasts until the next successful connect, which bumps connectionCount. Keying the report on that count
+  // survives network flaps and notices a reconnect that happened while the watch was off.
+  const reportedOutage = useRef<number>(undefined);
   useEffect(() => {
     if (!online) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let reported = false;
     const stalled = () => !convex.connectionState().isWebSocketConnected && AppState.currentState === "active";
     const check = () => {
       if (!stalled()) {
         clearTimeout(timer);
         timer = undefined;
-        if (convex.connectionState().isWebSocketConnected) reported = false;
         return;
       }
-      if (timer || reported) return;
+      if (timer || reportedOutage.current === convex.connectionState().connectionCount) return;
       timer = setTimeout(() => {
         timer = undefined;
         if (!stalled()) return;
-        reported = true;
+        reportedOutage.current = convex.connectionState().connectionCount;
         reportError(new Error("Backend connection stalled"), "convex.connection", {
           level: "warning",
           data: {

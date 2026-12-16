@@ -152,8 +152,6 @@ beforeEach(() => {
     status: "ready",
     offline: false,
     accountReady: true,
-    safetyChecks: true,
-    safetyChecksAnswered: true,
     prefetch: { public: false, profile: false },
     error: undefined,
     refresh: mockRefresh,
@@ -272,6 +270,34 @@ it("debounces people search for 300 ms and skips invalid searches", async () => 
   await fireEvent.changeText(screen.getByLabelText("Name or username"), "a".repeat(101));
   await act(() => jest.advanceTimersByTime(300));
   expect(mockPages.mock.calls.filter((call) => getFunctionName(call[0]) === "profiles:search").at(-1)[1]).toBe("skip");
+  jest.useRealTimers();
+});
+
+const lastPageArgs = (name: string) =>
+  mockPages.mock.calls.filter((call) => getFunctionName(call[0]) === name).at(-1)[1];
+
+it("narrows Friends without searching every profile, and searches the same text back on Explore", async () => {
+  jest.useFakeTimers();
+  await render(<PeopleScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
+  await fireEvent.changeText(screen.getByLabelText("Name or username"), "ruth");
+  await act(() => jest.advanceTimersByTime(300));
+  expect(lastPageArgs("profiles:search")).toBe("skip");
+  await fireEvent.press(screen.getByRole("button", { name: "Explore" }));
+  expect(lastPageArgs("profiles:search")).toEqual({ query: "ruth" });
+  jest.useRealTimers();
+});
+
+it("keeps the newest profiles subscribed through a search so clearing it doesn't reload them", async () => {
+  jest.useFakeTimers();
+  await render(<PeopleScreen />);
+  expect(lastPageArgs("profiles:discover")).toEqual({});
+  await fireEvent.changeText(screen.getByLabelText("Name or username"), "alex");
+  await act(() => jest.advanceTimersByTime(300));
+  expect(lastPageArgs("profiles:search")).toEqual({ query: "alex" });
+  expect(mockPages.mock.calls.filter((call) => getFunctionName(call[0]) === "profiles:discover")).not.toContainEqual(
+    expect.arrayContaining(["skip"]),
+  );
   jest.useRealTimers();
 });
 
@@ -502,6 +528,14 @@ it("waits for completed discovery before inviting a first scan", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
   expect(mockDismissAll).toHaveBeenCalledTimes(1);
   expect(mockPush).toHaveBeenLastCalledWith("/scan");
+});
+
+it("offers no retry under the offline notice while Explore cannot read", async () => {
+  mockSession = { ...mockSession, offline: true };
+  mockPages.mockImplementation((_query, args) => pages(args === "skip" ? { skipped: true, done: false } : {}));
+  await render(<PeopleScreen />);
+  expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
 it("renders Explore rows from the relationship embedded in each page instead of one friendship query per person", async () => {

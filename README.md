@@ -65,7 +65,8 @@ what you saw.
    due for a check, skipping sites that ask not to be read. When a page only loads in a browser or
    comes back nearly empty, Tavily reads it instead. Nemotron lists each show's title, venue and
    dates, quoting the page, and Artlog keeps a show only if those quotes and dates are on the page.
-   Pages that haven't changed since the last check never reach the model.
+   Nemotron also writes short descriptions from those pages. When a listing is unchanged,
+   Artlog can reuse the verified dates and retry just the descriptions that failed.
 
 ## Built with NVIDIA and Nebius
 

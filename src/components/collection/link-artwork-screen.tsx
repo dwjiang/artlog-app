@@ -28,6 +28,8 @@ import { normalizeSearch } from "@/shared/journal/limits";
 import { GalleryButton } from "./gallery-button";
 import { SavedWorkImage } from "./saved-work-image";
 
+type LinkSource = { kind: "artwork"; savedId: string } | { kind: "visit"; visitId: string };
+
 export function LinkArtworkScreen() {
   const { savedId, visitId } = useLocalSearchParams<{
     savedId?: string;
@@ -35,28 +37,36 @@ export function LinkArtworkScreen() {
   }>();
   const owner = useLocalOwner();
   const [attempt, setAttempt] = useState(0);
-  return (
+  const source: LinkSource | null =
+    savedId && !visitId ? { kind: "artwork", savedId } : visitId && !savedId ? { kind: "visit", visitId } : null;
+  return source ? (
     <LinkPicker
       key={`${owner}:${savedId ?? ""}:${visitId ?? ""}:${attempt}`}
       owner={owner}
-      savedId={savedId}
-      visitId={visitId}
+      source={source}
       onRetry={() => setAttempt((value) => value + 1)}
     />
+  ) : (
+    <LinkUnavailable />
   );
 }
 
-function LinkPicker({
-  owner,
-  savedId,
-  visitId,
-  onRetry,
-}: {
-  owner: string;
-  savedId?: string;
-  visitId?: string;
-  onRetry: () => void;
-}) {
+function LinkUnavailable() {
+  return (
+    <StateScreen grouped>
+      <SocialState
+        title="Link unavailable."
+        detail="Open an artwork or visit before linking."
+        action="Go back"
+        onAction={() => router.back()}
+      />
+    </StateScreen>
+  );
+}
+
+function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSource; onRetry: () => void }) {
+  const savedId = source.kind === "artwork" ? source.savedId : undefined;
+  const visitId = source.kind === "visit" ? source.visitId : undefined;
   const works = useLiveQuery(listSavedWorks(owner), [owner]);
   const visits = useLiveQuery(listVisits(owner), [owner]);
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
@@ -78,7 +88,7 @@ function LinkPicker({
           title: row.venueName,
           subtitle: formatVisitDate(row.visitedOn),
           path: null,
-          syncing: false,
+          syncing: null,
         }))
     : works.data
         .filter((row) => row.owner === owner)
@@ -93,41 +103,36 @@ function LinkPicker({
     normalizeSearch(`${row.title} ${row.subtitle}`).includes(normalizeSearch(search)),
   );
   const query = savedId ? visits : works;
-  const noun = savedId ? (selected.length === 1 ? "visit" : "visits") : selected.length === 1 ? "artwork" : "artworks";
-  function linkSelection(ids: string[]) {
+  // Sync can remove a selected row before Link is pressed; only rows still listed are linked.
+  const chosen = selected.filter((id) => rows.some((row) => row.id === id));
+  const noun = savedId ? (chosen.length === 1 ? "visit" : "visits") : chosen.length === 1 ? "artwork" : "artworks";
+  const linkSelection = (ids: string[]) => {
     try {
-      if (visitId) linkArtworksVisit(ids, visitId, owner);
-      else linkArtworkVisits(savedId!, ids, owner);
+      if (source.kind === "visit") linkArtworksVisit(ids, source.visitId, owner);
+      else linkArtworkVisits(source.savedId, ids, owner);
       const linkedNoun = savedId ? (ids.length === 1 ? "visit" : "visits") : ids.length === 1 ? "artwork" : "artworks";
       showToast(`${ids.length} ${linkedNoun} linked.`);
-      if (visitId) {
+      if (source.kind === "visit") {
         router.dismissTo({
           pathname: "/journal/[visitId]",
-          params: { visitId },
+          params: { visitId: source.visitId },
         });
       } else {
         router.dismissTo({
           pathname: "/saved/[savedId]",
-          params: { savedId: savedId! },
+          params: { savedId: source.savedId },
         });
       }
     } catch (cause) {
       reportError(cause, "collection.visit.link");
       showErrorToast("Couldn’t link your selection.", () => linkSelection(ids));
     }
-  }
-  if (!!savedId === !!visitId) {
-    return (
-      <StateScreen grouped>
-        <SocialState
-          title="Link unavailable."
-          detail="Open an artwork or visit before linking."
-          action="Go back"
-          onAction={() => router.back()}
-        />
-      </StateScreen>
-    );
-  }
+  };
+  const sourceQuery = savedId ? works : visits;
+  const sourceFound = savedId
+    ? works.data.some((row) => row.owner === owner && row.localId === savedId)
+    : destination !== undefined;
+  if (sourceQuery.updatedAt && !sourceFound) return <LinkUnavailable />;
   return (
     <>
       <Stack.Screen options={{ title: savedId ? "Link a Visit" : "Link Artworks" }} />
@@ -259,11 +264,11 @@ function LinkPicker({
       {rows.length > 0 && (
         <View style={[styles.footer, footerPadding, { paddingBottom: Math.max(bottom, 20) }]}>
           <GalleryButton
-            label={`Link ${selected.length > 0 ? selected.length : ""} ${noun}`.replace("  ", " ")}
+            label={`Link ${chosen.length > 0 ? chosen.length : ""} ${noun}`.replace("  ", " ")}
             variant="filled"
             fullWidth
-            disabled={selected.length === 0}
-            onPress={() => linkSelection(selected)}
+            disabled={chosen.length === 0}
+            onPress={() => linkSelection(chosen)}
           />
         </View>
       )}

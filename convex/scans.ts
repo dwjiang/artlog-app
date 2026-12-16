@@ -6,7 +6,7 @@ import { LIMITS } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, query, type ActionCtx, type QueryCtx } from "./_generated/server";
-import { docentStatusOf, scanDocentStatus } from "./docent";
+import { docentStatusOf, scanDocentStatus, startScanDocent } from "./docent";
 import { internalMutation, mutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
@@ -158,12 +158,18 @@ export const commit = internalMutation({
     const { scope: _scope, ...scanArgs } = args;
     if (existing) await deleteEmbedding(ctx, existing.embeddingId);
     const embeddingId = archive ? await insertExpiringEmbedding(ctx, archive) : undefined;
+    // A restart discards recognition only. The owner's naming never read it: a scan restarts only before it is
+    // identified, so its "Right now" card can only follow its link.
     const fields = {
       ...scanArgs,
       venueId,
       embeddingId,
       generation: existing ? existing.generation + 1 : 0,
       status: "pending" as const,
+      confirmed: existing?.confirmed,
+      labelFlow: existing?.labelFlow,
+      linked: existing?.linked,
+      rightNow: existing?.rightNow,
       updatedAt: now,
     };
     const scanId = existing?._id ?? (await ctx.db.insert("scans", fields));
@@ -432,26 +438,23 @@ export const confirm = mutation({
     const trimmed = trimConfirmed(fields);
     const previous = scan.confirmed;
     if (scan.linked) await dropLinkedView(ctx, scanId);
+    // "Right now" follows the recognised or linked work; confirmed details never get a card (rightNow.applyCard).
     if (previous?.source === source && sameFields(previous.fields, trimmed)) {
-      if (scan.linked) await ctx.db.patch("scans", scanId, { linked: undefined });
+      if (scan.linked) await ctx.db.patch("scans", scanId, { linked: undefined, rightNow: undefined });
       return null;
     }
     const generation = (previous?.generation ?? 0) + 1;
     // Research needs an artist to tell the work apart from others with the same title.
     const researchable = !!trimmed.artist;
-    await ctx.db.patch("scans", scanId, {
-      confirmed: {
-        source,
-        fields: trimmed,
-        confirmedAt: Date.now(),
-        generation,
-        docentUnavailable: researchable ? undefined : true,
-      },
-      linked: undefined,
-    });
-    if (researchable) {
-      await ctx.scheduler.runAfter(0, internal.docent.ensureForScan, { scanId, deviceId: scan.deviceId, generation });
-    }
+    const confirmed = {
+      source,
+      fields: trimmed,
+      confirmedAt: Date.now(),
+      generation,
+      docentUnavailable: researchable ? undefined : true,
+    };
+    await ctx.db.patch("scans", scanId, { confirmed, linked: undefined, rightNow: undefined });
+    await startScanDocent(ctx, scan, confirmed);
     return null;
   },
 });

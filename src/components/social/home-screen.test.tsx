@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import type { RequestForQueries } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -6,6 +6,7 @@ import type { PropsWithChildren } from "react";
 import { Platform } from "react-native";
 
 import { scrollViewHolding } from "@/components/scroll-view.testing";
+import { switchOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import type { SharedVisit } from "@/lib/social/types";
 import { UnseenNotificationCount } from "@/lib/social/unseen-notifications";
@@ -145,8 +146,6 @@ beforeEach(() => {
     profileId: "profile-a" as never,
     offline: false,
     accountReady: true,
-    safetyChecks: true,
-    safetyChecksAnswered: true,
     prefetch: { public: false, profile: false },
     refresh: jest.fn(),
     error: undefined,
@@ -396,6 +395,31 @@ it("opens Global when friends have no visits and keeps it when a friend posts la
   expect(screen.getByRole("button", { name: "Global", selected: true })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
   expect(screen.getByText("Friends museum")).toBeOnTheScreen();
+});
+
+it("lands a newly signed-in account by its own Friends feed, not the feed chosen as a guest", async () => {
+  switchOwner("device:guest");
+  const signedIn = mockSession;
+  mockSession = { ...mockSession, key: "guest", status: "signed-out", token: null, profileId: undefined };
+  await renderHome();
+  await fireEvent.press(screen.getByRole("button", { name: "Global" }));
+  expect(screen.getByRole("button", { name: "Global", selected: true })).toBeOnTheScreen();
+  await act(() => switchOwner("account:a"));
+  mockSession = signedIn;
+  await screen.rerender(<HomeScreen />);
+  await deliver({ "sharedVisits:listFeed:first": page("Friends museum") });
+  expect(screen.getByRole("button", { name: "Friends", selected: true })).toBeOnTheScreen();
+  expect(screen.getByText("Friends museum")).toBeOnTheScreen();
+});
+
+it("keeps the chosen feed when the same account reconnects", async () => {
+  switchOwner("account:a");
+  await renderHome();
+  await deliver({ "sharedVisits:listFeed:first": page("Friends museum") });
+  await fireEvent.press(screen.getByRole("button", { name: "Global" }));
+  mockSession = { ...mockSession, key: "account-a-reconnected" };
+  await screen.rerender(<HomeScreen />);
+  expect(screen.getByRole("button", { name: "Global", selected: true })).toBeOnTheScreen();
 });
 
 it("names the open feed on the toolbar menu, hiding it until Home knows which feed opens", async () => {

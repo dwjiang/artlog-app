@@ -125,6 +125,46 @@ it("keeps one painting per installation, and a picked painting replaces the phot
   expect((await getLocalProfile()).avatar).toBe("klee");
 });
 
+it("keeps a painting picked while the first one is being assigned", async () => {
+  jest.spyOn(Math, "random").mockReturnValue(0);
+  const read = settings.getSetting;
+  let release!: () => void;
+  const assigning = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  jest.spyOn(settings, "getSetting").mockImplementation(async (key) => {
+    const value = await read(key);
+    if (key === "local-profile-avatar" && !held) {
+      held = true;
+      await assigning;
+    }
+    return value;
+  });
+  const first = getLocalProfile();
+  await setLocalProfileAvatar("klee");
+  release();
+
+  expect((await first).avatar).toBe("klee");
+  expect((await getLocalProfile()).avatar).toBe("klee");
+});
+
+it("shows the newest saved profile when an earlier read finishes last", async () => {
+  await setLocalProfileName("Before");
+  const read = settings.getSetting;
+  let release!: () => void;
+  const slowRead = new Promise<void>((resolve) => (release = resolve));
+  jest.spyOn(settings, "getSetting").mockImplementationOnce(async (key) => {
+    const value = await read(key);
+    await slowRead;
+    return value;
+  });
+  const mounted = await renderHook(useLocalProfile);
+  await act(() => setLocalProfileName("After"));
+  await waitFor(() => expect(mounted.result.current).toMatchObject({ name: "After", loading: false }));
+
+  await act(async () => release());
+  expect(mounted.result.current.name).toBe("After");
+});
+
 it("keeps one chosen photo in documents and shows each replacement", async () => {
   const mounted = await renderHook(useLocalProfile);
   await waitFor(() => expect(mounted.result.current.loading).toBe(false));

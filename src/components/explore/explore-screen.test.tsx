@@ -50,6 +50,8 @@ let mockPermission: { granted: boolean; canAskAgain: boolean } | null;
 const mockRequestPermission = jest.fn(async () => ({ granted: true, canAskAgain: true }));
 const mockResolve = jest.fn(async () => ({}));
 let mockCached: Map<string, unknown>;
+// Reads not answered before stay unanswered, as a new subscription does until the server replies.
+let mockNewReadsPending: boolean;
 let mockMuseumPhotos: Map<string, unknown>;
 // Stills last the app session, so each museum gets the same answer in every test: BAMPFA has one, OMCA none, and the
 // rest are refused as throttled, which is never kept.
@@ -147,6 +149,7 @@ jest.mock("convex/react", () => ({
       Object.entries(requests).map(([key, { query, args }]) => {
         if (mockOffline) return [key, mockCached.get(key)];
         if (mockFailure) return [key, mockFailure];
+        if (mockNewReadsPending && !mockCached.has(key)) return [key, undefined];
         const name = getFunctionName(query);
         if (args.exhibitionIds && args.exhibitionIds.length > 100) return [key, new Error("batch_too_large")];
         let data;
@@ -307,6 +310,7 @@ beforeEach(() => {
   mockRequestPermission.mockClear();
   mockResolve.mockClear();
   mockCached = new Map();
+  mockNewReadsPending = false;
   mockMuseumPhotos = new Map();
   mockOpenLookAround.mockClear();
   chooseCity(undefined);
@@ -599,6 +603,74 @@ describe("Explore", () => {
     expect(mockResolve).not.toHaveBeenCalled();
   });
 
+  it("keeps the chosen city when the person comes back from Settings with location still off", async () => {
+    const appState = jest.spyOn(AppState, "addEventListener");
+    jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
+    mockPermission = { granted: false, canAskAgain: false };
+    await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "United Kingdom" }));
+    await fireEvent.press(locationRow("Use My Location"));
+    expect(screen.getByLabelText("City, United Kingdom")).toBeOnTheScreen();
+
+    await act(async () => {
+      for (const [event, listener] of appState.mock.calls) if (event === "change") listener("active");
+    });
+    expect(screen.getByLabelText("City, United Kingdom")).toBeOnTheScreen();
+    expect(locationRow("Use My Location")).toHaveAccessibleName("Use My Location Turn on in Settings");
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  it("keeps the chosen city when My Location can’t find the phone, and follows the phone on Retry", async () => {
+    const showErrorToast = jest.spyOn(toast, "showErrorToast");
+    mockFix = { lat: 37.870804, lng: -122.26634 };
+    mockHome = "sf-bay-area";
+    mockResolve.mockResolvedValueOnce({ failure: "unavailable" });
+    await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "United Kingdom" }));
+
+    await fireEvent.press(locationRow("My Location"));
+    await waitFor(() =>
+      expect(showErrorToast).toHaveBeenCalledWith("Couldn’t find your location.", expect.any(Function)),
+    );
+    expect(screen.getByLabelText("City, United Kingdom")).toBeOnTheScreen();
+
+    await act(async () => showErrorToast.mock.lastCall![1]!());
+    expect(await screen.findByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
+  });
+
+  it("keeps a city chosen while My Location is still finding the phone", async () => {
+    mockFix = { lat: 37.870804, lng: -122.26634 };
+    mockHome = "sf-bay-area";
+    let locate!: (located: object) => void;
+    mockResolve.mockImplementationOnce(() => new Promise<object>((resolve) => (locate = resolve)));
+    await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "United Kingdom" }));
+    await fireEvent.press(locationRow("My Location"));
+    expect(screen.getByLabelText("City, United Kingdom")).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole("checkbox", { name: "San Francisco Bay Area" }));
+    await act(async () => locate({ fix: mockFix }));
+    expect(screen.getByLabelText("City, San Francisco Bay Area")).toBeOnTheScreen();
+    expect(locationRow("My Location")).not.toBeChecked();
+  });
+
+  it("follows the phone once the chosen city leaves the list, and stays there when it comes back", async () => {
+    mockFix = { lat: 37.870804, lng: -122.26634 };
+    mockHome = "sf-bay-area";
+    const view = await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "United Kingdom" }));
+    expect(screen.getByLabelText("City, United Kingdom")).toBeOnTheScreen();
+
+    mockRegions = regions.filter(({ region }) => region !== "country:GB");
+    await view.rerender(<ExploreScreen />);
+    expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
+
+    mockRegions = regions;
+    await view.rerender(<ExploreScreen />);
+    expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
+    expect(screen.getByRole("checkbox", { name: "United Kingdom" })).not.toBeChecked();
+  });
+
   it.each(["17.7", "18.7"])("picks a city or follows the phone from a native city menu on iOS %s", async (version) => {
     jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
     mockFix = { lat: 37.870804, lng: -122.26634 };
@@ -818,6 +890,12 @@ describe("Exhibition", () => {
     await fireEvent.press(screen.getByRole("link", { name: "Image from sfmoma.org" }));
 
     expect(mockOpenBrowser).toHaveBeenCalledWith("https://www.sfmoma.org/exhibitions/signal");
+  });
+
+  it("describes the show when its pages did", async () => {
+    await render(<ExhibitionScreen exhibitionId="signal" />);
+
+    expect(screen.getByText("Paintings and video that turn radio static into images.")).toBeOnTheScreen();
   });
 });
 
@@ -1094,6 +1172,27 @@ describe("Want to see", () => {
     expect(screen.getByText("No exhibitions in Want to see yet.")).toBeOnTheScreen();
   });
 
+  it("keeps the remaining saved shows and museums on screen after a removal", async () => {
+    mockSaved = ["tides", "collection"];
+    mockSavedMuseums = ["sfmoma", "omca"];
+    const view = await render(<WantToSeeScreen />);
+    expect(screen.getByRole("button", { name: /^Collection in Focus, / })).toBeOnTheScreen();
+
+    mockNewReadsPending = true;
+    mockSaved = ["tides"];
+    await view.rerender(<WantToSeeScreen />);
+    expect(screen.getByRole("button", { name: /^Tides of Memory, / })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /^Collection in Focus, / })).toBeNull();
+    expect(screen.queryByRole("progressbar", { name: "Loading exhibitions…" })).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Museums" }));
+    mockSavedMuseums = ["omca"];
+    await view.rerender(<WantToSeeScreen />);
+    expect(screen.getByRole("button", { name: /^Oakland Museum of California/ })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /^San Francisco Museum of Modern Art/ })).toBeNull();
+    expect(screen.queryByRole("progressbar", { name: "Loading museums…" })).toBeNull();
+  });
+
   it("says when a saved show's first reminder comes", async () => {
     jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
     const showToast = jest.spyOn(toast, "showToast");
@@ -1222,6 +1321,36 @@ describe("Want to see", () => {
     await act(() => showErrorToast.mock.lastCall![1]!());
     expect(mockSetMuseum).toHaveBeenCalledTimes(2);
     expect(mockSetMuseum).toHaveBeenLastCalledWith({ museumId: "omca", saved: true });
+  });
+
+  it("leaves a later choice alone when a failed save's Retry comes after it", async () => {
+    mockSetWantToSee.mockRejectedValueOnce(new Error("Save failed"));
+    mockSetMuseum.mockRejectedValueOnce(new Error("Save failed"));
+    const showErrorToast = jest.spyOn(toast, "showErrorToast");
+    const view = await render(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Want to see Tides of Memory" }));
+    await act(async () => {});
+    const [, retryShow] = showErrorToast.mock.lastCall!;
+    await fireEvent.press(screen.getByRole("button", { name: "Want to see Oakland Museum of California" }));
+    await act(async () => {});
+    const [, retryMuseum] = showErrorToast.mock.lastCall!;
+
+    await fireEvent.press(screen.getByRole("button", { name: "Want to see Tides of Memory" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Want to see Oakland Museum of California" }));
+    mockSaved = ["tides"];
+    mockSavedMuseums = ["omca"];
+    await view.rerender(<ExploreScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Remove Tides of Memory from Want to see" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Remove Oakland Museum of California from Want to see" }));
+
+    await act(async () => {
+      retryShow!();
+      retryMuseum!();
+    });
+    expect(mockSetWantToSee).toHaveBeenCalledTimes(3);
+    expect(mockSetWantToSee).toHaveBeenLastCalledWith({ exhibitionId: "tides", saved: false });
+    expect(mockSetMuseum).toHaveBeenCalledTimes(3);
+    expect(mockSetMuseum).toHaveBeenLastCalledWith({ museumId: "omca", saved: false });
   });
 
   it("answers a save with a turn-on haptic and a removal with a turn-off one", async () => {

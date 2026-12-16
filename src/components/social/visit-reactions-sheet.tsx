@@ -1,16 +1,17 @@
 import { BottomSheet, Group, Host, RNHostView } from "@expo/ui/swift-ui";
 import {
   frame,
+  interactiveDismissDisabled,
   padding,
   presentationBackground,
   presentationDetents,
   presentationDragIndicator,
 } from "@expo/ui/swift-ui/modifiers";
-import { useAction, useMutation } from "convex/react";
+import { useAction, useConvexConnectionState, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { setStringAsync } from "expo-clipboard";
 import { randomUUID } from "expo-crypto";
-import { useRouter } from "expo-router";
+import { useRouter, type Href } from "expo-router";
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ActionSheetIOS,
@@ -36,14 +37,16 @@ import { VisitSymbol } from "@/components/visits/visit-ui";
 import { Gallery, PinnedFooterBorder } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
 import { formatRelativeTime } from "@/lib/queue/relative-time";
+import { pageStatus } from "@/lib/social/cursor-pages";
 import { withPendingLike } from "@/lib/social/presentation";
 import { reportHref } from "@/lib/social/report";
-import { useSafetyChecks } from "@/lib/social/safety-checks";
+import { needsToJoin } from "@/lib/social/social-status";
 import type { PublicProfile } from "@/lib/social/types";
 import { useBlock } from "@/lib/social/use-block";
+import { usePendingLikes } from "@/lib/social/use-pending-likes";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
 import type { SocialSession } from "@/lib/social/use-social-session";
-import { playErrorHaptic, playMediumHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
+import { playErrorHaptic, playMediumHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { socialErrorMessage } from "@/shared/social/errors";
 import { extractHashtags } from "@/shared/social/hashtags";
@@ -65,6 +68,8 @@ const commentId = (value: Comment) => value.commentId;
 const likesPage = (value: FunctionReturnType<typeof api.visitReactions.listLikes>) => value;
 const profileId = (value: PublicProfile) => value.profileId;
 type CommentAction = { name: string; label: string; destructive?: boolean; run: () => void };
+// The composer runs one write at a time: posting locks the draft, deleting dims the comment it removes.
+type ComposerWrite = { kind: "idle" } | { kind: "posting" } | { kind: "deleting"; commentId: string };
 // A fade rather than motion, so it plays with Reduce Motion on too.
 const REVEAL_HIGHLIGHT = new Keyframe({
   0: { opacity: 1 },
@@ -104,6 +109,12 @@ export function VisitReactionsSheet({
   const [headingHeight, setHeadingHeight] = useState(0);
   const listSpace = sheetHeight === undefined ? undefined : sheetHeight - headingHeight;
   const background = kind === "likes" ? Gallery.groupedBackground : Gallery.paper;
+  // Closing drops the draft, so the sheet stays open while a comment posts and a failed post keeps its text. Convex
+  // fails an in-flight post only once a new socket opens, so the lock lasts only while the socket is up (Convex
+  // closes a silent one after 60 s).
+  const [write, setWrite] = useState<ComposerWrite>({ kind: "idle" });
+  const { isWebSocketConnected } = useConvexConnectionState();
+  const locked = write.kind === "posting" && isWebSocketConnected;
   return (
     <Host style={{ position: "absolute" }} pointerEvents="none">
       <BottomSheet
@@ -120,6 +131,7 @@ export function VisitReactionsSheet({
             presentationDragIndicator("visible"),
             presentationDetents([{ fraction: 0.78 }, "large"]),
             presentationBackground(background),
+            interactiveDismissDisabled(locked),
           ]}
         >
           <RNHostView onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}>
@@ -132,13 +144,16 @@ export function VisitReactionsSheet({
                     {summary ? (kind === "comments" ? summary.commentCount : summary.likeCount) : ""}
                   </Text>
                 </Text>
-                <CloseButton label={`Close ${kind}`} onPress={onDismiss} />
+                <CloseButton label={`Close ${kind}`} disabled={locked} onPress={onDismiss} />
               </View>
               {kind === "comments" ? (
                 <Comments
                   visit={visit}
                   session={session}
                   height={listSpace}
+                  locked={locked}
+                  write={write}
+                  onWrite={setWrite}
                   onJoin={onJoin}
                   onDismiss={onDismiss}
                   onLeave={onLeave}
@@ -178,9 +193,9 @@ function Likes({
           <ProfileRow profile={item} first={index === 0} last={index === likes.items.length - 1} onOpen={onDismiss} />
         </View>
       )}
-      empty={likes.done && !likes.loading && !likes.error ? <Empty title="No likes yet." /> : null}
+      empty={pageStatus(likes) === "done" ? <Empty title="No likes yet." /> : null}
       footer={
-        !likes.done || likes.loading || likes.error ? (
+        pageStatus(likes) !== "done" ? (
           <PageFooter {...likes} count={likes.items.length} noun="likes" skeleton="card" />
         ) : null
       }
@@ -192,6 +207,9 @@ function Comments({
   visit,
   session,
   height,
+  locked,
+  write,
+  onWrite: setWrite,
   onJoin,
   onDismiss,
   onLeave,
@@ -199,6 +217,9 @@ function Comments({
   visit: ReactionVisit;
   session: SocialSession;
   height?: number;
+  locked: boolean;
+  write: ComposerWrite;
+  onWrite: (write: ComposerWrite) => void;
   onJoin: () => void;
   onDismiss: () => void;
   onLeave: (open: () => void) => void;
@@ -215,27 +236,30 @@ function Comments({
   const addComment = useAction(api.visitReactions.addComment);
   const deleteComment = useMutation(api.visitReactions.deleteComment);
   const setCommentLike = useMutation(api.visitReactions.setCommentLike);
-  const safety = useSafetyChecks(session);
-  const canWrite = session.status === "ready" && safety.enabled;
+  const canWrite = session.status === "ready";
   const blocking = useBlock(session);
   const list = useRef<ScrollViewInstance>(null);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const posting = write.kind === "posting";
+  const deleting = write.kind === "deleting" ? write.commentId : undefined;
+  // Replying fills in the person's handle; the reply ends with the edit that takes the handle out of the draft.
+  const [replyTo, setReplyTo] = useState<PublicProfile>();
+  const handle = replyTo ? `@${replyTo.username}` : "";
+  const changeDraft = (text: string) => {
+    setDraft(text);
+    if (replyTo && text !== handle && !text.startsWith(`${handle} `)) setReplyTo(undefined);
+  };
   const tagging = useRichTextInput({
     text: draft,
-    onChangeText: setDraft,
+    onChangeText: changeDraft,
     maxLength: MAX_COMMENT_LENGTH,
-    editable: !busy,
+    editable: !posting,
     place: { kind: "comment", postId: visit.postId },
   });
   const input = useRef<TextInputInstance>(null);
-  // Replying fills in the person's handle; the "Replying to" bar lasts while the draft still starts with it.
-  const [replyTo, setReplyTo] = useState<PublicProfile>();
-  const handle = replyTo ? `@${replyTo.username}` : "";
-  const replying = !!replyTo && (draft === handle || draft.startsWith(`${handle} `));
-  const afterHandle = () => (replying ? draft.slice(handle.length).trimStart() : draft);
+  const afterHandle = () => (replyTo ? draft.slice(handle.length).trimStart() : draft);
   const reply = (item: Comment) => {
-    if (busy) return;
+    if (posting) return;
     if (!tagging.replace(`@${item.author.username} ${afterHandle()}`)) {
       setError("Shorten your comment to add a reply.");
       return;
@@ -253,15 +277,19 @@ function Comments({
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const pending = useRef(false);
   const request = useRef<{ body: string; id: string } | null>(null);
   const [posted, setPosted] = useState<string>();
-  const [deleting, setDeleting] = useState<string>();
   const [error, setError] = useState<string>();
   const [menuFor, setMenuFor] = useState<string>();
   const [composerHeight, setComposerHeight] = useState(0);
-  const likeRequests = useRef(new Map<string, boolean>());
-  const [likeTargets, setLikeTargets] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const likes = usePendingLikes((commentId: Comment["commentId"], liked) =>
+    setCommentLike({ postId: visit.postId, commentId, liked }),
+  );
+  // A route sheet can’t present over this native sheet, so every way out of it closes the sheet first.
+  const leaveTo = (href: Href) => {
+    onDismiss();
+    router.push(href);
+  };
   const { canLoadMore, loadMore } = comments;
   const postedVisible = !!posted && comments.items.some((item) => item.commentId === posted);
   useEffect(() => {
@@ -282,9 +310,8 @@ function Comments({
   }, [reveals]);
   const send = async () => {
     const body = draft.trim();
-    if (!body || pending.current || session.status !== "ready") return;
-    pending.current = true;
-    setBusy(true);
+    if (!body || write.kind !== "idle" || session.status !== "ready") return;
+    setWrite({ kind: "posting" });
     setError(undefined);
     if (request.current?.body !== body) {
       request.current = { body, id: randomUUID() };
@@ -303,8 +330,7 @@ function Comments({
       playErrorHaptic();
       setError(socialErrorMessage(cause) ?? "Couldn’t post your comment. Your text is still here.");
     } finally {
-      pending.current = false;
-      setBusy(false);
+      setWrite({ kind: "idle" });
     }
   };
   const remove = (item: Comment) =>
@@ -314,9 +340,7 @@ function Comments({
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          if (pending.current) return;
-          pending.current = true;
-          setDeleting(item.commentId);
+          setWrite({ kind: "deleting", commentId: item.commentId });
           setError(undefined);
           try {
             await deleteComment({
@@ -326,29 +350,17 @@ function Comments({
           } catch (cause) {
             setError(socialErrorMessage(cause) ?? "Couldn’t delete your comment. Try again.");
           } finally {
-            pending.current = false;
-            setDeleting(undefined);
+            setWrite({ kind: "idle" });
           }
         },
       },
     ]);
-  const toggleLike = async (item: Comment) => {
-    if (session.status === "signed-out" || session.status === "profile-required") {
+  const toggleLike = (item: Comment) => {
+    if (needsToJoin(session.status)) {
       onJoin();
       return;
     }
-    if (session.status !== "ready" || likeRequests.current.has(item.commentId)) return;
-    likeRequests.current.set(item.commentId, !item.liked);
-    setLikeTargets(new Map(likeRequests.current));
-    playToggleHaptic(!item.liked);
-    try {
-      await setCommentLike({ postId: visit.postId, commentId: item.commentId, liked: !item.liked });
-    } catch (cause) {
-      showErrorToast(socialErrorMessage(cause) ?? "Couldn’t update your like.", () => void toggleLike(item));
-    } finally {
-      likeRequests.current.delete(item.commentId);
-      setLikeTargets(new Map(likeRequests.current));
-    }
+    if (session.status === "ready") likes.setLiked(item.commentId, !item.liked);
   };
   const copy = async (item: Comment) => {
     try {
@@ -360,31 +372,34 @@ function Comments({
     }
   };
   const canReply = (item: Comment) => canWrite && session.profileId !== item.author.profileId;
-  const actionsFor = (item: Comment): CommentAction[] => [
-    ...(canReply(item) ? [{ name: "reply", label: "Reply", run: () => reply(item) }] : []),
-    { name: "copy", label: "Copy Comment", run: () => void copy(item) },
-    ...(session.profileId === item.author.profileId
-      ? [{ name: "delete", label: "Delete Comment", destructive: true, run: () => remove(item) }]
-      : session.status === "loading"
-        ? []
-        : [
-            {
-              name: "report",
-              label: "Report Comment",
-              run: () => onLeave(() => router.push(reportHref("comment", item.commentId))),
-            },
-            ...(session.status === "ready"
-              ? [
-                  {
-                    name: "block",
-                    label: `Block ${item.author.name}`,
-                    destructive: true,
-                    run: () => blocking.block(item.author),
-                  },
-                ]
-              : []),
-          ]),
-  ];
+  // Actions the composer can't take mid-write wait for it: Reply while a post locks the draft, Delete during any write.
+  const actionsFor = (item: Comment): CommentAction[] => {
+    const actions: CommentAction[] = [];
+    if (canReply(item) && !posting) actions.push({ name: "reply", label: "Reply", run: () => reply(item) });
+    actions.push({ name: "copy", label: "Copy Comment", run: () => void copy(item) });
+    if (session.profileId === item.author.profileId) {
+      if (write.kind === "idle") {
+        actions.push({ name: "delete", label: "Delete Comment", destructive: true, run: () => remove(item) });
+      }
+      return actions;
+    }
+    if (!locked && session.status !== "loading") {
+      actions.push({
+        name: "report",
+        label: "Report Comment",
+        run: () => onLeave(() => router.push(reportHref("comment", item.commentId))),
+      });
+    }
+    if (session.status === "ready") {
+      actions.push({
+        name: "block",
+        label: `Block ${item.author.name}`,
+        destructive: true,
+        run: () => blocking.block(item.author),
+      });
+    }
+    return actions;
+  };
   const showActions = (item: Comment) => {
     const actions = actionsFor(item);
     playMediumHaptic();
@@ -417,32 +432,25 @@ function Comments({
               ? formatRelativeTime(item.createdAt, now)
               : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(item.createdAt);
           const actions = actionsFor(item);
-          const openAuthor = () => {
-            onDismiss();
-            router.push(profileHref(item.author.profileId));
-          };
+          const openAuthor = () => leaveTo(profileHref(item.author.profileId));
           // VoiceOver reads the comment as one element, so each link is also one of its actions.
-          const spoken = [
-            ...actions,
-            { name: "profile", label: `View ${item.author.name}’s profile`, run: openAuthor },
-            ...extractHashtags(item.body).map((tag) => ({
-              name: `tag:${tag}`,
-              label: `Open #${tag}`,
-              run: () => {
-                onDismiss();
-                router.push(tagHref(tag));
-              },
-            })),
-            ...item.mentions.map((mention) => ({
-              name: `mention:${mention.username}`,
-              label: `Open @${mention.username}`,
-              run: () => {
-                onDismiss();
-                router.push(profileHref(mention.profileId));
-              },
-            })),
-          ];
-          const target = likeTargets.get(item.commentId);
+          const spoken = locked
+            ? actions
+            : [
+                ...actions,
+                { name: "profile", label: `View ${item.author.name}’s profile`, run: openAuthor },
+                ...extractHashtags(item.body).map((tag) => ({
+                  name: `tag:${tag}`,
+                  label: `Open #${tag}`,
+                  run: () => leaveTo(tagHref(tag)),
+                })),
+                ...item.mentions.map((mention) => ({
+                  name: `mention:${mention.username}`,
+                  label: `Open @${mention.username}`,
+                  run: () => leaveTo(profileHref(mention.profileId)),
+                })),
+              ];
+          const target = likes.target(item.commentId);
           const { liked, likeCount } = withPendingLike(item, target);
           return (
             <View
@@ -470,7 +478,7 @@ function Comments({
                 onLongPress={() => showActions(item)}
                 style={styles.commentContent}
               >
-                <MotionPressable accessible={false} onPress={openAuthor}>
+                <MotionPressable accessible={false} disabled={locked} onPress={openAuthor}>
                   <ProfileAvatar
                     name={item.author.name}
                     photoUrl={item.author.photoUrl}
@@ -480,18 +488,24 @@ function Comments({
                 </MotionPressable>
                 <View style={{ flex: 1 }}>
                   <View style={styles.byline}>
-                    <TextLink href={profileHref(item.author.profileId)} onOpen={onDismiss} style={styles.name}>
+                    <TextLink
+                      disabled={locked}
+                      href={profileHref(item.author.profileId)}
+                      onOpen={onDismiss}
+                      style={styles.name}
+                    >
                       {item.author.name}
                     </TextLink>
                     {item.isAuthor && <Text style={styles.author}>Author</Text>}
                     <Text style={styles.meta}>{time}</Text>
                   </View>
-                  <TaggedText style={styles.body} mentions={item.mentions} onOpenLink={onDismiss}>
+                  <TaggedText disabled={locked} style={styles.body} mentions={item.mentions} onOpenLink={onDismiss}>
                     {item.body}
                   </TaggedText>
                   {canReply(item) && (
                     <Pressable
                       accessible={false}
+                      disabled={posting}
                       hitSlop={{ top: 12, bottom: 12, left: 8, right: 16 }}
                       onPress={() => reply(item)}
                       style={styles.replyLink}
@@ -511,7 +525,7 @@ function Comments({
                   disabled: target !== undefined || session.status === "loading",
                 }}
                 disabled={target !== undefined || session.status === "loading"}
-                onPress={() => void toggleLike(item)}
+                onPress={() => toggleLike(item)}
                 style={styles.commentLike}
               >
                 <LikeHeart liked={liked} size={16} color={Gallery.muted} />
@@ -522,15 +536,15 @@ function Comments({
             </View>
           );
         }}
-        empty={comments.done && !comments.loading && !comments.error ? <Empty title="No comments yet." /> : null}
+        empty={pageStatus(comments) === "done" ? <Empty title="No comments yet." /> : null}
         footer={
-          !comments.done || comments.loading || comments.error ? (
+          pageStatus(comments) !== "done" ? (
             <PageFooter {...comments} count={comments.items.length} noun="comments" />
           ) : null
         }
       />
       <View style={styles.composer} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
-        {replyTo && replying && (
+        {replyTo && (
           <View style={styles.replyBar}>
             <Text style={styles.replyText} numberOfLines={1}>
               Replying to <Text style={styles.replyName}>{replyTo.name}</Text>
@@ -538,6 +552,8 @@ function Comments({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Cancel reply"
+              accessibilityState={{ disabled: posting }}
+              disabled={posting}
               hitSlop={4}
               onPress={cancelReply}
               style={styles.replyCancel}
@@ -575,24 +591,24 @@ function Comments({
                 />
                 <MotionPressable
                   accessibilityRole="button"
-                  accessibilityLabel={busy ? "Posting comment" : "Post comment"}
+                  accessibilityLabel={posting ? "Posting comment" : "Post comment"}
                   accessibilityState={{
-                    disabled: !draft.trim() || busy || !!deleting,
-                    busy,
+                    disabled: !draft.trim() || write.kind !== "idle",
+                    busy: posting,
                   }}
-                  disabled={!draft.trim() || busy || !!deleting}
+                  disabled={!draft.trim() || write.kind !== "idle"}
                   onPress={() => void send()}
                   style={styles.sendTarget}
                 >
                   <View
                     style={[
                       styles.send,
-                      (!draft.trim() || busy) && {
+                      (!draft.trim() || posting) && {
                         backgroundColor: Gallery.fill,
                       },
                     ]}
                   >
-                    {busy ? (
+                    {posting ? (
                       <LoadingRing accessibilityLabel="Posting comment" size={18} />
                     ) : (
                       <VisitSymbol name="arrow.up" size={18} color={draft.trim() ? Gallery.surface : Gallery.muted} />
@@ -605,20 +621,12 @@ function Comments({
         ) : (
           <View style={styles.join}>
             <Text style={[styles.body, { flex: 1 }]}>
-              {session.status === "ready"
-                ? "Turn on safety checks to comment."
-                : session.status === "profile-required"
-                  ? "Create a profile to comment."
-                  : "Sign in to comment."}
+              {session.status === "profile-required" ? "Create a profile to comment." : "Sign in to comment."}
             </Text>
-            {session.status === "ready" ? (
-              <GalleryButton label="Turn on" disabled={safety.busy} onPress={() => void safety.turnOn()} />
-            ) : (
-              <GalleryButton
-                label={session.status === "profile-required" ? "Create profile" : "Sign in"}
-                onPress={onJoin}
-              />
-            )}
+            <GalleryButton
+              label={session.status === "profile-required" ? "Create profile" : "Sign in"}
+              onPress={onJoin}
+            />
           </View>
         )}
       </View>

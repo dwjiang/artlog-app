@@ -2,7 +2,7 @@ import { useConvex } from "convex/react";
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
@@ -11,6 +11,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Colors, Spacing } from "@/constants/theme";
 import { markFailed, selectCaptureForScan } from "@/db/repos/pending-scans";
+import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
@@ -34,8 +35,9 @@ import {
   type ResultSelection,
   type ResultViewState,
 } from "@/lib/result/state";
+import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
-import { useScan } from "@/lib/result/use-scan";
+import { useIdentifyStalled, useScan } from "@/lib/result/use-scan";
 
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -47,8 +49,11 @@ import { ResultCard } from "./result/result-card";
 import { ScanOptionsToolbar } from "./result/scan-options-toolbar";
 import { ScanCropEditor } from "./scan-crop-editor";
 import { FailedCard } from "./states/failed-card";
+import { ResultReady } from "./states/result-ready";
 import { SaveAnywayForm } from "./states/save-anyway-form";
 import { UnsupportedCard } from "./states/unsupported-card";
+import { useAdjustCrop } from "./use-adjust-crop";
+import { useCardEdits } from "./use-card-edits";
 
 export type ResultScreenProps = {
   scanId: string;
@@ -80,6 +85,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const isActive = useScreenActive();
   const client = useConvex();
   const scan = useScan(scanId);
+  const identifyStalled = useIdentifyStalled(scan);
   const {
     data: captures,
     updatedAt: captureUpdatedAt,
@@ -96,15 +102,20 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const [selection, setSelection] = useState<ResultSelection>({});
   const [retryError, setRetryError] = useState<string>();
   const [retrying, setRetrying] = useState(false);
-  const [editingCrop, setEditingCrop] = useState(false);
-  const [hasEdits, setHasEdits] = useState(false);
   const [sheet, setSheet] = useState<Sheet>({ open: false });
   const { saving, savedId, error: saveError, save } = useSaveResult();
   // Consume feedback before awaiting the network so revisiting a match cannot submit another resolution.
   const rejections = useRef(new Map<Id<"objects">, Rejection>());
   const rejection = useRef<Rejection>(undefined);
-  const view: ResultViewState = toResultViewState(scan, selection);
+  const liveView = toResultViewState(scan, selection, identifyStalled);
+  const fallback = useCardEdits(capture && !labelCapture ? scanId : undefined);
+  // Keep a manual entry separate from a late match until the user opts into that match.
+  const keepForm = fallback.hasEdits && liveView.kind !== "failed";
+  const view: ResultViewState = keepForm ? { kind: "loading", editable: false, runnerUps: [] } : liveView;
   const { confirmed } = view;
+  const cardKey = `${view.kind}:${view.primary?.objectId ?? "none"}:${confirmed?.confirmedAt ?? ""}`;
+  const edits = useCardEdits(view.editable && !labelCapture ? cardKey : undefined);
+  const { editingCrop, adjustCrop, cancelCrop } = useAdjustCrop(fallback.hasEdits ? fallback : edits);
   const namedBy = confirmed?.source ?? view.linked;
   const labelFlow = loaded?.labelFlow;
   // Details confirmed from a verified label are shared with the save, as the label screen promised.
@@ -116,6 +127,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
     labelForm && capture?.venueId && !labelOnly && canShareLabel(labelForm)
       ? { scanId, capture, state: labelForm }
       : undefined;
+  const disclosed = useDisclosedContribution(capture, contribution);
 
   useEffect(() => {
     if (isActive && labelCapture && scan !== undefined) {
@@ -127,26 +139,35 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
     router.push({ pathname: "/enter-details/[scanId]", params: { scanId } });
   }
 
+  function retryIdentification() {
+    if (!capture || retrying || saving) return;
+    const retry = async () => {
+      setRetrying(true);
+      setRetryError(undefined);
+      try {
+        await markFailed(capture.localId, view.error ?? "Identification failed", scanId, owner);
+        await retryPendingScan(capture.localId);
+        router.replace({ pathname: "/result/[scanId]", params: { scanId: `local-${capture.localId}` } });
+      } catch (error) {
+        reportError(error, "queue.retry");
+        setRetryError("Couldn’t retry. Your photo is still here.");
+      } finally {
+        setRetrying(false);
+      }
+    };
+    if (fallback.hasEdits && !savedId) {
+      confirmDiscardEdits(
+        () => void retry(),
+        "Save your entry first to keep these details, or discard them to try again.",
+      );
+    } else {
+      void retry();
+    }
+  }
+
   function editConfirmed() {
     if (namedBy === "label") router.push({ pathname: "/label/[scanId]", params: { scanId } });
     else enterDetails();
-  }
-
-  function adjustCrop() {
-    if (hasEdits) {
-      Alert.alert("Adjust this crop?", "Recognition will run again. Unsaved artwork details will be discarded.", [
-        { text: "Keep Editing", style: "cancel" },
-        {
-          text: "Adjust Crop",
-          onPress: () => {
-            setHasEdits(false);
-            setEditingCrop(true);
-          },
-        },
-      ]);
-    } else {
-      setEditingCrop(true);
-    }
   }
 
   function openLabel() {
@@ -229,7 +250,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
     saveError,
     captureInput: capture ? { scanId, capture, view, contribution } : undefined,
     onSave: (draft: SnapshotDraft) => {
-      void save({ scanId, capture, view, draft, contribution });
+      void save({ scanId, capture, view, draft, contribution: disclosed });
     },
     onViewSaved: () =>
       router.push({
@@ -239,7 +260,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   };
 
   if (editingCrop && capture) {
-    return <ScanCropEditor capture={capture} onCancel={() => setEditingCrop(false)} />;
+    return <ScanCropEditor capture={capture} onCancel={cancelCrop} />;
   }
   if (labelCapture) {
     return (
@@ -272,7 +293,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
       {!view.editable && cropAction && <ScanOptionsToolbar onAdjustCrop={cropAction} />}
       {view.editable ? (
         <ResultCard
-          key={`${view.kind}:${view.primary?.objectId ?? "none"}:${confirmed?.confirmedAt ?? ""}`}
+          key={cardKey}
           scanId={scanId}
           view={view}
           header={header}
@@ -280,14 +301,14 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           visit={capture && !savedId && <CaptureContextButton capture={capture} disabled={saving} variant="row" />}
           onRetryDocent={() => client.mutation(api.docent.retry, { scanId })}
           onOpenMatch={openMatch}
-          onEdit={() => setHasEdits(true)}
+          onDraftChange={edits.onDraftChange}
           onAdjustCrop={cropAction}
           onLabel={openLabel}
           onEnterDetails={namedBy ? editConfirmed : enterDetails}
           savePhotoOnly={
-            (view.kind === "unidentified" || view.kind === "soft") && !hasEdits && !selection.chosenObjectId
+            (view.kind === "unidentified" || view.kind === "soft") && !edits.hasEdits && !selection.chosenObjectId
           }
-          saveNotice={contribution && SHARING_NOTICE}
+          saveNotice={disclosed && SHARING_NOTICE}
           onSavePhoto={() => {
             void save({ scanId, capture, draft: draftFromCandidate() });
           }}
@@ -303,7 +324,10 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           {header}
           {capture && !savedId && <CaptureContextButton capture={capture} disabled={saving} />}
           {photoError}
-          {view.kind === "loading" && (
+          {keepForm && liveView.kind !== "loading" && (
+            <ResultReady edited={!savedId} saving={saving || retrying} onOpen={fallback.discardEdits} />
+          )}
+          {view.kind === "loading" && !keepForm && (
             <View style={styles.loading} accessibilityState={{ busy: true }}>
               <LoadingRing color={Colors.light.accent} accessibilityLabel="Identifying…" />
             </View>
@@ -311,47 +335,26 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           {view.kind === "unsupported" && <UnsupportedCard {...saveProps} />}
           {view.kind === "failed" && (
             <>
-              <FailedCard
-                error={view.error}
-                retrying={retrying}
-                onRetry={
-                  capture
-                    ? () => {
-                        if (retrying) return;
-                        setRetrying(true);
-                        setRetryError(undefined);
-                        void markFailed(capture.localId, view.error ?? "Identification failed", scanId, owner)
-                          .then(() => retryPendingScan(capture.localId))
-                          .then(() =>
-                            router.replace({
-                              pathname: "/result/[scanId]",
-                              params: { scanId: `local-${capture.localId}` },
-                            }),
-                          )
-                          .catch((error: unknown) => {
-                            reportError(error, "queue.retry");
-                            setRetryError("Couldn’t retry. Your photo is still here.");
-                          })
-                          .finally(() => setRetrying(false));
-                      }
-                    : undefined
-                }
-              />
+              <FailedCard error={view.error} retrying={retrying} onRetry={capture ? retryIdentification : undefined} />
               {retryError && (
                 <ThemedText themeColor="error" accessibilityRole="alert">
                   {retryError}
                 </ThemedText>
               )}
-              {capture && <SaveAnywayForm {...saveProps} compact />}
-              <GalleryButton
-                label="Scan another artwork"
-                fullWidth
-                onPress={() => {
-                  router.dismissAll();
-                  router.navigate("/(tabs)/(scan)/scan");
-                }}
-              />
             </>
+          )}
+          {capture && (view.kind === "failed" || keepForm) && (
+            <SaveAnywayForm {...saveProps} compact disabled={retrying} onDraftChange={fallback.onDraftChange} />
+          )}
+          {view.kind === "failed" && (
+            <GalleryButton
+              label="Scan another artwork"
+              fullWidth
+              onPress={() => {
+                router.dismissAll();
+                router.navigate("/(tabs)/(scan)/scan");
+              }}
+            />
           )}
         </SafeAreaScrollView>
       )}

@@ -1,7 +1,7 @@
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useAction, useConvexAuth, useMutation, useQuery, type ReactAction, type ReactMutation } from "convex/react";
 import * as Device from "expo-device";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { APP_ATTEST_KEY_ID, getAppAttest } from "@/lib/app-attest";
 import { forgetDeviceAuthSecret, getDeviceAuthSecret } from "@/lib/device-credentials";
@@ -18,8 +18,8 @@ type DeviceFunctions = {
   attestDevice: ReactAction<typeof api.devices.attestDevice>;
 };
 
-// Setup runs one step at a time, so the current step names where a failure or hang happened.
-let setupStep = "start";
+// Each setup flow runs one step at a time, so its own current step names where a failure or hang happened.
+type SetupProgress = { step: string };
 const SETUP_STALL_MS = 60_000;
 
 // Apple attests a key once. Keep its challenge and proof while retrying server submission.
@@ -30,11 +30,11 @@ let pendingAttestation: {
   attestationBase64?: string;
 } | null = null;
 
-async function registerAndAttest(fns: DeviceFunctions): Promise<void> {
+async function registerAndAttest(fns: DeviceFunctions, progress: SetupProgress): Promise<void> {
   addBreadcrumb("auth.device_registration.start");
-  setupStep = "read_key";
+  progress.step = "read_key";
   const storedKeyId = await installationStorage.getItem(APP_ATTEST_KEY_ID);
-  setupStep = "register";
+  progress.step = "register";
   const result = await fns.registerDevice({
     platform: Device.isDevice ? "ios" : "simulator",
     appAttestKeyId: storedKeyId ?? undefined,
@@ -43,7 +43,7 @@ async function registerAndAttest(fns: DeviceFunctions): Promise<void> {
   // Every backend this phone signs in to shares the saved key id, so attesting on one can overwrite the id another
   // already holds. The server attests one key per device, and that key remains on the phone.
   if (result.attestedKeyId !== undefined && result.attestedKeyId !== storedKeyId) {
-    setupStep = "save_key";
+    progress.step = "save_key";
     await installationStorage.setItem(APP_ATTEST_KEY_ID, result.attestedKeyId);
   }
   if (result.attested || result.attestedKeyId !== undefined || !appAttest) {
@@ -57,21 +57,21 @@ async function registerAndAttest(fns: DeviceFunctions): Promise<void> {
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (keyId === null) {
-        setupStep = "generate_key";
+        progress.step = "generate_key";
         keyId = await appAttest.generateKey();
-        setupStep = "save_key";
+        progress.step = "save_key";
         await installationStorage.setItem(APP_ATTEST_KEY_ID, keyId);
       }
       if (pendingAttestation?.keyId !== keyId || pendingAttestation.deviceId !== result.deviceId) {
-        setupStep = "challenge";
+        progress.step = "challenge";
         const { nonce } = await fns.createChallenge({ purpose: "attest" });
         pendingAttestation = { deviceId: result.deviceId, keyId, nonce };
       }
       const request = pendingAttestation;
       try {
-        setupStep = "attest_key";
+        progress.step = "attest_key";
         request.attestationBase64 ??= await appAttest.attestKey(keyId, request.nonce);
-        setupStep = "submit_attestation";
+        progress.step = "submit_attestation";
         await fns.attestDevice({
           keyId,
           attestationBase64: request.attestationBase64,
@@ -132,15 +132,16 @@ function canRetrySetup(error: unknown): boolean {
 
 // Module-level so registration runs once per app launch even if the hook remounts.
 let signInInFlight: Promise<unknown> | null = null;
-let registration: Promise<void> | null = null;
+const signInProgress: SetupProgress = { step: "start" };
+let registration: { progress: SetupProgress; done: Promise<void> } | null = null;
 
 export function signInAnonymously(signIn: ReturnType<typeof useAuthActions>["signIn"]): Promise<unknown> {
   if (!signInInFlight) {
-    setupStep = "read_secret";
+    signInProgress.step = "read_secret";
     signInInFlight = reportIfStalled(
       getDeviceAuthSecret()
         .then((secret) => {
-          setupStep = "sign_in";
+          signInProgress.step = "sign_in";
           return signIn("anonymous", { secret });
         })
         .finally(() => {
@@ -148,10 +149,22 @@ export function signInAnonymously(signIn: ReturnType<typeof useAuthActions>["sig
         }),
       "auth.anonymous_sign_in_stalled",
       SETUP_STALL_MS,
-      { requiresNetwork: true, data: () => ({ step: setupStep }) },
+      { requiresNetwork: true, data: () => ({ step: signInProgress.step }) },
     );
   }
   return signInInFlight;
+}
+
+function startRegistration(fns: DeviceFunctions): NonNullable<typeof registration> {
+  const progress: SetupProgress = { step: "start" };
+  const done = reportIfStalled(registerAndAttest(fns, progress), "auth.device_registration_stalled", SETUP_STALL_MS, {
+    requiresNetwork: true,
+    data: () => ({ step: progress.step }),
+  }).catch((error: unknown) => {
+    registration = null;
+    throw error;
+  });
+  return { progress, done };
 }
 
 // Erasing the installation holds identity setup so the retired secret is not signed straight back in.
@@ -184,7 +197,9 @@ export async function forgetDeviceIdentity(): Promise<void> {
 }
 
 export function useDeviceIdentity(): void {
-  const [attempt, setAttempt] = useState(0);
+  const [retries, setRetries] = useState(0);
+  // Consecutive failures since the last step that succeeded; only these lengthen the backoff.
+  const failures = useRef(0);
   const { isAuthenticated, isLoading } = useConvexAuth();
   const { signIn, signOut } = useAuthActions();
   const registerDevice = useMutation(api.devices.registerDevice);
@@ -197,43 +212,43 @@ export function useDeviceIdentity(): void {
   useEffect(() => {
     if (isLoading || paused) return;
     let pending: Promise<unknown>;
+    let operation: string;
+    let progress: SetupProgress;
     if (!isAuthenticated) {
       registration = null;
       pendingAttestation = null;
       pending = signInAnonymously(signIn);
+      operation = "auth.anonymous_sign_in";
+      progress = signInProgress;
     } else if (revoked) {
       registration = null;
-      setupStep = "revoked_sign_out";
       pending = signOut();
+      operation = "auth.revoked_sign_out";
+      progress = { step: "revoked_sign_out" };
     } else {
-      registration ??= reportIfStalled(
-        registerAndAttest({ registerDevice, createChallenge, attestDevice }),
-        "auth.device_registration_stalled",
-        SETUP_STALL_MS,
-        { requiresNetwork: true, data: () => ({ step: setupStep }) },
-      ).catch((error: unknown) => {
-        registration = null;
-        throw error;
-      });
-      pending = registration;
+      registration ??= startRegistration({ registerDevice, createChallenge, attestDevice });
+      pending = registration.done;
+      operation = "auth.device_registration";
+      progress = registration.progress;
     }
 
     let active = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    void pending.catch((error: unknown) => {
-      if (!active || errorCode(error) === "session_revoked") return;
-      console.warn("Device identity setup failed", error);
-      const retrying = canRetrySetup(error);
-      const operation = !isAuthenticated
-        ? "auth.anonymous_sign_in"
-        : revoked
-          ? "auth.revoked_sign_out"
-          : "auth.device_registration";
-      reportError(error, operation, { data: { attempt: attempt + 1, retrying, step: setupStep } });
-      if (!retrying) return;
-      const delay = Math.max(Math.min(1000 * 2 ** attempt, 30_000), rateLimitRetryAfterMs(error) ?? 0);
-      retry = setTimeout(() => setAttempt((value) => value + 1), delay);
-    });
+    void pending.then(
+      () => {
+        failures.current = 0;
+      },
+      (error: unknown) => {
+        if (!active || errorCode(error) === "session_revoked") return;
+        console.warn("Device identity setup failed", error);
+        const retrying = canRetrySetup(error);
+        const attempt = failures.current++;
+        reportError(error, operation, { data: { attempt: attempt + 1, retrying, step: progress.step } });
+        if (!retrying) return;
+        const delay = Math.max(Math.min(1000 * 2 ** attempt, 30_000), rateLimitRetryAfterMs(error) ?? 0);
+        retry = setTimeout(() => setRetries((value) => value + 1), delay);
+      },
+    );
     return () => {
       active = false;
       clearTimeout(retry);
@@ -248,7 +263,7 @@ export function useDeviceIdentity(): void {
     registerDevice,
     createChallenge,
     attestDevice,
-    attempt,
+    retries,
   ]);
 }
 

@@ -10,6 +10,7 @@ import { ownedAlbumPhoto } from "./albumMedia";
 import { contributionSource, resolveDisplayAsset } from "./displayMedia";
 import { requireOwnedSave } from "./ownership";
 import { activeWallItems } from "./publicWall";
+import { refreshPublishedWallCount } from "./wallItems";
 
 export const wallSelection = v.object({
   placementId: v.string(),
@@ -52,11 +53,26 @@ export async function setWallLayout(
     .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
     .unique();
   const previous = await activeWallItems(ctx, wall);
+  const placements = await Promise.all(
+    selected.map(async (item) => ({
+      ...item,
+      existing:
+        previous.find((old) => old.placementId === item.placementId)
+        ?? (wall
+          ? await ctx.db
+              .query("wallItems")
+              .withIndex("by_wall_placement", (q) => q.eq("wallId", wall._id).eq("placementId", item.placementId))
+              .unique()
+          : null),
+    })),
+  );
+  // Moderation takes a placement down for good; a stale draft that still holds it publishes without it.
+  const published = placements.filter((item) => !item.existing?.removal);
   const unchanged =
     color === (wall?.color ?? DEFAULT_WALL_COLOR)
     && input.pattern === wall?.pattern
-    && previous.length === selected.length
-    && selected.every((item) =>
+    && previous.length === published.length
+    && published.every((item) =>
       previous.some(
         (old) =>
           old.placementId === item.placementId
@@ -77,17 +93,14 @@ export async function setWallLayout(
       layoutRevision: 0,
     }));
   if (unchanged) return "unchanged" as const;
-  const selectedIds = new Set(selected.map((item) => item.placementId));
+  const selectedIds = new Set(published.map((item) => item.placementId));
   for (const item of previous) {
     if (!selectedIds.has(item.placementId)) {
       await ctx.db.patch("wallItems", item._id, { active: false });
     }
   }
-  for (const item of selected) {
-    const existing = await ctx.db
-      .query("wallItems")
-      .withIndex("by_wall_placement", (q) => q.eq("wallId", wallId).eq("placementId", item.placementId))
-      .unique();
+  for (const item of published) {
+    const { existing } = item;
     if (existing && existing.saveId !== item.save._id) {
       throw new ConvexError({ code: "invalid_wall" });
     }
@@ -120,6 +133,6 @@ export async function setWallLayout(
     pattern: input.pattern,
     layoutRevision: (wall?.layoutRevision ?? 0) + 1,
   });
-  await ctx.db.patch("profiles", profile._id, { publishedWallCount: selected.length });
+  await refreshPublishedWallCount(ctx, { _id: wallId, profileId: profile._id });
   return "updated" as const;
 }

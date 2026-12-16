@@ -15,6 +15,7 @@ import schema from "./schema";
 const BATCH_SIZE = 100;
 // Longer than a Convex action's maximum lifetime: a timed-out worker cannot race its retry.
 const LEASE_MS = 31 * 60_000;
+const MAX_ATTEMPTS = 8;
 const receipt = v.object({ id: v.id("vectorSyncJobs"), lease: v.string() });
 const drainArgs = {
   continuation: v.optional(v.object({ cursor: v.string(), cutoff: v.number() })),
@@ -53,7 +54,13 @@ export const claim = internalMutation({
     const claimed = [];
     for (const job of page.page) {
       // A duplicate subsumed earlier in this batch is already gone.
-      if (!(await ctx.db.get("vectorSyncJobs", job._id)) || !(await reserveRecord(ctx, job, now))) continue;
+      if (!(await ctx.db.get("vectorSyncJobs", job._id))) continue;
+      // Spent attempts with the job still pending mean its workers died before acknowledging; their lease has ended.
+      if (job.attempts >= MAX_ATTEMPTS) {
+        await ctx.db.patch("vectorSyncJobs", job._id, { state: "failed" });
+        continue;
+      }
+      if (!(await reserveRecord(ctx, job, now))) continue;
       const fields = { lease: crypto.randomUUID(), availableAt: now + LEASE_MS, attempts: job.attempts + 1 };
       await ctx.db.patch("vectorSyncJobs", job._id, fields);
       claimed.push({ job: { ...job, ...fields }, row: await currentRow(ctx, job) });
@@ -85,7 +92,7 @@ export const acknowledge = internalMutation({
           .take(BATCH_SIZE);
         if (waiting.some((other) => other.state === "pending")) drainAt = Date.now();
       } else {
-        const state = job.attempts >= 8 ? "failed" : "pending";
+        const state = job.attempts >= MAX_ATTEMPTS ? "failed" : "pending";
         // The write may have reached Pinecone: the lease keeps newer jobs for this record waiting.
         await ctx.db.patch("vectorSyncJobs", job._id, { state });
         // Newer jobs can arrive even after the last failure and must wake when its lease ends.
@@ -105,30 +112,43 @@ export const drain = internalAction({
     withErrorReporting("vectorSync.drain", async () => {
       const batch = await ctx.runMutation(internal.vectorSync.claim, args);
       if (batch.length === 0) return 0;
-      const upserts = batch.filter((entry) => entry.row !== null);
+      const acknowledge = (group: typeof batch, success: boolean) =>
+        ctx.runMutation(internal.vectorSync.acknowledge, {
+          receipts: group.map(({ job }) => ({ id: job._id, lease: job.lease! })),
+          success,
+        });
+      const upserts = [];
+      const records = [];
+      const unreadable = [];
+      let readError: unknown;
+      for (const entry of batch) {
+        if (entry.row === null) continue;
+        try {
+          const values = await readVector(ctx, entry.row);
+          records.push({ id: entry.job.recordId, values, metadata: { partition: entry.row.partition } });
+          upserts.push(entry);
+        } catch (error) {
+          readError ??= error;
+          unreadable.push(entry);
+        }
+      }
+      // An unreadable archive fails only its own job; the rest of the batch still syncs.
+      if (unreadable.length > 0) {
+        await reportBackendError(readError, "vectorSync.read");
+        await acknowledge(unreadable, false);
+      }
       const deletes = batch.filter((entry) => entry.row === null);
       for (const group of [upserts, deletes]) {
         if (group.length === 0) continue;
         let success = false;
         try {
-          if (group === upserts) {
-            const records = [];
-            for (const { job, row } of group) {
-              const values = await readVector(ctx, row!);
-              records.push({ id: job.recordId, values, metadata: { partition: row!.partition } });
-            }
-            await upsertPinecone(records);
-          } else {
-            await deletePinecone(group.map(({ job }) => job.recordId));
-          }
+          if (group === upserts) await upsertPinecone(records);
+          else await deletePinecone(group.map(({ job }) => job.recordId));
           success = true;
         } catch (error) {
           await reportBackendError(error, "vectorSync.write");
         }
-        await ctx.runMutation(internal.vectorSync.acknowledge, {
-          receipts: group.map(({ job }) => ({ id: job._id, lease: job.lease! })),
-          success,
-        });
+        await acknowledge(group, success);
       }
       return batch.length;
     }),

@@ -5,7 +5,7 @@ import { artworkPhotos, pendingScans, savedWorks } from "@/db/schema";
 import { syncArtworkAlbums } from "@/lib/account/album-sync";
 import { syncCollectionPhotos } from "@/lib/account/photo-sync";
 
-import type { Id } from "../../../convex/_generated/dataModel";
+import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { saveArtworkSession } from "./artwork-album";
 import { enqueuePendingScan, getPendingScan, pendingScansQuery } from "./pending-scans";
 import { pendingSavedRecognition } from "./saved-recognition";
@@ -26,11 +26,11 @@ jest.mock("@/lib/account/photo-transfer", () => ({
   uploadCollectionPhoto: jest.fn(),
   downloadCollectionPhoto: jest.fn(),
 }));
+const mockMutation = jest.fn();
 jest.mock("@/lib/convex-client", () => ({
-  convex: {
-    mutation: async () => ({ photos: [], encounters: [], saves: [], visits: [], checkpoint: 0, hasMore: false }),
-  },
+  convex: { mutation: (...args: unknown[]) => mockMutation(...args) },
 }));
+const emptyAlbumPage = { photos: [], encounters: [], saves: [], visits: [], checkpoint: 0, hasMore: false };
 
 const owner = "device:test-installation";
 const context = { owner, scope: "device:scope", accountId: null, deviceId: "device" as Id<"devices"> };
@@ -40,6 +40,7 @@ beforeEach(() => {
   db.delete(savedWorks).run();
   db.delete(pendingScans).run();
   mockRemove.mockReset();
+  mockMutation.mockReset().mockResolvedValue(emptyAlbumPage);
 });
 
 async function savedCapture(photoId = "capture") {
@@ -148,7 +149,7 @@ it("preserves a live artwork's shared recognition source and retires it after th
   await savedCapture();
   saveArtworkSession(
     "other-work",
-    { localId: "other-work", title: "Painting", artist: "", savedAt: 1 },
+    { localId: "other-work", title: "Painting", artist: "", savedAt: 1, syncedAt: 1 },
     [{ localId: "other-photo", savedLocalId: "other-work", kind: "full", capturedAt: 1, path: "photos/original.jpg" }],
     undefined,
     owner,
@@ -185,4 +186,54 @@ it("retires only the selected owner's capture and preserves files referenced by 
   expect(mockRemove).not.toHaveBeenCalledWith("labels/label.jpg");
   expect(mockRemove).not.toHaveBeenCalledWith("crops/other-model.jpg");
   expect(mockRemove).toHaveBeenCalledWith("crops/model.jpg");
+});
+
+it("keeps a capture whose photo a merge on another device moved to the target save", async () => {
+  await savedCapture();
+  saveArtworkSession(
+    "target",
+    { localId: "target", title: "Water Lilies", artist: "Monet", savedAt: 1 },
+    [],
+    undefined,
+    owner,
+  );
+  db.update(savedWorks).set({ syncedAt: 1 }).run();
+  db.update(artworkPhotos).set({ storageId: "cloud", syncedAt: 1 }).run();
+  const deviceOwner = { kind: "device" as const, deviceId: "device" as Id<"devices"> };
+  const source: Doc<"collections"> = {
+    _id: "source" as Id<"collections">,
+    _creationTime: 1,
+    owner: deviceOwner,
+    localId: "work",
+    savedAt: 1,
+    snapshot: { title: "Water Lilies", artist: "Monet" },
+    updatedAt: 3,
+    updatedBy: "sibling" as Id<"devices">,
+    changeVersion: 3,
+    deletedAt: 3,
+  };
+  const moved: Doc<"artworkPhotos"> = {
+    _id: "photo" as Id<"artworkPhotos">,
+    _creationTime: 1,
+    owner: deviceOwner,
+    localId: "capture",
+    saveId: "target-save" as Id<"collections">,
+    savedLocalId: "target",
+    kind: "full",
+    capturedAt: 1,
+    storageId: "cloud" as Id<"files">,
+    updatedAt: 3,
+    changeVersion: 2,
+  };
+  // The journal delivers the merged source's tombstone before album sync delivers the photo's move.
+  await repository.upsertFromRemote([source], owner);
+  mockMutation.mockResolvedValueOnce({ ...emptyAlbumPage, photos: [moved], checkpoint: 3 });
+
+  await syncArtworkAlbums(context, "token", () => true);
+
+  expect(mockRemove).not.toHaveBeenCalled();
+  expect(await getPendingScan("capture", owner)).toBeDefined();
+  expect(db.select().from(artworkPhotos).all()).toEqual([
+    expect.objectContaining({ savedLocalId: "target", path: "photos/original.jpg", deletedAt: null }),
+  ]);
 });

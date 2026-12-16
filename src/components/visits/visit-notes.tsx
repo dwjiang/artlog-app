@@ -1,3 +1,4 @@
+import { Host, Switch } from "@expo/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { AppState, StyleSheet, TextInput, View } from "react-native";
@@ -10,8 +11,10 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { patchVisit } from "@/db/repos/visits";
 import type { Visit } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
 import { reportError } from "@/lib/observability";
+import { showErrorToast } from "@/lib/ui/toast";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
@@ -26,6 +29,7 @@ type VisitNotesProps = {
   autoSave?: boolean;
   editable?: boolean;
   grouped?: boolean;
+  sharing?: { included: boolean; onChange: (included: boolean) => void };
   /** The friends picked for Went with, who lead the people offered for an @mention. */
   companionIds?: readonly Id<"profiles">[];
   /** Hears each edit to the note, as `useNoteEdited` does for a parent that holds the note for its own Save. */
@@ -68,7 +72,8 @@ function persist(note: NoteDraft, sync = true) {
       return true;
     } catch (cause) {
       reportError(cause, "visit.note.save");
-      note.onResult(socialErrorMessage(cause) ?? "Your note could not be saved. Try again.");
+      // A write queued behind this one retries the newest text and reports for both.
+      if (note.pending === 1) note.onResult(socialErrorMessage(cause) ?? "Your note could not be saved. Try again.");
       return false;
     } finally {
       note.pending--;
@@ -92,6 +97,7 @@ function NoteField({
   autoSave = true,
   editable = true,
   grouped = false,
+  sharing,
   companionIds = [],
   onDraftChange,
   ref,
@@ -122,7 +128,12 @@ function NoteField({
       : undefined;
     return () => {
       subscription?.remove();
-      note.onResult = () => {};
+      // With the field gone, only a toast can say the note didn't save; a note left behind by an owner change stays quiet.
+      note.onResult = (error) => {
+        if (error && getLocalOwner() === note.owner) {
+          showErrorToast("Couldn’t save your note.", () => void persist(note));
+        }
+      };
       clearTimeout(note.timer);
       if (autoSave) void persist(note);
     };
@@ -135,13 +146,15 @@ function NoteField({
       [autoSave],
     ),
   );
+  const shareForm = sharing !== undefined;
   useEffect(() => {
     const note = latest.current;
-    if (!note.focused && note.text === note.savedText) {
+    // A sharing conflict can hide the focused field before iOS delivers its blur.
+    if ((!note.focused || shareForm) && note.text === note.savedText) {
       note.text = note.savedText = visit.reflection ?? "";
       setDraft(note.text);
     }
-  }, [visit.reflection]);
+  }, [visit.reflection, shareForm]);
 
   const change = (text: string) => {
     const note = latest.current;
@@ -167,9 +180,25 @@ function NoteField({
   return (
     <View style={{ gap: 8 }}>
       <View style={notes.header}>
-        <Text accessibilityRole="header" style={grouped ? notes.title : styles.eyebrow}>
-          Notes
-        </Text>
+        {sharing ? (
+          <Host
+            matchContents={{ vertical: true }}
+            colorScheme="light"
+            seedColor={Gallery.accent}
+            style={{ width: "100%" }}
+          >
+            <Switch
+              label="Include visit note"
+              value={sharing.included}
+              onValueChange={sharing.onChange}
+              disabled={!editable}
+            />
+          </Host>
+        ) : (
+          <Text accessibilityRole="header" style={grouped ? notes.title : styles.eyebrow}>
+            Notes
+          </Text>
+        )}
         {autoSave && (
           <GalleryButton
             label={editing ? "Done" : draft ? "Edit" : "Add"}
@@ -182,7 +211,9 @@ function NoteField({
           />
         )}
       </View>
-      {editing ? (
+      {sharing && !sharing.included ? (
+        <Text style={styles.caption}>Your note and any edits stay in your journal.</Text>
+      ) : editing ? (
         <>
           <TextInput
             keyboardAppearance="light"

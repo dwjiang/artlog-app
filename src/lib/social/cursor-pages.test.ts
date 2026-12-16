@@ -1,6 +1,6 @@
 import { ConvexError } from "convex/values";
 
-import { readCursorPages, type CursorPage } from "./cursor-pages";
+import { pageStatus, readCursorPages, type CursorPage } from "./cursor-pages";
 
 type Item = { id: string; title?: string };
 const read = (cursors: (string | null)[], results: (CursorPage<Item> | Error | undefined)[]) =>
@@ -85,4 +85,18 @@ it("hides loaded rows when a later page is refused by the server", () => {
     first: undefined,
     error: expect.any(Error),
   });
+});
+
+it("tells a pager that was never asked to read from one whose server cannot advance", () => {
+  const idle = { loading: false, done: false, canLoadMore: false };
+  expect(pageStatus({ ...idle, skipped: true })).toBe("skipped");
+  expect(pageStatus(idle)).toBe("stalled");
+  expect(pageStatus({ ...idle, canLoadMore: true })).toBe("more");
+});
+
+it("lets loading and errors outrank completion", () => {
+  expect(pageStatus({ loading: true, done: false, canLoadMore: false })).toBe("loading");
+  expect(pageStatus({ loading: true, error: new Error("offline"), done: false, canLoadMore: false })).toBe("error");
+  expect(pageStatus({ loading: false, error: new Error("offline"), done: true, canLoadMore: false })).toBe("error");
+  expect(pageStatus(read([null], [page(["a"], null, true)]))).toBe("done");
 });

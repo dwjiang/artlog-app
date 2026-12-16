@@ -16,7 +16,7 @@ import {
 import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
 import { switchOwner } from "@/lib/account/owner-store";
-import { scheduleRemoval, useRemovedWorkIds } from "@/lib/collection/pending-removals";
+import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collection/pending-removals";
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { wallAspect, type WallArrangement, type WallPiece } from "@/lib/wall/wall-layout";
@@ -405,6 +405,49 @@ it("does not republish deleted artworks from an older wall response", async () =
   expect(mockTransport.setLayout).toHaveBeenCalledWith(expect.objectContaining({ items: [] }), expect.anything());
 });
 
+async function editDuringRemoval() {
+  function RemovalAwareWall() {
+    return <CollectionWall works={libraryWorks} hiddenIds={useRemovedWorkIds("account:a")} />;
+  }
+  await render(<RemovalAwareWall />);
+  await fireEvent(screen.getByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  await screen.findByRole("button", { name: "The Milkmaid" });
+  await act(() => scheduleRemoval({ owner: "account:a", localId: "save-a", title: "The Milkmaid" }));
+  expect(screen.queryByRole("button", { name: "The Milkmaid" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+}
+
+it("keeps the spot of an artwork whose removal is undone after another wall edit saved", async () => {
+  await editDuringRemoval();
+  await chooseWallColor("Burgundy");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  expect(mockTransport.setLayout).toHaveBeenCalledWith(
+    expect.objectContaining({
+      color: "#6C2F2B",
+      items: [expect.objectContaining({ saveLocalId: "save-a", layout: published.items[0].layout })],
+    }),
+    expect.anything(),
+  );
+  await act(() => undoRemoval({ owner: "account:a", localId: "save-a" }));
+  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+});
+
+it("reserves an artwork's spot when another piece is added during its Undo window", async () => {
+  const layout = { ...published.items[0].layout, x: 0.05, y: 0.06, width: 0.52 };
+  mockTransport.getMine.mockResolvedValue({ ...published, items: [{ ...published.items[0], layout }] });
+  await editDuringRemoval();
+  await addSunflowers();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  await act(() => undoRemoval({ owner: "account:a", localId: "save-a" }));
+  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Sunflowers" })).toBeOnTheScreen();
+  const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
+  expect(input.items[0]).toMatchObject({ saveLocalId: "save-a", layout });
+  expect(input.items[1].layout.x).toBeGreaterThanOrEqual(layout.x + layout.width);
+});
+
 it("normalizes placement layers while saving with an artwork hidden for deletion", async () => {
   const view = await openWall();
   await view.rerender(<CollectionWall works={libraryWorks} hiddenIds={["save-a"]} />);
@@ -560,6 +603,83 @@ it("retains a conflicted edit and waits for explicit retry against the refreshed
     expect.objectContaining({ revision: 7, color: "#6C2F2B" }),
     expect.anything(),
   );
+});
+
+it("shows the conflict on retrying a save whose conflict re-read failed, then saves against the latest wall", async () => {
+  await openWall();
+  mockTransport.setLayout
+    .mockRejectedValueOnce(new ConvexError({ code: "conflict" }))
+    .mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
+  mockTransport.getMine
+    .mockResolvedValue({ ...published, revision: 7 })
+    .mockRejectedValueOnce(new Error("Network request failed"));
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await chooseWallColor("Burgundy");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
+  await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/changed on another device/);
+  await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({ revision: 7, color: "#6C2F2B" }),
+    expect.anything(),
+  );
+});
+
+it("restores the last read wall for editing when discarding after a conflict re-read failed", async () => {
+  await openWall();
+  mockTransport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await chooseWallColor("Burgundy");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
+  await fireEvent.press(screen.getByRole("button", { name: "Discard unsaved change" }));
+  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  expect(screen.queryByText("Tap Add to hang your first artwork.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+});
+
+it("opens the editor with nothing selected after showing a piece's summary", async () => {
+  await openWall();
+  await fireEvent.press(screen.getByRole("button", { name: "The Milkmaid" }));
+  expect(screen.getByRole("header", { name: "On Your Wall" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  expect(screen.queryByRole("button", { name: "Deselect artwork" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove artwork from wall" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Add art" })).toBeOnTheScreen();
+});
+
+it("does not open the frame sheet for the next selection after its piece leaves the wall", async () => {
+  const view = await openWall();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent.press(screen.getByRole("button", { name: "The Milkmaid" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Frame" }));
+  expect(screen.getByRole("header", { name: "Edit Frame" })).toBeOnTheScreen();
+  await view.rerender(<CollectionWall works={libraryWorks} hiddenIds={["save-a"]} onEditingChange={jest.fn()} />);
+  expect(screen.queryByRole("header", { name: "Edit Frame" })).toBeNull();
+  await addSunflowers();
+  expect(await screen.findByRole("button", { name: "Sunflowers" })).toBeOnTheScreen();
+  expect(screen.queryByRole("header", { name: "Edit Frame" })).toBeNull();
+});
+
+it("keeps a conflicted edit on the wall and saves it on retry when the latest wall could not be read", async () => {
+  await openWall();
+  mockTransport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await chooseWallColor("Burgundy");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
+  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({ color: "#6C2F2B" }),
+    expect.anything(),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("keeps editor controls visible and locked during a save", async () => {
@@ -728,6 +848,25 @@ it("re-reads the wall each time the screen regains focus after the first load", 
   });
   await waitFor(() => expect(screen.queryByRole("button", { name: "The Milkmaid" })).toBeNull());
   expect(mockTransport.getMine).toHaveBeenCalledTimes(2);
+});
+
+it("never re-reads the wall over an unsaved change, so its save error stays until it is saved or discarded", async () => {
+  const { result } = await renderHook(() => useCollectionWall([]));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  mockTransport.setLayout.mockRejectedValueOnce(new Error("Network request failed"));
+  await act(async () => {
+    result.current.repository.setLayoutDraft({ color: "#6C2F2B", items: [] });
+    await result.current.repository
+      .publishLayout()
+      .catch(() => result.current.setError("Your wall change was not saved."));
+  });
+  await act(() => result.current.refresh());
+  expect(mockTransport.getMine).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({
+    error: "Your wall change was not saved.",
+    layoutDraft: { color: "#6C2F2B" },
+    loading: false,
+  });
 });
 
 it("re-reads a signed-out wall on focus after another screen changed it", async () => {

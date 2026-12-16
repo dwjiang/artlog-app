@@ -15,6 +15,7 @@ import { type GuideTimeline, guideParts, guideProgress, sectionAt } from "@/lib/
 import { canSeekTo, type ListeningState } from "@/lib/audio/listening-controller";
 import { audioTime } from "@/lib/audio/narration";
 import { preparationLabel } from "@/lib/audio/narration-preparation";
+import { playbackControl } from "@/lib/audio/playback-control";
 import { useGeneratedRange } from "@/lib/audio/use-generated-range";
 import { useListening } from "@/lib/audio/use-listening";
 import { playLightHaptic, playSelectionHaptic } from "@/lib/ui/haptics";
@@ -36,25 +37,27 @@ export function PlayerTransport(props: TransportProps) {
 }
 
 function Transport({ view, onView, audio }: TransportProps & { audio: ReturnType<typeof useListening> }) {
-  const [scrubbing, setScrubbing] = useState(false);
-  const dragging = useRef(false);
-  // The section under the thumb while dragging; crossing into another one ticks.
-  const scrubbedSection = useRef<GuideSection | undefined>(undefined);
-  const [draft, setDraft] = useState(audio.position);
-  const [draftScale, setDraftScale] = useState(0);
+  // A drag previews its draft position against the scale frozen when it began.
+  const [scrub, setScrub] = useState<{ draft: number; scale: number }>();
+  // The slider can deliver a drag's start and moves before a render, so handlers read the drag here. It holds the
+  // section under the thumb; crossing into another one ticks.
+  const dragging = useRef<{ section?: GuideSection }>(undefined);
   const ready = audio.phase === "ready";
   const speedReady = ready && audio.duration > 0;
   const speed = speedReady ? audio.rate : 1;
   const preparing = audio.phase === "loading";
   const preparation = preparationLabel(audio.preparationStage);
+  const control = playbackControl(audio);
   useEffect(() => {
     if (preparing) AccessibilityInfo.announceForAccessibility(preparation);
   }, [preparing, preparation]);
   const availableDuration = audio.duration || audio.availableDuration;
   const seekable = ready && availableDuration > 0;
   const { timeline, scale } = guideProgress(audio);
-  const sliderScale = scrubbing ? draftScale : scale;
-  const position = scrubbing ? draft : audio.position;
+  // A slider disabled mid-drag may never report the release, so a drag previews only while the slider can seek.
+  const preview = seekable ? scrub : undefined;
+  const sliderScale = preview?.scale ?? scale;
+  const position = preview?.draft ?? audio.position;
   const queue = view === "queue" || view === "saved";
   const section = timeline && sectionAt(timeline, position);
   // A function declaration here compiles to a renamed, block-scoped copy (React Compiler 1.0), so callers throw.
@@ -123,27 +126,25 @@ function Transport({ view, onView, audio }: TransportProps & { audio: ReturnType
           maximumTrackTintColor="transparent"
           style={styles.slider}
           onSlidingStart={(value) => {
-            dragging.current = true;
-            scrubbedSection.current = timeline && sectionAt(timeline, value);
-            setDraft(value);
-            setDraftScale(scale);
-            setScrubbing(true);
+            dragging.current = { section: timeline && sectionAt(timeline, value) };
+            setScrub({ draft: value, scale });
           }}
           onValueChange={(value) => {
-            setDraft(value);
-            if (!dragging.current) {
+            const drag = dragging.current;
+            if (!drag) {
               seek(value);
               return;
             }
+            setScrub((was) => was && { ...was, draft: value });
             const next = timeline && sectionAt(timeline, value);
-            if (next !== scrubbedSection.current) {
-              scrubbedSection.current = next;
+            if (next !== drag.section) {
+              drag.section = next;
               playSelectionHaptic();
             }
           }}
           onSlidingComplete={(value) => {
-            dragging.current = false;
-            setScrubbing(false);
+            dragging.current = undefined;
+            setScrub(undefined);
             seek(value);
           }}
         />
@@ -162,15 +163,7 @@ function Transport({ view, onView, audio }: TransportProps & { audio: ReturnType
         />
         <MotionPressable
           accessibilityRole="button"
-          accessibilityLabel={
-            preparing
-              ? preparation
-              : audio.phase === "error"
-                ? "Retry narration"
-                : audio.playing
-                  ? "Pause narration"
-                  : "Play narration"
-          }
+          accessibilityLabel={control.label}
           accessibilityState={{ busy: preparing, disabled: preparing }}
           disabled={preparing}
           onPress={() => {
@@ -179,15 +172,10 @@ function Transport({ view, onView, audio }: TransportProps & { audio: ReturnType
           }}
           style={styles.play}
         >
-          {preparing ? (
+          {control.kind === "preparing" ? (
             <LoadingRing color={Gallery.surface} size={36} accessible={false} />
           ) : (
-            <AudioIcon
-              name={audio.phase === "error" ? "arrow.clockwise" : audio.playing ? "pause.fill" : "play.fill"}
-              size={32}
-              color={Gallery.surface}
-              morphs
-            />
+            <AudioIcon name={control.icon} size={32} color={Gallery.surface} morphs />
           )}
         </MotionPressable>
         <AudioIconButton

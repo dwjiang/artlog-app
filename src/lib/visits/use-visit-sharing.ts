@@ -1,7 +1,7 @@
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import { selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
+import { publishablePhotoSelections, selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import { flushCollectionMedia } from "@/lib/account/collection-sync";
 import { captureOwner, subscribeOwner } from "@/lib/account/owner-store";
 import type { VisitVisibility } from "@/shared/journal/contracts";
@@ -17,7 +17,22 @@ export function useVisitSharing(visitLocalId: string, saveLocalIds: string[], in
       visitLocalId,
       initialAudience,
       saveLocalIds: () => input.saveLocalIds,
-      transport: createVisitSharingTransport(process.env.EXPO_PUBLIC_CONVEX_URL!),
+      transport: (() => {
+        const transport = createVisitSharingTransport(process.env.EXPO_PUBLIC_CONVEX_URL!);
+        return {
+          ...transport,
+          publish: (...[selection, context]: Parameters<typeof transport.publish>) =>
+            transport.publish(
+              {
+                ...selection,
+                photoSelections:
+                  selection.photoSelections
+                  && publishablePhotoSelections(captureOwner().owner, selection.photoSelections),
+              },
+              context,
+            ),
+        };
+      })(),
       capture: () => ({ ...captureOwner(), token: input.token }),
       subscribeOwner,
       flush: () => {

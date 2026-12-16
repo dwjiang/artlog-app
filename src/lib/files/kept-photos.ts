@@ -2,27 +2,35 @@ import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat, type ImageRef } from "expo-image-manipulator";
 import { Asset, requestPermissionsAsync } from "expo-media-library";
 
-import { getSetting, setSetting } from "@/db/repos/settings";
+import { getSetting, listSettings, removeSetting, setSetting } from "@/db/repos/settings";
 import type { ArtworkPhoto } from "@/db/schema";
 import { reportError } from "@/lib/observability";
 import { getSaveToPhotos } from "@/lib/settings/save-to-photos";
 
+import { enqueuePhotoWork, originalFile } from "./photo-original";
 import { captureFileUri } from "./photos";
+import { readImageHeaderSize } from "./read-image-header";
 import { removeFileIfExists } from "./remove-file";
 
 const KEPT_LONG_SIDE = 2560;
+const RECEIPT = "kept-photo:";
 
 export type KeptPhoto = Pick<ArtworkPhoto, "kind"> & { path: string };
+/** Kept: settled at the kept size. Held: still at full size for a later pass. Missing: the file is gone. */
+type KeepOutcome = "kept" | "held" | "missing";
 
 /** Writes a smaller JPEG when the photo is over the kept size and `release` lets the original go. */
 async function shrink(uri: string, release: () => Promise<boolean>): Promise<string | undefined> {
+  // A readable header settles the size without decoding, so an original Photos keeps refusing is not decoded each pass.
+  const header = readImageHeaderSize(uri);
+  if (header && (Math.max(header.width, header.height) <= KEPT_LONG_SIDE || !(await release()))) return undefined;
   const context = ImageManipulator.manipulate(uri);
   let source: ImageRef | undefined;
   let resized: ImageRef | undefined;
   try {
     source = await context.renderAsync();
     const { width, height } = source;
-    if (Math.max(width, height) <= KEPT_LONG_SIDE || !(await release())) return undefined;
+    if (Math.max(width, height) <= KEPT_LONG_SIDE || (!header && !(await release()))) return undefined;
     const resize = ImageManipulator.manipulate(source);
     try {
       resized = await resize
@@ -64,9 +72,9 @@ async function addToPhotos(uri: string, receipt: string): Promise<boolean> {
   }
 }
 
-async function keepPhoto({ path, kind }: KeptPhoto): Promise<void> {
+async function keepPhoto({ path, kind }: KeptPhoto): Promise<KeepOutcome> {
   const uri = captureFileUri(path);
-  const backup = new File(`${uri}.original`);
+  const backup = originalFile(uri);
   let temporary: File | undefined;
   try {
     const file = new File(uri);
@@ -74,31 +82,31 @@ async function keepPhoto({ path, kind }: KeptPhoto): Promise<void> {
       if (file.exists) backup.delete();
       else await new File(backup.uri).move(file);
     }
-    if (!file.exists) return;
-    const receipt = `kept-photo:${path}`;
+    if (!file.exists) return "missing";
+    const receipt = `${RECEIPT}${path}`;
     const signature = () => `${file.size}:${file.modificationTime}`;
-    if ((await getSetting(receipt)) === signature()) return;
+    if ((await getSetting(receipt)) === signature()) return "kept";
     let released = true;
     const shrunk = await shrink(uri, async () => {
       released = kind === "label" || !(await getSaveToPhotos()) || (await addToPhotos(uri, receipt));
       return released;
     });
-    if (!released) return;
+    if (!released) return "held";
     if (!shrunk) {
       await setSetting(receipt, signature());
-      return;
+      return "kept";
     }
     temporary = new File(shrunk);
     // The person may have deleted the photo while it was resizing.
     const target = new File(uri);
-    if (target.exists) {
-      // File.move(overwrite) removes its destination first. Keep a recoverable original across that gap.
-      await target.copy(backup);
-      await temporary.move(target, { overwrite: true });
-      temporary = undefined;
-      backup.delete();
-      await setSetting(receipt, signature());
-    }
+    if (!target.exists) return "missing";
+    // File.move(overwrite) removes its destination first. Keep a recoverable original across that gap.
+    await target.copy(backup);
+    await temporary.move(target, { overwrite: true });
+    temporary = undefined;
+    backup.delete();
+    await setSetting(receipt, signature());
+    return "kept";
   } catch (error) {
     if (new File(uri).exists || backup.exists) reportError(error, "photos.keep");
     if (backup.exists && !new File(uri).exists) {
@@ -108,6 +116,7 @@ async function keepPhoto({ path, kind }: KeptPhoto): Promise<void> {
         reportError(cause, "photos.restore_original");
       }
     }
+    return new File(uri).exists || backup.exists ? "held" : "missing";
   } finally {
     if (temporary) {
       try {
@@ -119,12 +128,23 @@ async function keepPhoto({ path, kind }: KeptPhoto): Promise<void> {
   }
 }
 
-let queue = Promise.resolve();
-
-// Serialize startup recovery and saves so the same original cannot be exported or replaced concurrently.
-export function keepPhotos(photos: KeptPhoto[]): Promise<void> {
-  queue = queue.then(async () => {
-    for (const photo of photos) await keepPhoto(photo);
+/** Resolves with the paths a later pass must revisit: originals still held at full size. */
+export function keepPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
+  return enqueuePhotoWork(async () => {
+    const held = new Set<string>();
+    for (const photo of photos) {
+      if ((await keepPhoto(photo)) === "held") held.add(photo.path);
+    }
+    return held;
   });
-  return queue;
+}
+
+/** Drops receipts whose photo is gone, after any queued replace has finished or restored its original. */
+export function forgetRemovedPhotos(): Promise<void> {
+  return enqueuePhotoWork(async () => {
+    for (const { key } of await listSettings(RECEIPT)) {
+      const uri = captureFileUri(key.slice(RECEIPT.length));
+      if (!new File(uri).exists && !originalFile(uri).exists) await removeSetting(key);
+    }
+  });
 }

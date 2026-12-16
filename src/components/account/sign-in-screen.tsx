@@ -7,7 +7,7 @@ import { CloseButton } from "@/components/sheet-controls";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { profileSetupRoute, takeProfileSetupOffer, useProfileSetupOffer } from "@/lib/account/profile-setup-offer";
+import { profileSetupRoute, takeProfileSetupOfferFor, useProfileSetupOffer } from "@/lib/account/profile-setup-offer";
 import { signInTitles, type SignInContext } from "@/lib/account/sign-in-context";
 import { useAccount } from "@/lib/account/use-account";
 
@@ -36,10 +36,10 @@ export function SignInScreen({
   useEffect(() => {
     if (!account?.linked || busy || handedOff.current) return;
     // A first sign-in continues into profile setup; setup itself carries the visit on afterwards.
-    if (setupOffer && account.hasProfile === false) {
+    const offer = setupOffer && takeProfileSetupOfferFor(account);
+    if (offer) {
       handedOff.current = true;
-      takeProfileSetupOffer();
-      router.replace(profileSetupRoute(setupOffer, continuingVisit ? visitId : undefined, audience));
+      router.replace(profileSetupRoute(offer, continuingVisit ? visitId : undefined, audience));
       return;
     }
     if (waitingForJournal) return;
@@ -52,17 +52,7 @@ export function SignInScreen({
     } else {
       router.back();
     }
-  }, [
-    account?.hasProfile,
-    account?.linked,
-    busy,
-    continuingVisit,
-    router,
-    setupOffer,
-    visitId,
-    audience,
-    waitingForJournal,
-  ]);
+  }, [account, busy, continuingVisit, router, setupOffer, visitId, audience, waitingForJournal]);
 
   return (
     <>
@@ -79,7 +69,7 @@ export function SignInScreen({
         <SignInHeader title={signInTitles[context]} />
         <View style={styles.actions}>
           {/* The chosen provider keeps its progress until the linked journal is ready to open. */}
-          <SignInActions state={{ ...state, busy: busy || waitingForJournal }} />
+          <SignInActions state={state} waitingForJournal={waitingForJournal} />
         </View>
       </SafeAreaScrollView>
     </>

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
 import { chooseProfilePhoto, profilePhotoBytes } from "@/lib/social/profile-photo";
@@ -11,12 +11,10 @@ const mockBack = jest.fn();
 const mockDismissTo = jest.fn();
 const mockReplace = jest.fn();
 const mockRefresh = jest.fn();
-const mockAnswerSafety = jest.fn();
 let mockSession: {
   key: string;
   status: string;
   offline: boolean;
-  safetyChecksAnswered?: boolean;
   refresh: () => void;
 };
 let mockSuggestion: string | null;
@@ -52,9 +50,6 @@ jest.mock("@/lib/social/use-social-query", () => ({
 jest.mock("@/lib/account/local-profile", () => ({
   useLocalProfile: () => ({ loading: false, avatar: "great-wave" }),
 }));
-jest.mock("@/lib/account/safety-checks-answer", () => ({
-  answerSafetyChecks: (...args: unknown[]) => mockAnswerSafety(...args),
-}));
 jest.mock("@/lib/social/profile-photo", () => ({
   chooseProfilePhoto: jest.fn(),
   profilePhotoBytes: jest.fn(),
@@ -67,14 +62,12 @@ beforeEach(() => {
     key: "account:a",
     status: "profile-required",
     offline: false,
-    safetyChecksAnswered: true,
     refresh: mockRefresh,
   };
-  mockAnswerSafety.mockResolvedValue(undefined);
   mockSuggestion = "alex_morgan";
   mockTaken = new Set();
   mockMine = undefined;
-  mockCreate.mockResolvedValue({});
+  mockCreate.mockImplementation(async (input) => input);
   mockSavePhoto.mockResolvedValue({});
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///profile.jpg");
   jest.mocked(profilePhotoBytes).mockResolvedValue(new ArrayBuffer(3));
@@ -228,41 +221,91 @@ it("shows an existing profile instead of asking for setup again", async () => {
   expect(screen.queryByText("Step 1 of 3")).toBeNull();
 });
 
-it.each([
-  ["Allow", true],
-  ["Don’t Allow", false],
-] as const)("asks an account that hasn’t answered about safety checks last, then saves %s", async (label, enabled) => {
-  mockSession.safetyChecksAnswered = false;
-  await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
-  expect(screen.getByText("Step 1 of 4")).toBeOnTheScreen();
-  await reachPhoto();
-  await continueTo("Keep posts safe.");
-  expect(screen.getByText("Step 4 of 4")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: label }));
-  expect(mockAnswerSafety).toHaveBeenCalledWith(enabled, true);
+it("keeps showing an existing profile when the connection drops", async () => {
+  mockSession.status = "ready";
+  mockMine = { username: "alex", name: "Alex Morgan" };
+  const view = await render(<ProfileSetupScreen />);
+  mockSession = { ...mockSession, status: "offline", offline: true };
+  await view.rerender(<ProfileSetupScreen />);
   expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();
+  expect(screen.queryByRole("header", { name: "Your username" })).toBeNull();
 });
 
-it("keeps the safety step while its answer saves and lets a failed save be retried", async () => {
-  mockSession.safetyChecksAnswered = false;
-  mockAnswerSafety.mockRejectedValueOnce(new Error("offline"));
+it.each([
+  ["a rejected username", new ConvexError({ code: "username_taken" }), "alex_morgan", "Alex Morgan"],
+  ["an interrupted claim", new Error("Connection lost while action was in flight"), "other", "Other name"],
+] as const)("shows the actual profile created elsewhere after %s", async (_, failure, username, name) => {
+  mockCreate.mockRejectedValueOnce(failure);
   const view = await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
-  await reachPhoto();
-  await continueTo("Keep posts safe.");
-  await fireEvent.press(screen.getByRole("button", { name: "Allow" }));
-  expect(screen.getByRole("alert")).toHaveTextContent("Your choice couldn’t be saved. Please try again.");
-  let save = () => {};
-  mockAnswerSafety.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      save = resolve;
-    }),
-  );
-  await fireEvent.press(screen.getByRole("button", { name: "Allow" }));
-  // The account reports the answer before the save resolves; the step count must not shrink under the person.
-  mockSession = { ...mockSession, safetyChecksAnswered: true };
+  await screen.findByText("Username available");
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("alert")).toBeOnTheScreen();
+  mockMine = { username, name };
+  mockSession.status = "ready";
   await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
-  expect(screen.getByText("Step 4 of 4")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Don’t Allow" })).toBeDisabled();
-  await act(async () => save());
   expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();
+  expect(screen.getByText(name)).toBeOnTheScreen();
+  expect(mockSavePhoto).not.toHaveBeenCalled();
+});
+
+it("keeps the steps going when the username saved but its reply was lost", async () => {
+  mockCreate.mockRejectedValueOnce(new Error("Connection lost while action was in flight"));
+  const view = await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  await screen.findByText("Username available");
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Your username couldn’t be saved. Try again.");
+  mockSession = { ...mockSession, status: "ready" };
+  await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  mockMine = { username: "alex_morgan", name: "Alex Morgan" };
+  await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  expect(screen.getByRole("header", { name: "Your name" })).toBeOnTheScreen();
+  expect(screen.queryByRole("alert")).toBeNull();
+  // The claim saved Apple's name, so an unchanged name moves on without saving it again.
+  await continueTo("Your picture");
+  expect(mockSavePhoto).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();
+  expect(screen.getByText("@alex_morgan")).toBeOnTheScreen();
+});
+
+it("holds the name and picture saves while offline and keeps Not Now available", async () => {
+  const online = mockSession;
+  const offline = { ...mockSession, status: "offline", offline: true };
+  const view = await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  const connect = async (session: typeof mockSession) => {
+    mockSession = session;
+    await view.rerender(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  };
+  await screen.findByText("Username available");
+  await continueTo("Your name");
+  await fireEvent.changeText(screen.getByLabelText("Name"), "Alex");
+  await connect(offline);
+  expect(screen.getByText("Connect to the internet to continue.")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  await fireEvent(screen.getByLabelText("Name"), "submitEditing");
+  expect(mockSavePhoto).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Not Now" })).toBeEnabled();
+  await connect(online);
+  expect(screen.queryByText("Connect to the internet to continue.")).toBeNull();
+  await continueTo("Your picture");
+  await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Senecio, Paul Klee" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await connect(offline);
+  expect(screen.getByText("Connect to the internet to continue.")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save picture" })).toBeDisabled();
+  await fireEvent.press(screen.getByRole("button", { name: "Not Now" }));
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("goes back from the picture to the name and returns without saving the name again", async () => {
+  await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  await reachPhoto();
+  await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("header", { name: "Your name" })).toBeOnTheScreen();
+  expect(screen.getByText("Step 2 of 3")).toBeOnTheScreen();
+  await continueTo("Your picture");
+  expect(screen.getByText("Step 3 of 3")).toBeOnTheScreen();
+  expect(mockSavePhoto).not.toHaveBeenCalled();
 });

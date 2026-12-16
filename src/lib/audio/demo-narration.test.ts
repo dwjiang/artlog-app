@@ -41,20 +41,34 @@ beforeEach(() => {
 
 it("reports starts, pauses, rate changes and seeks, but not playback that keeps pace", () => {
   const started = nextReport(undefined, PLAYLIST, status({ currentTime: 0 }), 0);
-  expect(started).toEqual({ source: PLAYLIST, playing: true, position: 0, rate: 1, at: 0 });
+  expect(started).toEqual({ source: PLAYLIST, playing: true, position: 0, rate: 1, at: 0, heartbeatMs: 3000 });
 
-  expect(nextReport(started, PLAYLIST, status({ currentTime: 10.4 }), 10_000)).toBeUndefined();
-  expect(nextReport(started, PLAYLIST, status({ currentTime: 30 }), 10_000)).toMatchObject({ position: 30 });
-  expect(nextReport(started, PLAYLIST, status({ currentTime: 8 }), 10_000)).toMatchObject({ position: 8 });
-  expect(nextReport(started, PLAYLIST, status({ currentTime: 10, playbackRate: 1.5 }), 10_000)).toMatchObject({
+  expect(nextReport(started, PLAYLIST, status({ currentTime: 2.4 }), 2_000)).toBeUndefined();
+  expect(nextReport(started, PLAYLIST, status({ currentTime: 5 }), 2_000)).toMatchObject({ position: 5 });
+  expect(nextReport(started, PLAYLIST, status({ currentTime: 0.5 }), 2_000)).toMatchObject({ position: 0.5 });
+  expect(nextReport(started, PLAYLIST, status({ currentTime: 2, playbackRate: 1.5 }), 2_000)).toMatchObject({
     rate: 1.5,
   });
 
-  const paused = nextReport(started, PLAYLIST, status({ currentTime: 10, playing: false, playbackRate: 0 }), 10_000);
-  expect(paused).toEqual({ source: PLAYLIST, playing: false, position: 10, rate: 1, at: 10_000 });
-  expect(nextReport(paused, PLAYLIST, status({ currentTime: 10, playing: false, playbackRate: 0 }), 60_000)).toBe(
+  const paused = nextReport(started, PLAYLIST, status({ currentTime: 2, playing: false, playbackRate: 0 }), 2_000);
+  expect(paused).toEqual({ source: PLAYLIST, playing: false, position: 2, rate: 1, at: 2_000, heartbeatMs: 3000 });
+  expect(nextReport(paused, PLAYLIST, status({ currentTime: 2, playing: false, playbackRate: 0 }), 60_000)).toBe(
     undefined,
   );
+});
+
+it("renews a playing report that keeps pace once its heartbeat is due", () => {
+  const started = nextReport(undefined, PLAYLIST, status({ currentTime: 0 }), 0);
+
+  expect(nextReport(started, PLAYLIST, status({ currentTime: 2.9 }), 2_900)).toBeUndefined();
+  expect(nextReport(started, PLAYLIST, status({ currentTime: 3 }), 3_000)).toEqual({
+    source: PLAYLIST,
+    playing: true,
+    position: 3,
+    rate: 1,
+    at: 3_000,
+    heartbeatMs: 3000,
+  });
 });
 
 it("names a cached narration by its path in the app's container and passes playlists through", () => {

@@ -26,41 +26,53 @@ function readChoice(value: string | undefined): LeaderboardChoice {
   }
 }
 
+type ChoiceState = { status: "loading" } | { status: "ready"; choice: LeaderboardChoice; error?: string };
+
 export function useLeaderboardChoice() {
-  const [choice, setChoice] = useState<LeaderboardChoice>(DEFAULT_CHOICE);
-  const [error, setError] = useState<string>();
-  const changed = useRef(false);
-  const latest = useRef(choice);
+  const [state, setState] = useState<ChoiceState>({ status: "loading" });
+  // Changes build on the ref so several in one render don't overwrite each other.
+  const latest = useRef(state);
   const writes = useRef(Promise.resolve());
+  const enter = (next: ChoiceState) => {
+    latest.current = next;
+    setState(next);
+  };
   useEffect(() => {
     let active = true;
-    void getSetting(KEY)
-      .then((value) => {
-        if (active && !changed.current) {
-          latest.current = readChoice(value);
-          setChoice(latest.current);
-        }
-      })
-      .catch((cause) => {
+    // The person's own change outranks whatever the stored choice turns out to be.
+    const loaded = (next: ChoiceState) => {
+      if (active && latest.current.status === "loading") enter(next);
+    };
+    void getSetting(KEY).then(
+      (value) => loaded({ status: "ready", choice: readChoice(value) }),
+      (cause) => {
         reportError(cause, "leaderboard.filters.load");
-        if (active) setError("Your saved filters could not load.");
-      });
+        loaded({ status: "ready", choice: DEFAULT_CHOICE, error: "Your saved filters could not load." });
+      },
+    );
     return () => {
       active = false;
     };
   }, []);
-  function changeChoice(update: Partial<LeaderboardChoice>) {
-    changed.current = true;
-    const next = { ...latest.current, ...update };
-    latest.current = next;
-    setChoice(next);
-    setError(undefined);
+  const changeChoice = (update: Partial<LeaderboardChoice>) => {
+    const next = { ...(latest.current.status === "ready" ? latest.current.choice : DEFAULT_CHOICE), ...update };
+    enter({ status: "ready", choice: next });
     writes.current = writes.current
       .then(() => setSetting(KEY, JSON.stringify(next)))
       .catch((cause) => {
         reportError(cause, "leaderboard.filters.save");
-        setError("These filters could not be remembered. Your current selection still works.");
+        if (latest.current.status === "ready") {
+          enter({
+            ...latest.current,
+            error: "These filters could not be remembered. Your current selection still works.",
+          });
+        }
       });
-  }
-  return { choice, changeChoice, error };
+  };
+  return {
+    choice: state.status === "ready" ? state.choice : DEFAULT_CHOICE,
+    loaded: state.status === "ready",
+    changeChoice,
+    error: state.status === "ready" ? state.error : undefined,
+  };
 }

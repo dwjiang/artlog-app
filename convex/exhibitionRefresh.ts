@@ -1,16 +1,22 @@
 import tzLookup from "@photostructure/tz-lookup";
 import { ConvexError, v, type Infer } from "convex/values";
 
-import type { ExhibitionCandidate } from "../shared/exhibitions/acceptance";
-import { politeClient, PoliteResponseTooLargeError, sameSite } from "../shared/exhibitions/polite-client";
+import { normalizeEvidence, type ExhibitionCandidate } from "../shared/exhibitions/acceptance";
+import {
+  claimHostSlot,
+  politeClient,
+  PoliteResponseTooLargeError,
+  sameSite,
+} from "../shared/exhibitions/polite-client";
 import { calendarDate } from "../shared/journal/limits";
 import { regionCountry } from "../shared/sources/region-country";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { saveExhibition } from "./exhibitions";
+import { exhibitionClosingTime, saveExhibition } from "./exhibitions";
 import { internalMutation, mutation } from "./functions";
 import {
+  DESCRIPTION_SYSTEM,
   EXHIBITION_MODEL,
   EXTRACTION_SYSTEM,
   SHOW_PAGE_SYSTEM,
@@ -19,6 +25,8 @@ import {
   MIN_LISTING_CHARS,
   THIN_LISTING_CHARS,
   capturePages,
+  descriptionPrompt,
+  descriptionSchema,
   documentTitle,
   extractionPrompt,
   extractionSchema,
@@ -26,6 +34,7 @@ import {
   listingLinks,
   listingText,
   nextDueAt,
+  parseDescriptions,
   parseExtraction,
   retryAt,
   showPage,
@@ -40,12 +49,13 @@ import {
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
 import { verifiedExhibition } from "./lib/exhibitionValidators";
 import { isEnabled } from "./lib/flags";
+import { isDiscoverable } from "./lib/museumDiscovery";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { userAgent } from "./lib/politeFetch";
 import { dailyCap, reserveSpend, spentToday } from "./lib/spend";
 import { MAX_EXTRACT_URLS } from "./lib/tavily";
 import { extractWithCredit } from "./lib/tavilySpend";
-import { chatJson } from "./lib/tokenFactory";
+import { chatJson, type ChatJsonRequest } from "./lib/tokenFactory";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { entityNames, getEntities } from "./lib/wikidata";
 
@@ -68,14 +78,20 @@ const MODEL_READERS = 4;
 // chatJson retries once, so a read can send two requests.
 const MODEL_CALLS_RESERVED = 2;
 const MAX_OUTPUT_TOKENS = 12_000;
+// About 100 tokens a show with its title echoed back; a longer answer leaves the shows undescribed, not unsaved.
+const DESCRIPTION_OUTPUT_TOKENS = 8_000;
+const MAX_OPEN_SHOWS = 100;
 const MODEL_TIMEOUT_MS = 120_000;
+
+const pendingDescriptions = v.object({ checkedAt: v.number(), titleKeys: v.array(v.string()) });
 
 const checkOutcome = v.union(
   v.object({
-    kind: v.literal("changed"),
+    kind: v.union(v.literal("changed"), v.literal("descriptions")),
     checkedAt: v.number(),
     pageHash: v.optional(v.string()),
     shows: v.array(verifiedExhibition),
+    retryDescriptionsFor: v.optional(pendingDescriptions),
   }),
   v.object({ kind: v.literal("unchanged"), checkedAt: v.number() }),
   v.object({ kind: v.literal("blocked"), checkedAt: v.number() }),
@@ -95,6 +111,7 @@ const listingMuseum = v.object({
   wikidataId: v.optional(v.string()),
   pageHash: v.optional(v.string()),
   listings: v.array(v.object({ url: v.string(), venueSpecific: v.boolean() })),
+  pendingShows: v.array(verifiedExhibition),
 });
 type ListingMuseum = Infer<typeof listingMuseum>;
 
@@ -105,20 +122,40 @@ async function refreshRow(ctx: QueryCtx, museumId: Id<"museums">) {
     .unique();
 }
 
-// Explore never lists hidden or merged museums, so reading their listings would be paid for and never shown.
-const listedInExplore = (museum: Doc<"museums">) => !museum.excludedFromDiscovery && !museum.mergedInto;
+async function listingSource(ctx: QueryCtx, museumId: Id<"museums">) {
+  return ctx.db
+    .query("exhibitionSources")
+    .withIndex("by_museumId", (q) => q.eq("museumId", museumId))
+    .unique();
+}
 
-/** Keeps a museum's refresh schedule in step with its listing discovery; a new or changed listing is read as new. */
+type ExhibitionSource = Infer<typeof exhibitionSource>;
+
+// Explore never lists hidden, merged or opted-out museums, so reading their listings would be paid for and never shown.
+async function readsListings(ctx: QueryCtx, museum: Doc<"museums">, source: ExhibitionSource | null) {
+  return source?.status === "validated" && (await isDiscoverable(ctx, museum));
+}
+
+// What a read takes from a source; discovery's evidence and check time do not change what is read.
+const listingsRead = ({ status, urls }: ExhibitionSource) =>
+  JSON.stringify({ status, urls: urls.map(({ url, venueAssociation }) => ({ url, venueAssociation })) });
+
+/**
+ * Keeps a museum's refresh schedule in step with its listing discovery; a new or changed listing is read as new, while
+ * rediscovering the `previous` listings keeps the schedule, its backoff and its page hash.
+ */
 export async function syncRefresh(
   ctx: MutationCtx,
   museum: Doc<"museums">,
-  source: Infer<typeof exhibitionSource>,
+  source: ExhibitionSource,
+  previous?: ExhibitionSource,
 ): Promise<void> {
   const row = await refreshRow(ctx, museum._id);
-  if (source.status !== "validated" || !listedInExplore(museum)) {
+  if (!(await readsListings(ctx, museum, source))) {
     if (row) await ctx.db.delete("exhibitionRefreshes", row._id);
     return;
   }
+  if (row && previous && listingsRead(previous) === listingsRead(source)) return;
   const now = Date.now();
   // A new row identity invalidates old workers even if the replacement is leased in the same millisecond.
   if (row) await ctx.db.delete("exhibitionRefreshes", row._id);
@@ -160,11 +197,17 @@ export const readDueListings = internalMutation({
     if (!isEnabled("exhibitionRefresh") || !(await budgetLeft(ctx))) return null;
     const now = Date.now();
     const picked: Doc<"exhibitionRefreshes">[] = [];
+    const dropped: Id<"exhibitionRefreshes">[] = [];
     // Rows an earlier batch still holds sit among the due ones; a lease that outlived its worker counts as free.
     for await (const row of ctx.db.query("exhibitionRefreshes").withIndex("by_dueAt", (q) => q.lte("dueAt", now))) {
-      if ((row.leasedUntil ?? 0) <= now) picked.push(row);
+      if ((row.leasedUntil ?? 0) > now) continue;
+      // Opt-outs and deleted museums never pass through syncRefresh, so each row is checked again before it is read.
+      const museum = await ctx.db.get("museums", row.museumId);
+      if (museum && (await readsListings(ctx, museum, await listingSource(ctx, museum._id)))) picked.push(row);
+      else dropped.push(row._id);
       if (picked.length === BATCH_SIZE) break;
     }
+    for (const refreshId of dropped) await ctx.db.delete("exhibitionRefreshes", refreshId);
     await leaseAndRead(ctx, picked, now);
     if (picked.length === BATCH_SIZE) {
       await ctx.scheduler.runAfter(BATCH_GAP_MS, internal.exhibitionRefresh.readDueListings, {});
@@ -195,31 +238,37 @@ export const reserveHost = internalMutation({
       .query("exhibitionFetchHosts")
       .withIndex("by_host", (q) => q.eq("host", host))
       .unique();
-    const now = Date.now();
-    const retryAfter = (row?.nextAt ?? 0) - now;
-    if (retryAfter > 0) return retryAfter;
-    const nextAt = now + Math.max(1000, gapMs);
-    if (row) await ctx.db.patch("exhibitionFetchHosts", row._id, { nextAt });
-    else await ctx.db.insert("exhibitionFetchHosts", { host, nextAt });
+    const slot = claimHostSlot(row?.nextAt, Date.now(), gapMs);
+    if ("retryAfter" in slot) return slot.retryAfter;
+    if (row) await ctx.db.patch("exhibitionFetchHosts", row._id, { nextAt: slot.nextAt });
+    else await ctx.db.insert("exhibitionFetchHosts", { host, nextAt: slot.nextAt });
     return 0;
   },
 });
 
 export const loadBatch = internalQuery({
-  args: { refreshIds: v.array(v.id("exhibitionRefreshes")), leasedUntil: v.number() },
+  args: { refreshIds: v.array(v.id("exhibitionRefreshes")), leasedUntil: v.number(), now: v.number() },
   returns: v.array(listingMuseum),
-  handler: async (ctx, { refreshIds, leasedUntil }) => {
+  handler: async (ctx, { refreshIds, leasedUntil, now }) => {
     const museums: ListingMuseum[] = [];
     for (const refreshId of refreshIds) {
       const row = await ctx.db.get("exhibitionRefreshes", refreshId);
       const museum = row && (await ctx.db.get("museums", row.museumId));
       if (!row || row.leasedUntil !== leasedUntil || !museum) continue;
-      const source = await ctx.db
-        .query("exhibitionSources")
-        .withIndex("by_museumId", (q) => q.eq("museumId", museum._id))
-        .unique();
-      const readable =
-        source?.status === "validated" && listedInExplore(museum) && !(await isVenueOptedOut(ctx, museum));
+      const source = await listingSource(ctx, museum._id);
+      const readable = source !== null && (await readsListings(ctx, museum, source));
+      // An unchanged listing can reuse its verified dates unless the bounded read missed some of its shows.
+      const retry = row.descriptionRetry;
+      const pendingKeys = retry?.titleKeys && new Set(retry.titleKeys);
+      const cached = row.firstRunEndAt !== undefined && row.firstRunEndAt < now ? undefined : row.pageHash;
+      const open =
+        readable && retry && cached
+          ? await ctx.db
+              .query("exhibitions")
+              .withIndex("by_museum_finalEndAt", (q) => q.eq("museumId", museum._id).gt("finalEndAt", now))
+              .take(MAX_OPEN_SHOWS + 1)
+          : [];
+      const pageHash = open.length > MAX_OPEN_SHOWS ? undefined : cached;
       museums.push({
         refreshId,
         museumId: museum._id,
@@ -228,13 +277,31 @@ export const loadBatch = internalQuery({
         timeZone: tzLookup(museum.lat, museum.lng),
         country: museum.country ?? regionCountry(museum.region),
         ...(museum.wikidataId ? { wikidataId: museum.wikidataId } : {}),
-        pageHash: row.pageHash,
+        pageHash,
         listings: readable
           ? source.urls.map((listing) => ({
               url: listing.url,
               venueSpecific: listing.venueAssociation === "venue_specific",
             }))
           : [],
+        pendingShows:
+          retry && pageHash
+            ? open
+                .filter(
+                  (show) =>
+                    show.checkedAt === retry.checkedAt
+                    && show.description === undefined
+                    && (!pendingKeys || pendingKeys.has(show.titleKey)),
+                )
+                .map(({ title, sourceUrl, sourceSha256, checkedAt, timeZone, viewingPeriods }) => ({
+                  title,
+                  sourceUrl,
+                  sourceSha256,
+                  checkedAt,
+                  timeZone,
+                  viewingPeriods,
+                }))
+            : [],
       });
     }
     return museums;
@@ -260,14 +327,10 @@ export function backgroundClient(ctx: ActionCtx): PoliteClient {
   return politeClient({
     userAgent: userAgent(),
     maxCrawlDelayS: MAX_CRAWL_DELAY_S,
-    waitForHost: (host, gapMs) =>
-      withErrorReporting("exhibitionRefresh.host", async () => {
-        for (;;) {
-          const retryAfter = await ctx.runMutation(internal.exhibitionRefresh.reserveHost, { host, gapMs });
-          if (retryAfter === 0) return;
-          await new Promise((resolve) => setTimeout(resolve, retryAfter));
-        }
-      }),
+    reserveHost: (host, gapMs) =>
+      withErrorReporting("exhibitionRefresh.host", () =>
+        ctx.runMutation(internal.exhibitionRefresh.reserveHost, { host, gapMs }),
+      ),
   });
 }
 
@@ -404,13 +467,13 @@ type ReadContext = {
   checkedAt: number;
 };
 
-/** One model read of the pages, with the shows those pages quote. */
-async function readShows(
+/** One model request within the day's background budget, its calls reconciled whatever its outcome. */
+async function modelRequest<T, R>(
   ctx: ActionCtx,
-  { museum, siteNames, otherNames, checkedAt }: ReadContext,
-  pages: ListingPage[],
-  singleShow = false,
-): Promise<ShowsRead | "deferred" | "failed"> {
+  reportAs: string,
+  request: ChatJsonRequest<T>,
+  settle: (value: T) => Promise<R>,
+): Promise<R | "deferred" | "failed"> {
   if (!(await ctx.runQuery(internal.exhibitionRefresh.remainingBudget, {}))) return "deferred";
   let day: string;
   try {
@@ -419,39 +482,15 @@ async function readShows(
     if (error instanceof ConvexError && error.data.code === "spend_cap") return "deferred";
     throw error;
   }
-  const asOfDate = calendarDate(checkedAt, museum.timeZone);
-  const venueNames = [...new Set([...siteNames, ...otherNames])];
   let calls = MODEL_CALLS_RESERVED;
   try {
-    const response = await chatJson({
-      model: EXHIBITION_MODEL,
-      system: singleShow ? SHOW_PAGE_SYSTEM : EXTRACTION_SYSTEM,
-      user: extractionPrompt({ name: museum.name, venueNames }, pages, asOfDate),
-      schemaName: "exhibitions",
-      schema: extractionSchema,
-      maxTokens: MAX_OUTPUT_TOKENS,
-      parse: parseExtraction,
-      timeoutMs: MODEL_TIMEOUT_MS,
-    });
+    const response = await chatJson(request);
     calls = response.calls;
-    const shows = verifiedShows({
-      museum: {
-        museumId: museum.museumId,
-        name: museum.name,
-        timeZone: museum.timeZone,
-        country: museum.country,
-        sourceUrls: pages.map((page) => page.url),
-        venueNames,
-      },
-      pages: await capturePages(pages, checkedAt),
-      candidates: response.value,
-      asOfDate,
-    });
-    return { candidates: response.value, shows };
+    return await settle(response.value);
   } catch (error) {
     const sent = error instanceof ConvexError ? (error.data as { calls?: unknown }).calls : undefined;
     if (typeof sent === "number") calls = sent;
-    await reportBackendError(error, "exhibitionRefresh.extract");
+    await reportBackendError(error, reportAs);
     return "failed";
   } finally {
     await ctx.runMutation(internal.spend.reconcile, {
@@ -461,6 +500,107 @@ async function readShows(
       actual: calls,
     });
   }
+}
+
+/** One model read of the pages, with the shows those pages quote. */
+async function readShows(
+  ctx: ActionCtx,
+  { museum, siteNames, otherNames, checkedAt }: ReadContext,
+  pages: ListingPage[],
+  singleShow = false,
+): Promise<ShowsRead | "deferred" | "failed"> {
+  const asOfDate = calendarDate(checkedAt, museum.timeZone);
+  const venueNames = [...new Set([...siteNames, ...otherNames])];
+  return modelRequest(
+    ctx,
+    "exhibitionRefresh.extract",
+    {
+      model: EXHIBITION_MODEL,
+      system: singleShow ? SHOW_PAGE_SYSTEM : EXTRACTION_SYSTEM,
+      user: extractionPrompt({ name: museum.name, venueNames }, pages, asOfDate),
+      schemaName: "exhibitions",
+      schema: extractionSchema,
+      maxTokens: MAX_OUTPUT_TOKENS,
+      parse: parseExtraction,
+      timeoutMs: MODEL_TIMEOUT_MS,
+    },
+    async (candidates) => ({
+      candidates,
+      shows: verifiedShows({
+        museum: {
+          museumId: museum.museumId,
+          name: museum.name,
+          timeZone: museum.timeZone,
+          country: museum.country,
+          sourceUrls: pages.map((page) => page.url),
+          venueNames,
+        },
+        pages: await capturePages(pages, checkedAt),
+        candidates,
+        asOfDate,
+      }),
+    }),
+  );
+}
+
+/** Describes the shows the museum has no description for yet from the pages they were read on. */
+async function describeShows(
+  ctx: ActionCtx,
+  museum: ListingMuseum,
+  shows: VerifiedShow[],
+  pages: ListingPage[],
+  listingCandidates: ExhibitionCandidate[] = [],
+): Promise<{ shows: VerifiedShow[]; retryDescriptionsFor?: Infer<typeof pendingDescriptions> }> {
+  if (shows.length === 0) return { shows };
+  const described = new Set(
+    await ctx.runQuery(internal.exhibitions.describedTitles, {
+      museumId: museum.museumId,
+      shows: shows.map(({ title, viewingPeriods }) => ({ title, viewingPeriods })),
+    }),
+  );
+  const undescribed = shows.filter((show) => !described.has(show.title));
+  if (undescribed.length === 0) return { shows };
+  // Retries keep the original evidence timestamp, even if several attempts fail.
+  const { checkedAt } = undescribed[0];
+  const titles = undescribed.map((show) => show.title);
+  const sources = new Set(undescribed.map((show) => show.sourceUrl));
+  // A linked page can supply the dates while its listing carries the only description.
+  const names = new Set(titles.map(normalizeEvidence));
+  for (const candidate of listingCandidates) {
+    if (candidate.venueMatch && names.has(normalizeEvidence(candidate.title))) sources.add(candidate.url);
+  }
+  const descriptions = await modelRequest(
+    ctx,
+    "exhibitionRefresh.describe",
+    {
+      model: EXHIBITION_MODEL,
+      system: DESCRIPTION_SYSTEM,
+      user: descriptionPrompt(
+        museum.name,
+        titles,
+        pages.filter((page) => sources.has(page.url)),
+        calendarDate(checkedAt, museum.timeZone),
+      ),
+      schemaName: "exhibitionDescriptions",
+      schema: descriptionSchema,
+      maxTokens: DESCRIPTION_OUTPUT_TOKENS,
+      parse: (value) => parseDescriptions(value, titles),
+      timeoutMs: MODEL_TIMEOUT_MS,
+    },
+    async (value) => value,
+  );
+  if (typeof descriptions === "string") {
+    return { shows, retryDescriptionsFor: { checkedAt, titleKeys: titles.map(titleKey) } };
+  }
+  return {
+    ...(descriptions.missing.length > 0
+      ? { retryDescriptionsFor: { checkedAt, titleKeys: descriptions.missing } }
+      : {}),
+    shows: shows.map((show) => {
+      const description = descriptions.byTitle.get(titleKey(show.title));
+      return description ? { ...show, description } : show;
+    }),
+  };
 }
 
 async function readShowPage(client: PoliteClient, url: string): Promise<ListingPage | "blocked" | "failed"> {
@@ -512,7 +652,7 @@ async function readOwnPages(
   context: ReadContext,
   links: PageLink[],
   listed: ShowsRead,
-): Promise<{ shows: VerifiedShow[]; complete: boolean; cacheable: boolean }> {
+): Promise<{ shows: VerifiedShow[]; pages: ListingPage[]; complete: boolean; cacheable: boolean }> {
   const dated = new Set(listed.shows.map((show) => titleKey(show.title)));
   const undated = listed.candidates.filter(
     (candidate) =>
@@ -523,14 +663,14 @@ async function readOwnPages(
     links,
     MAX_SHOW_PAGES,
   );
-  if (urls.length === 0) return { shows: [], complete: true, cacheable: true };
+  if (urls.length === 0) return { shows: [], pages: [], complete: true, cacheable: true };
   const results = await Promise.all(urls.map((url) => readShowPage(client, url)));
   const complete = !results.includes("failed");
   const pages = withinBudget(results.flatMap((page) => (typeof page === "string" ? [] : [page])));
-  if (pages.length === 0) return { shows: [], complete, cacheable: false };
+  if (pages.length === 0) return { shows: [], pages, complete, cacheable: false };
   const read = await readShows(ctx, context, pages, true);
-  if (typeof read === "string") return { shows: [], complete: false, cacheable: false };
-  return { shows: read.shows.filter((show) => !dated.has(titleKey(show.title))), complete, cacheable: false };
+  if (typeof read === "string") return { shows: [], pages, complete: false, cacheable: false };
+  return { shows: read.shows.filter((show) => !dated.has(titleKey(show.title))), pages, complete, cacheable: false };
 }
 
 async function extractShows(
@@ -551,17 +691,26 @@ async function extractShows(
   }
   const pageHash = await listingHash(await capturePages(pages, checkedAt), read.links);
   if (pageHash === museum.pageHash) {
-    return incomplete ? { kind: "partial", shows: [] } : { kind: "unchanged", checkedAt };
+    if (incomplete) return { kind: "partial", shows: [] };
+    if (museum.pendingShows.length === 0) return { kind: "unchanged", checkedAt };
+    const result = await describeShows(ctx, museum, museum.pendingShows, pages);
+    return { kind: "descriptions", checkedAt, ...result };
   }
   const context: ReadContext = { museum, siteNames: [...new Set(read.siteNames)], otherNames: names ?? [], checkedAt };
   const listed = await readShows(ctx, context, pages);
   if (listed === "deferred") return { kind: "deferred" };
   if (listed === "failed") return { kind: "unavailable" };
   const own = await readOwnPages(ctx, client, context, read.links, listed);
-  const shows = [...listed.shows, ...own.shows];
-  if (incomplete || !own.complete) return { kind: "partial", shows };
+  const result = await describeShows(
+    ctx,
+    museum,
+    [...listed.shows, ...own.shows],
+    [...pages, ...own.pages],
+    listed.candidates,
+  );
+  if (incomplete || !own.complete) return { kind: "partial", shows: result.shows };
   // Detail-page dates can change independently of the listing, so only self-contained listings may skip a read.
-  return { kind: "changed", checkedAt, ...(own.cacheable ? { pageHash } : {}), shows };
+  return { kind: "changed", checkedAt, ...(own.cacheable ? { pageHash } : {}), ...result };
 }
 
 export async function eachConcurrently<T>(items: T[], limit: number, run: (item: T, index: number) => Promise<void>) {
@@ -581,7 +730,11 @@ export const readBatch = internalAction({
   returns: v.null(),
   handler: (ctx, { refreshIds, leasedUntil }) =>
     withErrorReporting("exhibitionRefresh.readBatch", async () => {
-      const museums = await ctx.runQuery(internal.exhibitionRefresh.loadBatch, { refreshIds, leasedUntil });
+      const museums = await ctx.runQuery(internal.exhibitionRefresh.loadBatch, {
+        refreshIds,
+        leasedUntil,
+        now: Date.now(),
+      });
       const client = backgroundClient(ctx);
       const reads: ListingRead[] = Array(museums.length);
       await eachConcurrently(museums, PAGE_READERS, async (museum, index) => {
@@ -620,10 +773,15 @@ export const recordCheck = internalMutation({
       await ctx.db.delete("exhibitionRefreshes", refreshId);
       return null;
     }
-    if ((outcome.kind === "changed" || outcome.kind === "partial") && !(await isVenueOptedOut(ctx, museum))) {
+    let firstRunEndAt = outcome.kind === "changed" ? undefined : row.firstRunEndAt;
+    if ("shows" in outcome && !(await isVenueOptedOut(ctx, museum))) {
       for (const show of outcome.shows) {
         try {
-          await saveExhibition(ctx, museum, show);
+          await saveExhibition(ctx, museum, show, "refresh");
+          if (outcome.kind === "changed" && show.viewingPeriods.length > 1) {
+            const end = exhibitionClosingTime(show.viewingPeriods[0].endDate, show.timeZone);
+            firstRunEndAt = Math.min(firstRunEndAt ?? end, end);
+          }
         } catch (error) {
           // A show the import rules reject, or one a newer import already holds, is left out on its own.
           if (!(error instanceof ConvexError)) throw error;
@@ -636,7 +794,9 @@ export const recordCheck = internalMutation({
         failures,
         dueAt: retryAt(Date.now(), failures),
         leasedUntil: undefined,
-        ...(outcome.kind === "partial" ? { pageHash: undefined } : {}),
+        ...(outcome.kind === "partial"
+          ? { pageHash: undefined, firstRunEndAt: undefined, descriptionRetry: undefined }
+          : {}),
       });
       return null;
     }
@@ -644,15 +804,25 @@ export const recordCheck = internalMutation({
       .query("exhibitions")
       .withIndex("by_museum_finalEndAt", (q) => q.eq("museumId", museum._id).gt("finalEndAt", outcome.checkedAt))
       .first();
+    const closings = nextClosing ? [nextClosing.finalEndAt] : [];
+    if (firstRunEndAt !== undefined) closings.push(firstRunEndAt);
+    let dueAt = nextDueAt(outcome.checkedAt, closings);
+    let descriptionRetry: Doc<"exhibitionRefreshes">["descriptionRetry"];
+    if (outcome.kind === "blocked") {
+      dueAt = outcome.checkedAt + MAX_CHECK_GAP_MS;
+      descriptionRetry = row.descriptionRetry;
+    } else if ("retryDescriptionsFor" in outcome && outcome.retryDescriptionsFor !== undefined) {
+      const attempts = (row.descriptionRetry?.attempts ?? 0) + 1;
+      descriptionRetry = { ...outcome.retryDescriptionsFor, attempts };
+      dueAt = Math.min(dueAt, retryAt(outcome.checkedAt, attempts));
+    }
     await ctx.db.patch("exhibitionRefreshes", refreshId, {
       checkedAt: outcome.checkedAt,
-      dueAt:
-        outcome.kind === "blocked"
-          ? outcome.checkedAt + MAX_CHECK_GAP_MS
-          : nextDueAt(outcome.checkedAt, nextClosing ? [nextClosing.finalEndAt] : []),
+      descriptionRetry,
+      dueAt,
       failures: 0,
       leasedUntil: undefined,
-      ...(outcome.kind === "changed" ? { pageHash: outcome.pageHash } : {}),
+      ...(outcome.kind === "changed" ? { pageHash: outcome.pageHash, firstRunEndAt } : {}),
     });
     return null;
   },

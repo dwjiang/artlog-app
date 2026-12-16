@@ -1,5 +1,5 @@
 import * as Location from "expo-location";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppState, Linking } from "react-native";
 
 import { reportError } from "@/lib/observability";
@@ -7,7 +7,7 @@ import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { useVenue, type LocationFailure, type VenueView } from "@/lib/venue/use-venue";
 
 import type { ExploreData } from "./types";
-import { chooseCity } from "./use-explore";
+import { followPhoneWhenLocated } from "./use-explore";
 
 /** Tells the person why a tap on My location could not find the phone; Retry runs the same tap again. */
 export function showLocationFailure(failure: LocationFailure, retry: () => void) {
@@ -24,11 +24,22 @@ export function showLocationFailure(failure: LocationFailure, retry: () => void)
 const reportLocationError = (cause: unknown) => reportError(cause, "explore.location", { level: "warning" });
 
 async function followPhone(resolve: VenueView["resolve"]) {
-  chooseCity(undefined);
-  const located = await resolve();
+  const located = await followPhoneWhenLocated(resolve);
   if (located && "failure" in located) {
     showLocationFailure(located.failure, () => void followPhone(resolve).catch(reportLocationError));
   }
+}
+
+/** Foreground location permission, read again whenever Artlog becomes active, since people change it in Settings. */
+export function useLocationPermission() {
+  const [permission, requestPermission, readPermission] = Location.useForegroundPermissions();
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") readPermission().catch(reportLocationError);
+    });
+    return () => subscription.remove();
+  }, [readPermission]);
+  return [permission, requestPermission] as const;
 }
 
 /**
@@ -37,13 +48,15 @@ async function followPhone(resolve: VenueView["resolve"]) {
  */
 export function useMyLocationAction({ following, home }: Partial<Pick<ExploreData, "following" | "home">>) {
   const { resolve } = useVenue();
-  const [permission, requestPermission, getPermission] = Location.useForegroundPermissions();
+  const [permission, requestPermission] = useLocationPermission();
+  // Set while Settings is open from this row. The permission read on return follows the phone if location is now on,
+  // and otherwise keeps the city being browsed, as declining the iOS prompt does.
+  const inSettings = useRef(false);
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") getPermission().catch(reportLocationError);
-    });
-    return () => subscription.remove();
-  }, [getPermission]);
+    if (!inSettings.current || !permission) return;
+    inSettings.current = false;
+    if (permission.granted) followPhone(resolve).catch(reportLocationError);
+  }, [permission, resolve]);
   if (permission?.granted) {
     return {
       label: "My Location",
@@ -60,7 +73,7 @@ export function useMyLocationAction({ following, home }: Partial<Pick<ExploreDat
     isOn: false,
     subtitle: blocked ? "Turn on in Settings" : undefined,
     onPress: () => {
-      if (blocked) chooseCity(undefined);
+      inSettings.current = blocked;
       const asking = blocked
         ? Linking.openSettings()
         : requestPermission().then(async (answer) => {

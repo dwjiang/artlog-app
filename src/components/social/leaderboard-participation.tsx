@@ -44,13 +44,17 @@ export function LeaderboardParticipation({ onDismiss }: { onDismiss: () => void 
   const preference = useSocialQuery(api.leaderboards.preference, session.status === "ready" ? {} : "skip", session.key);
   const change = useMutation(api.leaderboards.setPreference);
   const [draft, setDraft] = useState<LeaderboardVisibility>();
-  const [pending, setPending] = useState(false);
+  const [phase, setPhase] = useState<"editing" | "saving" | "closing">("editing");
+  // Save closes the sheet the way Cancel does. Closing is final, so a late retry can't present it again before the
+  // screen unmounts it at the end of the dismissal.
+  const moveTo = (next: typeof phase) => setPhase((current) => (current === "closing" ? current : next));
   const saving = useRef(false);
-  const value = draft ?? preference.data ?? "global";
+  // Nothing is selected until the saved choice has loaded.
+  const value = draft ?? preference.data;
   async function save() {
-    if (saving.current || preference.data === undefined) return;
+    if (saving.current || preference.data === undefined || value === undefined) return;
     saving.current = true;
-    setPending(true);
+    moveTo("saving");
     try {
       await change({ visibility: value });
       showToast(
@@ -60,19 +64,21 @@ export function LeaderboardParticipation({ onDismiss }: { onDismiss: () => void 
             ? "Your totals are shared with friends only."
             : "Your totals are shared on Friends & Global.",
       );
-      onDismiss();
+      moveTo("closing");
     } catch (cause) {
       reportError(cause, "leaderboard.participation.save");
+      moveTo("editing");
       showErrorToast("Couldn’t save participation.", () => void save());
     } finally {
       saving.current = false;
-      setPending(false);
     }
   }
+  const pending = phase === "saving";
   return (
     <LeaderboardSheet
       title="Participation"
-      cancelDisabled={pending}
+      presented={phase !== "closing"}
+      onClose={() => moveTo("closing")}
       edited={draft !== undefined && draft !== preference.data}
       onDismiss={onDismiss}
       commit={{

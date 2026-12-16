@@ -269,7 +269,7 @@ it("ignores a successful probe if an opt-out is recorded while it is fetching", 
 });
 
 it.each([429, 503, "network"] as const)(
-  "leaves the collection site unset after a temporary %s failure",
+  "leaves the collection site unset after a temporary %s failure, probing three times in all",
   async (failure) => {
     const { t, venueId } = await fixture();
     const fetchMock = vi.fn<typeof fetch>(async () => {
@@ -278,10 +278,29 @@ it.each([429, 503, "network"] as const)(
     });
     vi.stubGlobal("fetch", fetchMock);
     await t.action(internal.museums.probeCollectionSite, { venueId });
-    expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(6);
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(18);
   },
 );
+
+it("probes again later after a temporary failure and records the site it then finds", async () => {
+  const { t, venueId } = await fixture();
+  let reachable = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async () => (reachable ? new Response("eMuseum") : new Response("", { status: 503 }))),
+  );
+  await t.action(internal.museums.probeCollectionSite, { venueId });
+  expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
+  reachable = true;
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  expect(await t.run((ctx) => ctx.db.get("museums", venueId))).toMatchObject({
+    collectionSiteUrl: "https://museum.example/",
+    platform: "emuseum",
+  });
+});
 
 it("returns the canonical geography when MapKit confirms an existing museum", async () => {
   const { t, user, venueId } = await fixture({

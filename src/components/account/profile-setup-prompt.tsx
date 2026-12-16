@@ -2,7 +2,7 @@ import { useQuery } from "convex/react";
 import { router, usePathname } from "expo-router";
 import { useEffect } from "react";
 
-import { profileSetupRoute, takeProfileSetupOffer, useProfileSetupOffer } from "@/lib/account/profile-setup-offer";
+import { profileSetupRoute, takeProfileSetupOfferFor, useProfileSetupOffer } from "@/lib/account/profile-setup-offer";
 import { useDeviceReady } from "@/lib/use-device-ready";
 
 import { api } from "../../../convex/_generated/api";
@@ -15,8 +15,8 @@ export function ProfileSetupPrompt() {
   const account = useQuery(api.accounts.me, offer && ready ? {} : "skip");
   useEffect(() => {
     if (!offer || !account || pathname === "/sign-in" || pathname === "/welcome") return;
-    takeProfileSetupOffer();
-    if (account.linked && account.hasProfile === false) router.push(profileSetupRoute(offer));
+    const setup = takeProfileSetupOfferFor(account);
+    if (setup) router.push(profileSetupRoute(setup));
   }, [account, offer, pathname]);
   return null;
 }

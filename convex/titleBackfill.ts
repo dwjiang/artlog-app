@@ -3,9 +3,8 @@ import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalQuery } from "./_generated/server";
-import { clearDocent } from "./docent";
+import { forgetUnwrittenResearch } from "./docent";
 import { internalMutation } from "./functions";
-import { readArtworkContent } from "./lib/artworkContent";
 import { reportBackendError } from "./lib/observability";
 import { getEntities, type WikidataEntity } from "./lib/wikidata";
 
@@ -108,11 +107,8 @@ export const applyTitles = internalMutation({
     for (const { artworkId, unlabeled, title } of changes) {
       const artwork = await ctx.db.get("artworks", artworkId);
       if (!UNLABELED.test(unlabeled) || artwork?.title !== unlabeled) continue;
-      const content = await readArtworkContent(ctx, artwork);
-      if (!content?.docent?.en?.length && !artwork.factSheetNeedsReview) {
-        await clearDocent(ctx, artwork, { includeResearch: true });
-      }
-      await ctx.db.patch("artworks", artworkId, { title, docentNoSources: undefined, docentFailedAt: undefined });
+      await forgetUnwrittenResearch(ctx, artwork);
+      await ctx.db.patch("artworks", artworkId, { title });
       applied.push(artworkId);
     }
     return applied;

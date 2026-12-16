@@ -8,7 +8,14 @@ import { flushJournal } from "@/lib/account/collection-sync";
 import { captureOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
 import type { CaptureCompletion, VisitOutcome } from "@/lib/capture/completion";
-import { clearPhotoDraft, readPhotoDraft, readPhotoSession } from "@/lib/capture/photo-draft";
+import {
+  clearPhotoDraft,
+  hasUnreviewedPhotos,
+  readPhotoDraft,
+  readPhotoSession,
+  type CaptureVisitChoice,
+  type PhotoSessionDraft,
+} from "@/lib/capture/photo-draft";
 import { captureVisitChoice } from "@/lib/capture/visit-choice";
 import { convex } from "@/lib/convex-client";
 import { keepPhotos } from "@/lib/files/kept-photos";
@@ -16,7 +23,7 @@ import { scanDisplayPath } from "@/lib/files/photos";
 import type { ContributeInput } from "@/lib/label/contribute";
 import { shareSavedLabel, type ContributionAttempt } from "@/lib/label/share-saved-label";
 import { reportError } from "@/lib/observability";
-import { openVisitLocalId, visitForSave } from "@/lib/venue/use-venue";
+import { linkVisitForSave, openVisitLocalId } from "@/lib/venue/use-venue";
 import { venueNameById } from "@/lib/venue/venue-db";
 
 import { api } from "../../../convex/_generated/api";
@@ -85,6 +92,55 @@ type LinkedVisit = Pick<
   "localId" | "venueId" | "venueName" | "visitedOn" | "timeZone" | "startedAt" | "remoteVisitId"
 >;
 
+type SaveContext = { venueId?: Id<"museums">; visitLocalId?: string };
+
+// A save with no visit (by default after "End visit" there today, or kept out of a visit open elsewhere) keeps its
+// museum; only a draft's "No visit" drops it.
+function saveVenueId(
+  capture: Pick<PendingScan, "venueId">,
+  session: Pick<PhotoSessionDraft, "visit">,
+  choice: CaptureVisitChoice,
+  visit: Pick<Visit, "venueId"> | undefined,
+): Id<"museums"> | undefined {
+  return (
+    visit?.venueId
+    ?? (choice.kind === "venue" ? choice.venueId : session.visit ? undefined : (capture.venueId ?? undefined))
+  );
+}
+
+/**
+ * The scan was identified at the capture's museum, in its visit when one was open; the server confirms it only under
+ * that context, so a save anywhere else shares no label.
+ */
+export function saveContextChanged(
+  capture: Pick<PendingScan, "venueId" | "visitLocalId">,
+  saved: SaveContext,
+): boolean {
+  return (
+    saved.venueId !== (capture.venueId ?? undefined)
+    || (capture.visitLocalId != null && saved.visitLocalId !== capture.visitLocalId)
+  );
+}
+
+export type SaveContextCapture = Pick<PendingScan, "owner" | "photoPath" | "venueId" | "visitLocalId" | "capturedAt">;
+
+/** `saveContextChanged` for the visit chosen so far; a museum's visit only starts or resumes with the save itself. */
+export async function chosenSaveContextChanged(capture: SaveContextCapture): Promise<boolean> {
+  const session = readPhotoSession(capture.owner, capture.photoPath);
+  const choice = captureVisitChoice(capture, session);
+  let visit: Visit | undefined;
+  if (choice.kind === "visit") {
+    const row = await getVisit(choice.localId, capture.owner, { discarded: !session.visit });
+    // saveResult refuses a visit that no longer exists, so nothing is shared.
+    if (!row) return true;
+    if (row.deletedAt === null) visit = row;
+  }
+  return saveContextChanged(capture, {
+    venueId: saveVenueId(capture, session, choice, visit),
+    visitLocalId: visit?.localId,
+  });
+}
+
 /** Saves locally first, then mirrors the row to the collection on the server. `withoutVisit` keeps a museum save out of its visit. */
 export async function saveResult(
   { scanId, capture, view, draft, contribution }: SaveResultInput,
@@ -94,12 +150,11 @@ export async function saveResult(
   if (capture.owner !== current.owner) throw new Error("Journal owner changed");
   const { snapshot, suggested } = buildSnapshot(draft, view);
   if (!snapshot.title) snapshot.title = "Unidentified artwork";
-  if (readPhotoDraft(current.owner, capture.photoPath).some((photo) => photo.review)) {
+  if (hasUnreviewedPhotos(readPhotoDraft(current.owner, capture.photoPath))) {
     throw new Error("Review your added photos before saving.");
   }
   const session = readPhotoSession(current.owner, capture.photoPath);
   const choice = captureVisitChoice(capture, session);
-  const openBefore = openVisitLocalId();
   let visit: LinkedVisit | undefined;
   let outcome: VisitOutcome | undefined;
   if (choice.kind === "visit") {
@@ -112,13 +167,13 @@ export async function saveResult(
     // A capture whose visit was discarded before it was saved keeps its museum and joins no visit.
     if (linked.deletedAt === null) {
       visit = linked;
-      outcome = openBefore === visit.localId ? "joined" : "past";
+      outcome = openVisitLocalId() === visit.localId ? "joined" : "past";
     }
   } else if (choice.kind === "venue" && !withoutVisit) {
     // The first save at a museum starts its visit, dated by the shutter; later saves join it.
-    const started = await visitForSave(choice.venueId, capture.capturedAt);
-    visit = { ...started, remoteVisitId: started.remoteVisitId ?? null };
-    outcome = openVisitLocalId() !== started.localId ? "past" : openBefore === started.localId ? "joined" : "started";
+    const linked = await linkVisitForSave(choice.venueId, capture.capturedAt);
+    visit = { ...linked.visit, remoteVisitId: linked.visit.remoteVisitId ?? null };
+    outcome = linked.outcome;
   }
   if (!current.isCurrent()) throw new Error("Journal owner changed");
   if (
@@ -130,11 +185,7 @@ export async function saveResult(
   ) {
     throw new Error("The capture is linked to an invalid visit");
   }
-  // A save with no visit (by default after "End visit" there today, or kept out of a visit open elsewhere) keeps its
-  // museum; only a draft's "No visit" drops it.
-  const venueId =
-    visit?.venueId
-    ?? (choice.kind === "venue" ? choice.venueId : session.visit ? undefined : (capture.venueId ?? undefined));
+  const venueId = saveVenueId(capture, session, choice, visit);
   const venueName =
     visit?.venueName
     ?? (venueId
@@ -143,10 +194,7 @@ export async function saveResult(
           return undefined;
         })
       : undefined);
-  // The scan was identified at the capture's museum, in its visit when one was open; the server confirms it only under that context.
-  const contextChanged =
-    venueId !== (capture.venueId ?? undefined)
-    || (capture.visitLocalId != null && visit?.localId !== capture.visitLocalId);
+  const contextChanged = saveContextChanged(capture, { venueId, visitLocalId: visit?.localId });
   const confirmationScanId = contextChanged ? undefined : scanId;
   capture = {
     ...capture,

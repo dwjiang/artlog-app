@@ -5,9 +5,8 @@ import { isRevision, LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { mutation } from "./functions";
 import { invalidateAlbumPhoto } from "./lib/albumMedia";
 import { deleteUnreferencedAlbumPhoto } from "./lib/collectionPhotos";
-import { recordArtworkScore } from "./lib/leaderboard";
+import { deleteSave } from "./lib/journal";
 import { findOwnedSave, findOwnedVisit, nextChangeVersion, requireJournalOwner } from "./lib/ownership";
-import { invalidateDeletedSave } from "./lib/publicationAccess";
 import { advancePublicationRevision } from "./lib/publicationUpdates";
 import { limitDevice } from "./lib/rateLimits";
 import { mergeSavedRecognition } from "./lib/savedRecognition";
@@ -270,14 +269,7 @@ export const merge = mutation({
         changeVersion: await nextChangeVersion(ctx, owner),
       });
       await mergeSavedRecognition(ctx, source._id, target._id);
-      await ctx.db.patch("collections", source._id, {
-        deletedAt: Date.now(),
-        updatedAt: Date.now(),
-        updatedBy: device._id,
-        changeVersion: await nextChangeVersion(ctx, owner),
-      });
-      await recordArtworkScore(ctx, owner, { ...source, deletedAt: Date.now() }, source);
-      await invalidateDeletedSave(ctx, (await ctx.db.get("collections", source._id))!);
+      await deleteSave(ctx, owner, device._id, source);
     }
     return {
       saves: [(await ctx.db.get("collections", source._id))!, (await ctx.db.get("collections", target._id))!],

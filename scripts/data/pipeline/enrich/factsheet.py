@@ -147,8 +147,10 @@ def build_fact_sheet(extracted: list[list[str]], sources: list[dict]) -> list[di
 # One call per source, as in convex/docent.ts: a source that runs out of tokens stalled on its required
 # first fact and gives nothing. Any other failure of the museum's own text leaves the artwork retryable,
 # since a retry may read it; a lesser source is left out rather than costing the work its story, unless no
-# source gave facts at all. A spend cap always stops the run.
-def generate(provider, sources: list[dict], artwork: dict) -> list[dict]:
+# source gave facts at all. A spend cap always stops the run. Each source left out reaches `unavailable`.
+def generate(
+    provider, sources: list[dict], artwork: dict, *, unavailable=lambda _: None
+) -> list[dict]:
     target = {k: artwork[k] for k in ("title", "artist", "date", "wikidataId") if k in artwork}
     max_facts = facts_per_source(sources)
     extracted = []
@@ -188,5 +190,6 @@ def generate(provider, sources: list[dict], artwork: dict) -> list[dict]:
     if essential:
         raise essential
     for source, error in failures:
+        unavailable(error)
         log.warning("Fact sheet left out %s: %s", source.get("url"), error)
     return build_fact_sheet(extracted, sources)

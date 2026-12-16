@@ -23,6 +23,12 @@ it("is loading until the subscription answers or while the server is still ident
   expect(toResultViewState(pendingScan).kind).toBe("loading");
 });
 
+it("fails a scan stuck identifying, and follows the scan once the server answers", () => {
+  expect(toResultViewState(pendingScan, {}, true)).toEqual({ kind: "failed", runnerUps: [], editable: false });
+  expect(toResultViewState(undefined, {}, true).kind).toBe("loading");
+  expect(toResultViewState(confidentScan, {}, true)).toEqual(toResultViewState(confidentScan));
+});
+
 it("names a confident match and carries its prose, sources and news", () => {
   const view = toResultViewState(confidentScan);
   expect(view).toMatchObject({

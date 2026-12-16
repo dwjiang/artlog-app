@@ -96,6 +96,20 @@ it("derives the actor and restricts each pending transition to its participant",
   ).toMatchObject({ state: "none", revision: 2 });
 });
 
+it.each(["decline", "cancel", "remove"] as const)(
+  "answers %s on a pair without an edge as already revoked, like a revoked edge",
+  async (operation) => {
+    const t = harness();
+    const a = await socialUser(t);
+    const b = await socialUser(t);
+    const none = await a.as.query(api.friendships.getState, { profileId: b.profileId });
+    for (const revision of [0, 1]) {
+      expect(await a.as.mutation(api.friendships[operation], { profileId: b.profileId, revision })).toEqual(none);
+    }
+    expect(await t.run((ctx) => ctx.db.query("friendships").collect())).toEqual([]);
+  },
+);
+
 it("serializes concurrent reverse requests without duplicate edges or implicit acceptance", async () => {
   const t = harness();
   const a = await socialUser(t);

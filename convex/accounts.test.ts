@@ -293,6 +293,34 @@ it("links idempotently and reports two devices without exposing the Apple subjec
   expect(me).not.toHaveProperty("providerUserId");
 });
 
+it("spends the proof of a repeat sign-in to the account the device already uses", async () => {
+  const t = harness();
+  const { a } = await pair(t);
+  const { accountId, scope } = await a.as.query(api.accounts.me, {});
+  await appleSignIn(a);
+  expect(await link(a)).toBe(accountId);
+  expect(await t.run((ctx) => ctx.db.get("devices", a.deviceId))).not.toHaveProperty("accountLinkProof");
+  expect((await a.as.query(api.accounts.me, {})).scope).toBe(scope);
+});
+
+it("links a device whose account row is gone as a guest and moves its scope", async () => {
+  const t = harness();
+  const { a } = await pair(t);
+  const { accountId } = await a.as.query(api.accounts.me, {});
+  await t.run((ctx) => ctx.db.delete("accounts", accountId!));
+  const dangling = await a.as.query(api.accounts.me, {});
+  expect(dangling).toMatchObject({ linked: false, scope: `device:${a.deviceId}:1` });
+
+  await appleSignIn(a);
+  const relinked = await link(a);
+  expect(relinked).not.toBe(accountId);
+  expect(await a.as.query(api.accounts.me, {})).toMatchObject({
+    linked: true,
+    accountId: relinked,
+    scope: `account:${relinked}:2`,
+  });
+});
+
 it("aggregates trust on linking while leaving rate limits per device", async () => {
   const t = harness();
   const a = await seedDevice(t);
@@ -560,7 +588,13 @@ it("purges the deleted account’s journal, photos and sync state without extra 
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   expect(new Set(jobs.map((job) => job.name))).toEqual(
-    new Set(["accounts:purgeJournal", "accounts:purgeRetiredDevice", "files:discard", "files:deleteRemote"]),
+    new Set([
+      "accounts:purgeJournal",
+      "accounts:purgeRetiredDevice",
+      "accounts:advancePurge",
+      "files:discard",
+      "files:deleteRemote",
+    ]),
   );
   expect(
     await t.run((ctx) =>
@@ -588,6 +622,60 @@ it("purges the deleted account’s journal, photos and sync state without extra 
     ),
   ).toEqual([]);
   vi.useRealTimers();
+});
+
+it("restarts a purge that stopped from its recorded phase once it has stalled for an hour, and reports the stall", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  const envelopes: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (_input, init) => {
+      envelopes.push(String(init?.body));
+      return new Response("{}", { status: 200 });
+    }),
+  );
+  try {
+    const t = harness();
+    const guest = await seedDevice(t);
+    const owner = { kind: "device" as const, deviceId: guest.deviceId };
+    await t.run(async (ctx) => {
+      const venueId = await seedMuseum(ctx);
+      await seedJournalVisit(ctx, guest.deviceId, venueId);
+    });
+    await guest.as.mutation(api.accounts.deleteAccount, {});
+    vi.runOnlyPendingTimers();
+    await t.finishInProgressScheduledFunctions();
+    // The chain stops as it would after a batch throws.
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
+      }
+    });
+    const jobs = () => t.run((ctx) => ctx.db.query("purgeJobs").collect());
+    expect(await jobs()).toMatchObject([{ progress: { kind: "device", deviceId: guest.deviceId, phase: "sessions" } }]);
+
+    await t.action(internal.accounts.resumePurges, {});
+    expect(envelopes).toEqual([]);
+
+    vi.setSystemTime(Date.now() + 60 * 60_000 + 1);
+    await t.action(internal.accounts.resumePurges, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await jobs()).toEqual([]);
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("visits")
+          .withIndex("by_owner_localId", (q) => q.eq("owner", owner))
+          .collect(),
+      ),
+    ).toEqual([]);
+    expect(envelopes).toHaveLength(1);
+    expect(JSON.parse(envelopes[0].split("\n")[2]).tags).toMatchObject({ operation: "accounts.resume_purges" });
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it("deleting a guest's data purges its backup and push token, unlinks what it shared and leaves other guests alone", async () => {

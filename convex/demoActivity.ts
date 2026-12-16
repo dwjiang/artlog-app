@@ -4,6 +4,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 
 import { APPROVED_DEMO_USERNAMES, isApprovedDemo, WEEKLY_LIMITS, weekStart, WEEK_MS } from "../shared/demo-policy";
 import { calendarDate, isUuid, LIMITS } from "../shared/journal/limits";
+import { isListedPublication } from "../shared/social/contracts";
 import { extractMentions } from "../shared/social/mentions";
 import { MAX_COMMENT_LENGTH } from "../shared/social/visit-reactions";
 import { internal } from "./_generated/api";
@@ -56,6 +57,8 @@ const MAX_ARTWORK_PHOTOS = 3;
 const DEFAULT_VENUE_ARTWORKS = 20;
 const MAX_VENUE_ARTWORKS = 50;
 const ALL_DEMO_ACCOUNTS = "all";
+// Actions stop after ten minutes; a photo prepare accepts must stay claimable for the same action's insert.
+const PUBLISH_ACTION_MS = 10 * 60 * 1000;
 
 const audience = v.union(v.literal("public"), v.literal("friends"));
 const venueRef = v.object({ key: v.string(), name: v.string() });
@@ -189,7 +192,7 @@ async function projectContextPost(
   const author = usernames.get(post.profileId);
   const visit = await ctx.db.get("visits", post.visitId);
   const venue = visit && (await ctx.db.get("museums", visit.venueId));
-  if (!author || post.status !== "active" || post.removal || post.audience === "private" || !venue) return null;
+  if (!author || !isListedPublication(post) || !venue) return null;
   const artworks = [];
   for (const item of await ctx.db
     .query("sharedVisitItems")
@@ -349,9 +352,9 @@ export const preparePost = internalMutation({
   handler: async (ctx, post) => {
     const duplicate = await readReceipt(ctx, post);
     if (duplicate) return { receipt: duplicate, titles: [] };
-    const request = await readPostRequest(ctx, post);
+    const request = await readPostRequest(ctx, post, Date.now() + PUBLISH_ACTION_MS);
     if (request.receipt) return { receipt: request.receipt, titles: [] };
-    await limitDemoActivity(ctx, "publishVisit", request.profile.accountId);
+    await admitDemoActivity(ctx, "post", request.profile.accountId);
     return { titles: request.artworks.map((artwork) => artwork.title) };
   },
 });
@@ -362,8 +365,8 @@ export const insertPost = internalMutation({
     const duplicate = await readReceipt(ctx, post);
     if (duplicate) return duplicate;
     const request = await readPostRequest(ctx, post);
-    await requireWeeklyRoom(ctx, "post");
     if (request.receipt) return request.receipt;
+    await requireWeeklyRoom(ctx, "post");
     const { profile, venue, reflection, artworks } = request;
     const owner = { kind: "account" as const, accountId: profile.accountId };
     const device = await ctx.db
@@ -431,7 +434,7 @@ export const insertPost = internalMutation({
   },
 });
 
-async function readPostRequest(ctx: QueryCtx, post: PostActivity) {
+async function readPostRequest(ctx: QueryCtx, post: PostActivity, claimPhotosBy = Date.now()) {
   if (!isUuid(post.submissionId)) throw invalidActivity("submissionId");
   const profile = await approvedProfile(ctx, post.author);
   const existing = await ctx.db
@@ -475,7 +478,7 @@ async function readPostRequest(ctx: QueryCtx, post: PostActivity) {
     const artwork = object?.ownerId === venue._id ? await ctx.db.get("artworks", object.artworkId) : null;
     if (!artwork) throw new ConvexError({ code: "invalid_object", objectKey });
     const photos = [];
-    for (const id of photoIds) photos.push(await requireDemoPhoto(ctx, id));
+    for (const id of photoIds) photos.push(await requireDemoPhoto(ctx, id, claimPhotosBy));
     artworks.push({ title: artwork.title, photos });
   }
   await requireDemoMentions(ctx, [reflection]);
@@ -540,7 +543,7 @@ export const prepareComment = internalMutation({
     if (duplicate) return { receipt: duplicate, titles: [] };
     const request = await readCommentRequest(ctx, comment);
     if (request.receipt) return { receipt: request.receipt, titles: [] };
-    await limitDemoActivity(ctx, "commentVisit", request.profile.accountId);
+    await admitDemoActivity(ctx, "comment", request.profile.accountId);
     return { titles: await publicationRecordTitles(ctx, request.publication._id) };
   },
 });
@@ -551,8 +554,8 @@ export const insertComment = internalMutation({
     const duplicate = await readReceipt(ctx, comment);
     if (duplicate) return duplicate;
     const request = await readCommentRequest(ctx, comment);
-    await requireWeeklyRoom(ctx, "comment");
     if (request.receipt) return request.receipt;
+    await requireWeeklyRoom(ctx, "comment");
     const { profile, publication, body } = request;
     const commentId = await insertVisitComment(ctx, {
       publicationId: publication._id,
@@ -597,8 +600,7 @@ export const like = internalMutation({
       .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
       .unique();
     if (existing) return { status: "unchanged" as const, postId: publication.postId };
-    await requireWeeklyRoom(ctx, "like");
-    await limitDemoActivity(ctx, "likeVisit", profile.accountId);
+    await admitDemoActivity(ctx, "like", profile.accountId);
     await insertVisitLike(ctx, publication._id, profile._id);
     await storeReceipt(ctx, activity, { postId: publication.postId });
     return { status: "created" as const, postId: publication.postId };
@@ -637,8 +639,15 @@ async function requireDemoMentions(ctx: QueryCtx, texts: string[]) {
   }
 }
 
-async function limitDemoActivity(ctx: MutationCtx, name: RateLimitName, accountId: Id<"accounts">) {
-  await limitKey(ctx, name, accountId);
+const ACTIVITY_RATE_LIMITS = {
+  post: "publishVisit",
+  comment: "commentVisit",
+  like: "likeVisit",
+} as const satisfies Record<Activity["kind"], RateLimitName>;
+// A full week is refused before any rate-limit quota is spent or text is sent to moderation.
+async function admitDemoActivity(ctx: MutationCtx, kind: Activity["kind"], accountId: Id<"accounts">) {
+  await requireWeeklyRoom(ctx, kind);
+  await limitKey(ctx, ACTIVITY_RATE_LIMITS[kind], accountId);
   await limitKey(ctx, "demoActivity", ALL_DEMO_ACCOUNTS);
 }
 

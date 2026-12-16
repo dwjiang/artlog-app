@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { exhibitionImport } from "./lib/exhibitionValidators";
 import { seedMuseum } from "./lib/testFactories";
-import { harness } from "./test.helpers";
+import { harness, type Harness } from "./test.helpers";
 
 type Import = Infer<typeof exhibitionImport>;
 const NOW = Date.parse("2026-10-09T19:00:00Z");
@@ -40,6 +40,10 @@ async function fixture(overrides = {}) {
     }),
   );
   return { t, museumId };
+}
+
+async function exportedShow(t: Harness) {
+  return (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page[0];
 }
 
 afterEach(() => {
@@ -104,13 +108,11 @@ describe("verified exhibition import", () => {
     await t.action(internal.exhibitions.upsertBatch, { records: [exhibition({ category: "photography" })] });
     const reread = exhibition({ checkedAt: NOW, sourceSha256: "b".repeat(64) });
     await t.action(internal.exhibitions.upsertBatch, { records: [reread] });
-    const read = async () =>
-      (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page[0];
-    expect((await read()).category).toBe("photography");
+    expect((await exportedShow(t)).category).toBe("photography");
     await t.action(internal.exhibitions.upsertBatch, {
       records: [{ ...reread, checkedAt: NOW + 1, category: "history_archives" }],
     });
-    expect((await read()).category).toBe("history_archives");
+    expect((await exportedShow(t)).category).toBe("history_archives");
   });
 
   it("fills in hand-judged categories only for shows the listing model has not given one", async () => {
@@ -131,6 +133,91 @@ describe("verified exhibition import", () => {
       "Between Worlds": "photography",
       "Read Later": "painting",
     });
+  });
+
+  it("keeps a show's description through a read that writes none and takes the next one written", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition({ description: "Photographs of coastal light." })],
+    });
+    const reread = exhibition({ checkedAt: NOW, sourceSha256: "b".repeat(64) });
+    await t.action(internal.exhibitions.upsertBatch, { records: [reread] });
+    expect((await exportedShow(t)).description).toBe("Photographs of coastal light.");
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [{ ...reread, checkedAt: NOW + 1, description: "Paintings of the sea." }],
+    });
+    expect((await exportedShow(t)).description).toBe("Paintings of the sea.");
+    await expect(
+      t.action(internal.exhibitions.upsertBatch, {
+        records: [{ ...reread, checkedAt: NOW + 2, description: " Padded." }],
+      }),
+    ).rejects.toThrow("invalid_import_file");
+  });
+
+  it.each(["2027-10-01", null])(
+    "keeps a description through an extension but drops it for a new edition with start %s",
+    async (startDate) => {
+      const { t } = await fixture();
+      const description = "Prints by last year's winning artists.";
+      await t.action(internal.exhibitions.upsertBatch, { records: [exhibition({ description })] });
+      await t.action(internal.exhibitions.upsertBatch, {
+        records: [exhibition({ checkedAt: NOW, viewingPeriods: [{ startDate: "2026-10-01", endDate: "2026-11-30" }] })],
+      });
+      expect((await exportedShow(t)).description).toBe(description);
+
+      // The page now lists just the closing date of the extended run.
+      await t.action(internal.exhibitions.upsertBatch, {
+        records: [exhibition({ checkedAt: NOW + 1, viewingPeriods: [{ startDate: null, endDate: "2026-11-30" }] })],
+      });
+      expect((await exportedShow(t)).description).toBe(description);
+
+      vi.setSystemTime(Date.parse("2027-10-09T19:00:00Z"));
+      await t.action(internal.exhibitions.upsertBatch, {
+        records: [
+          exhibition({
+            checkedAt: Date.now(),
+            sourceUrl: "https://museum.example/exhibitions/between-worlds-2027",
+            viewingPeriods: [{ startDate, endDate: "2027-10-31" }],
+          }),
+        ],
+      });
+      expect((await exportedShow(t)).description).toBeUndefined();
+    },
+  );
+
+  it("fills in hand-written descriptions only for shows without one and rejects untrimmed or overlong text", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition(), exhibition({ title: "Read Later", description: "Paintings of the sea." })],
+    });
+    const rows = await t.run((ctx) => ctx.db.query("exhibitions").collect());
+    const fill = (description: string) =>
+      t.mutation(internal.exhibitions.fillDescriptions, {
+        descriptions: rows.map(({ _id, checkedAt }) => ({ exhibitionId: _id, checkedAt, description })),
+      });
+    await expect(fill("Two\nlines.")).rejects.toThrow("invalid_import_file");
+    await expect(fill("x".repeat(301))).rejects.toThrow("invalid_import_file");
+    expect(await fill("Photographs of coastal light.")).toEqual({ filled: 1 });
+    const after = await t.run((ctx) => ctx.db.query("exhibitions").collect());
+    expect(Object.fromEntries(after.map((row) => [row.title, row.description]))).toEqual({
+      "Between Worlds": "Photographs of coastal light.",
+      "Read Later": "Paintings of the sea.",
+    });
+  });
+
+  it("skips a hand-written description when the exported ID now belongs to another edition", async () => {
+    const { t } = await fixture();
+    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition()] });
+    const { exhibitionId, checkedAt } = await exportedShow(t);
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition({ checkedAt: NOW, viewingPeriods: [{ startDate: "2027-10-01", endDate: "2027-10-31" }] })],
+    });
+    expect((await exportedShow(t)).exhibitionId).toBe(exhibitionId);
+    const result = await t.mutation(internal.exhibitions.fillDescriptions, {
+      descriptions: [{ exhibitionId, checkedAt, description: "Last year's winning prints." }],
+    });
+    expect(result.filled).toBe(0);
+    expect((await exportedShow(t)).description).toBeUndefined();
   });
 
   it("rolls back all rows when any venue is missing", async () => {
@@ -186,6 +273,28 @@ describe("verified exhibition import", () => {
     await expect(t.action(internal.exhibitions.upsertBatch, { records: [enriched] })).rejects.toThrow("stale_image");
   });
 
+  it("keeps a checked picture but looks the show up again once a later import cites another page", async () => {
+    const { t, museumId } = await fixture();
+    const picture = { imageUrl: "https://museum.example/show.jpg", imageCheckedAt: NOW - 500 };
+    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition(picture)] });
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [exhibition({ checkedAt: NOW - 100, sourceSha256: "b".repeat(64) })],
+    });
+    expect((await t.query(internal.exhibitions.exportByVenueKeys, { venueKeys: [VENUE_KEY] }))[0]).toMatchObject(
+      picture,
+    );
+
+    const moved = "https://museum.example/whats-on";
+    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition({ checkedAt: NOW, sourceUrl: moved })] });
+
+    const [stored] = await t.query(internal.exhibitions.exportByVenueKeys, { venueKeys: [VENUE_KEY] });
+    expect(stored).toMatchObject({ sourceUrl: moved, imageUrl: picture.imageUrl });
+    expect(stored).not.toHaveProperty("imageCheckedAt");
+    expect((await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW })).exhibitions).toEqual([
+      expect.objectContaining({ sourceUrl: moved, imageUrl: picture.imageUrl }),
+    ]);
+  });
+
   it.each(["flag", "registry"] as const)("refuses opted-out venues via %s", async (kind) => {
     const { t, museumId } = await fixture({ optOut: kind === "flag" });
     if (kind === "registry") {
@@ -212,9 +321,7 @@ describe("verified exhibition import", () => {
       ],
     });
     await t.action(internal.exhibitions.upsertBatch, { records: [record] });
-    expect(
-      (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page[0],
-    ).toMatchObject(record);
+    expect(await exportedShow(t)).toMatchObject(record);
   });
 
   it.each([
@@ -533,6 +640,25 @@ describe("Explore region catalog", () => {
     ]);
   });
 
+  it("returns a show's description when looked up by ID but leaves it out of region and museum lists", async () => {
+    const { t, museumId } = await fixture({ region: REGION });
+    await t.action(internal.exhibitions.upsertBatch, {
+      records: [lookedUp({ description: "Photographs of coastal light." }), lookedUp({ title: "Unread" })],
+    });
+    const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
+    expect(exhibitions.some((row) => "description" in row)).toBe(false);
+    const atMuseum = await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW });
+    expect(atMuseum.exhibitions.some((row) => "description" in row)).toBe(false);
+    const byIds = await t.query(api.exhibitions.byIds, {
+      exhibitionIds: exhibitions.map((row) => row.exhibitionId),
+      asOf: NOW,
+    });
+    expect(byIds.exhibitions.map((row) => [row.title, row.description])).toEqual([
+      ["Between Worlds", "Photographs of coastal light."],
+      ["Unread", undefined],
+    ]);
+  });
+
   it("keeps upcoming and temporarily closed shows while excluding fully ended ones", async () => {
     const { t } = await fixture({ region: REGION });
     const records = [
@@ -632,7 +758,9 @@ describe("Explore region catalog", () => {
       const moved = await seedMuseum(ctx, { key: "moved", region: "london" });
       const deleted = await seedMuseum(ctx, { key: "deleted", region: REGION });
       await ctx.db.delete("museums", deleted);
-      return [museumId, flagged, registered, excluded, moved, deleted, museumId];
+      // The audit always hides merged aliases, but the schema allows a merge without the flag.
+      const merged = await seedMuseum(ctx, { key: "merged", region: REGION, mergedInto: museumId });
+      return [museumId, flagged, registered, excluded, moved, deleted, merged, museumId];
     });
     expect(await t.query(api.exhibitions.discoverableMuseumIds, { region: REGION, museumIds: ids })).toEqual([
       museumId,

@@ -4,6 +4,7 @@ import { ArtworkSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { convexErrorCode } from "@/lib/network-error";
+import { canReadPublic } from "@/lib/social/social-status";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -19,7 +20,7 @@ export function ArtworkScreen({ kind, itemId, postId }: { kind: string; itemId: 
   const session = useSocialSession();
   const shared = kind === "visit";
   const invalid = !itemId || (kind !== "wall" && !shared) || (shared && !postId);
-  const sessionReady = ["ready", "signed-out", "profile-required"].includes(session.status);
+  const sessionReady = canReadPublic(session.status);
   const canRead = !invalid && !session.offline && (!shared || sessionReady);
   const wall = useSocialQuery(
     api.walls.getArtwork,

@@ -15,8 +15,11 @@ import { NowCard, useNowCardScroll } from "@/components/visits/now-card";
 import { VisitlessSavesCard } from "@/components/visits/visitless-saves-card";
 import { WrapUpPrompt } from "@/components/visits/wrap-up-prompt";
 import { Spacing } from "@/constants/theme";
+import { useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { isJudgesDemo } from "@/lib/judges-demo";
+import { pageStatus } from "@/lib/social/cursor-pages";
+import { canReadPublic } from "@/lib/social/social-status";
 import type { SharedVisit } from "@/lib/social/types";
 import { UnseenNotificationCount } from "@/lib/social/unseen-notifications";
 import { useBlock } from "@/lib/social/use-block";
@@ -45,21 +48,25 @@ export const HOME_TITLE = "Artlog";
 
 export function HomeScreen() {
   const [dismissedPrompt, setDismissedPrompt] = useState(false);
-  const [chosenTab, setChosenTab] = useState<Feed>();
+  // A choice belongs to the account it was made under, so signing in or switching accounts lands afresh.
+  const identity = useOwnerIdentityGeneration();
+  const [choice, setChoice] = useState<{ identity: number; tab: Feed }>();
+  const chosenTab = choice?.identity === identity ? choice.tab : undefined;
+  const choose = (tab: Feed) => setChoice({ identity, tab });
   // Posting a visit returns here naming the feed it landed in; each post carries its own stamp so a repeat lands too.
   const { feed: requestedFeed, posted } = useLocalSearchParams<{ feed?: string; posted?: string }>();
   const [appliedPost, setAppliedPost] = useState<string>();
   const request = posted && (requestedFeed === "friends" || requestedFeed === "global") ? posted : undefined;
   if (request && request !== appliedPost) {
     setAppliedPost(request);
-    setChosenTab(requestedFeed as Feed);
+    setChoice({ identity, tab: requestedFeed as Feed });
   }
   const session = useSocialSession();
   const blocking = useBlock(session);
   const guest = session.status === "signed-out";
   // Friends needs a profile; Global is open to guests and to accounts that have not created one yet.
   const canBrowseFriends = session.status === "ready";
-  const canBrowseGlobal = canBrowseFriends || guest || session.status === "profile-required";
+  const canBrowseGlobal = canReadPublic(session.status);
   // Keep both subscriptions alive so switching feeds retains loaded pages instead of flashing the skeleton. Each starts
   // while the session is still loading so its first page arrives with the session's answer.
   const friendsFeed = useCursorPages(
@@ -78,8 +85,8 @@ export function HomeScreen() {
     visitId,
     { report: canBrowseGlobal },
   );
-  // Profiles land on Friends only when it has visits. The first answer sticks so a later friend post cannot pull the
-  // reader off Global.
+  // Profiles land on Friends when it has visits or fails to load, and on Global when it is empty. The first answer
+  // sticks so a later friend post cannot pull the reader off Global.
   const [landing, setLanding] = useState<{ profileId: typeof session.profileId; tab: Feed }>();
   const friendsLanding =
     friendsFeed.items.length > 0 || friendsFeed.error ? "friends" : friendsFeed.done ? "global" : undefined;
@@ -127,7 +134,7 @@ export function HomeScreen() {
   return (
     <>
       {/* Guests see these too; each page asks them to sign in. */}
-      <HomeToolbar requests={requests} unseen={unseen} feed={tab} onFeedChange={setChosenTab} />
+      <HomeToolbar requests={requests} unseen={unseen} feed={tab} onFeedChange={choose} />
       <WelcomePrompt />
       <WrapUpPrompt />
       {/* Each card's comments sheet renders in this tree; "handled" lets taps reach its composer. */}
@@ -190,9 +197,9 @@ export function HomeScreen() {
               <FeedSkeleton label="Loading your account…" />
             ) : invitation ? undefined : (
               // A guest's invitation above already asks them to sign in for friends; dismissed, the gate takes over.
-              <SocialGate session={session} onBrowseGlobal={() => setChosenTab("global")} card={card} />
+              <SocialGate session={session} onBrowseGlobal={() => choose("global")} card={card} />
             )
-          ) : feed.done && !feed.loading && !feed.error ? (
+          ) : pageStatus(feed) === "done" ? (
             tab === "global" ? (
               <SocialInvitation
                 card={card}
@@ -237,16 +244,12 @@ export function HomeScreen() {
                 title="No visits from friends yet."
                 detail="Add friends to see the museum visits they share."
                 action={{ label: "Find friends", onPress: () => router.push("/people") }}
-                secondaryAction={{ label: "Browse Global", onPress: () => setChosenTab("global") }}
+                secondaryAction={{ label: "Browse Global", onPress: () => choose("global") }}
               />
             )
           ) : undefined
         }
-        ListFooterComponent={
-          canBrowse && !(feed.refreshing && feed.items.length > 0 && !feed.error) ? (
-            <PageFooter {...feed} count={feed.items.length} skeleton="feed" />
-          ) : undefined
-        }
+        ListFooterComponent={canBrowse ? <PageFooter {...feed} count={feed.items.length} skeleton="feed" /> : undefined}
         onEndReached={canBrowse ? feed.loadMore : undefined}
         onEndReachedThreshold={0.4}
       />

@@ -1,5 +1,10 @@
 import { db } from "@/db/client";
-import { findArtworkPhoto } from "@/db/repos/artwork-album";
+import {
+  albumMediaPending,
+  findArtworkPhoto,
+  publishablePhotoSelections,
+  publishableWallItems,
+} from "@/db/repos/artwork-album";
 import * as saved from "@/db/repos/saved-works";
 import { artworkPhotos, savedWorks, settings } from "@/db/schema";
 
@@ -26,6 +31,10 @@ jest.mock("expo-file-system", () => ({
     get exists() {
       return mockFiles.has(this.uri);
     }
+    async move(target: { uri: string }) {
+      if (!mockFiles.delete(this.uri)) throw new Error("missing original");
+      mockFiles.add(target.uri);
+    }
   },
 }));
 jest.mock("@/lib/convex-client", () => ({
@@ -42,6 +51,7 @@ const context = { owner, scope: "scope", deviceId: "device" as Id<"devices">, ac
 const deps = { ...saved, upload: mockUpload, download: mockDownload, removeFile: mockRemove };
 
 beforeEach(() => {
+  db.delete(artworkPhotos).run();
   db.delete(savedWorks).run();
   db.delete(settings).run();
   jest.clearAllMocks();
@@ -63,7 +73,15 @@ beforeEach(() => {
 
 function savedWork(fields: Partial<typeof savedWorks.$inferInsert> = {}) {
   db.insert(savedWorks)
-    .values({ owner, localId: "water-lilies", title: "Water Lilies", artist: "Claude Monet", savedAt: 123, ...fields })
+    .values({
+      owner,
+      localId: "water-lilies",
+      title: "Water Lilies",
+      artist: "Claude Monet",
+      savedAt: 123,
+      syncedAt: 124,
+      ...fields,
+    })
     .run();
 }
 
@@ -84,6 +102,36 @@ it("downloads a backed-up crop whose old local path survived but whose file is m
   });
   expect(mockUpload).not.toHaveBeenCalled();
   expect(mockRemove).not.toHaveBeenCalled();
+});
+
+it("keeps a selected photo pending and restores its interrupted resize before upload", async () => {
+  savedWork();
+  const path = "artwork-photos/detail.jpg";
+  const uri = `file:///documents/${path}`;
+  mockFiles.add(`${uri}.original`);
+  db.insert(artworkPhotos)
+    .values({
+      owner,
+      localId: "detail",
+      savedLocalId: "water-lilies",
+      kind: "detail",
+      capturedAt: 100,
+      path,
+      syncedAt: 200,
+    })
+    .run();
+  const selection = { saveLocalId: "water-lilies", photoLocalIds: ["detail"] };
+  const placement = { placementId: "a", photoLocalId: "detail" };
+  expect(publishablePhotoSelections(owner, [selection])).toEqual([selection]);
+  expect(publishableWallItems(owner, [placement])).toEqual([placement]);
+  expect(albumMediaPending(owner, selection)).toBe(true);
+  mockUpload.mockImplementationOnce(async () => {
+    expect(mockFiles.has(uri)).toBe(true);
+    return { storageId: "uploaded", photoUpdatedAt: 50 };
+  });
+  await syncArtworkAlbums(context, "token", () => true);
+  expect(findArtworkPhoto("detail", owner)?.storageId).toBe("uploaded");
+  expect(albumMediaPending(owner, selection)).toBe(false);
 });
 
 it("downloads a backed-up album photo after its file disappears and leaves its identity and caption intact", async () => {
@@ -132,10 +180,36 @@ it("keeps existing backed-up photos and preserves the only reference when no bac
 
   db.delete(savedWorks).run();
   savedWork({ cropPath: "crops/only-copy.jpg" });
-  mockUpload.mockRejectedValueOnce(new Error("File not found"));
-  await expect(syncCollectionPhotos(deps)).rejects.toThrow("File not found");
+  await syncCollectionPhotos(deps);
   expect((await saved.getSavedWork("water-lilies"))?.cropPath).toBe("crops/only-copy.jpg");
   expect(mockRemove).not.toHaveBeenCalled();
+});
+
+it("skips crops and album photos whose only copy is gone without failing the sweep, and uploads them if they return", async () => {
+  savedWork({ cropPath: "crops/gone.jpg" });
+  db.insert(artworkPhotos)
+    .values({
+      owner,
+      localId: "gone-detail",
+      savedLocalId: "water-lilies",
+      kind: "detail",
+      capturedAt: 100,
+      path: "artwork-photos/gone.jpg",
+      syncedAt: 200,
+    })
+    .run();
+  mockUpload.mockResolvedValue({ storageId: "uploaded", photoUpdatedAt: 50 });
+
+  await expect(syncCollectionPhotos(deps)).resolves.toBeUndefined();
+  await expect(syncArtworkAlbums(context, "token", () => true)).resolves.toBeUndefined();
+  expect(mockUpload).not.toHaveBeenCalled();
+
+  mockFiles.add("file:///documents/crops/gone.jpg");
+  mockFiles.add("file:///documents/artwork-photos/gone.jpg");
+  await syncCollectionPhotos(deps);
+  await syncArtworkAlbums(context, "token", () => true);
+  expect((await saved.getSavedWork("water-lilies"))?.cropStorageId).toBe("uploaded");
+  expect(findArtworkPhoto("gone-detail", owner)?.storageId).toBe("uploaded");
 });
 
 it("retains an unconfirmed cloud original without requesting an empty album, then recovers when confirmed", async () => {

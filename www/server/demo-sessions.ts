@@ -162,14 +162,14 @@ export function createDemoSessions(
         throw error;
       });
     try {
+      const { endpointWebSocketUrl, streamToken } = instance.status;
+      if (!endpointWebSocketUrl || !streamToken) throw new Error("Instance is missing its stream endpoint");
       await prepare(instance);
+      return { id: instance.metadata.id, endpointWebSocketUrl, streamToken };
     } catch (error) {
       await instances.delete(instance.metadata.id).catch(() => undefined);
       throw error;
     }
-    const { endpointWebSocketUrl, streamToken } = instance.status;
-    if (!endpointWebSocketUrl || !streamToken) throw new Error("Instance is missing its stream endpoint");
-    return { id: instance.metadata.id, endpointWebSocketUrl, streamToken };
   }
 
   // Only demo phones can be reached from the page.
@@ -214,9 +214,15 @@ export function createDemoSessions(
     if (count > config.maxUploads) {
       throw new DemoError(429, "upload_cap", `A session takes up to ${config.maxUploads} photos.`);
     }
+    // Taken before the push so concurrent uploads cannot pass the cap together; a failed push gives it back.
     uploads.set(id, count);
-    // Named by time, so the picker lists the newest first.
-    await pushBytes(instance, bytes, `${JUDGES_DEMO_FILES.uploads}/${Date.now()}-${count}.${extension}`);
+    try {
+      // Named by time, so the picker lists the newest first.
+      await pushBytes(instance, bytes, `${JUDGES_DEMO_FILES.uploads}/${Date.now()}-${count}.${extension}`);
+    } catch (error) {
+      uploads.set(id, (uploads.get(id) ?? 1) - 1);
+      throw error;
+    }
   }
 
   /** Points the phone's Scan viewfinder at a painting, by its index in the viewfinder manifest. */

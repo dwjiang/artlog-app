@@ -141,3 +141,54 @@ it("distinguishes a lifecycle flush from a user retry without reporting removal 
   ]);
   await act(() => undoRemoval(item));
 });
+
+it("removing an artwork again after its removal failed starts a new undo window", async () => {
+  const item = { owner: "account:a", localId: "remove-again", title: "Irises" };
+  jest.mocked(softDeleteSavedWork).mockRejectedValueOnce(new Error("Disk full"));
+  const view = await renderHook(usePendingRemovals);
+  const hidden = await renderHook(() => useRemovedWorkIds(item.owner));
+  await act(() => scheduleRemoval(item));
+  await act(() => jest.advanceTimersByTime(6000));
+  expect(view.result.current).toEqual([{ ...item, status: "failed" }]);
+  expect(hidden.result.current).not.toContain(item.localId);
+
+  await act(() => scheduleRemoval(item));
+  expect(view.result.current).toEqual([{ ...item, status: "undoable" }]);
+  expect(hidden.result.current).toContain(item.localId);
+  await act(() => jest.advanceTimersByTime(6000));
+  expect(softDeleteSavedWork).toHaveBeenCalledTimes(2);
+  expect(view.result.current).toEqual([]);
+  expect(hidden.result.current).toContain(item.localId);
+
+  await act(() => scheduleRemoval(item));
+  await act(() => jest.advanceTimersByTime(6000));
+  expect(view.result.current).toEqual([]);
+  expect(softDeleteSavedWork).toHaveBeenCalledTimes(2);
+});
+
+it("deletes once for repeated Retry taps and never after Undo", async () => {
+  const item = { owner: "account:a", localId: "stale-toast", title: "Haystacks" };
+  jest.mocked(softDeleteSavedWork).mockRejectedValueOnce(new Error("Disk full"));
+  const view = await renderHook(usePendingRemovals);
+  const hidden = await renderHook(() => useRemovedWorkIds(item.owner));
+  await act(() => scheduleRemoval(item));
+  await act(() => jest.advanceTimersByTime(6000));
+  const failed = view.result.current[0];
+
+  await act(() => Promise.all([commitRemoval(failed), commitRemoval(failed)]));
+  expect(softDeleteSavedWork).toHaveBeenCalledTimes(2);
+  expect(view.result.current).toEqual([]);
+
+  const other = { owner: "account:a", localId: "undone-before-retry", title: "Poplars" };
+  jest.mocked(softDeleteSavedWork).mockRejectedValueOnce(new Error("Disk full"));
+  await act(() => scheduleRemoval(other));
+  await act(() => jest.advanceTimersByTime(6000));
+  const stale = view.result.current[0];
+  await act(() => {
+    undoRemoval(stale);
+    return commitRemoval(stale);
+  });
+  expect(softDeleteSavedWork).toHaveBeenCalledTimes(3);
+  expect(view.result.current).toEqual([]);
+  expect(hidden.result.current).not.toContain(other.localId);
+});

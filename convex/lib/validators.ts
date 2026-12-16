@@ -178,6 +178,30 @@ export const accountProvider = v.union(v.literal("apple"), v.literal("google"));
 export type AccountProvider = Infer<typeof accountProvider>;
 export const challengePurpose = v.union(v.literal("attest"), v.literal("assert"), ...accountProvider.members);
 
+export const devicePurgePhase = v.union(
+  v.literal("sessions"),
+  v.literal("contributions"),
+  v.literal("journal"),
+  v.literal("attribution"),
+);
+// Where a data-deletion purge continues: a retired device or a deleted account, and the phase its next batch runs.
+export const purgeProgress = v.union(
+  v.object({
+    kind: v.literal("device"),
+    deviceId: v.id("devices"),
+    // The retired auth user, kept only until its leftover sessions are gone.
+    userId: v.optional(v.id("users")),
+    phase: devicePurgePhase,
+    cursor: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("account"),
+    accountId: v.id("accounts"),
+    phase: v.union(v.literal("social"), v.literal("journal")),
+  }),
+);
+export type PurgeProgress = Infer<typeof purgeProgress>;
+
 export const labelField = v.object({
   value: v.string(),
   confidence: v.optional(v.number()),
@@ -313,6 +337,14 @@ export const researchConflict = v.object({
   referenceUrl: v.string(),
 });
 export type ResearchConflict = Infer<typeof researchConflict>;
+
+export const factSheetHoldCause = v.union(
+  v.literal("correction"),
+  v.literal("conflicts"),
+  v.literal("report"),
+  v.literal("takedown"),
+);
+export type FactSheetHoldCause = Infer<typeof factSheetHoldCause>;
 
 export const notificationEvent = v.union(
   v.object({ kind: v.literal("friendRequest") }),

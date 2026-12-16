@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 
-import { clearDocent } from "./docent";
+import { clearDocent, holdFactSheet } from "./docent";
 import { mutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
@@ -41,7 +41,7 @@ export const correctFact = mutation({
       deviceId: device._id,
       status: "open",
     });
-    await ctx.db.patch("artworks", artwork._id, { factSheetNeedsReview: true });
+    await ctx.db.patch("artworks", artwork._id, holdFactSheet(artwork, "correction"));
     await clearDocent(ctx, artwork);
     return null;
   },

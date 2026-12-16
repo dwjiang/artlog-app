@@ -590,7 +590,7 @@ describe("demo build", () => {
     expect(mockDemoPlay).toHaveBeenLastCalledWith(0, 8, true);
 
     // Standing back, the wall's paintings are too far away to scan.
-    await act(() => demoCameraProps().onDetection({ nativeEvent: detection }));
+    await act(() => demoCameraProps().onDetection({ nativeEvent: { ...detection, time: 3 } }));
     expect(mockObserve).not.toHaveBeenCalled();
 
     await pickOnPage(1);
@@ -598,7 +598,7 @@ describe("demo build", () => {
     expect(mockDemoPlay).toHaveBeenLastCalledWith(15, 22, false);
 
     mockObserve.mockReturnValue(attempt);
-    await act(() => demoCameraProps().onDetection({ nativeEvent: detection }));
+    await act(() => demoCameraProps().onDetection({ nativeEvent: { ...detection, time: 16 } }));
     expect(mockObserve.mock.calls[0][0]).toEqual(detection);
     expect(mockCaptureAutomatically).toHaveBeenCalledWith(attempt, expect.any(Function));
     await expect(mockCaptureAutomatically.mock.results[0].value).resolves.toEqual({
@@ -606,6 +606,20 @@ describe("demo build", () => {
       turns: 0,
     });
     expect(mockPhoto).not.toHaveBeenCalled();
+  });
+
+  it("scans only frames of the walk, even when an earlier frame's detection arrives after the walk starts", async () => {
+    await render(<ScanScreen />);
+    await act(() => demoCameraProps().onReady());
+    await pickOnPage(0);
+    expect(mockDemoPlay).toHaveBeenLastCalledWith(8, 15, false);
+
+    await act(() => demoCameraProps().onDetection({ nativeEvent: { ...detection, time: 7.9 } }));
+    await act(() => demoCameraProps().onDetection({ nativeEvent: { ...detection, time: 15 } }));
+    expect(mockObserve).not.toHaveBeenCalled();
+
+    await act(() => demoCameraProps().onDetection({ nativeEvent: { ...detection, time: 8 } }));
+    expect(mockObserve).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the shutter off until the demo page picks a painting, then takes the frame on screen", async () => {

@@ -1,6 +1,5 @@
 import * as Sentry from "@sentry/react-native";
-import * as Location from "expo-location";
-import { AppleMaps } from "expo-maps";
+import { AppleMaps, type CameraPosition } from "expo-maps";
 import { Stack } from "expo-router";
 import { useRef, useState, type RefObject } from "react";
 import { FlatList, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -12,7 +11,7 @@ import { nearbyMuseums } from "@/lib/explore/lists";
 import { museumMapCamera } from "@/lib/explore/map-camera";
 import type { ExploreMuseum } from "@/lib/explore/types";
 import { useExplore } from "@/lib/explore/use-explore";
-import { showLocationFailure } from "@/lib/explore/use-my-location";
+import { showLocationFailure, useLocationPermission } from "@/lib/explore/use-my-location";
 import { reportError } from "@/lib/observability";
 import { useVenue, type VenueView } from "@/lib/venue/use-venue";
 
@@ -28,6 +27,11 @@ const PAGE = 200;
 const MY_LOCATION_ZOOM = 14;
 // The map's pan would win over the stack's back swipe, so the screen edge where that swipe starts keeps touches off it.
 const BACK_SWIPE_EDGE = 24;
+
+// expo-maps reapplies the camera prop whenever its value changes, so once the person touches the map or asks for My
+// Location the prop holds the framing it had then, until the city changes.
+type MapCamera = { owner: "framing" } | { owner: "person"; position: CameraPosition | undefined };
+type CityMap = { cityId: string; loaded: number; camera: MapCamera };
 
 /** Centers the map on a fresh fix rather than MapKit's own location, which stays put without saying why. */
 function centerOnPhone(resolve: VenueView["resolve"], map: RefObject<AppleMaps.MapView | null>) {
@@ -51,19 +55,32 @@ export function ExploreMapScreen() {
   const { height } = useWindowDimensions();
   const [mapHeight, setMapHeight] = useState(height * (1 - PANEL));
   const [selected, setSelected] = useState<string>();
-  const [loaded, setLoaded] = useState(PAGE);
+  const [cityMap, setCityMap] = useState<CityMap>();
   const list = useRef<FlatList<ExploreMuseum>>(null);
   const map = useRef<AppleMaps.MapView>(null);
-  const [location] = Location.useForegroundPermissions();
+  const [location] = useLocationPermission();
   const { resolve } = useVenue();
   const { data } = explore;
   if (!data) return <ExploreState view={explore} />;
+  const cityId = data.city.id;
+  const forCity = (state: CityMap | undefined): CityMap =>
+    state?.cityId === cityId ? state : { cityId, loaded: PAGE, camera: { owner: "framing" } };
+  const shown = forCity(cityMap);
   const all = nearbyMuseums(data);
-  const nearby = all.slice(0, loaded);
+  const nearby = all.slice(0, shown.loaded);
   // A tapped pin's museum leads the list; Expo Maps reports marker taps from iOS 18.
   const museums = [...nearby].sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   const canSelect = Number.parseInt(String(Platform.Version), 10) >= 18;
-  const camera = museumMapCamera(nearby, mapHeight / height);
+  // Framed on the first page alone, so pins added as the list scrolls never move the map.
+  const framing = museumMapCamera(all.slice(0, PAGE), mapHeight / height);
+  const camera = shown.camera.owner === "framing" ? framing : shown.camera.position;
+  const holdCamera = () =>
+    setCityMap((previous) => {
+      const current = forCity(previous);
+      return current.camera.owner === "person"
+        ? current
+        : { ...current, camera: { owner: "person", position: framing } };
+    });
   return (
     <View style={styles.root}>
       <Stack.Screen options={{ title: data.city.name }} />
@@ -73,11 +90,18 @@ export function ExploreMapScreen() {
             icon="location"
             accessibilityLabel="My Location"
             tintColor={Gallery.ink}
-            onPress={() => centerOnPhone(resolve, map)}
+            onPress={() => {
+              holdCamera();
+              centerOnPhone(resolve, map);
+            }}
           />
         </Stack.Toolbar>
       )}
-      <Sentry.Mask style={styles.map} onLayout={(event) => setMapHeight(event.nativeEvent.layout.height)}>
+      <Sentry.Mask
+        style={styles.map}
+        onLayout={(event) => setMapHeight(event.nativeEvent.layout.height)}
+        onTouchStart={holdCamera}
+      >
         <AppleMaps.View
           ref={map}
           style={StyleSheet.absoluteFill}
@@ -121,7 +145,9 @@ export function ExploreMapScreen() {
           testID="museum-list"
           data={museums}
           onEndReached={() => {
-            if (loaded < all.length) setLoaded(loaded + PAGE);
+            if (shown.loaded < all.length) {
+              setCityMap((previous) => ({ ...forCity(previous), loaded: shown.loaded + PAGE }));
+            }
           }}
           keyExtractor={(museum) => museum.id}
           renderItem={({ item, index }) => (

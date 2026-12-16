@@ -18,9 +18,16 @@ import { action, internalQuery, query, type QueryCtx } from "./_generated/server
 import { internalMutation } from "./functions";
 import { acceptedRelationships, blockedEitherWay, findBlock } from "./lib/friendships";
 import { linkedMentions, resolveMentions } from "./lib/mentions";
-import { requireAllowedBio, safetyChecksOn } from "./lib/moderation";
+import { requireAllowedBio } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
-import { activeProfile, isUsableProfile, optionalProfile, requireAccount, requireProfile } from "./lib/ownership";
+import {
+  activeOrNull,
+  activeProfile,
+  isUsableProfile,
+  optionalProfile,
+  requireAccount,
+  requireProfile,
+} from "./lib/ownership";
 import { projectBrowsedProfile, projectProfile } from "./lib/projections";
 import { isReviewFriend } from "./lib/reviewFriend";
 import { findDismissal } from "./lib/suggestionDismissals";
@@ -38,17 +45,17 @@ export const create = action({
   handler: (ctx, input): Promise<Infer<typeof publicProfile>> =>
     withErrorReporting("profiles.create", async () => {
       validateProfile(input);
-      const { safetyChecks } = await ctx.runQuery(internal.profiles.requireSignedIn, {});
-      await requireAllowedBio(input.bio, safetyChecks);
+      await ctx.runQuery(internal.profiles.requireSignedIn, {});
+      await requireAllowedBio(input.bio);
       return ctx.runMutation(internal.profiles.insert, input);
     }),
 });
 export const requireSignedIn = internalQuery({
   args: {},
-  returns: v.object({ safetyChecks: v.boolean() }),
+  returns: v.null(),
   handler: async (ctx) => {
-    const { accountId } = await requireAccount(ctx);
-    return { safetyChecks: await safetyChecksOn(ctx, accountId) };
+    await requireAccount(ctx);
+    return null;
   },
 });
 export const insert = internalMutation({
@@ -99,13 +106,9 @@ export const insert = internalMutation({
     return projectProfile(ctx, (await ctx.db.get("profiles", profileId))!);
   },
 });
-/** Browse lists leave out removed profiles and anyone blocked in either direction. */
+/** Browse lists leave out profiles nobody else may see and anyone blocked in either direction. */
 async function browsable(ctx: QueryCtx, viewer: Doc<"profiles"> | null, profile: Doc<"profiles">) {
-  return (
-    !profile.removal
-    && !!(await ctx.db.get("accounts", profile.accountId))
-    && !(viewer && (await blockedEitherWay(ctx, viewer._id, profile._id)))
-  );
+  return !!(await activeOrNull(ctx, profile)) && !(viewer && (await blockedEitherWay(ctx, viewer._id, profile._id)));
 }
 async function projectProfilePage(ctx: QueryCtx, profile: Doc<"profiles">, viewer: Doc<"profiles"> | null) {
   return {

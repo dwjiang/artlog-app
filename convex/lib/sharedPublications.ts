@@ -59,7 +59,9 @@ export const publicationState = v.object({
   status: v.union(v.literal("private"), v.literal("active")),
   photoSelections: v.optional(v.array(sharedPhotoSelection)),
   removed: v.boolean(),
+  // The owner edits the journal text even when the post omits it.
   reflection: v.string(),
+  withoutReflection: v.boolean(),
   saveLocalIds: v.array(v.string()),
   revision: v.number(),
   /** The published wallpaper; absent until the visit is first posted. */
@@ -180,6 +182,7 @@ export async function stateForPublication(
     status: publication?.status ?? "private",
     removed: !!publication?.removal,
     reflection: visit.reflection ?? "",
+    withoutReflection: publication?.reflection === "",
     revision: publication?.publicationRevision ?? 0,
     saveLocalIds: items.map((item) => item.saveLocalId),
     ...(publication ? publicationWallpaper(publication) : {}),

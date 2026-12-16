@@ -175,6 +175,24 @@ it("counts attempts, gives up at the limit, and lets a manual retry start over",
   await repo.deletePendingScan("a");
 });
 
+it("keeps an identified capture and its label retries when a late identify failure arrives", async () => {
+  await enqueueAll(row("a"));
+  await repo.markIdentifying("a");
+  await repo.markIdentified("a", scanId);
+  await repo.recordLabelFailure("a", "label unreadable", { countAttempt: true });
+  expect(await repo.recordAttemptFailure("a", "late network error", { countAttempt: true })).toEqual({
+    status: "identified",
+    attempts: 1,
+  });
+  expect(await repo.getPendingScan("a")).toMatchObject({
+    status: "identified",
+    scanId,
+    attempts: 1,
+    lastError: "label unreadable",
+  });
+  await repo.deletePendingScan("a");
+});
+
 it("gives failed rows another run after a model update", async () => {
   await enqueueAll(row("a"));
   await repo.markFailed("a", "Update the app to identify.", scanId);
@@ -247,4 +265,50 @@ it("keeps a replacement label when an older read completes", async () => {
   });
   expect(await repo.listPendingLabels()).toEqual([]);
   await repo.deletePendingScan("replacement");
+});
+
+it("keeps identification's attempts while a label waits for it and starts the label task fresh once identified", async () => {
+  await enqueueAll(row("counted"));
+  await repo.recordAttemptFailure("counted", "bad_features", { countAttempt: true });
+  await repo.setLabelPhoto("counted", "labels/counted.jpg");
+  await repo.setQrUrl("counted", "https://museum.example/qr/1");
+  await repo.clearPendingLabel("counted", { qrUrl: "https://museum.example/qr/1" });
+  expect(await repo.getPendingScan("counted")).toMatchObject({
+    status: "queued",
+    attempts: 1,
+    lastError: "bad_features",
+    qrUrl: null,
+  });
+  await repo.setLabelPhoto("counted", "labels/counted.jpg");
+  await repo.markIdentified("counted", scanId);
+  await repo.recordLabelFailure("counted", "model_error", { countAttempt: true });
+  await repo.setQrUrl("counted", "https://museum.example/qr/2");
+  expect(await repo.getPendingScan("counted")).toMatchObject({ attempts: 0, lastError: null });
+  await repo.deletePendingScan("counted");
+});
+
+it("stops a label at the first failure that would repeat", async () => {
+  await enqueueAll(row("flagged", { status: "identified", scanId, labelPhotoPath: "labels/flagged.jpg" }));
+  expect(await repo.recordLabelFailure("flagged", "label_flagged", { countAttempt: true, final: true })).toEqual({
+    status: "failed",
+    attempts: repo.MAX_LABEL_ATTEMPTS,
+  });
+  expect(await repo.getPendingScan("flagged")).toMatchObject({ lastError: "label_flagged" });
+  expect(await repo.listPendingLabels()).toEqual([]);
+  await repo.deletePendingScan("flagged");
+});
+
+it("resumes a stopped label task, queueing a failed identification first", async () => {
+  const label = { labelPhotoPath: "labels/x.jpg", attempts: repo.MAX_LABEL_ATTEMPTS, lastError: "model_error" };
+  await enqueueAll(
+    row("read", { ...label, status: "identified", scanId }),
+    row("unidentified", { ...label, status: "failed", lastError: "bad_features" }),
+    row("waiting", { ...label, status: "queued", attempts: 2, lastError: "offline" }),
+  );
+  for (const localId of ["read", "unidentified", "waiting"]) await repo.retryPendingLabel(localId);
+  expect(await repo.getPendingScan("read")).toMatchObject({ status: "identified", attempts: 0, lastError: null });
+  expect(await repo.getPendingScan("unidentified")).toMatchObject({ status: "queued", attempts: 0, lastError: null });
+  expect(await repo.getPendingScan("waiting")).toMatchObject({ status: "queued", attempts: 2, lastError: "offline" });
+  expect((await repo.listPendingLabels()).map((entry) => entry.localId)).toEqual(["read"]);
+  for (const localId of ["read", "unidentified", "waiting"]) await repo.deletePendingScan(localId);
 });

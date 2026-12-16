@@ -45,7 +45,6 @@ export const STICKERS = {
   hand: require("../../../assets/images/onboarding/stickers/hand.webp"),
   heart: require("../../../assets/images/onboarding/stickers/heart.webp"),
   phone: require("../../../assets/images/onboarding/stickers/phone.webp"),
-  speechBubble: require("../../../assets/images/onboarding/stickers/speech-bubble.webp"),
 } satisfies Record<string, ImageSource>;
 
 type Beat = "snap" | "plant" | "rear";
@@ -62,7 +61,7 @@ type Room = {
   accents: [Accent, Accent];
 };
 
-export type RoomKey = "camera" | "photos" | "location" | "safetyChecks" | "signIn" | "name";
+export type RoomKey = "camera" | "photos" | "location" | "signIn" | "name";
 
 /** Each step's pastel, character and side stickers; no two steps share a pastel. */
 export const ROOMS: Record<RoomKey, Room> = {
@@ -155,37 +154,6 @@ export const ROOMS: Record<RoomKey, Room> = {
         width: 76,
         aspect: 360 / 304,
         tilt: 8,
-      },
-    ],
-  },
-  safetyChecks: {
-    tone: Gallery.pastels.rose,
-    height: 429,
-    circle: { left: 48, above: 299, size: 300 },
-    cast: {
-      source: require("../../../assets/images/onboarding/stickers/cast-night-watch-check.webp"),
-      left: 46,
-      width: 300,
-      aspect: 866 / 851,
-      overlap: 40,
-      beat: "plant",
-    },
-    accents: [
-      {
-        source: require("../../../assets/images/onboarding/stickers/shield.webp"),
-        left: 20,
-        top: 24,
-        width: 70,
-        aspect: 360 / 304,
-        tilt: -8,
-      },
-      {
-        source: require("../../../assets/images/onboarding/stickers/magnifier.webp"),
-        left: 302,
-        top: 44,
-        width: 64,
-        aspect: 360 / 271,
-        tilt: 9,
       },
     ],
   },

@@ -6,6 +6,7 @@ import { fetch } from "expo/fetch";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 import { OfflineError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
+import { reportError } from "@/lib/observability";
 import { GUIDE_SECTIONS, validateGuide } from "@/shared/audio/guide";
 
 import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
@@ -26,9 +27,47 @@ function cacheDirectory() {
 }
 
 // Files are named by the server's render id, so a re-rendered narration never collides with the old one.
+function cacheEntry(renderId: string) {
+  const directory = cacheDirectory();
+  return { audio: new File(directory, `${renderId}.mp3`), transcript: new File(directory, `${renderId}.json`) };
+}
+
+// Playback needs the transcript as well as the audio, so a guide without one is not counted as cached.
+function storedEntry(renderId: string) {
+  const entry = cacheEntry(renderId);
+  return entry.audio.exists && entry.audio.size > 0 && entry.transcript.exists ? entry : undefined;
+}
+
 export async function cachedNarrationUri(renderId: string) {
-  const file = new File(cacheDirectory(), `${renderId}.mp3`);
-  return file.exists && file.size > 0 ? file.uri : undefined;
+  return storedEntry(renderId)?.audio.uri;
+}
+
+// A save cut short by the app being closed leaves its partial file behind.
+function removePartialFiles(directory: Directory) {
+  try {
+    for (const file of directory.list()) {
+      if (file instanceof File && file.name.endsWith(".partial")) removeFileIfExists(file);
+    }
+  } catch (error) {
+    reportError(error, "narration.cache", { level: "warning" });
+  }
+}
+
+// The transcript is written before the audio moves into place, so stored audio always has the script it speaks.
+async function saveEntry(renderId: string, bytes: Uint8Array, sentences: GuideSentence[]) {
+  const directory = cacheDirectory();
+  const { audio, transcript } = cacheEntry(renderId);
+  removePartialFiles(directory);
+  const partial = new File(directory, `${renderId}-${randomUUID()}.partial`);
+  try {
+    partial.writeSync(bytes);
+    transcript.writeSync(JSON.stringify(sentences));
+    removeFileIfExists(audio);
+    await partial.move(audio);
+    return audio.uri;
+  } finally {
+    if (partial.uri !== audio.uri) removeFileIfExists(partial);
+  }
 }
 
 // The server enforces the script's content rules, which can change after this build ships; the app only
@@ -130,9 +169,9 @@ export function createNarrationRenderer(generate: Generate) {
       pending?.abort();
     },
     invalidate(renderId: string) {
-      const directory = cacheDirectory();
-      removeFileIfExists(new File(directory, `${renderId}.mp3`));
-      removeFileIfExists(new File(directory, `${renderId}.json`));
+      const { audio, transcript } = cacheEntry(renderId);
+      removeFileIfExists(audio);
+      removeFileIfExists(transcript);
     },
     async render(
       track: ListeningTrack,
@@ -141,20 +180,18 @@ export function createNarrationRenderer(generate: Generate) {
       pending?.abort();
       const request = new AbortController();
       pending = request;
-      const directory = cacheDirectory();
-      directory.create({ intermediates: true, idempotent: true });
+      cacheDirectory().create({ intermediates: true, idempotent: true });
       const local = (renderId: string, facts: FactChip[]): Rendered | undefined => {
         const factIds = new Set(facts.map((fact) => fact.id));
-        const file = new File(directory, `${renderId}.mp3`);
-        const transcript = new File(directory, `${renderId}.json`);
-        if (!file.exists || file.size === 0 || !transcript.exists) return undefined;
+        const entry = storedEntry(renderId);
+        if (!entry) return undefined;
         try {
-          const saved: unknown = JSON.parse(transcript.textSync());
+          const saved: unknown = JSON.parse(entry.transcript.textSync());
           // The render id names one script, so its saved opening is checked as written rather than against the
           // track's, which goes stale when the work's title or date is corrected after it was queued.
           const opening = Array.isArray(saved) ? saved[0]?.sentence : undefined;
           const sentences = typeof opening === "string" ? validateGuide(saved, factIds, opening) : null;
-          return sentences ? { uri: file.uri, sentences, renderId, live: false } : undefined;
+          return sentences ? { uri: entry.audio.uri, sentences, renderId, live: false } : undefined;
         } catch {
           return undefined; /* A missing or damaged transcript is downloaded with its audio again. */
         }
@@ -177,22 +214,12 @@ export function createNarrationRenderer(generate: Generate) {
       const downloaded = local(audio.renderId, audio.facts);
       if (downloaded) return { ...downloaded, ...research };
       onStage?.("downloading");
-      const file = new File(directory, `${audio.renderId}.mp3`);
-      const transcript = new File(directory, `${audio.renderId}.json`);
-      const partial = new File(directory, `${audio.renderId}-${randomUUID()}.partial`);
-      try {
-        const bytes = await download(audio.uri, request.signal);
-        if (request.signal.aborted) throw new Error("Narration cancelled.");
-        if (bytes.length === 0) throw new Error("Narration audio is empty.");
-        partial.writeSync(bytes);
-        removeFileIfExists(file);
-        await partial.move(file);
-        transcript.writeSync(JSON.stringify(sentences));
-        if (request.signal.aborted) throw new Error("Narration cancelled.");
-        return { uri: file.uri, sentences, renderId: audio.renderId, live: false, ...research };
-      } finally {
-        if (partial.uri !== file.uri) removeFileIfExists(partial);
-      }
+      const bytes = await download(audio.uri, request.signal);
+      if (request.signal.aborted) throw new Error("Narration cancelled.");
+      if (bytes.length === 0) throw new Error("Narration audio is empty.");
+      const uri = await saveEntry(audio.renderId, bytes, sentences);
+      if (request.signal.aborted) throw new Error("Narration cancelled.");
+      return { uri, sentences, renderId: audio.renderId, live: false, ...research };
     },
   };
 }

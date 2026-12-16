@@ -16,6 +16,7 @@ import {
   type ViewInstance,
 } from "react-native";
 
+import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
@@ -97,9 +98,8 @@ function ShareProfileContent({ person }: { person: PublicProfile }) {
   const running = useRef(false);
   const [busy, setBusy] = useState<"share" | "save">();
   const [avatarReady, setAvatarReady] = useState<boolean>(!person.photoUrl && !person.avatar);
-  const [qrReady, setQrReady] = useState(false);
-  const [qrAttempt, setQrAttempt] = useState(0);
-  const ready = avatarReady && qrReady;
+  const [qrStatus, setQrStatus] = useState<"loading" | "shown" | "failed">("loading");
+  const ready = avatarReady && qrStatus === "shown";
   const code = useMemo(() => {
     const qr = createQrCode(0, "M");
     qr.addData(`artlog://profile/${encodeURIComponent(person.profileId)}`);
@@ -178,22 +178,28 @@ function ShareProfileContent({ person }: { person: PublicProfile }) {
               @{person.username}
             </Text>
           </View>
-          <Image
-            key={qrAttempt}
-            accessible
-            accessibilityLabel={`QR code for ${person.name}’s Artlog profile`}
-            source={{ uri: code }}
-            contentFit="contain"
-            style={styles.code}
-            onDisplay={() => setQrReady(true)}
-            onError={() => {
-              setQrReady(false);
-              reportError(new Error("Profile QR code could not load"), "profile.qr");
-              showErrorToast("Couldn’t load your QR code.", () => setQrAttempt((attempt) => attempt + 1), {
-                quiet: true,
-              });
-            }}
-          />
+          {/* Exports wait for a shown code, so this failure state is never drawn into a shared card. */}
+          {qrStatus === "failed" ? (
+            <View style={styles.codeFailed}>
+              <Text accessibilityRole="alert" style={styles.codeError}>
+                Couldn’t load your QR code.
+              </Text>
+              <GalleryButton label="Retry" onPress={() => setQrStatus("loading")} />
+            </View>
+          ) : (
+            <Image
+              accessible
+              accessibilityLabel={`QR code for ${person.name}’s Artlog profile`}
+              source={{ uri: code }}
+              contentFit="contain"
+              style={styles.code}
+              onDisplay={() => setQrStatus("shown")}
+              onError={() => {
+                setQrStatus("failed");
+                reportError(new Error("Profile QR code could not load"), "profile.qr");
+              }}
+            />
+          )}
           {/* A logo, not reading text, so it keeps one size on screen and in the shared image. */}
           <Text variant="section" allowFontScaling={false} accessibilityElementsHidden>
             Artlog
@@ -299,6 +305,17 @@ const styles = StyleSheet.create({
     marginTop: Spacing.compact,
     marginBottom: Spacing.two,
   },
+  // Holds the code's place, growing only when large text needs the room.
+  codeFailed: {
+    width: QR_SIZE,
+    minHeight: QR_SIZE,
+    marginTop: Spacing.compact,
+    marginBottom: Spacing.two,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Spacing.two,
+  },
+  codeError: { color: Gallery.destructive, textAlign: "center" },
   actions: {
     width: "100%",
     maxWidth: 440,

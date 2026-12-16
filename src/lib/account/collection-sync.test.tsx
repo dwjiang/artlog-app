@@ -78,8 +78,9 @@ jest.mock("@/db/repos/settings", () => ({
   setSetting: (...args: unknown[]) => mockSetSetting(...args),
 }));
 jest.mock("@/db/repos/visits", () => ({ listUnsyncedVisits: () => [] }));
+const mockClaimLocal = jest.fn();
 jest.mock("@/db/repos/journal-claim", () => ({
-  claimLocalJournal: async () => {},
+  claimLocalJournal: (...args: unknown[]) => mockClaimLocal(...args),
 }));
 jest.mock("./sync", () => ({
   syncJournal: (...args: unknown[]) => mockSync(...args),
@@ -97,6 +98,7 @@ beforeEach(() => {
   mockAlbums.mockReset().mockResolvedValue(undefined);
   mockPhotos.mockReset().mockResolvedValue(undefined);
   mockClaim.mockReset().mockResolvedValue({ claimId: null, complete: true });
+  mockClaimLocal.mockReset().mockResolvedValue(undefined);
   mockReportError.mockReset();
   mockSetSetting.mockReset().mockResolvedValue(undefined);
   mockAccount = { scope: "account:a,b", accountId: "account" };
@@ -334,6 +336,20 @@ it("suspends capture scope until the account claim finishes and invalidates it o
   expect(getLocalOwner()).toBe("device:test-installation");
 });
 
+it("leaves the claimed owner's persistence to the claim's own transaction and persists it alone without a claim", async () => {
+  mockClaim.mockResolvedValueOnce({ claimId: "claim", complete: true });
+  const screen = await render(<CollectionSync />);
+  await tick();
+  expect(mockClaimLocal).toHaveBeenCalledWith("device:test-installation", "account:account", "claim");
+  expect(getLocalOwner()).toBe("account:account");
+  expect(mockSetSetting).not.toHaveBeenCalledWith("activeJournalOwner", expect.anything());
+  mockAccount = { scope: "account:c", accountId: "other" };
+  await screen.rerender(<CollectionSync />);
+  await tick();
+  expect(getLocalOwner()).toBe("account:other");
+  expect(mockSetSetting).toHaveBeenCalledWith("activeJournalOwner", "account:other");
+});
+
 it.each([undefined, "scope-a"])("invalidates pending account work when auth pauses sync with scope %s", (scope) => {
   switchOwner("account:a", scope);
   const pending = captureOwner();
@@ -359,6 +375,45 @@ it("reports a batch the server rejects on its first failure and a few repeats, n
     [rejected, 5],
   ]);
   expect(journalReports()[0][2].alwaysReport).toContain("invalid_venue");
+});
+
+it("keeps a failing batch's backoff and reports across token refreshes and account operations that keep the account", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const rejected = new ConvexError({ code: "invalid_venue" });
+  mockSync.mockRejectedValue(rejected);
+  const screen = await render(<CollectionSync />);
+  await tick();
+  expect(mockSync).toHaveBeenCalledTimes(1);
+  mockToken = "rotated";
+  await screen.rerender(<CollectionSync />);
+  pauseCollectionSync();
+  resumeCollectionSync();
+  await act(() => jest.advanceTimersByTimeAsync(29_000));
+  expect(mockSync).toHaveBeenCalledTimes(1);
+  await act(() => jest.advanceTimersByTimeAsync(1_000));
+  expect(mockSync).toHaveBeenCalledTimes(2);
+  expect(journalReports().map(([error, , options]) => [error, options.data.failures])).toEqual([[rejected, 1]]);
+});
+
+it("restarts an in-flight sync with a refreshed token", async () => {
+  let finish!: () => void;
+  mockSync.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const screen = await render(<CollectionSync />);
+  await tick();
+  const isCurrent = mockSync.mock.calls[0][2] as () => boolean;
+  mockToken = "rotated";
+  await screen.rerender(<CollectionSync />);
+  expect(isCurrent()).toBe(false);
+  await act(async () => finish());
+  await tick();
+  expect(mockSync).toHaveBeenCalledTimes(2);
+  await tick();
+  expect(mockPhotos).toHaveBeenCalledTimes(1);
 });
 
 it("reports a queue as stuck once an offline-style server failure outlasts ten retries", async () => {
@@ -535,6 +590,49 @@ it("lets flushCollectionMedia through a transfer failure unless the caller depen
     mockPending = false;
   });
   await expect(flushCollectionMedia({ photoLocalIds: ["hung"] })).resolves.toBeUndefined();
+});
+
+it.each([
+  ["a rejected batch", new ConvexError({ code: "invalid_save" }), 1],
+  ["an offline sync", new Error("Network request failed"), 0],
+])("keeps backing up media after %s only when the request reached the server", async (_case, failure, runs) => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  mockSync.mockRejectedValue(failure);
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockSync).toHaveBeenCalledTimes(1);
+  expect(mockPhotos).toHaveBeenCalledTimes(runs);
+  expect(mockRecognition).toHaveBeenCalledTimes(runs);
+});
+
+it("waits to back up an account's media until its claim finishes", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  switchOwner("device:test-installation", "anonymous-scope");
+  mockClaim.mockRejectedValue(new ConvexError({ code: "claim_conflict" }));
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockClaim).toHaveBeenCalledTimes(1);
+  expect(mockPhotos).not.toHaveBeenCalled();
+  expect(mockRecognition).not.toHaveBeenCalled();
+});
+
+it("fails a publish with its rejected journal batch while the media queues keep backing up", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  const before = { photos: mockPhotos.mock.calls.length, recognition: mockRecognition.mock.calls.length };
+  const rejected = new ConvexError({ code: "invalid_save" });
+  mockSync.mockRejectedValue(rejected);
+  mockJournalPending = true;
+  await expect(flushCollectionMedia({ saveLocalIds: ["edited"] })).rejects.toBe(rejected);
+  expect(mockPhotos).toHaveBeenCalledTimes(before.photos);
+  await tick();
+  expect(mockPhotos).toHaveBeenCalledTimes(before.photos + 1);
+  expect(mockRecognition).toHaveBeenCalledTimes(before.recognition + 1);
+  mockJournalPending = false;
 });
 
 it("reports a failed owner persistence without exposing the owner or stopping the sync", async () => {

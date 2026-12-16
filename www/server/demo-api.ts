@@ -72,6 +72,9 @@ export function createDemoApi(sessions: DemoSessions, narrationSite: string) {
     if (res.destroyed) return stop();
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
     res.flushHeaders();
+    // Browsers wait 3-5 s by default before reconnecting a stream the function's duration limit cut, which would eat
+    // into a playing report's lease.
+    res.write("retry: 1000\n\n");
     res.once("close", stop);
   }
 

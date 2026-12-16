@@ -1,17 +1,20 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import { useEffect } from "react";
-import { Button, Text } from "react-native";
+import { AppState, Button, Text, type AppStateStatus } from "react-native";
 
+import { db } from "@/db/client";
+import { linkArtworkVisit } from "@/db/repos/artwork-album";
 import { deleteAllLocalData } from "@/db/repos/local-data";
 import * as savedWorks from "@/db/repos/saved-works";
-import { setSetting } from "@/db/repos/settings";
+import { getSetting, setSetting } from "@/db/repos/settings";
+import { savedWorks as artworks, visits } from "@/db/schema";
 import { anonymousOwner, initializeOwner, switchOwner } from "@/lib/account/owner-store";
 import { setMeasurementUnits } from "@/lib/settings/measurement-units";
 import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
 
 import { useWidgetCollection, WidgetProvider } from "./widget-provider";
 import { widgetSettingsKey } from "./widget-settings";
-import { clearWidgetCollection, writeWidgetManifest } from "./widget-storage";
+import { clearWidgetCollection, prepareWidgetArtwork, writeWidgetManifest } from "./widget-storage";
 
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -25,6 +28,18 @@ jest.mock("./widget-storage", () => ({
   pruneWidgetImages: jest.fn(),
   writeWidgetManifest: jest.fn(),
 }));
+
+const settingsError = "Your widget settings could not be saved. Try again.";
+const publishError = "Your widget could not update. Try again.";
+let changeState: (state: AppStateStatus) => void;
+
+const storedSettings = () => getSetting(widgetSettingsKey(anonymousOwner()));
+
+async function renderCollection() {
+  const view = await renderHook(() => useWidgetCollection(), { wrapper: WidgetProvider });
+  await waitFor(() => expect(view.result.current.loading || view.result.current.syncing).toBe(false));
+  return view;
+}
 
 const screenMounts = jest.fn();
 function OpenScreen() {
@@ -62,6 +77,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   deleteAllLocalData();
   initializeOwner("test-installation");
+  jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
+    changeState = listener;
+    return { remove: jest.fn() };
+  });
 });
 
 it("keeps screens mounted and publishes only after the new owner's queries load", async () => {
@@ -115,4 +134,79 @@ it("reloads installation preferences when local data is erased", async () => {
   });
 
   expect(screen.getByText("metric")).toBeOnTheScreen();
+});
+
+it("keeps a failed settings save on screen through later publishes until Retry saves it", async () => {
+  const view = await renderCollection();
+  jest.spyOn(db, "insert").mockImplementationOnce(() => {
+    throw new Error("disk I/O error");
+  });
+  await act(async () => view.result.current.update({ color: "sage" }));
+  expect(view.result.current.error).toBe(settingsError);
+  expect(view.result.current.preferences.color).toBe("paper");
+
+  await act(async () => changeState("active"));
+  await waitFor(() => expect(jest.mocked(writeWidgetManifest)).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(view.result.current.syncing).toBe(false));
+  expect(view.result.current.error).toBe(settingsError);
+
+  await act(async () => view.result.current.retry());
+  expect(view.result.current.preferences.color).toBe("sage");
+  expect(view.result.current.error).toBeUndefined();
+  expect(JSON.parse((await storedSettings())!)).toMatchObject({ color: "sage" });
+});
+
+it("republishes on Retry after a failed publish", async () => {
+  jest.mocked(writeWidgetManifest).mockImplementationOnce(() => {
+    throw new Error("No space left on device");
+  });
+  const view = await renderCollection();
+  expect(view.result.current.error).toBe(publishError);
+
+  await act(async () => view.result.current.retry());
+  await waitFor(() => expect(jest.mocked(writeWidgetManifest)).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(view.result.current.error).toBeUndefined());
+});
+
+it("applies a saved choice and republishes the widget with it", async () => {
+  const view = await renderCollection();
+  await act(async () => view.result.current.update({ color: "rose" }));
+  expect(view.result.current.preferences.color).toBe("rose");
+  expect(JSON.parse((await storedSettings())!)).toMatchObject({ color: "rose" });
+  await waitFor(() => expect(jest.mocked(writeWidgetManifest)).toHaveBeenCalledTimes(2));
+  expect(jest.mocked(writeWidgetManifest).mock.calls[1]).not.toEqual(jest.mocked(writeWidgetManifest).mock.calls[0]);
+});
+
+it("shows the whole collection while the chosen visit is gone and the chosen visit again once it is relinked", async () => {
+  const owner = anonymousOwner();
+  const source = { kind: "visit", id: "paris" } as const;
+  await setSetting(widgetSettingsKey(owner), JSON.stringify({ source }));
+  await db.insert(artworks).values({
+    owner,
+    localId: "monet",
+    title: "Water Lilies",
+    artist: "Claude Monet",
+    cropPath: "monet.jpg",
+    savedAt: 1,
+  });
+  const view = await renderCollection();
+  expect(view.result.current.sourceUnavailable).toBe(true);
+  expect(view.result.current.artworks).toEqual([expect.objectContaining({ id: "monet", visitId: undefined })]);
+  expect(prepareWidgetArtwork).toHaveBeenLastCalledWith(expect.objectContaining({ id: "monet" }), owner);
+  expect(view.result.current.preferences.source).toEqual(source);
+  expect(JSON.parse((await storedSettings())!)).toMatchObject({ source });
+  await view.unmount();
+
+  await db.insert(visits).values({
+    owner,
+    localId: "paris",
+    venueId: "orangerie" as never,
+    venueName: "Musée de l’Orangerie",
+    visitedOn: "2026-06-14",
+    timeZone: "Europe/Paris",
+  });
+  linkArtworkVisit("monet", "paris", owner);
+  const restored = await renderCollection();
+  expect(restored.result.current.sourceUnavailable).toBe(false);
+  expect(restored.result.current.artworks).toEqual([expect.objectContaining({ id: "monet", visitId: "paris" })]);
 });

@@ -2,14 +2,14 @@ import { ConvexError, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import { internalAction, internalQuery } from "./_generated/server";
-import { clearDocent } from "./docent";
+import { clearDocent, holdFactSheet, liftFactSheetHold } from "./docent";
 import { internalMutation } from "./functions";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
 import { clearNarration } from "./lib/narrationEvidence";
 import { withErrorReporting } from "./lib/observability";
 import { r2 } from "./lib/r2";
-import { researchConflict, factSheetEntry } from "./lib/validators";
-import { changeEngagement } from "./lib/visitReactions";
+import { researchConflict, factSheetEntry, factSheetHoldCause } from "./lib/validators";
+import { deleteVisitComment } from "./lib/visitReactions";
 import { deactivateWallItem } from "./lib/wallItems";
 import schema from "./schema";
 
@@ -30,6 +30,7 @@ const contributionReview = v.object({
   status: contributionFields.status,
   rejectedReason: contributionFields.rejectedReason,
   indexedObjectId: contributionFields.indexedObjectId,
+  cropWithdrawn: v.boolean(),
   _creationTime: v.number(),
 });
 
@@ -77,6 +78,8 @@ export const listContributions = internalQuery({
         status: row.status,
         rejectedReason: row.rejectedReason,
         indexedObjectId: row.indexedObjectId,
+        // Data deletion withdraws only the crop and keeps the row tentative; it no longer backs an entry.
+        cropWithdrawn: row.status === "tentative" && row.cropStorageId === undefined,
         _creationTime: row._creationTime,
       })),
       cursor: page.isDone ? null : page.continueCursor,
@@ -145,7 +148,7 @@ export const replaceFactSheet = internalMutation({
     await patchArtworkContent(ctx, artwork, { factSheet, researchConflicts: undefined });
     await ctx.db.patch("artworks", artworkId, {
       factSheetUpdatedAt: Date.now(),
-      factSheetNeedsReview: outstanding ? true : undefined,
+      ...liftFactSheetHold(outstanding !== null),
     });
     return null;
   },
@@ -265,25 +268,29 @@ export const decideReport = internalMutation({
       } else if (target.kind === "comment") {
         // The report's evidence keeps the comment's text after the row is gone.
         const comment = await ctx.db.get("visitComments", target.commentId);
-        if (comment) {
-          await ctx.db.delete("visitComments", comment._id);
-          await changeEngagement(ctx, comment.publicationId, "commentCount", -1);
-        }
+        if (comment) await deleteVisitComment(ctx, comment);
       } else if (target.kind === "scanDocent") {
-        // Removal leaves the owner's scan without prose; re-confirming changed details can write new prose.
+        // Removal leaves the owner's scan without prose and ends a run in flight, whose writes need its claim;
+        // re-confirming changed details can write new prose.
         const scan = await ctx.db.get("scans", target.scanId);
         if (scan?.confirmed) {
           await ctx.db.patch("scans", scan._id, {
-            confirmed: { ...scan.confirmed, docent: undefined, factSheet: undefined, docentUnavailable: true },
+            confirmed: {
+              ...scan.confirmed,
+              docent: undefined,
+              factSheet: undefined,
+              docentUnavailable: true,
+              docentClaimedAt: undefined,
+            },
           });
         }
       } else {
         // Generated text and audio come from the artwork's research: holding it for review hides both
         // until replaceFactSheet lifts the hold.
         const artwork = await ctx.db.get("artworks", target.artworkId);
-        if (artwork && !artwork.factSheetNeedsReview) {
-          await ctx.db.patch("artworks", artwork._id, { factSheetNeedsReview: true });
-          await clearDocent(ctx, artwork);
+        if (artwork) {
+          await ctx.db.patch("artworks", artwork._id, holdFactSheet(artwork, "report"));
+          if (!artwork.factSheetNeedsReview) await clearDocent(ctx, artwork);
         }
         await clearNarration(ctx, target.artworkId);
       }
@@ -336,6 +343,38 @@ export const listResearchConflicts = internalQuery({
     );
     return {
       rows: rows.filter((row) => row.conflicts.length),
+      cursor: page.isDone ? null : page.continueCursor,
+    };
+  },
+});
+
+// Every held artwork, whatever holds it: `npx convex run review:listFactSheetHolds`. Pass the cursor back until it is
+// null. Holds set before causes were recorded list none.
+export const listFactSheetHolds = internalQuery({
+  args: { cursor: v.optional(cursorArg) },
+  returns: v.object({
+    rows: v.array(
+      v.object({
+        artworkId: v.id("artworks"),
+        title: v.string(),
+        artist: v.string(),
+        causes: v.array(factSheetHoldCause),
+      }),
+    ),
+    cursor: cursorArg,
+  }),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db
+      .query("artworks")
+      .withIndex("by_factSheetNeedsReview", (q) => q.eq("factSheetNeedsReview", true))
+      .paginate({ cursor: cursor ?? null, numItems: MAX_ROWS, maximumBytesRead: REVIEW_PAGE_BYTES });
+    return {
+      rows: page.page.map((artwork) => ({
+        artworkId: artwork._id,
+        title: artwork.title,
+        artist: artwork.artist,
+        causes: artwork.factSheetHoldCauses ?? [],
+      })),
       cursor: page.isDone ? null : page.continueCursor,
     };
   },

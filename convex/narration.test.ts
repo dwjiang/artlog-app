@@ -289,6 +289,42 @@ it("waits for another research run when it loses the claim after reading missing
   expect(await waiting).toMatchObject({ sentences: guideFixture });
 });
 
+it("narrates from its own research that outlasts the research wait instead of refusing while it finishes", async () => {
+  vi.useFakeTimers();
+  const { t, as, args, artworkId } = await setup({ researched: false });
+  let finishResearch!: () => void;
+  const researching = new Promise<void>((resolve) => (finishResearch = resolve));
+  const research = vi.spyOn(docent, "researchArtwork").mockImplementationOnce(async (ctx, id) => {
+    await ctx.runMutation(internal.docent.claim, { artworkId: id });
+    await researching;
+  });
+  let outcome: unknown;
+  void as.action(api.narration.render, args).then(
+    (audio) => {
+      outcome = audio;
+    },
+    (error: unknown) => {
+      outcome = error;
+    },
+  );
+  await vi.waitFor(() => expect(research).toHaveBeenCalled());
+  await vi.advanceTimersByTimeAsync(121_000);
+  await t.run(async (ctx) => {
+    await patchArtworkContent(ctx, { _id: artworkId }, { factSheet: researchFixture });
+    await ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, factSheetUpdatedAt: 5 });
+  });
+  finishResearch();
+  // Hashing stored speech completes outside the fake clock, so time advances until the play settles.
+  await vi.waitFor(
+    async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(outcome).toBeDefined();
+    },
+    { timeout: 10_000 },
+  );
+  expect(outcome).toMatchObject({ sentences: guideFixture });
+});
+
 it("tells a first play there is no guide when its research finds nothing to cite, then stops offering one", async () => {
   const { as, args, fetcher } = await setup({ researched: false });
   answerResearch(fetcher, []);
@@ -786,6 +822,65 @@ it("takes over a generation whose owner stopped renewing its claim", async () =>
   expect((await waiting).sentences).toEqual(guideFixture);
 });
 
+// A claim whose script is written; the returned function appends a segment as `speak` would.
+async function scriptedClaim({ t, as, args }: Awaited<ReturnType<typeof setup>>, claim: string) {
+  await as.mutation(internal.narration.claim, { ...args, claim });
+  await t.run(async (ctx) => {
+    const entry = (await ctx.db.query("narrationAudio").take(1))[0];
+    await ctx.db.patch("narrationAudio", entry._id, { sentences: guideFixture });
+  });
+  return async () => {
+    const segment = new Blob([spokenBytes.subarray(0, FRAME_BYTES)], { type: "audio/mpeg" });
+    const storageId = await t.run((ctx) => fileStorage.store(ctx, segment));
+    return t.mutation(internal.narration.appendSegment, { ...args, claim, segment: { storageId, duration: 2.016 } });
+  };
+}
+
+it("lets another listener join a stream that keeps speaking past the lease it was claimed with", async () => {
+  vi.useFakeTimers();
+  const setUp = await setup();
+  const append = await scriptedClaim(setUp, "speaking");
+  await vi.advanceTimersByTimeAsync(170_000);
+  expect(await append()).toBe(true);
+  await vi.advanceTimersByTimeAsync(20_000);
+  await setUp.t.finishInProgressScheduledFunctions();
+  const other = await seedDevice(setUp.t);
+  expect(await other.as.mutation(internal.narration.claim, { ...setUp.args, claim: "joining" })).toMatchObject({
+    owned: false,
+    audio: { renderId: "speaking", live: true },
+  });
+  expect(await append()).toBe(true);
+});
+
+it("releases a stream that stopped speaking once its lease ends, keeping the script and the cut-off audio", async () => {
+  vi.useFakeTimers();
+  const setUp = await setup();
+  const { t, artworkId, rows } = setUp;
+  const append = await scriptedClaim(setUp, "stalled");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await append()).toBe(true);
+  await vi.advanceTimersByTimeAsync(175_000);
+  await t.finishInProgressScheduledFunctions();
+  expect((await rows())[0].claim).toBe("stalled");
+  await vi.advanceTimersByTimeAsync(10_000);
+  await t.finishInProgressScheduledFunctions();
+  expect((await rows()).map((row) => [row.claim, row.segments, row.sentences])).toEqual([
+    [undefined, undefined, guideFixture],
+  ]);
+  const [failure] = await t.run((ctx) => ctx.db.query("narrationFailures").collect());
+  expect(failure.renderId).toBe("stalled");
+  expect((await t.fetch(`/narration-playlist?artworkId=${artworkId}&render=stalled`)).status).toBe(404);
+});
+
+it("keeps a finished render when its claim's lease check comes due", async () => {
+  const { t, args, rows, render } = await setup();
+  const first = await render();
+  const [entry] = await rows();
+  await t.run((ctx) => ctx.db.patch("narrationAudio", entry._id, { claimedAt: Date.now() - 181_000 }));
+  await t.mutation(internal.narration.expireClaim, { ...args, claim: first.renderId });
+  expect(await rows()).toEqual([{ ...entry, claimedAt: expect.any(Number) }]);
+});
+
 it("reports a listener left waiting behind a generation that keeps its claim without speaking, naming the artwork", async () => {
   vi.useFakeTimers();
   const { as, args, artworkId, fetcher } = await setup();
@@ -935,6 +1030,22 @@ it("stops paying for a script that failed on two plays of the same research unti
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
   expect(await as.query(api.artworks.enrichment, args)).toMatchObject({ narrationAvailable: true });
   expect((await as.action(api.narration.render, args)).sentences).toEqual(guideFixture);
+});
+
+it("keeps counting failed scripts for the same research across a play whose writer failed another way", async () => {
+  const { as, args, fetcher, rows } = await setup();
+  const tiny = () => completion(script.slice(0, 1));
+  fetcher.mockResolvedValueOnce(tiny()).mockResolvedValueOnce(tiny());
+  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
+  fetcher.mockResolvedValueOnce(new Response("unavailable", { status: 400 }));
+  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
+  expect((await rows()).map((row) => [row.claim, row.scriptFailures])).toEqual([[undefined, 1]]);
+  fetcher.mockResolvedValueOnce(tiny()).mockResolvedValueOnce(tiny());
+  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
+  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
+    data: { code: "narration_unavailable" },
+  });
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });
 
 it("reports a missing speech key to Sentry and releases the claim before spending", async () => {

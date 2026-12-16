@@ -1,6 +1,7 @@
 import { getNetworkStateAsync } from "expo-network";
 
 import { OfflineError, isNetworkError } from "@/lib/network-error";
+import { reportError } from "@/lib/observability";
 import { guideBodyFixture, guideFixture, openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
 
 import type { ListeningTrack } from "./narration";
@@ -8,24 +9,23 @@ import { cachedNarrationUri, createNarrationRenderer } from "./narration-rendere
 
 const mockFiles = new Map<string, Uint8Array>();
 const mockFetch = jest.fn();
+// Writes to a file whose name ends with this fail, as a full disk would.
+let mockFailingWrite: string | undefined;
+let mockListingFails = false;
+jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("expo-crypto", () => ({ randomUUID: () => "download" }));
 jest.mock("expo-network", () => ({ getNetworkStateAsync: jest.fn() }));
 jest.mock("expo/fetch", () => ({
   fetch: (...args: unknown[]) => mockFetch(...args),
 }));
-jest.mock("expo-file-system", () => ({
-  Paths: { cache: "file:///cache" },
-  Directory: class {
-    uri: string;
-    constructor(parent: string, name: string) {
-      this.uri = `${parent}/${name}`;
-    }
-    create() {}
-  },
-  File: class {
+jest.mock("expo-file-system", () => {
+  class File {
     uri: string;
     constructor(parent: { uri: string }, name: string) {
       this.uri = `${parent.uri}/${name}`;
+    }
+    get name() {
+      return this.uri.split("/").at(-1)!;
     }
     get exists() {
       return mockFiles.has(this.uri);
@@ -34,6 +34,7 @@ jest.mock("expo-file-system", () => ({
       return mockFiles.get(this.uri)?.length ?? 0;
     }
     writeSync(bytes: Uint8Array | string) {
+      if (mockFailingWrite && this.uri.endsWith(mockFailingWrite)) throw new Error("Disk full.");
       mockFiles.set(this.uri, typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes);
     }
     textSync() {
@@ -49,8 +50,25 @@ jest.mock("expo-file-system", () => ({
       mockFiles.delete(this.uri);
       this.uri = target.uri;
     }
-  },
-}));
+  }
+  return {
+    Paths: { cache: "file:///cache" },
+    Directory: class {
+      uri: string;
+      constructor(parent: string, name: string) {
+        this.uri = `${parent}/${name}`;
+      }
+      create() {}
+      list() {
+        if (mockListingFails) throw new Error("Directory unreadable.");
+        return [...mockFiles.keys()]
+          .filter((uri) => uri.startsWith(`${this.uri}/`))
+          .map((uri) => new File(this, uri.slice(this.uri.length + 1)));
+      }
+    },
+    File,
+  };
+});
 
 const track: ListeningTrack = {
   work: {
@@ -104,6 +122,9 @@ function trickle(delays: number[], signal: AbortSignal) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => {
   mockFiles.clear();
+  mockFailingWrite = undefined;
+  mockListingFails = false;
+  jest.mocked(reportError).mockClear();
   mockFetch.mockReset();
   mockFetch.mockImplementation(async () => finished());
   jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: true, isInternetReachable: true });
@@ -128,6 +149,38 @@ it("has no cached duration source for missing, empty, or superseded audio", asyn
   expect(await cachedNarrationUri("render-1")).toBeUndefined();
 });
 
+it("counts audio as cached for its duration only alongside the transcript playback needs", async () => {
+  const first = await createNarrationRenderer(async () => generated).render(track);
+  mockFiles.delete(first.uri.replace(".mp3", ".json"));
+  expect(await cachedNarrationUri("render-1")).toBeUndefined();
+});
+
+it("leaves no playable audio behind when its transcript cannot be saved", async () => {
+  const generate = jest.fn(async () => generated);
+  const renderer = createNarrationRenderer(generate);
+  mockFailingWrite = ".json";
+  await expect(renderer.render(track)).rejects.toThrow("Disk full.");
+  expect(mockFiles.size).toBe(0);
+  expect(await cachedNarrationUri("render-1")).toBeUndefined();
+  mockFailingWrite = undefined;
+  expect((await renderer.render(known)).uri).toBe("file:///cache/narration/render-1.mp3");
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+});
+
+it("clears partial downloads that an interrupted save left in the cache", async () => {
+  const leftover = "file:///cache/narration/render-0-interrupted.partial";
+  mockFiles.set(leftover, new Uint8Array([1]));
+  const first = await createNarrationRenderer(async () => generated).render(track);
+  expect(new Set(mockFiles.keys())).toEqual(new Set([first.uri, first.uri.replace(".mp3", ".json")]));
+});
+
+it("still saves the guide when leftover partial downloads cannot be cleared", async () => {
+  mockListingFails = true;
+  const first = await createNarrationRenderer(async () => generated).render(track);
+  expect(await cachedNarrationUri("render-1")).toBe(first.uri);
+  expect(reportError).toHaveBeenCalledWith(new Error("Directory unreadable."), "narration.cache", { level: "warning" });
+});
+
 it("replays a known render offline without a backend or network request", async () => {
   const generate = jest.fn(async () => generated);
   const renderer = createNarrationRenderer(generate);
@@ -146,7 +199,7 @@ it("replays a known render offline without a backend or network request", async 
     renderId: "render-1",
     live: false,
   });
-  expect([...mockFiles.keys()]).toEqual([first.uri, first.uri.replace(".mp3", ".json")]);
+  expect(new Set(mockFiles.keys())).toEqual(new Set([first.uri, first.uri.replace(".mp3", ".json")]));
 });
 
 it("plays speech that is still being generated from its playlist without downloading or caching it", async () => {
@@ -335,7 +388,7 @@ it("discards a cancelled download that finishes after a different guide is cache
   const current = await renderer.render(track);
   finish(new Uint8Array([9]));
   await expect(old).rejects.toThrow("cancelled");
-  expect([...mockFiles.keys()]).toEqual([current.uri, current.uri.replace(".mp3", ".json")]);
+  expect(new Set(mockFiles.keys())).toEqual(new Set([current.uri, current.uri.replace(".mp3", ".json")]));
   expect((await renderer.render(known)).sentences).toEqual(current.sentences);
 });
 

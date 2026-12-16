@@ -4,6 +4,7 @@ import type { DataModel } from "../_generated/dataModel";
 import { registerArtists } from "./artists";
 import { registerDemoPhotoCleanup } from "./demoPhotos";
 import { registerFileReferences } from "./fileReferences";
+import { effectiveLeaderboardVisibility } from "./leaderboard";
 import { registerNotifications } from "./notifications";
 import { isUsableProfile } from "./ownership";
 import { registerPostTags } from "./postTags";
@@ -56,7 +57,7 @@ databaseTriggers.register("profiles", async (ctx, { newDoc, oldDoc }) => {
   if (isUsableProfile(oldDoc) && !isUsableProfile(newDoc)) {
     await withdrawProfilePosts(ctx, profile._id);
   }
-  const visibility = isUsableProfile(newDoc) ? newDoc.leaderboardVisibility : "off";
+  const visibility = effectiveLeaderboardVisibility(newDoc);
   if (
     oldDoc
     && oldDoc.active === newDoc?.active

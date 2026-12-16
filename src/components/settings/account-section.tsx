@@ -1,6 +1,4 @@
-import { Switch } from "@expo/ui";
 import { router } from "expo-router";
-import { useState } from "react";
 import { Alert } from "react-native";
 
 import {
@@ -13,20 +11,11 @@ import {
 } from "@/components/grouped-list";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { useAccount } from "@/lib/account/use-account";
-import { SAFETY_CHECKS_FOOTER, useSafetyChecks } from "@/lib/social/safety-checks";
 import { useSocialSession } from "@/lib/social/use-social-session";
 
 export function AccountSection() {
-  const { account, busy, error, signOut, deleteAccount } = useAccount();
-  const [operation, setOperation] = useState<"sign-out" | "delete">();
-  async function disconnect(remove: boolean) {
-    setOperation(remove ? "delete" : "sign-out");
-    try {
-      await (remove ? deleteAccount() : signOut());
-    } finally {
-      setOperation(undefined);
-    }
-  }
+  const { account, busy, operation, error, deviceFailed, signOut, deleteAccount } = useAccount();
+  const deleting = operation === "auth.delete_account";
   const confirmDelete = (title: string, message: string, action: string) =>
     Alert.alert(title, message, [
       { text: "Cancel", style: "cancel" },
@@ -34,13 +23,15 @@ export function AccountSection() {
         text: action,
         style: "destructive",
         onPress: () => {
-          void disconnect(true);
+          void deleteAccount();
         },
       },
     ]);
   const session = useSocialSession();
-  const checks = useSafetyChecks({ safetyChecks: account?.safetyChecks === true });
   const profileRequired = session.status === "profile-required";
+  // Offline or after a failed account check, the account query never resolves; offer sign-in instead of an endless
+  // indicator.
+  const accountUnreachable = session.offline || session.status === "error" || deviceFailed;
   const status = error ? <GroupedFooter tone="destructive">{error}</GroupedFooter> : undefined;
   if (!account?.linked) {
     return (
@@ -51,11 +42,11 @@ export function AccountSection() {
         <GroupedButtons
           footer={status}
           textActions={
-            (account || operation === "delete") && (
+            (account || deleting) && (
               <ListButton
                 label="Delete my data"
                 variant="text"
-                busy={operation === "delete"}
+                busy={deleting}
                 destructive
                 disabled={busy}
                 onPress={() =>
@@ -72,8 +63,7 @@ export function AccountSection() {
           <ListButton
             label="Sign in"
             variant="filled"
-            // Offline, the account query never resolves; offer sign-in instead of an endless indicator.
-            busy={(account === undefined && !session.offline) || (busy && operation !== "delete")}
+            busy={(account === undefined && !accountUnreachable) || (busy && !deleting)}
             disabled={busy}
             onPress={() => router.push(signInRoute("account"))}
           />
@@ -101,20 +91,12 @@ export function AccountSection() {
           <NavigationRow label="Blocked People" onPress={() => router.push("/blocked-people")} />
         )}
       </GroupedSection>
-      <GroupedSection footer={<GroupedFooter>{SAFETY_CHECKS_FOOTER}</GroupedFooter>}>
-        <Switch
-          label="Safety checks"
-          value={checks.enabled}
-          disabled={busy || checks.busy || session.offline || !session.accountReady}
-          onValueChange={(on) => void (on ? checks.turnOn() : checks.turnOff())}
-        />
-      </GroupedSection>
       <GroupedButtons
         textActions={
           <ListButton
             label="Delete account"
             variant="text"
-            busy={operation === "delete"}
+            busy={deleting}
             destructive
             disabled={busy}
             onPress={() =>
@@ -129,7 +111,7 @@ export function AccountSection() {
       >
         <ListButton
           label="Sign out"
-          busy={operation === "sign-out"}
+          busy={operation === "auth.sign_out"}
           disabled={busy}
           onPress={() =>
             Alert.alert(
@@ -141,7 +123,7 @@ export function AccountSection() {
                   text: "Sign Out",
                   style: "destructive",
                   onPress: () => {
-                    void disconnect(false);
+                    void signOut();
                   },
                 },
               ],

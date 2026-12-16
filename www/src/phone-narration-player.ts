@@ -1,9 +1,9 @@
-import HlsPlayer from "hls.js";
+import HlsPlayer, { Events } from "hls.js";
 
 import type { PageNarration } from "../server/narration.ts";
 
-// Between the phone's reports the page seeks back to its position only past this drift, so buffering hiccups don't
-// cause audible skips; a new report, such as a play, pause or seek, lines it up closer.
+// On sync ticks and the phone's renewals the page seeks back to its position only past this drift, so buffering hiccups
+// and report delivery jitter don't cause audible skips; a report that plays, pauses or changes rate lines it up closer.
 const DRIFT_SECONDS = 1;
 const REPORT_DRIFT_SECONDS = 0.2;
 const CHECK_MS = 2000;
@@ -18,18 +18,23 @@ export function followPhone(audio: HTMLAudioElement, apiRoot: string) {
 
   const sync = (drift: number) => {
     if (!target) return;
+    const sinceReport = performance.now() - receivedAt;
+    const lease = target.leaseMs ?? Number.POSITIVE_INFINITY;
     if (target.src !== src) {
-      void load(target).catch(() => undefined);
+      if (sinceReport < lease) void load(target).catch(() => undefined);
+      else if (hls) unload();
       return;
     }
     if (audio.readyState < audio.HAVE_METADATA) return;
-    const elapsed = target.playing ? ((performance.now() - receivedAt) / 1000) * target.rate : 0;
+    // A phone that stops renewing a playing report has stopped or stalled, so the page holds where the lease ran out.
+    const playing = target.playing && sinceReport < lease;
+    const elapsed = target.playing ? (Math.min(sinceReport, lease) / 1000) * target.rate : 0;
     audio.playbackRate = target.rate;
     if (Math.abs(audio.currentTime - (target.position + elapsed)) > drift) {
       audio.currentTime = target.position + elapsed;
     }
-    if (target.playing && audio.paused) void audio.play().catch(() => undefined);
-    if (!target.playing && !audio.paused) audio.pause();
+    if (playing && audio.paused) void audio.play().catch(() => undefined);
+    if (!playing && !audio.paused) audio.pause();
   };
 
   const unload = () => {
@@ -49,9 +54,14 @@ export function followPhone(audio: HTMLAudioElement, apiRoot: string) {
     const url = `${apiRoot}/${next}`;
     // oxlint-disable-next-line import/no-named-as-default-member -- hls.js types declare only the default export.
     if (live && HlsPlayer.isSupported()) {
-      hls = new HlsPlayer({ startPosition: position });
-      hls.loadSource(url);
-      hls.attachMedia(audio);
+      const player = new HlsPlayer({ startPosition: position });
+      hls = player;
+      // hls.js stops loading after a fatal error; forgetting the source lets the next report or sync tick reload it.
+      player.on(Events.ERROR, (_event, { fatal }) => {
+        if (fatal && hls === player) src = undefined;
+      });
+      player.loadSource(url);
+      player.attachMedia(audio);
     } else if (live) {
       audio.src = url;
     } else {
@@ -78,13 +88,19 @@ export function followPhone(audio: HTMLAudioElement, apiRoot: string) {
   const timer = setInterval(() => sync(DRIFT_SECONDS), CHECK_MS);
   return {
     follow(next: PageNarration) {
+      const renewal =
+        target !== null
+        && next !== null
+        && next.src === target.src
+        && next.playing === target.playing
+        && next.rate === target.rate;
       target = next;
       receivedAt = performance.now();
       if (!next) {
         src = undefined;
         unload();
       }
-      sync(REPORT_DRIFT_SECONDS);
+      sync(renewal ? DRIFT_SECONDS : REPORT_DRIFT_SECONDS);
     },
     stop() {
       clearInterval(timer);

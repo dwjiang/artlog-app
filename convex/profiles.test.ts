@@ -148,7 +148,6 @@ it("has one winner for simultaneous username requests and never replaces an exis
 it("normalizes accents, case, and whitespace; paginates bounded public allowlists", async () => {
   const { t, account } = await fixture();
   const a = await account("a");
-  await a.as.mutation(api.accounts.setSafetyChecks, { enabled: true });
   const profile = await a.as.action(api.profiles.create, {
     username: "elodie_art",
     name: " Élodie  Martin ",
@@ -209,7 +208,6 @@ it.each([
 it("lets OpenAI judge bios when creating and editing a profile, with the word list as fallback", async () => {
   const { account } = await fixture();
   const user = await account("a");
-  await user.as.mutation(api.accounts.setSafetyChecks, { enabled: true });
   await expect(
     user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: "shit art only" }),
   ).rejects.toMatchObject({ data: { code: "profile_not_allowed" } });
@@ -237,32 +235,24 @@ it("lets OpenAI judge bios when creating and editing a profile, with the word li
   }
 });
 
-it("posts a bio only with safety checks on, and never resends one that hasn't changed", async () => {
+it("checks a bio whatever the account's safety-checks answer, and never resends one that hasn't changed", async () => {
   const { account } = await fixture();
   const user = await account("a");
+  await user.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
   vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
   const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
   vi.stubGlobal("fetch", fetchMock);
   try {
-    await expect(
-      user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: "Prints" }),
-    ).rejects.toMatchObject({ data: { code: "safety_checks_off" } });
-    await user.as.action(api.profiles.create, { username: "reader", name: "Reader" });
-    await expect(user.as.action(api.profilePhotos.save, { name: "Reader", bio: "Prints" })).rejects.toMatchObject({
-      data: { code: "safety_checks_off" },
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    await user.as.mutation(api.accounts.setSafetyChecks, { enabled: true });
-    await user.as.action(api.profilePhotos.save, { name: "Reader", bio: "Prints" });
+    await user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: "Prints" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    await user.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
     await expect(user.as.action(api.profilePhotos.save, { name: "Reader R.", bio: "Prints" })).resolves.toMatchObject({
       name: "Reader R.",
       bio: "Prints",
     });
     await expect(user.as.action(api.profilePhotos.save, { name: "Reader" })).resolves.toMatchObject({ bio: "Prints" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    await user.as.action(api.profilePhotos.save, { name: "Reader", bio: "Prints and posters" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -751,3 +741,48 @@ it("embeds the viewer’s relationship in browse lists and leaves guests without
     [pb.profileId]: undefined,
   });
 });
+
+it.each(["deactivated", "removed", "deleted"] as const)(
+  "hides a %s profile from every reader of other people's profiles",
+  async (state) => {
+    const t = harness();
+    const viewer = await socialUser(t, "Viewer");
+    const person = await socialUser(t, "Hidden");
+    await befriend(viewer, person);
+    const listed = (rows: { profileId: Id<"profiles"> }[] | null) =>
+      !!rows?.some((row) => row.profileId === person.profileId);
+    const board = async (audience: "friends" | "global") =>
+      (await viewer.as.query(api.leaderboards.list, { metric: "visits", audience })).rows.map((row) => row.profile);
+    const readers = async () => ({
+      page: (await t.query(api.profiles.getPublic, { profileId: person.profileId })) !== null,
+      search: listed((await viewer.as.query(api.profiles.search, { query: "Hidden" })).page),
+      discover: listed((await viewer.as.query(api.profiles.discover, {})).page),
+      friends: listed(await viewer.as.query(api.profiles.friends, { profileId: viewer.profileId })),
+      friendsBoard: listed(await board("friends")),
+      globalBoard: listed(await board("global")),
+    });
+    const everywhere = (shown: boolean) => ({
+      page: shown,
+      search: shown,
+      discover: shown,
+      friends: shown,
+      friendsBoard: shown,
+      globalBoard: shown,
+    });
+    expect(await readers()).toEqual(everywhere(true));
+    if (state === "deactivated") {
+      await t.run((ctx) => ctx.db.patch("profiles", person.profileId, { active: false }));
+    } else if (state === "removed") {
+      const { reportId } = await viewer.as.mutation(api.reports.submit, {
+        target: { kind: "profile", profileId: person.profileId },
+        reason: "harassment",
+      });
+      await t.run((ctx) =>
+        ctx.db.patch("profiles", person.profileId, { removal: { reportId, removedAt: Date.now() } }),
+      );
+    } else {
+      await t.run((ctx) => ctx.db.delete("accounts", person.accountId));
+    }
+    expect(await readers()).toEqual(everywhere(false));
+  },
+);

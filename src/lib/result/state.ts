@@ -56,9 +56,11 @@ export function selectResultCandidates(
   };
 }
 
+/** `identifyStalled`: the scan has stayed pending past the identify stall limit while online (useIdentifyStalled). */
 export function toResultViewState(
   scan: ScanResult | Error | undefined,
   selection: ResultSelection = {},
+  identifyStalled = false,
 ): ResultViewState {
   if (scan === undefined) {
     return { kind: "loading", runnerUps: [], editable: false };
@@ -80,7 +82,9 @@ export function toResultViewState(
     };
   }
   if (scan.status === "pending") {
-    return { kind: "loading", runnerUps: [], editable: false };
+    return identifyStalled
+      ? { kind: "failed", runnerUps: [], editable: false }
+      : { kind: "loading", runnerUps: [], editable: false };
   }
   if (scan.confirmed) {
     return {

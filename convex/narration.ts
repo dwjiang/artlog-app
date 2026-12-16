@@ -17,8 +17,16 @@ import {
 import { SPEECH_INSTRUCTIONS, SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, env, httpAction, internalAction, internalQuery, type ActionCtx } from "./_generated/server";
-import { CLAIM_MS, FAILED_RESEARCH_RETRY_MS, researchArtwork } from "./docent";
+import {
+  action,
+  env,
+  httpAction,
+  internalAction,
+  internalQuery,
+  type ActionCtx,
+  type MutationCtx,
+} from "./_generated/server";
+import { researchArtwork, researchRun, researchWanted } from "./docent";
 import { internalMutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice, requireDeviceFromAction } from "./lib/auth";
@@ -78,15 +86,13 @@ export function narrationResearch(
   content: Doc<"artworkContent"> | null,
   now = Date.now(),
 ): NarrationResearch {
-  if (artwork.retiredAt || artwork.identityStatus !== "established" || artwork.factSheetNeedsReview) {
-    return "unavailable";
-  }
+  const run = researchRun(artwork, now);
+  if (run.state === "closed") return "unavailable";
   if (content?.factSheet?.length) return narratable(guideResearch(content.factSheet)) ? "ready" : "unavailable";
-  if (artwork.enrichClaimedAt !== undefined && artwork.enrichClaimedAt > now - CLAIM_MS) return "writing";
-  // A play would pay for the same failed research again; the story's "Try again" can.
-  const failedRecently =
-    artwork.docentFailedAt !== undefined && artwork.docentFailedAt > now - FAILED_RESEARCH_RETRY_MS;
-  return failedRecently || artwork.docentNoSources ? "unavailable" : "missing";
+  if (run.state === "claimed") return "writing";
+  // A play would pay for the same failed research again; the story's "Try again" can. Written prose is never
+  // researched again, so a play could not start a run for it.
+  return !content?.docent?.en?.length && researchWanted(run, now) ? "missing" : "unavailable";
 }
 
 export const researchState = internalQuery({
@@ -119,8 +125,9 @@ async function awaitResearch(
   let run: Promise<void> | undefined;
   let done = false;
   let failure: { error: unknown } | undefined;
+  let state: NarrationResearch | undefined;
   for (let waited = 0; waited < RESEARCH_WAIT_MS; waited += 250) {
-    const state = await ctx.runQuery(internal.narration.researchState, { artworkId });
+    state = await ctx.runQuery(internal.narration.researchState, { artworkId });
     if (state === "missing" && !run) {
       run = researchArtwork(ctx, artworkId, deviceId)
         .catch((error: unknown) => {
@@ -134,6 +141,9 @@ async function awaitResearch(
     }
     await Promise.race(run && !done ? [sleep(250), run] : [sleep(250)]);
   }
+  // The action awaits its own run before it ends anyway, so past the wait it narrates what that run saves
+  // instead of refusing first.
+  if (state === "writing" && run) await run;
   // The written docent can fail after valid research was saved for this independent guide. The run is
   // returned inside an object: an async function would otherwise wait for the promise it returns.
   if (failure && (await ctx.runQuery(internal.narration.researchState, { artworkId })) !== "ready") {
@@ -222,20 +232,52 @@ export const scripted = internalMutation({
   },
 });
 
-// A render that crashed before its script never released its claim, and the work would show its transcript as
-// being written forever. A renewed claim is checked again when its new lease ends.
+// Ends a claim that will not store its file and releases the claim's files. The script and its failure count
+// stay while the research and opening they were written from are current, so a later play pays only for what
+// is missing and still gives up on a script that keeps failing.
+async function releaseClaim(
+  ctx: MutationCtx,
+  entry: Doc<"narrationAudio">,
+  artwork: Doc<"artworks"> | null,
+  failed?: boolean,
+) {
+  if (artwork && narrationCurrent(entry, artwork)) {
+    const evidence = audioEvidenceOf(entry);
+    // A cut-off stream stays privately reportable for a day, including after a retry.
+    if (evidence) {
+      await ctx.db.insert("narrationFailures", { ...evidence, expiresAt: Date.now() + 24 * 60 * 60_000 });
+    }
+  }
+  // The row must drop its references before the files can go; the reference count holds them.
+  if (artwork && (entry.sentences || failed || entry.scriptFailures !== undefined) && scriptCurrent(entry, artwork)) {
+    await ctx.db.patch("narrationAudio", entry._id, {
+      claim: undefined,
+      claimedAt: undefined,
+      storageId: undefined,
+      segments: undefined,
+      ...(failed ? { scriptFailedAt: Date.now(), scriptFailures: (entry.scriptFailures ?? 0) + 1 } : {}),
+    });
+  } else {
+    await ctx.db.delete("narrationAudio", entry._id);
+  }
+  await releaseNarrationFiles(ctx, narrationFiles(entry));
+}
+
+// A render that crashed before storing its file never released its claim: the work would show its transcript
+// as being written, or its playlist as still growing, forever. A claim renewed since is checked again when its
+// new lease ends.
 export const expireClaim = internalMutation({
   args: { artworkId: v.id("artworks"), claim: v.string() },
   returns: v.null(),
   handler: async (ctx, { artworkId, claim }) => {
     const entry = await narrationEntry(ctx, artworkId);
-    if (entry?.claim !== claim || entry.sentences || entry.claimedAt === undefined) return null;
+    if (entry?.claim !== claim || entry.storageId || entry.claimedAt === undefined) return null;
     const left = entry.claimedAt + LEASE_MS - Date.now();
     if (left > 0) {
       await ctx.scheduler.runAfter(left, internal.narration.expireClaim, { artworkId, claim });
       return null;
     }
-    await ctx.db.patch("narrationAudio", entry._id, { claim: undefined, claimedAt: undefined });
+    await releaseClaim(ctx, entry, await ctx.db.get("artworks", artworkId));
     return null;
   },
 });
@@ -265,7 +307,12 @@ export const appendSegment = internalMutation({
       return false;
     }
     await retainFile(ctx, added.storageId, true);
-    await ctx.db.patch("narrationAudio", entry._id, { segments: [...(entry.segments ?? []), added] });
+    // Each segment renews the lease: a stream still speaking is joined rather than taken over, and one that
+    // stopped is released once a lease passes without another.
+    await ctx.db.patch("narrationAudio", entry._id, {
+      segments: [...(entry.segments ?? []), added],
+      claimedAt: Date.now(),
+    });
     return true;
   },
 });
@@ -290,28 +337,7 @@ export const finish = internalMutation({
       return null;
     }
     if (storageId) await fileStorage.delete(ctx, storageId);
-    if (entry?.claim === claim) {
-      if (!storageId && artwork && narrationCurrent(entry, artwork)) {
-        const evidence = audioEvidenceOf(entry);
-        // A cut-off stream stays privately reportable for a day, including after a retry.
-        if (evidence) {
-          await ctx.db.insert("narrationFailures", { ...evidence, expiresAt: Date.now() + 24 * 60 * 60_000 });
-        }
-      }
-      // The row must drop its references before the files can go; the reference count holds them.
-      if (artwork && (entry.sentences || failed) && scriptCurrent(entry, artwork)) {
-        await ctx.db.patch("narrationAudio", entry._id, {
-          claim: undefined,
-          claimedAt: undefined,
-          storageId: undefined,
-          segments: undefined,
-          ...(failed ? { scriptFailedAt: Date.now(), scriptFailures: (entry.scriptFailures ?? 0) + 1 } : {}),
-        });
-      } else {
-        await ctx.db.delete("narrationAudio", entry._id);
-      }
-      await releaseNarrationFiles(ctx, narrationFiles(entry));
-    }
+    if (entry?.claim === claim) await releaseClaim(ctx, entry, artwork, failed);
     return null;
   },
 });

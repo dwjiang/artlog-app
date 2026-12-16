@@ -1,6 +1,6 @@
 import type { MuseumManifest, MuseumSummary } from "@/shared/offline/types";
 
-import type { MuseumDownload, LocalPackage } from "./model";
+import { withoutPending, type MuseumDownload, type LocalPackage } from "./model";
 
 export type DownloadSnapshot = {
   catalog: MuseumSummary[];
@@ -31,6 +31,7 @@ export class MuseumDownloadsController {
   private listeners = new Set<() => void>();
   private jobs = new Map<string, AbortController>();
   private hydration?: Promise<void>;
+  private refreshing?: Promise<void>;
   private writes = Promise.resolve();
   constructor(private deps: DownloadDependencies) {}
   subscribe = (listener: () => void) => {
@@ -54,6 +55,11 @@ export class MuseumDownloadsController {
     else delete downloads[id];
     await this.publish({ downloads });
   }
+  // As with a completed update, the row stops pointing at a folder before the folder goes.
+  private async dropPending(id: string, row: MuseumDownload) {
+    await this.row(id, withoutPending(row));
+    if (row.pending) this.deps.remove(row.pending.folder);
+  }
   hydrate = () =>
     (this.hydration ??= (async () => {
       const saved = await this.deps.read();
@@ -75,9 +81,12 @@ export class MuseumDownloadsController {
       for (const listener of this.listeners) listener();
       throw error;
     }));
-  refresh = async () => {
+  refresh = () =>
+    (this.refreshing ??= this.loadCatalog().finally(() => {
+      this.refreshing = undefined;
+    }));
+  private loadCatalog = async () => {
     await this.hydrate();
-    if (this.snapshot.loading) return;
     // Without this the first visit on a disconnected phone reads as "no museums exist" instead of "no signal".
     if (!(await this.deps.online())) {
       await this.publish({ error: "Connect to load museums." });
@@ -97,13 +106,21 @@ export class MuseumDownloadsController {
     }
   };
   start = async (museum: MuseumSummary): Promise<void> => {
-    await this.hydrate();
     if (this.jobs.has(museum.id)) return;
-    if (!(await this.deps.online())) throw new Error("Connect to download.");
-    if (this.jobs.has(museum.id)) return;
+    // Registered before any await so pauseAll also stops a start that is still hydrating or checking connectivity.
     const abort = new AbortController();
     this.jobs.set(museum.id, abort);
+    try {
+      await this.hydrate();
+      if (!(await this.deps.online())) throw new Error("Connect to download.");
+      await this.transfer(museum, abort);
+    } finally {
+      if (this.jobs.get(museum.id) === abort) this.jobs.delete(museum.id);
+    }
+  };
+  private transfer = async (museum: MuseumSummary, abort: AbortController) => {
     const current = () => this.jobs.get(museum.id) === abort && !abort.signal.aborted;
+    if (!current()) return;
     let row = this.snapshot.downloads[museum.id] ?? {
       museum,
       status: "paused" as const,
@@ -119,11 +136,7 @@ export class MuseumDownloadsController {
       if (!current()) return;
       if (!manifest) throw new Error("unavailable");
       if (row.active?.manifest.version === manifest.version) {
-        await this.row(museum.id, {
-          ...row,
-          status: "ready",
-          error: undefined,
-        });
+        await this.dropPending(museum.id, row);
         return;
       }
       if (row.pending?.manifest.version !== manifest.version) {
@@ -172,8 +185,6 @@ export class MuseumDownloadsController {
             : "failed";
       if (!current()) return;
       await this.row(museum.id, { ...row, status: "paused", error });
-    } finally {
-      if (this.jobs.get(museum.id) === abort) this.jobs.delete(museum.id);
     }
   };
   pause = async (id: string) => {
@@ -190,18 +201,7 @@ export class MuseumDownloadsController {
   cancel = async (id: string) => {
     await this.pause(id);
     const row = this.snapshot.downloads[id];
-    if (row?.pending) this.deps.remove(row.pending.folder);
-    await this.row(
-      id,
-      row?.active
-        ? {
-            museum: row.museum,
-            active: row.active,
-            status: "ready",
-            completed: row.active.manifest.chunks.length,
-          }
-        : undefined,
-    );
+    if (row) await this.dropPending(id, row);
   };
   remove = async (id: string) => {
     await this.pause(id);

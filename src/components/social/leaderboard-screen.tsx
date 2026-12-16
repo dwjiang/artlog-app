@@ -18,6 +18,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { useAccount } from "@/lib/account/use-account";
+import { needsToJoin } from "@/lib/social/social-status";
 import { useLeaderboardChoice, type LeaderboardChoice } from "@/lib/social/use-leaderboard-choice";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
@@ -32,11 +33,12 @@ export function LeaderboardScreen() {
   const session = useSocialSession();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.4;
-  const { choice, changeChoice, error: preferenceError } = useLeaderboardChoice();
+  const { choice, loaded, changeChoice, error: preferenceError } = useLeaderboardChoice();
   const { audience, metric } = choice;
   const ready = session.status === "ready";
-  const guest = session.status === "signed-out" || session.status === "profile-required";
-  const canBrowse = ready || (audience === "global" && guest);
+  const guest = needsToJoin(session.status);
+  // The stored choice decides which board and gate open, so neither shows before it arrives.
+  const canBrowse = loaded && (ready || (audience === "global" && guest));
   const board = useSocialQuery(api.leaderboards.list, canBrowse ? choice : "skip", session.key);
   const participation = useSocialQuery(api.leaderboards.preference, ready ? {} : "skip", session.key);
   const [participationOpen, setParticipationOpen] = useState(false);
@@ -49,7 +51,7 @@ export function LeaderboardScreen() {
     }
   }
   const rows = board.data?.rows ?? [];
-  const opening = canBrowse && !board.data && !board.error && !board.refreshing;
+  const opening = !loaded || (canBrowse && !board.data && !board.error && !board.refreshing);
   const list = useRef<FlatList<(typeof rows)[number]>>(null);
   const room = usePaneRoom(list, { empty: rows.length === 0 });
   usePaneSwitch(`${audience}:${metric}`, () => room);
@@ -58,7 +60,8 @@ export function LeaderboardScreen() {
     refreshing: board.refreshing,
     onRefresh: board.refresh,
   });
-  const visibility = participation.data ?? "off";
+  // A preference that hasn't loaded isn't assumed to be "off".
+  const outside = guest || participation.data === "off";
   const unit = metric === "visits" ? "visit" : "artwork";
   const filter = (update: Partial<LeaderboardChoice>) => {
     changeChoice(update);
@@ -68,7 +71,7 @@ export function LeaderboardScreen() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
           icon="person.2.badge.gearshape"
-          accessibilityLabel={visibility === "off" ? "Join the leaderboard" : "Manage participation"}
+          accessibilityLabel={outside ? "Join the leaderboard" : "Manage participation"}
           tintColor={Gallery.ink}
           hidden={!ready && !guest}
           onPress={manageParticipation}
@@ -145,7 +148,9 @@ export function LeaderboardScreen() {
           );
         }}
         ListEmptyComponent={
-          !canBrowse ? (
+          !loaded ? (
+            <LeaderboardSkeleton />
+          ) : !canBrowse ? (
             guest ? (
               <EmptyState
                 title={

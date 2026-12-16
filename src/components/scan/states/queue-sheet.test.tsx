@@ -110,6 +110,31 @@ it("discards only after confirmation and keeps the sheet usable after a failure"
   alert.mockRestore();
 });
 
+it("leaves a row idle when its discard fails after another row’s retry settled", async () => {
+  const alert = jest.spyOn(Alert, "alert");
+  mockItems = [row("draft", "identified", 2), row("bad", "failed", 1)];
+  let failDiscard!: (error: Error) => void;
+  mockDiscard.mockReturnValueOnce(
+    new Promise((_resolve, fail) => {
+      failDiscard = fail;
+    }),
+  );
+  await renderSheet();
+  await fireEvent.press(screen.getAllByRole("button", { name: "Discard Scan" })[0]);
+  const confirmation = alert.mock.calls[0][2]?.find((button) => button.style === "destructive");
+  await act(async () => {
+    confirmation?.onPress?.();
+  });
+  expect(screen.getByLabelText("Discarding scan…")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: RETRY_ROW }));
+  expect(mockRetry).toHaveBeenCalledWith("bad");
+  await act(() => failDiscard(new Error("File unavailable")));
+  expect(screen.queryByLabelText("Retrying…")).toBeNull();
+  expect(screen.queryByLabelText("Discarding scan…")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Discard Scan" })[0]).toBeEnabled();
+  alert.mockRestore();
+});
+
 it("lists the waiting scans with their status, closes itself and opens the tapped card", async () => {
   mockItems = [row("old", "queued", 40), row("mid", "identifying", 3), row("bad", "failed", 1)];
   await renderSheet();

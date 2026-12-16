@@ -352,3 +352,86 @@ it("reports a failed read started before the session allowed it only once it is 
   await view.rerender({ report: true });
   expect(reportError).toHaveBeenCalledWith(failure, "social.query.profiles:search");
 });
+
+it("keeps a delivered result on screen when the pull-to-refresh read fails, until the subscription answers", async () => {
+  const alex = page("alex", null, true).page[0];
+  mockResults.first = alex;
+  mockHttpQuery.mockRejectedValue(new TypeError("Network request failed"));
+  const view = await renderHook(() =>
+    useSocialQuery(api.profiles.getPublic, { profileId: "alex" as never }, "account-a"),
+  );
+  mockResults = {};
+  await act(() => view.result.current.refresh());
+  expect(Object.keys(mockRequests)).toHaveLength(1);
+  expect(view.result.current.data).toEqual(alex);
+  expect(view.result.current.error).toBeUndefined();
+  expect(view.result.current.refreshing).toBe(true);
+  mockResults.first = { ...alex, name: "Alex Chen" };
+  await view.rerender(undefined);
+  expect(view.result.current.data).toMatchObject({ name: "Alex Chen" });
+  expect(view.result.current.refreshing).toBe(false);
+});
+
+it("keeps delivered pages on screen when the pull-to-refresh read fails, until the first page answers", async () => {
+  mockResults = { first: page("alex", "next"), next: page("bea", null, true) };
+  mockHttpQuery.mockRejectedValue(new TypeError("Network request failed"));
+  const view = await renderHook(() =>
+    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
+  );
+  await act(() => view.result.current.loadMore());
+  mockResults = {};
+  await act(() => view.result.current.refresh());
+  expect(view.result.current.items.map((profile) => profile.name)).toEqual(["alex", "bea"]);
+  expect(view.result.current.error).toBeUndefined();
+  expect(view.result.current.refreshing).toBe(true);
+  mockResults = { first: page("cleo", null, true) };
+  await view.rerender(undefined);
+  expect(view.result.current.items.map((profile) => profile.name)).toEqual(["cleo"]);
+  expect(view.result.current.refreshing).toBe(false);
+});
+
+it("shows a page requested after a failed refresh as loading, not as failed", async () => {
+  mockHttpQuery.mockRejectedValue(new TypeError("Network request failed"));
+  const view = await renderHook(() =>
+    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
+  );
+  await act(() => view.result.current.refresh());
+  expect(view.result.current.error).toBeInstanceOf(TypeError);
+  mockResults = { first: page("alex", "next") };
+  await view.rerender(undefined);
+  await act(() => view.result.current.loadMore());
+  expect(view.result.current.items.map((profile) => profile.name)).toEqual(["alex"]);
+  expect(view.result.current.error).toBeUndefined();
+  expect(view.result.current.loading).toBe(true);
+});
+
+it("finishes a refresh when the account changes under a scope shared by every account", async () => {
+  switchOwner("account:a");
+  mockResults.first = page("alex", null, true).page[0];
+  let fail!: (error: Error) => void;
+  mockHttpQuery.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  const view = await renderHook(() =>
+    useSocialQuery(api.profiles.getPublic, { profileId: "alex" as never }, "explore"),
+  );
+  await act(() => view.result.current.refresh());
+  expect(mockRequests).toEqual({});
+  await act(() => switchOwner("account:b"));
+  await act(() => fail(new Error("Unexpected refresh failure")));
+  expect(view.result.current.refreshing).toBe(false);
+  expect(view.result.current.error).toBeUndefined();
+  expect(Object.keys(mockRequests)).toHaveLength(1);
+  expect(reportError).not.toHaveBeenCalled();
+  mockHttpQuery.mockResolvedValue(undefined);
+  await act(() => view.result.current.refresh());
+  expect(mockHttpQuery).toHaveBeenCalledTimes(2);
+});
+
+it("marks a pager without arguments as skipped", async () => {
+  const view = await renderHook(() => useCursorPages(api.profiles.search, "skip", "account-a", select, identify));
+  expect(view.result.current).toMatchObject({ skipped: true, loading: false, done: false, canLoadMore: false });
+});

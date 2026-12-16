@@ -1,4 +1,4 @@
-import { CaptureController, STEADY_CAPTURE_MS } from "./capture-controller";
+import { canDetect, canStart, CaptureController, STEADY_CAPTURE_MS } from "./capture-controller";
 import type { DeviceMotion } from "./device-motion";
 import { MISS_GRACE_MS, previewQuad, STABLE_WINDOW_MS, toCorners, type FrameSize } from "./rectangle";
 import type { Quad } from "./stages";
@@ -368,6 +368,57 @@ it("blocks scanning on results and starts a fresh session on return", () => {
   expect(hold(controller, 1800)).toBeDefined();
 });
 
+it("moves an attempt through processing, revealing and result only in order", () => {
+  const controller = new CaptureController();
+  const attempt = controller.begin("camera")!;
+  controller.revealing(attempt);
+  expect(controller.result(attempt)).toBe(false);
+  expect(controller.getSnapshot().phase).toBe("capturing");
+  controller.processing(attempt);
+  controller.processing(attempt);
+  expect(controller.getSnapshot().phase).toBe("processing");
+  controller.revealing(attempt);
+  expect(controller.getSnapshot().phase).toBe("revealing");
+  expect(controller.result(attempt)).toBe(true);
+  controller.processing(attempt);
+  controller.revealing(attempt);
+  expect(controller.getSnapshot().phase).toBe("result");
+});
+
+it("keeps a failure on screen when the failed attempt's reveal finishes loading late", () => {
+  const controller = new CaptureController();
+  const attempt = controller.begin("camera")!;
+  controller.processing(attempt);
+  controller.fail(attempt, "Adjust the angle to reduce glare");
+  controller.revealing(attempt);
+  expect(controller.result(attempt)).toBe(false);
+  expect(controller.getSnapshot()).toMatchObject({
+    phase: "retry",
+    message: "Adjust the angle to reduce glare",
+    rearm: "shutter",
+  });
+  controller.finish(attempt);
+  expect(controller.begin("camera")).toBeDefined();
+});
+
+it("lets the shutter, an import or live detection start only once no attempt is unwinding or on screen", () => {
+  const controller = new CaptureController();
+  expect([canStart(controller.getSnapshot()), canDetect(controller.getSnapshot())]).toEqual([true, true]);
+  const attempt = controller.begin("library")!;
+  controller.reset();
+  expect(controller.getSnapshot().phase).toBe("searching");
+  expect([canStart(controller.getSnapshot()), canDetect(controller.getSnapshot())]).toEqual([false, false]);
+  controller.finish(attempt);
+  const failedImport = controller.begin("library")!;
+  controller.fail(failedImport, "Fit all corners");
+  controller.finish(failedImport);
+  expect([canStart(controller.getSnapshot()), canDetect(controller.getSnapshot())]).toEqual([true, false]);
+  const failedShot = controller.begin("camera")!;
+  controller.fail(failedShot, "Adjust the angle to reduce glare");
+  controller.finish(failedShot);
+  expect([canStart(controller.getSnapshot()), canDetect(controller.getSnapshot())]).toEqual([true, true]);
+});
+
 it("holds a failed import until the user chooses another photo or uses the camera", () => {
   const controller = new CaptureController();
   const attempt = controller.begin("library")!;
@@ -393,7 +444,10 @@ describe("holding the phone still", () => {
   it.each(["canceled import", "result", "focus loss"])("rearms for a new scan after %s", (reason) => {
     const controller = new CaptureController();
     const attempt = controller.begin(reason === "canceled import" ? "library" : "camera")!;
-    if (reason === "result") controller.result(attempt);
+    if (reason === "result") {
+      controller.processing(attempt);
+      controller.result(attempt);
+    }
     controller.finish(attempt);
     if (reason === "focus loss") controller.setActive(false);
     controller.reset();

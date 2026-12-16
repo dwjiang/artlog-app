@@ -71,13 +71,13 @@ export function LocalVisitGalleryArtwork({
   artist,
   photoCount,
   path,
-  syncing = false,
+  syncing,
 }: {
   title: string;
   artist: string | null;
   photoCount: number;
   path: string | null;
-  syncing?: boolean;
+  syncing?: string | false | null;
 }) {
   const [image, setImage] = useState<{ path: string | null; ratio: number }>();
   const ratio = image?.path === path ? image.ratio : 1;

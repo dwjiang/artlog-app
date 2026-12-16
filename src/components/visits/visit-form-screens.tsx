@@ -49,19 +49,32 @@ export function VisitCreateScreen() {
   }>();
   return <CreateForm key={`${owner}:${savedId ?? ""}:${venueId ?? ""}`} savedId={savedId} initialVenueId={venueId} />;
 }
+type CreateMuseum = { status: "loading" } | { status: "searching" } | { status: "chosen"; venue: VenueRow };
+type CreateDraft = { museum: CreateMuseum; date: string };
+
+// The device may already be on a later calendar day than the museum.
+const withVenue = (draft: CreateDraft, venue: VenueRow, now: number): CreateDraft => ({
+  museum: { status: "chosen", venue },
+  date: museumDayAtMost(draft.date, venueTimeZone(venue), now),
+});
+
 function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenueId?: string }) {
-  const [venue, setVenue] = useState<VenueRow>();
   const [now] = useState(Date.now);
-  const [date, setDate] = useState(() => dateFromPicker(new Date(now)));
+  const [draft, setDraft] = useState<CreateDraft>(() => ({
+    museum: { status: initialVenueId ? "loading" : "searching" },
+    date: dateFromPicker(new Date(now)),
+  }));
+  const venue = draft.museum.status === "chosen" ? draft.museum.venue : undefined;
+  const { date } = draft;
   useEffect(() => {
     if (!initialVenueId) return;
     let active = true;
     void venueMetadataForIds([initialVenueId])
       .then((rows) => {
         const [row] = rows;
+        // A museum the person picked, or cleared with Change museum, wins over the one the form opened on.
         if (active && row) {
-          setVenue(row);
-          setDate((current) => museumDayAtMost(current, venueTimeZone(row), now));
+          setDraft((current) => (current.museum.status === "loading" ? withVenue(current, row, now) : current));
         }
       })
       .catch((cause) => reportError(cause, "visit.venue.load"));
@@ -90,9 +103,7 @@ function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenu
   const validDate = validVisitDate(date, timeZone, now);
   function chooseVenue(row: VenueRow) {
     setPicked(true);
-    setVenue(row);
-    // The device may already be on a later calendar day than the museum.
-    setDate((current) => museumDayAtMost(current, venueTimeZone(row), now));
+    setDraft((current) => withVenue(current, row, now));
   }
   async function save() {
     if (!venue || submitting.current || !validDate) return;
@@ -166,7 +177,11 @@ function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenu
           <View style={styles.card}>
             <Text style={styles.body}>{venue.name}</Text>
             <Text style={styles.caption}>{venueLocation(venue).location}</Text>
-            <GalleryButton label="Change museum" disabled={busy} onPress={() => setVenue(undefined)} />
+            <GalleryButton
+              label="Change museum"
+              disabled={busy}
+              onPress={() => setDraft((current) => ({ ...current, museum: { status: "searching" } }))}
+            />
           </View>
         ) : (
           <MuseumSearch onChoose={chooseVenue} disabled={busy} />
@@ -185,7 +200,7 @@ function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenu
             latest={today}
             onChange={(value) => {
               setPicked(true);
-              setDate(value);
+              setDraft((current) => ({ ...current, date: value }));
             }}
           />
         </View>
@@ -266,30 +281,33 @@ export function VisitMuseumScreen() {
     active.current = false;
     router.back();
   }
-  async function choose(row: VenueRow) {
+  // Only a pick needs the chooser open; its Retry still moves the visit after the chooser closes.
+  const moveTo = async (row: VenueRow) => {
     const session = captureOwner();
-    if (!active.current || !visit || busy || session.owner !== visit.owner) return;
-    if (row.id === visit.venueId) {
-      router.back();
-      return;
-    }
+    if (!visit || session.owner !== visit.owner) return;
     setBusy(true);
     try {
-      const timeZone = venueTimeZone(row);
       await move(visit.localId, {
         venueId: row.id,
         venueName: row.name,
-        timeZone,
-        visitedOn: museumDayAtMost(visit.visitedOn, timeZone),
+        timeZone: venueTimeZone(row),
       });
       if (active.current && session.isOwnerCurrent()) router.back();
     } catch (cause) {
       reportError(cause, "visit.move.museum");
-      if (session.isOwnerCurrent()) showErrorToast("Couldn’t change the museum.", () => void choose(row));
+      if (session.isOwnerCurrent()) showErrorToast("Couldn’t change the museum.", () => void moveTo(row));
     } finally {
-      if (session.isOwnerCurrent()) setBusy(false);
+      setBusy(false);
     }
-  }
+  };
+  const choose = async (row: VenueRow) => {
+    if (!active.current || !visit || busy || captureOwner().owner !== visit.owner) return;
+    if (row.id === visit.venueId) {
+      router.back();
+      return;
+    }
+    await moveTo(row);
+  };
   return (
     <>
       <CancelToolbar onPress={cancel} />

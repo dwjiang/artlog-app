@@ -105,6 +105,7 @@ import type * as lib_matchFollowUps from "../lib/matchFollowUps.js";
 import type * as lib_mentions from "../lib/mentions.js";
 import type * as lib_modelVersion from "../lib/modelVersion.js";
 import type * as lib_moderation from "../lib/moderation.js";
+import type * as lib_museumDiscovery from "../lib/museumDiscovery.js";
 import type * as lib_museumDownloadValidators from "../lib/museumDownloadValidators.js";
 import type * as lib_museumPhotos from "../lib/museumPhotos.js";
 import type * as lib_museumPicks from "../lib/museumPicks.js";
@@ -320,6 +321,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mentions": typeof lib_mentions;
   "lib/modelVersion": typeof lib_modelVersion;
   "lib/moderation": typeof lib_moderation;
+  "lib/museumDiscovery": typeof lib_museumDiscovery;
   "lib/museumDownloadValidators": typeof lib_museumDownloadValidators;
   "lib/museumPhotos": typeof lib_museumPhotos;
   "lib/museumPicks": typeof lib_museumPicks;

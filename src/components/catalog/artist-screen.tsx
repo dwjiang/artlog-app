@@ -14,6 +14,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
+import { catalogPageState } from "@/lib/catalog/catalog-page-state";
 import { useCatalogReady } from "@/lib/catalog/use-catalog-ready";
 import { useSavedCatalogWorks } from "@/lib/catalog/use-saved-catalog-works";
 import { isIOS26OrLater } from "@/lib/ios-version";
@@ -51,21 +52,22 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(artist.data?.name ?? "");
   const columns = gridColumns(2, width, fontScale);
   const tileWidth = Math.max(1, (width - Spacing.content * 2 - (columns - 1) * GAP) / columns);
+  const page = catalogPageState(artist, catalog);
 
-  if (!catalog.ready && catalog.offline) {
+  if (page === "offline") {
     return <State title="You’re offline." detail="Connect to open this artist." icon="wifi.slash" />;
   }
-  if (artist.error) {
+  if (page === "error") {
     return (
       <State
         title="Couldn’t load this artist."
         detail="Check your connection and try again."
         action="Try again"
-        onAction={artist.refresh}
+        onAction={catalog.error ? catalog.retry : artist.refresh}
       />
     );
   }
-  if (artist.data === null) {
+  if (page === "unavailable") {
     return <State title="Artist unavailable." detail="No works by this artist are in the catalog now." />;
   }
   const person = artist.data;
@@ -86,7 +88,7 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
     >
       <View style={{ marginTop: -raisedBy }}>
         <ProfileHeader
-          identity={person && { name: person.name, avatarPhotoUrl: person.coverUrl }}
+          identity={person ? { name: person.name, avatarPhotoUrl: person.coverUrl } : undefined}
           stats={[{ noun: "work", count: person?.workCount }]}
           headingRef={headingRef}
           onHeadingLayout={measureHeading}
@@ -110,17 +112,7 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
           </Grid>
         </Section>
       )}
-      <PageFooter
-        loading={works.loading}
-        error={works.error}
-        done={works.done}
-        count={works.items.length}
-        loadMore={works.loadMore}
-        refresh={works.refresh}
-        canLoadMore={works.canLoadMore}
-        noun="works"
-        skeleton="gallery"
-      />
+      <PageFooter {...works} count={works.items.length} noun="works" skeleton="gallery" />
     </SafeAreaScrollView>
   );
 }

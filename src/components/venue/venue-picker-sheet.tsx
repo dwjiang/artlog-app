@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/empty-state";
 import { EmptyMap } from "@/components/empty-state-art";
 import { ListIcon, ListRow, ListSection } from "@/components/list-row";
 import { LoadingRing } from "@/components/loading-ring";
+import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SearchField } from "@/components/search-field";
 import { ThemedText } from "@/components/themed-text";
@@ -22,7 +23,7 @@ import { playErrorHaptic } from "@/lib/ui/haptics";
 import { formatDistance } from "@/lib/venue/resolve";
 import { confirmVisitStarted } from "@/lib/venue/use-start-visit";
 import { useVenue, type VenueView } from "@/lib/venue/use-venue";
-import { useVenueSearch, type VenueSearch } from "@/lib/venue/use-venue-search";
+import { shownVenueSearch, useVenueSearch, type VenueSearchAnswer } from "@/lib/venue/use-venue-search";
 import { venueOptionKey, type VenueOption } from "@/lib/venue/venue-reducer";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -95,9 +96,10 @@ function ChooserSheet({
   const coordinates = useOptionCoordinates(picking ? options : []);
   const [location, requestLocation] = Location.useForegroundPermissions();
   const [query, setQuery] = useState("");
-  // The fitted sheet resizes to its content, so the last answer, or the nearby list (or map) before the first, stays up
-  // while the next query is searched rather than collapsing to a spinner and back on every keystroke.
-  const { latest: results, retry } = useVenueSearch(query, 200, { near: fix });
+  // The fitted sheet resizes to its content, so the last matches, or the nearby list (or map) before the first answer,
+  // stay up while the next query is searched rather than collapsing to a spinner and back on every keystroke.
+  const { search, retry } = useVenueSearch(query, 200, { near: fix });
+  const results = shownVenueSearch(search);
   const [busy, setBusy] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const searchInput = useRef<TextInputInstance>(null);
@@ -183,7 +185,9 @@ function ChooserSheet({
       onClear={() => setQuery("")}
     />
   );
-  const matches = results && (
+  // An earlier query's empty answer or failure gives way to the searching skeleton until the new query answers.
+  const searching = !results && search?.status === "pending" && !!search.previous;
+  const matches = results ? (
     <SearchMatches
       results={results}
       busy={busy}
@@ -192,12 +196,15 @@ function ChooserSheet({
         void choose(option);
       }}
     />
+  ) : (
+    searching && <ListSkeleton label="Searching museums…" rows={3} card />
   );
   const emptyDetail = keepVisit
     ? "Search by museum or city, or keep your current visit."
     : "Search by museum or city. You can also keep scanning without a museum.";
-  const locating = status === "locating" || asking;
-  const nearbyEmpty = !results && !locating && options.length === 0;
+  // Before the first fix nothing has been looked up yet, so the sheet waits rather than say none are nearby.
+  const locating = status === "idle" || status === "locating" || asking;
+  const nearbyEmpty = !results && !searching && !locating && options.length === 0;
   const endsVisit = starts && visit ? `Your visit to ${visit.venueName} ends when a new one starts.` : undefined;
   const leaveButton = (
     <GalleryButton
@@ -207,7 +214,9 @@ function ChooserSheet({
     />
   );
   if (picking) {
-    const selected = options.find((option) => venueOptionKey(option) === selectedKey);
+    // A new fix can drop the selected museum from the list; the nearest one is selected again, as when the sheet opened.
+    const selected = options.find((option) => venueOptionKey(option) === selectedKey) ?? options[0];
+    const selectedOptionKey = selected && venueOptionKey(selected);
     const pins = options.flatMap((option) => {
       const key = venueOptionKey(option);
       const coordinate = coordinates.get(key);
@@ -233,7 +242,7 @@ function ChooserSheet({
             label="Start visit"
             variant="filled"
             fullWidth
-            disabled={!selected || !!results}
+            disabled={!selected || !!results || searching}
             busy={!!busy}
             busyLabel="Starting…"
             onPress={() => {
@@ -266,11 +275,13 @@ function ChooserSheet({
             {endsVisit && ` ${endsVisit}`}
           </ThemedText>
           {searchField}
-          {results ? (
+          {results || searching ? (
             matches
           ) : (
             <>
-              {center && <MuseumMap center={center} pins={pins} selectedKey={selectedKey} onSelect={setSelectedKey} />}
+              {center && (
+                <MuseumMap center={center} pins={pins} selectedKey={selectedOptionKey} onSelect={setSelectedKey} />
+              )}
               <ListSection>
                 {options.map((option, index) => {
                   const key = venueOptionKey(option);
@@ -285,7 +296,7 @@ function ChooserSheet({
                       leading={<ListIcon name="building.columns" />}
                       accessory="check"
                       accessibilityRole="radio"
-                      selected={key === selectedKey}
+                      selected={key === selectedOptionKey}
                       disabled={!!busy}
                       onPress={() => setSelectedKey(key)}
                     />
@@ -313,7 +324,7 @@ function ChooserSheet({
       </ThemedText>
       {endsVisit && <ThemedText themeColor="textSecondary">{endsVisit}</ThemedText>}
       {searchField}
-      {results ? (
+      {results || searching ? (
         matches
       ) : locating ? (
         <LoadingRing accessibilityLabel="Locating your museum" />
@@ -386,19 +397,19 @@ function ChooserSheet({
   );
 }
 
-/** The latest search answer; a museum or place chosen here is picked by hand, so it stands for the museum's day. */
+/** The search answer shown; a museum or place chosen here is picked by hand, so it stands for the museum's day. */
 function SearchMatches({
   results,
   busy,
   onRetry,
   onChoose,
 }: {
-  results: VenueSearch & { query: string };
+  results: VenueSearchAnswer;
   busy?: string;
   onRetry: () => void;
   onChoose: (option: VenueOption) => void;
 }) {
-  if (results.failed) {
+  if (results.status === "failed") {
     return (
       <View style={styles.failure}>
         <ThemedText themeColor="error" accessibilityRole="alert">

@@ -3,7 +3,7 @@ import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { deleteUnreferencedAlbumPhoto, deleteUnreferencedPhoto } from "./collectionPhotos";
 import { fileStorage } from "./fileStorage";
-import { changeCommentLikes, changeEngagement, engagement } from "./visitReactions";
+import { deleteCommentLike, deleteVisitComment, deleteVisitLike, engagement } from "./visitReactions";
 
 const BATCH = 50;
 export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts">): Promise<boolean> {
@@ -26,10 +26,7 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     .withIndex("by_profile", (q) => q.eq("profileId", profile._id))
     .take(BATCH);
   if (likes.length > 0) {
-    for (const like of likes) {
-      await ctx.db.delete("visitLikes", like._id);
-      await changeEngagement(ctx, like.publicationId, "likeCount", -1);
-    }
+    for (const like of likes) await deleteVisitLike(ctx, like);
     return true;
   }
   const commentLikes = await ctx.db
@@ -37,10 +34,7 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     .withIndex("by_profile", (q) => q.eq("profileId", profile._id))
     .take(BATCH);
   if (commentLikes.length > 0) {
-    for (const like of commentLikes) {
-      await ctx.db.delete("commentLikes", like._id);
-      await changeCommentLikes(ctx, like.commentId, -1);
-    }
+    for (const like of commentLikes) await deleteCommentLike(ctx, like);
     return true;
   }
   const comments = await ctx.db
@@ -48,10 +42,7 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     .withIndex("by_profile_request", (q) => q.eq("profileId", profile._id))
     .take(BATCH);
   if (comments.length > 0) {
-    for (const comment of comments) {
-      await ctx.db.delete("visitComments", comment._id);
-      await changeEngagement(ctx, comment.publicationId, "commentCount", -1);
-    }
+    for (const comment of comments) await deleteVisitComment(ctx, comment);
     return true;
   }
   const publication = await ctx.db

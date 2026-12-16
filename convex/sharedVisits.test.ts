@@ -135,21 +135,17 @@ it("refuses to publish an offensive reflection at any audience", async () => {
   });
 });
 
-it("posts notes only with safety checks on, and can post the visit without them at any audience", async () => {
+it("checks notes whatever the account's safety-checks answer, and posts the visit without them on request", async () => {
   const t = harness();
-  const a = await socialUser(t, "NoChecks", { safetyChecks: false });
+  const a = await socialUser(t, "NoChecks");
+  await a.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
   const draft = await socialVisit(t, a);
   const reflection = "Sat with the Water Lilies for an hour";
   await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection }));
+  await setVisitVisibility(t, a, draft.visit._id, "public");
   vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
   const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
   vi.stubGlobal("fetch", fetchMock);
-  for (const audience of ["private", "public"] as const) {
-    await setVisitVisibility(t, a, draft.visit._id, audience);
-    await expect(
-      a.as.action(api.sharedVisits.publish, { ...draft.selection, audience, reflection }),
-    ).rejects.toMatchObject({ data: { code: "safety_checks_off" } });
-  }
   const { postId } = await a.as.action(api.sharedVisits.publish, {
     ...draft.selection,
     audience: "public",
@@ -160,13 +156,70 @@ it("posts notes only with safety checks on, and can post the visit without them 
   expect((await t.query(api.sharedVisits.get, { postId: postId! })).reflection).toBe("");
   expect(await a.as.query(api.sharedVisits.getState, { visitLocalId: draft.visit.localId })).toMatchObject({
     reflection,
+    withoutReflection: true,
     revision: 1,
   });
 
-  await a.as.mutation(api.accounts.setSafetyChecks, { enabled: true });
-  await a.as.action(api.sharedVisits.publish, { ...draft.selection, audience: "public", reflection, revision: 1 });
+  const updated = await a.as.action(api.sharedVisits.publish, {
+    ...draft.selection,
+    audience: "public",
+    reflection,
+    revision: 1,
+  });
+  expect(updated.withoutReflection).toBe(false);
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect((await t.query(api.sharedVisits.get, { postId: postId! })).reflection).toBe(reflection);
+});
+
+it("keeps a private note private until the wider post and its note exclusion commit together", async () => {
+  const t = harness();
+  const owner = await socialUser(t);
+  const { visit, selection } = await socialVisit(t, owner, 0);
+  const reflection = "Private journal entry";
+  await t.run((ctx) => ctx.db.patch("visits", visit._id, { reflection }));
+  await setVisitVisibility(t, owner, visit._id, "private");
+  const { postId, revision } = await owner.as.action(api.sharedVisits.publish, {
+    ...selection,
+    audience: "private",
+    reflection,
+  });
+  const before = await owner.as.query(api.visits.detail, { scope: owner.scope, localId: visit.localId });
+  const update = { ...selection, revision, reflection, expectedAudience: "private" as const, withoutReflection: true };
+  await owner.as.mutation(internal.sharedVisits.preparePublication, update);
+  await expect(t.query(api.sharedVisits.get, { postId: postId! })).rejects.toMatchObject(notFound);
+  expect((await owner.as.query(api.sharedVisits.get, { postId: postId! })).reflection).toBe(reflection);
+
+  const result = await owner.as.action(api.sharedVisits.publish, update);
+  expect(result).toMatchObject({ audience: "public", reflection, withoutReflection: true });
+  expect(await t.query(api.sharedVisits.get, { postId: postId! })).toMatchObject({
+    audience: "public",
+    reflection: "",
+  });
+  const changes = await owner.as.mutation(api.sync.syncJournal, {
+    scope: owner.scope,
+    visits: [],
+    saves: [],
+    since: before.changeVersion,
+  });
+  expect(changes.visits).toEqual([result.updatedVisit]);
+  expect(result.updatedVisit).toMatchObject({ visibility: "public", reflection, updatedBy: owner.deviceId });
+  expect(result.updatedVisit!.updatedAt).toBeGreaterThan(before.updatedAt);
+});
+
+it("does not undo a visibility change that races with publication", async () => {
+  const t = harness();
+  const owner = await socialUser(t);
+  const { visit, selection } = await socialVisit(t, owner, 0);
+  const { postId, revision } = await owner.as.action(api.sharedVisits.publish, selection);
+  const update = { ...selection, revision, expectedAudience: "public" as const, audience: "friends" as const };
+  await owner.as.mutation(internal.sharedVisits.preparePublication, update);
+  await setVisitVisibility(t, owner, visit._id, "private");
+  await expect(owner.as.mutation(internal.sharedVisits.savePublication, update)).rejects.toMatchObject(conflict);
+  await expect(t.query(api.sharedVisits.get, { postId: postId! })).rejects.toMatchObject(notFound);
+  expect(await owner.as.query(api.sharedVisits.getState, { visitLocalId: visit.localId })).toMatchObject({
+    revision,
+    audience: "private",
+  });
 });
 
 it("shows the chosen wallpaper on the post, its feed card, and the owner's next share", async () => {

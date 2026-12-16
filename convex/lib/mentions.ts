@@ -1,6 +1,6 @@
 import type { Infer } from "convex/values";
 
-import type { mention } from "../../shared/social/contracts";
+import { isListedPublication, type mention } from "../../shared/social/contracts";
 import { extractMentions, MAX_NOTIFIED_MENTIONS } from "../../shared/social/mentions";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
@@ -84,7 +84,7 @@ export async function postMentionRecipients(
   ctx: QueryCtx,
   post: Doc<"sharedVisits"> | null,
 ): Promise<Id<"profiles">[]> {
-  if (!post || post.status !== "active" || post.removal || post.audience === "private") return [];
+  if (!post || !isListedPublication(post)) return [];
   const companions = (post.companionSelections ?? []).map((selection) => selection.profileId);
   return mentionRecipients(ctx, post.mentions, post, [post.profileId, ...companions]);
 }

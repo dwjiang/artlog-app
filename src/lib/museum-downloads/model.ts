@@ -16,6 +16,11 @@ export type MuseumDownload = {
   completed: number;
   error?: "connection" | "space" | "unavailable" | "failed";
 };
+export function withoutPending(row: MuseumDownload): MuseumDownload | undefined {
+  return row.active
+    ? { museum: row.museum, status: "ready", active: row.active, completed: row.active.manifest.chunks.length }
+    : undefined;
+}
 export function sortMuseums(
   museums: MuseumSummary[],
   query: string,

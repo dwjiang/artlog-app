@@ -50,7 +50,11 @@ jest.mock("@/db/client", () => ({
 jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///documents/${path}`,
 }));
+let mockFocus: (() => void) | undefined;
 jest.mock("expo-router", () => ({
+  useFocusEffect: (effect: () => void) => {
+    mockFocus = effect;
+  },
   useRouter: () => ({ back: mockBack, push: mockPush }),
   useNavigation: () => ({ setOptions: mockSetOptions }),
   router: { push: (...args: unknown[]) => mockPush(...args) },
@@ -110,6 +114,7 @@ beforeAll(async () => {
     artist: "Claude Monet",
     cropPath: "crops/synced.jpg",
     syncedAt: 1,
+    syncedBy: "device-1" as Id<"devices">,
   });
 });
 
@@ -226,6 +231,51 @@ it("keeps a full wall from taking another artwork", async () => {
   expect(setLayoutDraft).not.toHaveBeenCalled();
 });
 
+it("re-reads the wall on returning to the artwork, since Wall Display saves through its own repository", async () => {
+  const refresh = jest.fn().mockResolvedValue(undefined);
+  mockWall = {
+    signedIn: true,
+    pieces: [],
+    draft: { color: "#45524B", items: [] },
+    repository: { getSnapshot: () => ({ acknowledged: { items: [] } }) } as never,
+    refresh,
+  };
+  await render(detail("synced"));
+  await screen.findByRole("switch", { name: "On your wall" });
+  await act(() => mockFocus?.());
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it("names a wall changed on another device and offers to discard the unsaved change", async () => {
+  const draft = { color: "#45524B", items: [] };
+  const discardDrafts = jest.fn();
+  const setError = jest.fn((error: unknown) => {
+    mockWall = { ...mockWall, error: error as string | undefined };
+  });
+  mockWall = {
+    signedIn: true,
+    pieces: [],
+    draft,
+    layoutDraft: draft,
+    repository: {
+      setLayoutDraft: jest.fn(),
+      publishLayout: jest.fn().mockRejectedValue(new ConvexError({ code: "conflict" })),
+      discardDrafts,
+    } as never,
+    setError,
+  };
+  const view = await render(detail("synced"));
+  await fireEvent.press(await screen.findByRole("switch", { name: "On your wall" }));
+  await view.rerender(detail("synced"));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Your wall changed on another device. Retry saving to keep your edits, or discard them to use the latest wall.",
+  );
+  expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Discard unsaved change" }));
+  expect(discardDrafts).toHaveBeenCalledTimes(1);
+  expect(setError).toHaveBeenLastCalledWith(undefined);
+});
+
 it("hangs an available album photo after the original photo was removed", async () => {
   await insertSavedWork({
     localId: "replacement-work",
@@ -234,6 +284,7 @@ it("hangs an available album photo after the original photo was removed", async 
     savedAt: 1,
     photoPath: "original.jpg",
     syncedAt: 1,
+    syncedBy: "device-1" as Id<"devices">,
   });
   editArtworkPhoto("replacement-work", { deletedAt: 2 });
   addArtworkPhoto({
@@ -287,6 +338,61 @@ it("lets a signed-out owner hang an artwork before it syncs", async () => {
     expect.objectContaining({ items: [expect.objectContaining({ saveLocalId: "unsynced-work" })] }),
   );
   expect(publishLayout).toHaveBeenCalledTimes(1);
+});
+
+it("lets a signed-in owner take an artwork off the wall while a details edit waits to sync", async () => {
+  await insertSavedWork({
+    localId: "edited-work",
+    title: "Study",
+    artist: "",
+    savedAt: 1,
+    syncedAt: 1,
+    syncedBy: "device-1" as Id<"devices">,
+  });
+  editSavedWork("edited-work", { title: "Study in Blue", artist: "", date: null, medium: null });
+  const setLayoutDraft = jest.fn();
+  const publishLayout = jest.fn().mockResolvedValue(undefined);
+  mockWall = {
+    signedIn: true,
+    pieces: [],
+    draft: {
+      color: "#45524B",
+      items: [
+        {
+          placementId: "edited-placement",
+          saveLocalId: "edited-work",
+          layout: { x: 0.1, y: 0.1, width: 0.2, layer: 0, frame: "gilt" },
+        },
+      ],
+    },
+    repository: { setLayoutDraft, publishLayout } as never,
+    setError: jest.fn(),
+  };
+  await render(detail("edited-work"));
+  const toggle = await screen.findByRole("switch", { name: "On your wall" });
+  expect(toggle).toBeEnabled();
+  expect(screen.queryByText(/Waiting to sync/)).toBeNull();
+  await fireEvent.press(toggle);
+  expect(setLayoutDraft).toHaveBeenCalledWith(expect.objectContaining({ items: [] }));
+  expect(publishLayout).toHaveBeenCalledTimes(1);
+});
+
+it("waits for a signed-in owner's artwork to reach the account before it can hang", async () => {
+  await insertSavedWork({ localId: "never-synced", title: "Sketch", artist: "", savedAt: 1 });
+  const setLayoutDraft = jest.fn();
+  mockWall = {
+    signedIn: true,
+    pieces: [],
+    draft: { color: "#45524B", items: [] },
+    repository: { setLayoutDraft } as never,
+    setError: jest.fn(),
+  };
+  await render(detail("never-synced"));
+  const toggle = await screen.findByRole("switch", { name: "On your wall" });
+  expect(toggle).toBeDisabled();
+  expect(screen.getByText(/Waiting to sync before this artwork can appear on your public wall/)).toBeOnTheScreen();
+  await fireEvent.press(toggle);
+  expect(setLayoutDraft).not.toHaveBeenCalled();
 });
 
 it("shows the photo on this device for a hung work rather than its published media", async () => {

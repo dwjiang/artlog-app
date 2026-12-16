@@ -13,7 +13,6 @@ const Pastels = {
   lilac: { ground: "#E8E4F7", deep: "#C4BAEA" },
   butter: { ground: "#F8EDC9", deep: "#E6CF84" },
   stone: { ground: "#EEECE6", deep: "#D3CEC1" },
-  rose: { ground: "#F8E3EA", deep: "#E9B8C8" },
 } as const;
 
 export const Gallery = {

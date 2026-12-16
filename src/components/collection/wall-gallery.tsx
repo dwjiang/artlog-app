@@ -44,11 +44,34 @@ const SPRING = { reduceMotion: ReduceMotion.System };
 const PIXEL = PixelRatio.get();
 
 type Placement = Pick<WallLayout, "x" | "y" | "width">;
-type Drag = { id: string; x: number; y: number };
+type Point = { x: number; y: number };
+// Only the detector that began a move or resize may finish it, even on the same artwork.
+type WallGesture = { kind: "idle" } | { kind: "moving" | WallCorner; id: string };
+type ActiveKind = Exclude<WallGesture["kind"], "idle">;
 
 function samePlacement(a: Placement, b: Placement) {
   "worklet";
   return a.x === b.x && a.y === b.y && a.width === b.width;
+}
+
+function owns(gesture: SharedValue<WallGesture>, id: string, kind?: ActiveKind) {
+  "worklet";
+  const current = gesture.get();
+  return current.kind !== "idle" && current.id === id && (!kind || current.kind === kind);
+}
+
+function startGesture(gesture: SharedValue<WallGesture>, id: string, kind: ActiveKind) {
+  "worklet";
+  if (gesture.get().kind !== "idle") return false;
+  gesture.set({ kind, id });
+  return true;
+}
+
+function endGesture(gesture: SharedValue<WallGesture>, id: string, kind?: ActiveKind) {
+  "worklet";
+  if (!owns(gesture, id, kind)) return false;
+  gesture.set({ kind: "idle" });
+  return true;
 }
 
 function snap(points: number) {
@@ -97,11 +120,15 @@ export function WallGallery({
   const [headerHeight, setHeaderHeight] = useState(0);
   // Placements the wall has not saved yet: a resting drag's preview, then the release until the save lands.
   const arrangement = useSharedValue<WallArrangement>({});
-  const drag = useSharedValue<Drag | null>(null);
+  const gesture = useSharedValue<WallGesture>({ kind: "idle" });
+  // The moving artwork's top-left corner in wall-width units, set as each move starts so the preview never reads an
+  // earlier move's position.
+  const drag = useSharedValue<Point>({ x: 0, y: 0 });
   const rest = useSharedValue({ id: "", x: 0, y: 0, since: 0, shown: true });
   const preview = useFrameCallback(({ timestamp }) => {
-    const current = drag.get();
-    if (!current) return;
+    const active = gesture.get();
+    if (active.kind !== "moving") return;
+    const current = { id: active.id, ...drag.get() };
     const anchor = rest.get();
     if (anchor.id !== current.id || Math.hypot(current.x - anchor.x, current.y - anchor.y) * width > DWELL_SLOP) {
       rest.set({ ...current, since: timestamp, shown: false });
@@ -168,6 +195,7 @@ export function WallGallery({
             selected={selectedId === piece.localId}
             labelColor={light ? Gallery.ink : Gallery.paper}
             arrangement={arrangement}
+            gesture={gesture}
             drag={drag}
             onSelect={onSelect}
             onArrange={arrange}
@@ -187,7 +215,6 @@ function usePlacement(layout: WallLayout) {
   const size = useSharedValue(layout.width);
   const goal = useSharedValue<Placement>({ x: layout.x, y: layout.y, width: layout.width });
   const lift = useSharedValue(0);
-  const dragging = useSharedValue(false);
   function glide(target: Placement, velocity?: { x: number; y: number }) {
     "worklet";
     goal.set({ x: target.x, y: target.y, width: target.width });
@@ -202,7 +229,7 @@ function usePlacement(layout: WallLayout) {
     y.set(target.y);
     size.set(target.width);
   }
-  return { x, y, size, goal, lift, dragging, glide, jump };
+  return { x, y, size, goal, lift, glide, jump };
 }
 
 type HangingPlacement = ReturnType<typeof usePlacement>;
@@ -216,6 +243,7 @@ function Hanging({
   movable,
   labelColor,
   arrangement,
+  gesture,
   drag,
   onSelect,
   onArrange,
@@ -230,27 +258,34 @@ function Hanging({
   labelColor: string;
   selected: boolean;
   arrangement: SharedValue<WallArrangement>;
-  drag: SharedValue<Drag | null>;
+  gesture: SharedValue<WallGesture>;
+  drag: SharedValue<Point>;
   onSelect: (piece: WallPiece) => void;
   onArrange: (arrangement: WallArrangement) => void;
 }) {
   const { layout } = piece;
   const placement = usePlacement(layout);
-  const { x, y, size, goal, lift, dragging, glide } = placement;
+  const { x, y, size, goal, lift, glide } = placement;
   const origin = useSharedValue({ x: layout.x, y: layout.y });
   const artworkWidth = layout.width * width;
   const artworkHeight = wallPieceBounds(piece, width).height * width;
+  // A detector that unmounts mid-gesture never finalizes, so its artwork releases the wall here.
+  useEffect(
+    () => () => {
+      scheduleOnUI(endGesture, gesture, piece.localId);
+    },
+    [gesture, piece.localId],
+  );
   useAnimatedReaction(
     () => arrangement.get()[piece.localId] ?? layout,
     (target) => {
-      if (!dragging.get() && !samePlacement(target, goal.get())) glide(target);
+      if (!owns(gesture, piece.localId) && !samePlacement(target, goal.get())) glide(target);
     },
   );
   function follow(event: { translationX: number; translationY: number }) {
     "worklet";
     const start = origin.get();
     const next = {
-      id: piece.localId,
       x: start.x + event.translationX / width,
       y: start.y + event.translationY / width,
     };
@@ -269,17 +304,18 @@ function Hanging({
     .onBegin(() => {
       origin.set({ x: x.get(), y: y.get() });
     })
-    .onStart(() => {
-      dragging.set(true);
+    .onStart((event) => {
+      if (!startGesture(gesture, piece.localId, "moving")) return;
+      follow(event);
       lift.set(withSpring(1, SPRING));
       scheduleOnRN(playLightHaptic);
       scheduleOnRN(onSelect, piece);
     })
     .onUpdate((event) => {
-      follow(event);
+      if (owns(gesture, piece.localId, "moving")) follow(event);
     })
     .onEnd((event, success) => {
-      if (!success) return;
+      if (!success || !owns(gesture, piece.localId, "moving")) return;
       const next = dropWallPiece(pieces, piece.localId, follow(event), width);
       glide(next[piece.localId] ?? layout, { x: event.velocityX / width, y: event.velocityY / width });
       arrangement.set(next);
@@ -287,10 +323,8 @@ function Hanging({
       scheduleOnRN(onArrange, next);
     })
     .onFinalize((_event, success) => {
-      if (!dragging.get()) return;
-      dragging.set(false);
+      if (!endGesture(gesture, piece.localId, "moving")) return;
       lift.set(withSpring(0, SPRING));
-      drag.set(null);
       if (!success) {
         glide(layout);
         arrangement.set({});
@@ -298,8 +332,8 @@ function Hanging({
     });
   const place = useAnimatedStyle(() => ({
     transform: [{ translateX: snap(x.get() * width - 22) }, { translateY: snap(y.get() * width - 22) }],
-    zIndex: dragging.get() ? 101 : editing && selected ? 100 : layout.layer,
-    opacity: dragging.get() ? 0.92 : 1,
+    zIndex: owns(gesture, piece.localId, "moving") ? 101 : editing && selected ? 100 : layout.layer,
+    opacity: owns(gesture, piece.localId, "moving") ? 0.92 : 1,
   }));
   // Sizes the artwork from wall-width units; a lifted artwork grows from its center.
   const grow = useAnimatedStyle(() => {
@@ -415,6 +449,7 @@ function Hanging({
               scrollGesture={scrollGesture}
               placement={placement}
               arrangement={arrangement}
+              gesture={gesture}
               onArrange={onArrange}
             />
           ))}
@@ -435,6 +470,7 @@ function ResizeCorner({
   scrollGesture,
   placement,
   arrangement,
+  gesture,
   onArrange,
 }: {
   corner: WallCorner;
@@ -448,11 +484,18 @@ function ResizeCorner({
   scrollGesture?: ReturnType<typeof Gesture.Native>;
   placement: HangingPlacement;
   arrangement: SharedValue<WallArrangement>;
+  gesture: SharedValue<WallGesture>;
   onArrange: (arrangement: WallArrangement) => void;
 }) {
   const { layout } = piece;
   const left = corner.endsWith("left");
   const top = corner.startsWith("top");
+  useEffect(
+    () => () => {
+      scheduleOnUI(endGesture, gesture, piece.localId, corner);
+    },
+    [corner, gesture, piece.localId],
+  );
   function resized(event: { translationX: number; translationY: number }) {
     "worklet";
     const next = resizeWallLayout(
@@ -471,23 +514,26 @@ function ResizeCorner({
     .enabled(enabled)
     .minDistance(0)
     .blocksExternalGesture(pan, ...(scrollGesture ? [scrollGesture] : []))
+    .onStart(() => {
+      startGesture(gesture, piece.localId, corner);
+    })
     .onUpdate((event) => {
-      resized(event);
+      if (owns(gesture, piece.localId, corner)) resized(event);
     })
     .onEnd((event, success) => {
-      if (!success) return;
+      if (!success || !owns(gesture, piece.localId, corner)) return;
       const next = { [piece.localId]: resized(event) };
       arrangement.set(next);
       scheduleOnRN(onArrange, next);
     })
     .onFinalize((_event, success) => {
-      if (!success) placement.glide(layout);
+      if (endGesture(gesture, piece.localId, corner) && !success) placement.glide(layout);
     });
   const position = useAnimatedStyle(() => {
     const current = placement.size.get();
     const { height } = wallPieceBounds({ ...piece, layout: { ...layout, width: current } }, wallWidth);
     return {
-      opacity: placement.dragging.get() ? 0 : 1,
+      opacity: owns(gesture, piece.localId, "moving") ? 0 : 1,
       transform: [{ translateX: left ? 0 : current * wallWidth }, { translateY: top ? 0 : height * wallWidth }],
     };
   });

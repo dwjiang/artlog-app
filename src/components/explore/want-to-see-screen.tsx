@@ -7,9 +7,10 @@ import { EmptyState } from "@/components/empty-state";
 import { SafeAreaSectionList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
+import { exploreView, type ExploreView } from "@/lib/explore/explore-view";
 import { savedExhibitions, savedMuseums } from "@/lib/explore/lists";
 import type { Exhibition, ExploreCatalog, ExploreMuseum } from "@/lib/explore/types";
-import { museumById, useExhibitions, useMuseums, type ExploreView } from "@/lib/explore/use-explore";
+import { museumById, useExhibitions, useMuseums } from "@/lib/explore/use-explore";
 import { useWantToSee, useWantToSeeMuseums } from "@/lib/explore/want-to-see";
 import { isOffline } from "@/lib/network-state";
 
@@ -41,12 +42,12 @@ export function WantToSeeScreen() {
   const savedShows = useWantToSee();
   const savedPlaces = useWantToSeeMuseums();
   const offline = isOffline(useNetworkState());
-  const shows = useExhibitions([...savedShows.saved]);
-  const places = useMuseums([...savedPlaces.saved]);
+  const shows = useExhibitions(useReadIds(savedShows.saved));
+  const places = useMuseums(useReadIds(savedPlaces.saved));
   const list = tab === "exhibitions" ? savedShows : savedPlaces;
   const view = tab === "exhibitions" ? shows : places;
   const pending: Pick<ExploreView, "status" | "retry"> | undefined = !list.ready
-    ? { status: offline ? "offline" : list.error ? "error" : "loading", retry: list.retry }
+    ? exploreView(undefined, [{ error: list.error, refresh: list.retry }], { offline })
     : view.data
       ? undefined
       : view;
@@ -105,6 +106,17 @@ export function WantToSeeScreen() {
       }
     />
   );
+}
+
+// A changed id list starts a read that has no answer yet, so a removal keeps the ids already read and the rows filter
+// to what is still saved.
+function useReadIds(saved: ReadonlySet<string>): string[] {
+  const [read, setRead] = useState<string[]>([]);
+  const added = [...saved].filter((id) => !read.includes(id));
+  if (added.length === 0) return read;
+  const next = [...read, ...added];
+  setRead(next);
+  return next;
 }
 
 // An empty section still counts as content, which would hide the empty state.

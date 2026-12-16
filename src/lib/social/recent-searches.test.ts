@@ -72,6 +72,53 @@ it("forgets one search and keeps the rest in order", async () => {
   expect(JSON.parse((await settings.getSetting("search.recent"))!)).toEqual(remaining);
 });
 
+const deferRead = () => {
+  const read: { finish?: (stored: string) => void } = {};
+  jest.spyOn(settings, "getSetting").mockImplementation(
+    () =>
+      new Promise<string>((resolve) => {
+        read.finish = resolve;
+      }),
+  );
+  return read;
+};
+
+it("adds a search opened before the history has loaded to the stored history", async () => {
+  await settings.setSetting("search.recent", JSON.stringify([{ kind: "tag", tag: "monet" }]));
+  const read = deferRead();
+  const save = jest.spyOn(settings, "setSetting");
+  const { result } = await renderHook(useRecentSearches);
+  await act(() => result.current.remember({ kind: "tag", tag: "renoir" }));
+  expect(save).not.toHaveBeenCalled();
+  await act(() => read.finish!(JSON.stringify([{ kind: "tag", tag: "monet" }])));
+  const merged = [
+    { kind: "tag", tag: "renoir" },
+    { kind: "tag", tag: "monet" },
+  ];
+  expect(result.current.recent).toEqual(merged);
+  jest.restoreAllMocks();
+  expect(JSON.parse((await settings.getSetting("search.recent"))!)).toEqual(merged);
+});
+
+it("keeps a search saved on one screen when another screen mounts mid-save", async () => {
+  const search = await renderHook(useRecentSearches);
+  await act(() => search.result.current.remember({ kind: "tag", tag: "monet" }));
+  const read = deferRead();
+  const seeAll = await renderHook(useRecentSearches);
+  await act(() => search.result.current.remember({ kind: "tag", tag: "renoir" }));
+  // A read that started before the save answers with the older list.
+  await act(() => read.finish?.(JSON.stringify([{ kind: "tag", tag: "monet" }])));
+  jest.restoreAllMocks();
+  await act(() => seeAll.result.current.remember({ kind: "tag", tag: "cassatt" }));
+  const expected = [
+    { kind: "tag", tag: "cassatt" },
+    { kind: "tag", tag: "renoir" },
+    { kind: "tag", tag: "monet" },
+  ];
+  expect(search.result.current.recent).toEqual(expected);
+  expect(JSON.parse((await settings.getSetting("search.recent"))!)).toEqual(expected);
+});
+
 it("shows a search opened on one screen in every other screen's history", async () => {
   const search = await renderHook(useRecentSearches);
   const seeAll = await renderHook(useRecentSearches);

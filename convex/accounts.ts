@@ -12,7 +12,7 @@ import { revokeAppleAuthorization } from "./lib/appleRevocation";
 import { findDeviceForUser, requireAuthUserId, requireDevice } from "./lib/auth";
 import { deleteUnreferencedAlbumPhoto, deleteUnreferencedCollectionPhotos } from "./lib/collectionPhotos";
 import { deleteAuthAccountBatch, retireDevice } from "./lib/deviceRetirement";
-import { withErrorReporting } from "./lib/observability";
+import { reportBackendError, withErrorReporting } from "./lib/observability";
 import {
   deviceScope,
   isClaimComplete,
@@ -23,7 +23,7 @@ import {
 } from "./lib/ownership";
 import { deleteSavedRecognition } from "./lib/savedRecognition";
 import { clearAttributionBatch, purgeSaveMediaBatch, purgeSocialBatch } from "./lib/socialCleanup";
-import { accountProvider } from "./lib/validators";
+import { accountProvider, devicePurgePhase, type PurgeProgress } from "./lib/validators";
 
 export const MAX_DEVICES = 20;
 const PURGE_BATCH = 50;
@@ -47,8 +47,13 @@ export const linkAccount = mutation({
       .query("accounts")
       .withIndex("by_provider_userId", (q) => q.eq("provider", provider).eq("providerUserId", providerUserId))
       .unique();
-    if (device.accountId === existing?._id && existing) return existing._id;
-    if (device.accountId) throw new ConvexError({ code: "already_linked" });
+    // A device whose account row is gone already acts as a guest everywhere, so it links like one.
+    const current = await ownerForDevice(ctx, device);
+    if (current.kind === "account") {
+      if (current.accountId !== existing?._id) throw new ConvexError({ code: "already_linked" });
+      if (device.accountLinkProof) await ctx.db.patch("devices", device._id, { accountLinkProof: undefined });
+      return current.accountId;
+    }
     const proof = device.accountLinkProof;
     if (!proof || proof.provider !== provider || proof.sub !== providerUserId || proof.expiresAt <= Date.now()) {
       throw new ConvexError({ code: "sign_in_required" });
@@ -190,10 +195,7 @@ export const purgeJournal = internalMutation({
   returns: v.null(),
   handler: async (ctx, { accountId }) => {
     if (await ctx.db.get("accounts", accountId)) return null;
-    if ((await purgeSocialBatch(ctx, accountId)) || (await purgeJournalBatch(ctx, { kind: "account", accountId }))) {
-      await ctx.scheduler.runAfter(0, internal.accounts.purgeJournal, { accountId });
-    }
-    return null;
+    return startPurge(ctx, { kind: "account", accountId, phase: "social" });
   },
 });
 
@@ -201,38 +203,105 @@ export const purgeRetiredDevice = internalMutation({
   args: {
     deviceId: v.id("devices"),
     userId: v.optional(v.id("users")),
-    phase: v.union(v.literal("sessions"), v.literal("contributions"), v.literal("journal"), v.literal("attribution")),
+    phase: devicePurgePhase,
     cursor: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const device = await ctx.db.get("devices", args.deviceId);
-    if (device?.retiredAt === undefined) return null;
-    const owner = { kind: "device" as const, deviceId: device._id };
-    const next = (phase: typeof args.phase, cursor?: string) =>
-      ctx.scheduler.runAfter(0, internal.accounts.purgeRetiredDevice, { ...args, phase, cursor });
-    switch (args.phase) {
-      case "sessions":
-        await next(args.userId && (await deleteAuthBatch(ctx, args.userId)) ? "sessions" : "contributions");
-        return null;
-      // Crops other visitors can see go before the private journal.
-      case "contributions": {
-        const page = await ctx.db
-          .query("contributions")
-          .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-          .paginate({ cursor: args.cursor ?? null, numItems: CONTRIBUTION_BATCH });
-        for (const row of page.page) await withdrawContributionCrop(ctx, row);
-        await (page.isDone ? next("journal") : next("contributions", page.continueCursor));
-        return null;
-      }
-      case "journal":
-        await next((await purgeJournalBatch(ctx, owner)) ? "journal" : "attribution");
-        return null;
-      case "attribution":
-        if (await clearAttributionBatch(ctx, owner)) await next("attribution");
-        return null;
+  handler: (ctx, args) => startPurge(ctx, { kind: "device", ...args }),
+});
+
+async function startPurge(ctx: MutationCtx, progress: PurgeProgress): Promise<null> {
+  const jobId = await ctx.db.insert("purgeJobs", { progress, updatedAt: Date.now() });
+  await ctx.scheduler.runAfter(0, internal.accounts.advancePurge, { jobId });
+  return null;
+}
+
+export const advancePurge = internalMutation({
+  args: { jobId: v.id("purgeJobs") },
+  returns: v.null(),
+  handler: async (ctx, { jobId }) => {
+    const job = await ctx.db.get("purgeJobs", jobId);
+    if (!job) return null;
+    const progress = await purgeBatch(ctx, job.progress);
+    if (!progress) {
+      await ctx.db.delete("purgeJobs", jobId);
+      return null;
     }
+    await ctx.db.patch("purgeJobs", jobId, { progress, updatedAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.accounts.advancePurge, { jobId });
+    return null;
   },
+});
+
+// Runs one batch and returns where the purge continues, or null once nothing is left.
+async function purgeBatch(ctx: MutationCtx, progress: PurgeProgress): Promise<PurgeProgress | null> {
+  if (progress.kind === "account") {
+    const { accountId } = progress;
+    if (progress.phase === "social") {
+      return { kind: "account", accountId, phase: (await purgeSocialBatch(ctx, accountId)) ? "social" : "journal" };
+    }
+    return (await purgeJournalBatch(ctx, { kind: "account", accountId })) ? progress : null;
+  }
+  const { deviceId, userId } = progress;
+  const device = await ctx.db.get("devices", deviceId);
+  if (device?.retiredAt === undefined) return null;
+  const owner = { kind: "device" as const, deviceId };
+  switch (progress.phase) {
+    case "sessions":
+      return userId && (await deleteAuthBatch(ctx, userId))
+        ? progress
+        : { kind: "device", deviceId, phase: "contributions" };
+    // Crops other visitors can see go before the private journal.
+    case "contributions": {
+      const page = await ctx.db
+        .query("contributions")
+        .withIndex("by_deviceId", (q) => q.eq("deviceId", deviceId))
+        .paginate({ cursor: progress.cursor ?? null, numItems: CONTRIBUTION_BATCH });
+      for (const row of page.page) await withdrawContributionCrop(ctx, row);
+      return page.isDone
+        ? { kind: "device", deviceId, phase: "journal" }
+        : { kind: "device", deviceId, phase: "contributions", cursor: page.continueCursor };
+    }
+    case "journal":
+      return (await purgeJournalBatch(ctx, owner)) ? progress : { kind: "device", deviceId, phase: "attribution" };
+    case "attribution":
+      return (await clearAttributionBatch(ctx, owner)) ? progress : null;
+  }
+}
+
+// Batches reschedule themselves right away, so a job this old stopped because a batch threw.
+const PURGE_STALLED_MS = 60 * 60_000;
+
+export const restartStalledPurges = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const stalled = await ctx.db
+      .query("purgeJobs")
+      .withIndex("by_updatedAt", (q) => q.lt("updatedAt", now - PURGE_STALLED_MS))
+      .take(PURGE_BATCH);
+    for (const job of stalled) {
+      await ctx.db.patch("purgeJobs", job._id, { updatedAt: now });
+      await ctx.scheduler.runAfter(0, internal.accounts.advancePurge, { jobId: job._id });
+    }
+    return stalled.length;
+  },
+});
+
+export const resumePurges = internalAction({
+  args: {},
+  returns: v.null(),
+  handler: (ctx) =>
+    withErrorReporting("accounts.resume_purges", async () => {
+      const stalled = await ctx.runMutation(internal.accounts.restartStalledPurges, {});
+      if (stalled > 0) {
+        await reportBackendError(new ConvexError({ code: "purge_stalled" }), "accounts.resume_purges", {
+          diagnostics: { stalled },
+        });
+      }
+      return null;
+    }),
 });
 
 // True while rows remain. A retired user's leftover sessions could otherwise still mint tokens for it.
@@ -334,6 +403,7 @@ export const me = query({
     profileId: v.union(v.id("profiles"), v.null()),
     // False while this device's sign-in is still moving its guest journal into the account.
     claimComplete: v.boolean(),
+    // Installed builds that ask for safety checks read their answer here.
     safetyChecks: v.union(v.boolean(), v.null()),
     // Empty until the device registers.
     scope: v.string(),
@@ -372,7 +442,10 @@ export const me = query({
   },
 });
 
-/** `ifUnset` lets an allow given before sign-in fill an unanswered account without overriding the answer it holds. */
+/**
+ * Installed builds that ask for safety checks record the answer here; moderation runs whatever it holds.
+ * `ifUnset` lets an allow given before sign-in fill an unanswered account without overriding the answer it holds.
+ */
 export const setSafetyChecks = mutation({
   args: { enabled: v.boolean(), ifUnset: v.optional(v.boolean()) },
   returns: v.boolean(),

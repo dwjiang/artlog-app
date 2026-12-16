@@ -1,9 +1,13 @@
 import * as Sentry from "@sentry/react-native";
+import { act, renderHook } from "@testing-library/react-native";
 
 import { db } from "@/db/client";
 import * as repo from "@/db/repos/saved-works";
 import { savedWorks } from "@/db/schema";
 
+import type { Id } from "../../../convex/_generated/dataModel";
+import { useCropDownloadFailed } from "./crop-download-failures";
+import { switchOwner } from "./owner-store";
 import { syncCollectionPhotos, type PhotoSyncDependencies } from "./photo-sync";
 
 jest.mock("@/db/client", () => ({
@@ -62,6 +66,7 @@ it("retries a failed crop without blocking another work", async () => {
       title: "Painting",
       artist: "",
       savedAt: 1,
+      syncedAt: 1,
       photoPath: `${localId}.jpg`,
       cropPath: `${localId}-crop.jpg`,
     });
@@ -84,6 +89,7 @@ it("downloads an imported crop into a persistent local path and retries after a 
     title: "Painting",
     artist: "",
     savedAt: 1,
+    syncedAt: 1,
     cropStorageId,
   });
   download.mockRejectedValueOnce(new Error("offline"));
@@ -109,6 +115,7 @@ it("reports a persistent crop failure even when a later transfer fails offline",
       title: "Painting",
       artist: "",
       savedAt: 1,
+      syncedAt: 1,
       cropPath: `${localId}-crop.jpg`,
     });
   }
@@ -135,6 +142,7 @@ it("discards a download completed after sign-out without writing paths or starti
     title: "Painting",
     artist: "",
     savedAt: 1,
+    syncedAt: 1,
     cropStorageId,
   });
   download.mockImplementationOnce(async () => {
@@ -156,6 +164,7 @@ it("does not restore a crop when its saved work is deleted during transfer", asy
     title: "Painting",
     artist: "",
     savedAt: 1,
+    syncedAt: 1,
     cropStorageId,
   });
   download.mockImplementationOnce(async () => {
@@ -177,6 +186,7 @@ it("does not acknowledge an upload across an account change", async () => {
     title: "Painting",
     artist: "",
     savedAt: 1,
+    syncedAt: 1,
     cropPath: "crop.jpg",
   });
   upload.mockImplementationOnce(async () => {
@@ -195,6 +205,7 @@ it("drains more than one batch of queued crops", async () => {
       title: "Painting",
       artist: "",
       savedAt: i,
+      syncedAt: 1,
       cropPath: `${i}.jpg`,
     })),
   );
@@ -211,6 +222,7 @@ it("reaches healthy crops beyond a full batch of failures on every retry", async
       title: "Painting",
       artist: "",
       savedAt: i,
+      syncedAt: 1,
       cropPath: `${i}.jpg`,
     })),
   );
@@ -236,6 +248,7 @@ it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
         title: "Painting",
         artist: "",
         savedAt: i,
+        syncedAt: 1,
         cropPath: `${i}.jpg`,
       })),
     );
@@ -282,6 +295,7 @@ it("does not acknowledge an old upload over a crop edited during transfer", asyn
     title: "Painting",
     artist: "",
     savedAt: 1,
+    syncedAt: 1,
     cropPath: "old.jpg",
   });
   upload.mockImplementationOnce(async () => {
@@ -307,6 +321,7 @@ it("discards an old download when the user edits the crop during transfer", asyn
     title: "Painting",
     artist: "",
     savedAt: 1,
+    syncedAt: 1,
     cropStorageId,
   });
   download.mockImplementationOnce(async () => {
@@ -318,4 +333,50 @@ it("discards an old download when the user edits the crop during transfer", asyn
   expect(await repo.getSavedWork("a")).toMatchObject({
     cropPath: "edited.jpg",
   });
+});
+
+it("leaves an unsynced save's crop until the server has the save", async () => {
+  await repo.insertSavedWork({ localId: "a", title: "Painting", artist: "", savedAt: 1, cropPath: "crop.jpg" });
+  await syncCollectionPhotos(deps);
+  expect(upload).not.toHaveBeenCalled();
+  await db.update(savedWorks).set({ syncedAt: 2 });
+  await syncCollectionPhotos(deps);
+  expect(upload.mock.calls).toEqual([["a", "crop", "crop.jpg"]]);
+});
+
+it("downloads the server crop of a save whose edit is still waiting to sync", async () => {
+  await repo.insertSavedWork({
+    localId: "a",
+    title: "Painting",
+    artist: "",
+    savedAt: 1,
+    syncedAt: 1,
+    syncedBy: "device" as Id<"devices">,
+    cropStorageId,
+  });
+  repo.editSavedWork("a", { title: "Renamed", artist: "", date: null, medium: null });
+  await syncCollectionPhotos(deps);
+  expect(download.mock.calls).toEqual([["a", "crop", cropStorageId]]);
+  expect(await repo.getSavedWork("a")).toMatchObject({ syncedAt: null, cropPath: "collection-photos/a-crop.jpg" });
+});
+
+it("marks a crop download that fails for good as unavailable until a sweep downloads it or the owner changes", async () => {
+  await repo.insertSavedWork({ localId: "a", title: "Painting", artist: "", savedAt: 1, syncedAt: 1, cropStorageId });
+  const failed = await renderHook(() => useCropDownloadFailed(cropStorageId));
+  download.mockRejectedValueOnce(new Error("Network request failed"));
+  await expect(syncCollectionPhotos(deps)).rejects.toThrow("Network request failed");
+  expect(failed.result.current).toBe(false);
+
+  download.mockRejectedValueOnce(new Error("Unable to download a file: response has status 404"));
+  await act(() => expect(syncCollectionPhotos(deps)).rejects.toThrow("status 404"));
+  expect(failed.result.current).toBe(true);
+  await act(() => syncCollectionPhotos(deps));
+  expect(failed.result.current).toBe(false);
+
+  await db.update(savedWorks).set({ cropPath: null });
+  download.mockRejectedValueOnce(new Error("Unable to download a file: response has status 404"));
+  await act(() => expect(syncCollectionPhotos(deps)).rejects.toThrow("status 404"));
+  expect(failed.result.current).toBe(true);
+  await act(() => switchOwner("account:other", "scope"));
+  expect(failed.result.current).toBe(false);
 });

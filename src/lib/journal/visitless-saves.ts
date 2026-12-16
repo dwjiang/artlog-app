@@ -11,6 +11,7 @@ import { settings, type ArtworkEncounter, type SavedWork } from "@/db/schema";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import type { SavedCaptureContext } from "@/lib/capture/completion";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";
+import { notAVisitKey, parseNotAVisit } from "@/lib/journal/not-a-visit";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { visitForSave } from "@/lib/venue/use-venue";
@@ -20,18 +21,6 @@ import { calendarDate } from "@/shared/journal/limits";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 type Save = Pick<SavedWork, "localId" | "savedAt" | "venueId" | "venueName">;
-
-/** Saves the person said were not a visit; only today's are kept. */
-const notAVisitKey = (owner: string) => `notAVisit:${owner}`;
-
-function parseIds(value: string | undefined): string[] {
-  try {
-    const ids: unknown = JSON.parse(value ?? "[]");
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
-}
 
 /** Today's saves, in the phone's time zone, that are in no visit and were not marked "Not a visit"; newest first. */
 export function visitlessToday<T extends Save>(
@@ -68,7 +57,7 @@ export function useVisitlessSavesToday(owner: string) {
     if (error) reportError(error, "journal.visitless-saves.load", { level: "warning" });
   }, [error]);
   const loaded = !!works.updatedAt && !!encounters.updatedAt && !!setting.updatedAt;
-  const dismissed = parseIds(setting.data.find((row) => row.key === key)?.value);
+  const dismissed = parseNotAVisit(setting.data.find((row) => row.key === key)?.value);
   const saves =
     loaded && !error
       ? visitlessToday(

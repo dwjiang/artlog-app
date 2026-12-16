@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { BatchCursor } from "./enrich";
 import { patchArtworkContent } from "./lib/artworkContent";
 import { patchContributionState } from "./lib/objectContributionState";
 import { newObjectCounters } from "./lib/objectCounters";
-import { seedArtworkWithObject, seedMuseum } from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 afterEach(() => vi.restoreAllMocks());
@@ -169,6 +169,63 @@ describe("enrich.claimBatch", () => {
     const next = await sweep(t);
     expect(claimed(next)).toEqual([ids.hanging]);
     expect(next[0].enrichGeneration).toBe(2);
+  });
+
+  it("shows its run as writing over the previous outcome, restores that on release, and yields to the app after ten minutes", async () => {
+    const { t, now, ids } = await fixture();
+    const { as } = await seedDevice(t);
+    await t.run((ctx) => ctx.db.patch("artworks", ids.hanging, { docentFailedAt: now - 2 * HOUR }));
+    const story = async () => {
+      const enrichment = await as.query(api.artworks.enrichment, { artworkId: ids.hanging });
+      return { writing: enrichment?.docentWriting, status: enrichment?.docentStatus };
+    };
+    const claim = async () => (await sweep(t)).find((row) => row._id === ids.hanging)!.enrichGeneration;
+    const generation = await claim();
+    expect(await story()).toEqual({ writing: true, status: "writing" });
+    await t.mutation(internal.enrich.releaseClaim, { artworkId: ids.hanging, generation });
+    expect(await story()).toEqual({ writing: false, status: "failed" });
+
+    await claim();
+    vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60 * 1000);
+    expect(await story()).toEqual({ writing: false, status: "failed" });
+    expect(await t.mutation(internal.docent.claim, { artworkId: ids.hanging })).toBe(generation + 2);
+  });
+
+  it("does not renew a previous no-sources wait when a batch times out", async () => {
+    const { t, now, ids } = await fixture();
+    const artworkId = ids.hanging;
+    await t.run((ctx) =>
+      ctx.db.patch("artworks", artworkId, { docentFailedAt: now - 31 * 24 * HOUR, docentNoSources: true }),
+    );
+    const run = (await sweep(t)).find((row) => row._id === artworkId)!;
+    vi.spyOn(Date, "now").mockReturnValue(now + HOUR);
+    await t.mutation(internal.docent.expireClaim, { artworkId, generation: run.enrichGeneration });
+    expect(claimed(await sweep(t))).toContain(artworkId);
+  });
+
+  it("settles a run that wrote nothing as the app does, retrying a failure but not research that found nothing for thirty days", async () => {
+    const { t, now, ids } = await fixture();
+    const { as } = await seedDevice(t);
+    const status = async (artworkId: Id<"artworks">) =>
+      (await as.query(api.artworks.enrichment, { artworkId }))?.docentStatus;
+    const first = await sweep(t);
+    const generation = (artworkId: Id<"artworks">) => first.find((row) => row._id === artworkId)!.enrichGeneration;
+    await t.mutation(internal.docent.fail, {
+      artworkId: ids.contribution,
+      generation: generation(ids.contribution),
+      noSources: false,
+    });
+    await t.mutation(internal.docent.fail, {
+      artworkId: ids.hanging,
+      generation: generation(ids.hanging),
+      noSources: true,
+    });
+    expect(await status(ids.contribution)).toBe("failed");
+    expect(await status(ids.hanging)).toBe("unavailable");
+
+    expect(claimed(await sweep(t))).toEqual([ids.contribution]);
+    vi.spyOn(Date, "now").mockReturnValue(now + 31 * 24 * HOUR);
+    expect(claimed(await sweep(t))).toContain(ids.hanging);
   });
 
   it("reaches pending work after 4,200 enriched contributions within transaction limits", async () => {

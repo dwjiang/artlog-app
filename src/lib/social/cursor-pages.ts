@@ -1,5 +1,7 @@
 import { isNetworkError } from "@/lib/network-error";
 
+export const CURSOR_PAGE_SIZE = 10;
+
 export type CursorPage<T> = {
   page: T[];
   cursor: string | null;
@@ -54,4 +56,22 @@ export function readCursorPages<T, R>(
     canLoadMore,
     validLength,
   };
+}
+
+// A skipped pager (no read requested) and a stalled one (the server could not advance its cursor) share every other
+// flag, so only `skipped` keeps a skipped pager from offering a retry that has nothing to read.
+export type PageStatus = "skipped" | "loading" | "error" | "more" | "stalled" | "done";
+
+export function pageStatus(pages: {
+  skipped?: boolean;
+  loading: boolean;
+  error?: Error;
+  done: boolean;
+  canLoadMore: boolean;
+}): PageStatus {
+  if (pages.skipped) return "skipped";
+  if (pages.error) return "error";
+  if (pages.loading) return "loading";
+  if (pages.done) return "done";
+  return pages.canLoadMore ? "more" : "stalled";
 }

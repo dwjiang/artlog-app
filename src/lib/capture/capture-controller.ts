@@ -47,6 +47,16 @@ export type CaptureState = {
 };
 export type CaptureFeedback = { quad: Quad; progress: number; guidance: Guidance } | null;
 
+/** No attempt is unwinding or on screen, so the shutter, an import or live detection may begin one. */
+export function canStart({ phase, occupied }: CaptureState): boolean {
+  return !occupied && (phase === "searching" || phase === "retry");
+}
+
+/** Live detection may start a camera attempt: a failed import waits for the person to choose instead. */
+export function canDetect(state: CaptureState): boolean {
+  return canStart(state) && state.source !== "library";
+}
+
 export class CaptureController {
   private tracker = new RectTracker();
   private active = true;
@@ -100,6 +110,13 @@ export class CaptureController {
     this.listeners.forEach((listener) => listener());
   }
 
+  /** Moves the current attempt on only from `from`, so a late step of an attempt that already failed is ignored. */
+  private advance(attempt: CaptureAttempt, from: readonly CapturePhase[], update: Partial<CaptureState>): boolean {
+    if (!attempt.valid || !from.includes(this.state.phase)) return false;
+    this.update(update);
+    return true;
+  }
+
   setActive(active: boolean) {
     if (this.active === active) return;
     this.active = active;
@@ -122,13 +139,13 @@ export class CaptureController {
   }
 
   begin(source: CaptureInput["source"], quad: Quad | null = null, steady = false): CaptureAttempt | undefined {
-    if (!this.active || this.state.occupied || !["searching", "retry"].includes(this.state.phase)) {
-      return;
-    }
+    if (!this.active || !canStart(this.state)) return;
     if (this.attempt) this.attempt.valid = false;
     const attempt = { id: ++this.nextId, source, quad, valid: true, steady };
     this.attempt = attempt;
     this.steadyArmed = false;
+    this.failedQuad = null;
+    this.absentSince = undefined;
     this.resetDetection();
     this.update({
       phase: "capturing",
@@ -141,11 +158,11 @@ export class CaptureController {
   }
 
   processing(attempt: CaptureAttempt) {
-    if (attempt.valid) this.update({ phase: "processing" });
+    this.advance(attempt, ["capturing"], { phase: "processing" });
   }
 
   revealing(attempt: CaptureAttempt) {
-    if (attempt.valid) this.update({ phase: "revealing" });
+    this.advance(attempt, ["processing"], { phase: "revealing" });
   }
 
   fail(attempt: CaptureAttempt, message: string) {
@@ -166,11 +183,7 @@ export class CaptureController {
   }
 
   result(attempt: CaptureAttempt): boolean {
-    if (!this.active || !attempt.valid || this.state.phase === "result") {
-      return false;
-    }
-    this.update({ phase: "result" });
-    return true;
+    return this.active && this.advance(attempt, ["processing", "revealing"], { phase: "result" });
   }
 
   finish(attempt: CaptureAttempt) {
@@ -193,9 +206,7 @@ export class CaptureController {
   ): CaptureAttempt | undefined {
     if (
       !this.active
-      || this.state.occupied
-      || !["searching", "retry"].includes(this.state.phase)
-      || this.state.source === "library"
+      || !canDetect(this.state)
       || preview.width <= 0
       || preview.height <= 0
       || detection.width <= 0

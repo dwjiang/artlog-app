@@ -15,7 +15,6 @@ export const ERROR_MESSAGES = {
   invalid_comment: "Write a comment between 1 and 1,000 characters.",
   comment_not_allowed: "That comment includes words that aren’t allowed. Try different words.",
   reflection_not_allowed: "Your reflection includes words that aren’t allowed. Edit it and try again.",
-  safety_checks_off: "Turn on safety checks to post this.",
   invalid_relationship: "This connection is not valid.",
   invalid_report: "Check the report reason and details.",
   friend_limit: "One of these profiles has reached the friend limit.",
@@ -31,6 +30,7 @@ export const ERROR_MESSAGES = {
   sign_in_unavailable: "Signing in isn’t available on this device. Use Artlog on your iPhone instead.",
   device_not_attested: "This device isn’t set up for Artlog yet. Try again in a moment.",
 } as const;
+export const ACCOUNT_UPDATE_FAILED = "Couldn’t update your account. Check your connection and try again.";
 export function socialErrorMessage(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return;
   const data = "data" in error ? error.data : error;

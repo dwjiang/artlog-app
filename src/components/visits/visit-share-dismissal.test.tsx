@@ -22,7 +22,7 @@ const mockVisit = {
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({ owner: mockVisit.owner, visits: [mockVisit], loading: false }),
 }));
-const mockEdit = jest.fn();
+const mockEdit = jest.fn(() => true);
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () =>
     ({
@@ -50,7 +50,7 @@ jest.mock("drizzle-orm/expo-sqlite", () => ({
 }));
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => jest.fn() }));
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ key: "a", status: "ready", profileId: "me", offline: false, safetyChecks: true }),
+  useSocialSession: () => ({ key: "a", status: "ready", profileId: "me", offline: false }),
 }));
 jest.mock("@/lib/social/use-friends", () => ({
   useFriends: () => ({ data: [], loading: false, error: undefined, refresh: jest.fn() }),

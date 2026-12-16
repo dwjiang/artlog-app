@@ -1,7 +1,7 @@
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { setStringAsync } from "expo-clipboard";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -17,6 +17,7 @@ import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { useVisits } from "@/lib/journal/use-visits";
+import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
@@ -36,7 +37,6 @@ import { LocalVisitGalleryArtwork, matchesVisitSearch, VisitGallerySearch } from
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
 import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
 
-const REACH: Record<VisitVisibility, number> = { private: 0, friends: 1, public: 2 };
 // Showing a published visit to more people asks first; narrowing who sees it does not.
 const CONFIRM_WIDER: Record<"friends" | "public", { title: string; message: string; action: string }> = {
   friends: {
@@ -50,6 +50,9 @@ const CONFIRM_WIDER: Record<"friends" | "public", { title: string; message: stri
     action: "Make Public",
   },
 };
+
+/** Save & end, discard or delete, and opening sharing or sign-in once the note saved; one runs at a time. */
+type VisitAction = "saving" | "discarding" | "opening";
 
 export function VisitDetailScreen() {
   const { visitId, endVisit } = useLocalSearchParams<{
@@ -92,15 +95,30 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   // The visit band covers Scan's venue pill, so the open visit carries its way to correct the museum scans match.
   const changeMuseum = open?.localId === visit.localId && !endingVisit;
   const notes = useRef<VisitNotesHandle>(null);
-  const [draftVisibility, setDraftVisibility] = useState(visit.visibility);
-  const [saving, setSaving] = useState(false);
+  const [draftVisibility, setDraftVisibility] = useState<VisitVisibility>();
+  // A visibility picked on the open visit, held for Save & end visit.
+  const heldVisibility = draftVisibility === visit.visibility ? undefined : draftVisibility;
+  const [action, setAction] = useState<VisitAction>();
+  // Turns away a second tap before the state that disables the controls has rendered.
+  const running = useRef<VisitAction>(undefined);
+  const startAction = (next: VisitAction) => {
+    if (running.current) return false;
+    running.current = next;
+    setAction(next);
+    return true;
+  };
+  const finishAction = () => {
+    running.current = undefined;
+    setAction(undefined);
+  };
+  const saving = action === "saving";
+  const busy = action !== undefined;
   const { noteEdited, onDraftChange } = useNoteEdited(visit.reflection);
   // What the review holds for Save & end visit: a visibility, and on the end review the note too.
   const leave = useDiscardEditsGuard({
-    edited: ending && (draftVisibility !== visit.visibility || (endingVisit && noteEdited)),
-    busy: saving,
+    edited: ending && (heldVisibility !== undefined || (endingVisit && noteEdited)),
+    busy,
   });
-  const submitting = useRef(false);
   const [saveError, setSaveError] = useState<string>();
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
@@ -130,7 +148,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     next: VisitVisibility;
     message: string;
   }>();
-  const visibility = ending ? draftVisibility : visit.visibility;
+  const visibility = ending ? (heldVisibility ?? visit.visibility) : visit.visibility;
   const shared = visibility !== "private";
   const published = sharing.acknowledged?.status === "active";
   const postId = published ? sharing.acknowledged!.postId : null;
@@ -166,7 +184,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       pathname: "/link-artwork",
       params: { visitId: visit.localId },
     });
-  function chooseVisibility(next: VisitVisibility) {
+  function chooseVisibility(next: VisitVisibility, mayBePosted = published) {
     if (next === visibility) return;
     // Only a post shows a visit to others and a guest can't post, so a wider choice asks them to sign in, as Share visit
     // does, and the visit keeps its visibility. Sign-in returns to an open visit, which is shared only once it ends.
@@ -176,7 +194,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       return;
     }
     const confirmation =
-      !ending && published && next !== "private" && REACH[next] > REACH[visibility] ? CONFIRM_WIDER[next] : undefined;
+      !ending && mayBePosted && next !== "private" && isWiderAudience(next, visibility)
+        ? CONFIRM_WIDER[next]
+        : undefined;
     if (!confirmation) {
       void changeVisibility(next);
       return;
@@ -195,7 +215,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     const session = captureOwner();
     if (session.owner !== visit.owner || changingVisibility) return;
     if (ending) {
-      setDraftVisibility(next);
+      setDraftVisibility(next === visit.visibility ? undefined : next);
       return;
     }
     setChangingVisibility(true);
@@ -221,16 +241,45 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       if (session.isOwnerCurrent()) setChangingVisibility(false);
     }
   }
+  // The open visit can end elsewhere (expiry, the visit band, another device) while a pick is held; it then applies as
+  // any change to a closed visit would. Save & end visit and Discard visit end it here and settle the pick themselves.
+  const applyHeldVisibility = useEffectEvent(async (cancelled: () => boolean) => {
+    if (
+      ending
+      || heldVisibility === undefined
+      || visit.endedAt === null
+      || running.current === "saving"
+      || running.current === "discarding"
+    ) {
+      return;
+    }
+    setDraftVisibility(undefined);
+    if (!isWiderAudience(heldVisibility, visit.visibility)) {
+      chooseVisibility(heldVisibility);
+      return;
+    }
+    // Another phone may have posted since focus. Only a fresh unposted answer can skip confirmation.
+    const session = captureOwner();
+    const loaded = await controller.load();
+    if (cancelled() || !session.isOwnerCurrent()) return;
+    chooseVisibility(heldVisibility, !loaded || controller.getSnapshot().acknowledged?.status !== "private");
+  });
+  useEffect(() => {
+    let cancelled = false;
+    void applyHeldVisibility(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [ending, visit.endedAt]);
   /** Opens sharing or sign-in once any note still being edited has saved, so the owner change at sign-in can't drop it. */
   async function afterNotesSave(open: () => void) {
     const session = captureOwner();
-    if (session.owner !== visit.owner || submitting.current) return;
-    submitting.current = true;
+    if (session.owner !== visit.owner || !startAction("opening")) return;
     try {
       if (!(await notes.current?.save()) || !session.isCurrent()) return;
       open();
     } finally {
-      submitting.current = false;
+      finishAction();
     }
   }
   const [dateError, setDateError] = useState<string>();
@@ -262,13 +311,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   }
   async function save() {
     const session = captureOwner();
-    if (session.owner !== visit.owner || submitting.current) return;
-    submitting.current = true;
-    setSaving(true);
+    if (session.owner !== visit.owner || !startAction("saving")) return;
     setSaveError(undefined);
     try {
-      if (draftVisibility !== visit.visibility) {
-        await patchVisit(visit.localId, { visibility: draftVisibility }, visit.owner);
+      if (heldVisibility !== undefined) {
+        await patchVisit(visit.localId, { visibility: heldVisibility }, visit.owner);
         if (!session.isCurrent()) return;
       }
       if (!(await notes.current?.save()) || !session.isCurrent()) return;
@@ -289,8 +336,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
         setSaveError("Couldn’t save visit. Try again.");
       }
     } finally {
-      submitting.current = false;
-      if (session.isOwnerCurrent()) setSaving(false);
+      finishAction();
     }
   }
   const count = visit.works.length;
@@ -316,8 +362,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   }
   async function discardVisit() {
     const session = captureOwner();
-    if (session.owner !== visit.owner || submitting.current) return;
-    submitting.current = true;
+    if (session.owner !== visit.owner || !startAction("discarding")) return;
     try {
       await discard(visit.localId);
       if (!session.isCurrent()) return;
@@ -332,7 +377,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
         });
       }
     } finally {
-      submitting.current = false;
+      finishAction();
     }
   }
   return (
@@ -350,8 +395,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
               <VisitDetailsFields
                 visit={visit}
                 visibility={visibility}
-                disabled={saving}
-                visibilityDisabled={saving || changingVisibility || sharing.busy}
+                disabled={busy}
+                visibilityDisabled={busy || changingVisibility || sharing.busy}
                 onMuseum={() => router.push({ pathname: "/visit-museum", params: { visitId: visit.localId } })}
                 onDate={(value) => {
                   void changeDate(value);
@@ -456,7 +501,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
         {ending && (
           <VisitActionBar
             saving={saving}
-            disabled={changingVisibility}
+            disabled={busy || changingVisibility}
             onSave={() => {
               void save();
             }}
@@ -478,6 +523,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
             {!ending && (
               <Stack.Toolbar.MenuAction
                 icon="square.and.arrow.up"
+                disabled={busy}
                 onPress={() => {
                   void afterNotesSave(openSharing);
                 }}
@@ -509,7 +555,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
               </Stack.Toolbar.MenuAction>
             )}
             {!ending && (
-              <Stack.Toolbar.MenuAction icon="trash" destructive onPress={confirmDiscard}>
+              <Stack.Toolbar.MenuAction icon="trash" destructive disabled={busy} onPress={confirmDiscard}>
                 Delete Visit…
               </Stack.Toolbar.MenuAction>
             )}

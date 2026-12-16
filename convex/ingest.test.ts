@@ -387,6 +387,36 @@ describe("upserting objects", () => {
     expect(merged?.mergedInto).toBe(objectId);
   });
 
+  it("refuses a merge into the object itself or into another alias", async () => {
+    const { t, objectId } = await seeded();
+    const alias = { ...metObject, key: "wikidata:Q18891167", mergedIntoKey: metObject.key };
+    await t.mutation(internal.ingest.upsertObjects, { rows: [alias] });
+
+    expect(
+      await errorData(
+        t.mutation(internal.ingest.upsertObjects, { rows: [{ ...metObject, mergedIntoKey: metObject.key }] }),
+      ),
+    ).toEqual({ code: "invalid_merge_target", objectKey: metObject.key });
+    expect(
+      await errorData(
+        t.mutation(internal.ingest.upsertObjects, {
+          rows: [{ ...metObject, key: "met:chained", mergedIntoKey: alias.key }],
+        }),
+      ),
+    ).toEqual({ code: "invalid_merge_target", objectKey: "met:chained" });
+    expect((await t.run((ctx) => ctx.db.get("objects", objectId)))?.mergedInto).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(2);
+  });
+
+  it("keeps an alias of a survivor that was reverted after import", async () => {
+    const { t, objectId } = await seeded();
+    await t.run((ctx) => ctx.db.patch("objects", objectId, { reverted: true }));
+    const { ids } = await t.mutation(internal.ingest.upsertObjects, {
+      rows: [{ ...metObject, key: "wikidata:Q18891167", mergedIntoKey: metObject.key }],
+    });
+    expect((await t.run((ctx) => ctx.db.get("objects", ids["wikidata:Q18891167"])))?.mergedInto).toBe(objectId);
+  });
+
   it("sets a calibrator penalty by key", async () => {
     const { t, objectId } = await seeded();
     await t.mutation(internal.ingest.setObjectPenalty, {

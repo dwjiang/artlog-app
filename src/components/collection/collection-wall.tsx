@@ -1,8 +1,8 @@
 import { randomUUID } from "expo-crypto";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
@@ -21,13 +21,14 @@ import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
+import { isRemovalPending } from "@/lib/collection/pending-removals";
 import { failureDetails } from "@/lib/failure-step";
 import { captureFileUri } from "@/lib/files/photos";
-import { convexErrorCode } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
+import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 import {
   arrangeWall,
   isLightWall,
@@ -35,9 +36,9 @@ import {
   removeWallPiece,
   type WallArrangement,
   type WallDraft,
-  type WallPiece,
   type Wallpaper,
 } from "@/lib/wall/wall-layout";
+import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 import { DEFAULT_WALL_COLOR } from "@/shared/wall/defaults";
 
@@ -54,6 +55,9 @@ import { WallpaperEditor } from "./wallpaper-editor";
 // Each return to the tab re-reads the wall; a re-read that settles within this delay shows no spinner, so the toolbar
 // holds still.
 const REFRESH_INDICATOR_DELAY_MS = 500;
+
+// A summary (viewing) and an edit selection are kept apart, so neither carries into the other mode.
+type WallFocus = { kind: "summary"; pieceId: string } | { kind: "selected"; pieceId: string; frameSheet: boolean };
 
 type CollectionWallProps = {
   works: SavedWork[];
@@ -104,19 +108,26 @@ export function CollectionWallContent({
   const [canvasTop, setCanvasTop] = useState(0);
   const [paletteHeight, setPaletteHeight] = useState(0);
   const [profile, setProfile] = useState(false);
-  const [options, setOptions] = useState(false);
   // Wallpaper remains a preview until Done; artwork edits save as they happen.
   const [wallpaperPreview, setWallpaperPreview] = useState<Wallpaper>();
   const [adding, setAdding] = useState(false);
   const addingRef = useRef(false);
   const [picker, setPicker] = useState<string[]>();
-  const [selectedId, setSelectedId] = useState<string>();
+  const [focus, setFocus] = useState<WallFocus>();
   const scroll = useAnimatedRef<Animated.ScrollView>();
   const scrollGesture = useMemo(() => Gesture.Native(), []);
   const wallTop = useRef(0);
   const revealId = useRef<string | undefined>(undefined);
   const pieces = wall.pieces.filter((piece) => !hiddenIds.includes(piece.saveLocalId ?? piece.localId));
+  const selectedId = focus?.kind === "selected" ? focus.pieceId : undefined;
   const selected = pieces.find((piece) => piece.localId === selectedId);
+  const sheetPiece =
+    focus && (focus.kind === "summary" || focus.frameSheet)
+      ? pieces.find((piece) => piece.localId === focus.pieceId)
+      : undefined;
+  // Closing the frame sheet keeps its piece selected; closing a summary leaves nothing picked.
+  const closeSheet = () =>
+    setFocus((current) => (current?.kind === "selected" ? { ...current, frameSheet: false } : undefined));
   const wallpaper = wallpaperPreview ?? {
     color: wall.draft?.color ?? DEFAULT_WALL_COLOR,
     pattern: wall.draft?.pattern,
@@ -149,21 +160,7 @@ export function CollectionWallContent({
     });
     return () => cancelAnimationFrame(frame);
   }, [pieces, width, editing, scroll]);
-  // Detail screens edit the wall through their own repository, so each return to this screen re-reads it. The memoized
-  // callback reads the repository and a ref so the first load (owned by the hook) and edits in progress are skipped
-  // without re-running.
-  const editingRef = useRef(false);
-  useEffect(() => {
-    editingRef.current = editing;
-  }, [editing]);
-  useFocusEffect(
-    useCallback(() => {
-      if (wall.repository.getSnapshot().acknowledged && !editingRef.current) {
-        void wall.refresh();
-      }
-      // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [wall.repository]),
-  );
+  useWallFocusRefresh(wall, editing);
 
   function changeEditing(value: boolean) {
     setEditing(value);
@@ -179,8 +176,11 @@ export function CollectionWallContent({
   function discard() {
     wall.repository.discardDrafts();
     wall.setError(undefined);
-    setSelectedId(undefined);
-    setOptions(false);
+    setFocus(undefined);
+  }
+  // A pending removal keeps its spot until it can no longer be undone.
+  function keepsPlacement(localId: string) {
+    return !hiddenIds.includes(localId) || isRemovalPending({ owner, localId });
   }
   async function publish() {
     const snapshot = wall.repository.getSnapshot();
@@ -192,7 +192,7 @@ export function CollectionWallContent({
       wall.repository.setLayoutDraft({
         ...snapshot.layoutDraft,
         items: snapshot.layoutDraft.items
-          .filter((item) => !hiddenIds.includes(item.saveLocalId))
+          .filter((item) => keepsPlacement(item.saveLocalId))
           .map((item, layer) => ({
             ...item,
             layout: { ...item.layout, layer },
@@ -204,11 +204,12 @@ export function CollectionWallContent({
         return;
       }
       reportError(cause, "wall.layout.publish", { data: failureDetails(cause) });
-      setOptions(false);
+      closeSheet();
       wall.setError(
-        convexErrorCode(cause) === "conflict"
-          ? "Your wall changed on another device. Retry saving to keep your edits, or discard them to use the latest wall."
-          : "Your wall change was not saved. Check your connection, then retry or discard this change.",
+        wallSaveError(
+          cause,
+          "Your wall change was not saved. Check your connection, then retry or discard this change.",
+        ),
       );
     }
   }
@@ -242,8 +243,7 @@ export function CollectionWallContent({
   function remove(id: string) {
     if (!wall.draft || blocked) return;
     commit(removeWallPiece(wall.draft, id));
-    setSelectedId(undefined);
-    setOptions(false);
+    setFocus(undefined);
   }
   function openPicker() {
     setPicker([]);
@@ -267,7 +267,7 @@ export function CollectionWallContent({
         }),
       );
       if (!session.isCurrent()) return;
-      const nextPieces: WallPiece[] = [...pieces];
+      const nextPieces = wall.pieces.filter((piece) => keepsPlacement(piece.saveLocalId ?? piece.localId));
       const items = [...wall.draft.items];
       let firstPlacement: string | undefined;
       for (const [index, selection] of choices.entries()) {
@@ -294,9 +294,10 @@ export function CollectionWallContent({
           },
         });
       }
+      // A refused save keeps the picker and its choices rather than selecting a placement that was never added.
+      if (!commit({ ...wall.draft, items })) return;
       revealId.current = firstPlacement;
-      setSelectedId(firstPlacement);
-      commit({ ...wall.draft, items });
+      setFocus(firstPlacement ? { kind: "selected", pieceId: firstPlacement, frameSheet: false } : undefined);
       setPicker(undefined);
       changeEditing(true);
     } catch (cause) {
@@ -321,8 +322,7 @@ export function CollectionWallContent({
 
   function finishEditing() {
     changeEditing(false);
-    setSelectedId(undefined);
-    setOptions(false);
+    setFocus(undefined);
   }
 
   const toolbar = (
@@ -471,11 +471,11 @@ export function CollectionWallContent({
                   scrollGesture={scrollGesture}
                   header={!editing && toolbar}
                   selectedId={selectedId}
-                  onDeselect={() => setSelectedId(undefined)}
+                  onDeselect={() => setFocus(undefined)}
                   onArrange={arrange}
                   onSelect={(piece) => {
                     if (editing && !wallpaperPreview) {
-                      setSelectedId(piece.localId);
+                      setFocus({ kind: "selected", pieceId: piece.localId, frameSheet: false });
                     } else if (!editing && works.some((work) => work.localId === piece.saveLocalId)) {
                       router.push({
                         pathname: "/saved/[savedId]",
@@ -485,8 +485,7 @@ export function CollectionWallContent({
                         },
                       });
                     } else if (!editing) {
-                      setSelectedId(piece.localId);
-                      setOptions(true);
+                      setFocus({ kind: "summary", pieceId: piece.localId });
                     }
                   }}
                 >
@@ -538,7 +537,7 @@ export function CollectionWallContent({
         ) : (
           <View
             pointerEvents="box-none"
-            accessibilityElementsHidden={!!options || !!picker}
+            accessibilityElementsHidden={!!sheetPiece || !!picker}
             onLayout={(event) => setPaletteHeight(event.nativeEvent.layout.height)}
             style={[styles.palette, { right: insets.right + 16, bottom: Math.max(insets.bottom, 12) }]}
           >
@@ -547,7 +546,7 @@ export function CollectionWallContent({
               disabled={blocked}
               onAdd={openPicker}
               onWallpaper={() => setWallpaperPreview(wallpaper)}
-              onFrame={() => setOptions(true)}
+              onFrame={() => selected && setFocus({ kind: "selected", pieceId: selected.localId, frameSheet: true })}
               onRemove={() => selected && remove(selected.localId)}
             />
           </View>
@@ -571,14 +570,14 @@ export function CollectionWallContent({
           }}
         />
       )}
-      {options && selected && (
+      {sheetPiece && (
         <WallArtworkSheet
-          piece={selected}
+          piece={sheetPiece}
           editing={editing}
           disabled={blocked}
           wallpaper={wallpaper}
-          onDismiss={() => setOptions(false)}
-          onChange={(layout) => arrange(arrangeWall(pieces, { [selected.localId]: layout }, width))}
+          onDismiss={closeSheet}
+          onChange={(layout) => arrange(arrangeWall(pieces, { [sheetPiece.localId]: layout }, width))}
         />
       )}
       {profile && (

@@ -1,0 +1,91 @@
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+
+import type { SavedWork } from "@/db/schema";
+import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
+
+import { AddSavedWorks } from "./add-saved-works";
+
+const mockQuery = jest.fn();
+jest.mock("convex/react", () => ({ useConvex: () => ({ query: mockQuery }) }));
+let mockWorks: SavedWork[] = [];
+jest.mock("drizzle-orm/expo-sqlite", () => ({
+  useLiveQuery: () => ({ data: mockWorks, updatedAt: new Date() }),
+}));
+jest.mock("@/db/repos/saved-works", () => ({ listSavedWorks: () => undefined }));
+const mockEnqueue = jest.fn();
+jest.mock("@/lib/audio/use-listening", () => ({
+  useListening: () => ({ queue: [], controller: { enqueue: mockEnqueue } }),
+}));
+jest.mock("@/lib/ui/haptics");
+
+const savedWork = (localId: string, title: string): SavedWork =>
+  ({ owner: getLocalOwner(), localId, title, artist: "Claude Monet", artworkId: `artwork-${localId}` }) as SavedWork;
+const narration = {
+  narrationAvailable: true,
+  narrationFacts: [],
+  narrationOpening: "This is Water Lilies, by Claude Monet.",
+  thumbnailUrl: "https://museum.example/lilies.jpg",
+};
+const deferred = <T,>() => {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+};
+const addButtons = () => screen.getAllByRole("button", { name: "Add" });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockWorks = [savedWork("lilies", "Water Lilies"), savedWork("bridge", "The Japanese Footbridge")];
+});
+afterEach(() => {
+  jest.useRealTimers();
+  switchOwner("device:test-installation", "test-scope");
+});
+
+it("queues a saved work once its narration is found", async () => {
+  mockQuery.mockResolvedValue(narration);
+  await render(<AddSavedWorks />);
+  await fireEvent.press(addButtons()[0]);
+  expect(mockEnqueue).toHaveBeenCalledWith({
+    work: expect.objectContaining({ artworkId: "artwork-lilies", title: "Water Lilies", savedId: "lilies" }),
+  });
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
+it("says when a saved work has no narration yet", async () => {
+  mockQuery.mockResolvedValue({ narrationAvailable: false });
+  await render(<AddSavedWorks />);
+  await fireEvent.press(addButtons()[1]);
+  expect(screen.getByRole("alert")).toHaveTextContent("Narration isn’t available for The Japanese Footbridge yet.");
+  expect(mockEnqueue).not.toHaveBeenCalled();
+});
+
+it("stops waiting on a narration lookup that never answers, so every Add works again", async () => {
+  jest.useFakeTimers();
+  mockQuery.mockReturnValue(new Promise(() => {}));
+  await render(<AddSavedWorks />);
+  await fireEvent.press(addButtons()[0]);
+  expect(screen.getAllByRole("button", { name: "Add", disabled: true })).toHaveLength(2);
+  await act(async () => {
+    jest.advanceTimersByTime(15_000);
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load narration. Check your connection and try again.");
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+  expect(mockEnqueue).not.toHaveBeenCalled();
+});
+
+it("drops a lookup that finishes after the journal identity changed, and lets Add work again", async () => {
+  const lookup = deferred<typeof narration>();
+  mockQuery.mockReturnValue(lookup.promise);
+  await render(<AddSavedWorks />);
+  await fireEvent.press(addButtons()[0]);
+  await act(async () => {
+    invalidateOwnerIdentity();
+    lookup.resolve(narration);
+  });
+  expect(mockEnqueue).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});

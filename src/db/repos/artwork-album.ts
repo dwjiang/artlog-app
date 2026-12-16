@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, or, sql, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
 import { db } from "@/db/client";
@@ -14,11 +14,12 @@ import {
 } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
-import { photoFileExists, photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
+import { photoTransferNeeded, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
 import type { AlbumEncounter, AlbumPhoto } from "@/shared/collection/album";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLegacyAlbumRecovery } from "./legacy-album-recovery";
+import { serverAccepted } from "./server-accepted";
 
 function requireWork(localId: string, owner: string) {
   const work = db
@@ -232,6 +233,28 @@ export function editArtworkPhoto(
   });
   requestCollectionSync();
 }
+// applyAlbum skips an encounter's server tombstone while a local change is pending, so a parent tombstone from the server
+// must reach its encounters here. Each keeps its sync state: the server absorbs the pending push into the tombstone.
+// Photos are left to album sync, which also delivers a merge that moves them to another save rather than deleting them.
+export function tombstoneEncounters(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  owner: string,
+  parent: { savedLocalId: string } | { visitLocalId: string },
+  deletedAt: number,
+): void {
+  tx.update(artworkEncounters)
+    .set({ deletedAt })
+    .where(
+      and(
+        eq(artworkEncounters.owner, owner),
+        "savedLocalId" in parent
+          ? eq(artworkEncounters.savedLocalId, parent.savedLocalId)
+          : eq(artworkEncounters.visitLocalId, parent.visitLocalId),
+        isNull(artworkEncounters.deletedAt),
+      ),
+    )
+    .run();
+}
 export function unlinkArtworkVisit(savedLocalId: string, visitLocalId: string, owner = getLocalOwner()) {
   requireWork(savedLocalId, owner);
   requireVisit(visitLocalId, owner);
@@ -251,18 +274,49 @@ export function unlinkArtworkVisit(savedLocalId: string, visitLocalId: string, o
     .run();
   requestCollectionSync();
 }
+// The album sync refuses a whole batch that names a save or visit it does not have, so rows wait for their parents.
+function savedOnServer(savedLocalId: SQLWrapper, owner: string) {
+  return exists(
+    db
+      .select({ localId: savedWorks.localId })
+      .from(savedWorks)
+      .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, savedLocalId), serverAccepted(savedWorks))),
+  );
+}
+function visitOnServer(visitLocalId: SQLWrapper, owner: string) {
+  return exists(
+    db
+      .select({ localId: visits.localId })
+      .from(visits)
+      .where(and(eq(visits.owner, owner), eq(visits.localId, visitLocalId), serverAccepted(visits))),
+  );
+}
 export function pendingAlbum(owner: string) {
   return {
     photos: db
       .select()
       .from(artworkPhotos)
-      .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.syncedAt)))
+      .where(
+        and(
+          eq(artworkPhotos.owner, owner),
+          isNull(artworkPhotos.syncedAt),
+          savedOnServer(artworkPhotos.savedLocalId, owner),
+          or(isNull(artworkPhotos.visitLocalId), visitOnServer(artworkPhotos.visitLocalId, owner)),
+        ),
+      )
       .limit(25)
       .all(),
     encounters: db
       .select()
       .from(artworkEncounters)
-      .where(and(eq(artworkEncounters.owner, owner), isNull(artworkEncounters.syncedAt)))
+      .where(
+        and(
+          eq(artworkEncounters.owner, owner),
+          isNull(artworkEncounters.syncedAt),
+          savedOnServer(artworkEncounters.savedLocalId, owner),
+          visitOnServer(artworkEncounters.visitLocalId, owner),
+        ),
+      )
       .limit(25)
       .all(),
   };
@@ -385,6 +439,7 @@ export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
         eq(artworkPhotos.owner, owner),
         afterLocalId === undefined ? undefined : gt(artworkPhotos.localId, afterLocalId),
         isNull(savedWorks.deletedAt),
+        serverAccepted(savedWorks),
         isNull(artworkPhotos.deletedAt),
         isNotNull(artworkPhotos.syncedAt),
         or(
@@ -399,9 +454,9 @@ export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
     .filter(({ photo, cropStorageId }) => {
       if (!photo.storageId && photo.recoveryStorageId) {
         // An old ID alone cannot authorize a download; retain it until a local file or owned backup is available.
-        return photoFileExists(photo.path) || photo.recoveryStorageId === cropStorageId;
+        return !photoUnrecoverable(photo, cropStorageId);
       }
-      return photoTransferNeeded(photo.path, photo.storageId);
+      return photoTransferNeeded(photo.path, photo.storageId, "album");
     })
     .map(({ photo }) => photo)
     .slice(0, 20);
@@ -420,26 +475,67 @@ export function updateAlbumTransfer(
       .all().length > 0
   );
 }
-/** True while a photo the caller is about to reference has no storage yet, or a save's album rows still await the server. */
+function livePhotos(owner: string, photoLocalIds: string[]) {
+  return db
+    .select({ photo: artworkPhotos, cropStorageId: savedWorks.cropStorageId })
+    .from(artworkPhotos)
+    .innerJoin(
+      savedWorks,
+      and(eq(savedWorks.owner, artworkPhotos.owner), eq(savedWorks.localId, artworkPhotos.savedLocalId)),
+    )
+    .where(
+      and(
+        eq(artworkPhotos.owner, owner),
+        isNull(artworkPhotos.deletedAt),
+        inArray(artworkPhotos.localId, photoLocalIds),
+      ),
+    )
+    .all();
+}
+// A publish leaves out photos that can never transfer; they stay in the album.
+function unrecoverablePhotoIds(owner: string, photoLocalIds: string[]): Set<string> {
+  if (photoLocalIds.length === 0) return new Set();
+  return new Set(
+    livePhotos(owner, photoLocalIds)
+      .filter(({ photo, cropStorageId }) => photoUnrecoverable(photo, cropStorageId))
+      .map(({ photo }) => photo.localId),
+  );
+}
+/** A post's photo choices without unrecoverable photos; a work left with none shows its crop. */
+export function publishablePhotoSelections<T extends { photoLocalIds: string[] }>(owner: string, selections: T[]): T[] {
+  const missing = unrecoverablePhotoIds(
+    owner,
+    selections.flatMap((row) => row.photoLocalIds),
+  );
+  return selections.flatMap((row) => {
+    const photoLocalIds = row.photoLocalIds.filter((id) => !missing.has(id));
+    return photoLocalIds.length > 0 ? [{ ...row, photoLocalIds }] : [];
+  });
+}
+/** Wall pieces keep their place; one whose photo can never transfer hangs its crop instead. */
+export function publishableWallItems<T extends { photoLocalId?: string }>(owner: string, items: T[]): T[] {
+  const missing = unrecoverablePhotoIds(
+    owner,
+    items.flatMap((item) => (item.photoLocalId ? [item.photoLocalId] : [])),
+  );
+  return items.map((item) =>
+    item.photoLocalId && missing.has(item.photoLocalId) ? { ...item, photoLocalId: undefined } : item,
+  );
+}
+/**
+ * True while a photo the caller is about to reference has no storage yet, or a save's album rows still await the server.
+ * A photo that can never transfer is not pending.
+ */
 export function albumMediaPending(
   owner: string,
   { photoLocalIds = [], saveLocalIds = [] }: { photoLocalIds?: string[]; saveLocalIds?: string[] },
 ): boolean {
-  const live = and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt));
   if (
     photoLocalIds.length > 0
-    && db
-      .select({ localId: artworkPhotos.localId })
-      .from(artworkPhotos)
-      .where(
-        and(
-          live,
-          inArray(artworkPhotos.localId, photoLocalIds),
-          or(isNull(artworkPhotos.storageId), isNull(artworkPhotos.syncedAt)),
-        ),
-      )
-      .limit(1)
-      .all().length > 0
+    && livePhotos(owner, photoLocalIds).some(
+      ({ photo, cropStorageId }) =>
+        (!photo.storageId || photo.syncedAt === null) && !photoUnrecoverable(photo, cropStorageId),
+    )
   ) {
     return true;
   }

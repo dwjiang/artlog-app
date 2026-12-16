@@ -148,6 +148,17 @@ it("hides audited exclusions from discovery while keeping their published offlin
   expect(await user.as.query(api.museumDownloads.get, { venueId })).toMatchObject({ id: venueId, count: 1 });
 });
 
+it("leaves a merged museum out of the download catalog even without the exclusion flag", async () => {
+  const { t, user, venueId } = await fixture();
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  const survivor = await t.run((ctx) => seedMuseum(ctx, { key: "survivor" }));
+  await t.run((ctx) => ctx.db.patch("museums", venueId, { mergedInto: survivor }));
+
+  const paginationOpts = { cursor: null, numItems: 64 };
+  expect((await user.as.query(api.museumDownloads.catalog, { paginationOpts })).page).toEqual([]);
+});
+
 it("can restart an interrupted build without publishing stale batches", async () => {
   const { t, user, venueId } = await fixture();
   await t.mutation(internal.museumDownloads.build, { venueId });
@@ -156,6 +167,45 @@ it("can restart an interrupted build without publishing stale batches", async ()
   const manifest = await user.as.query(api.museumDownloads.get, { venueId });
   expect(manifest?.count).toBe(1);
   expect(manifest?.chunks).toHaveLength(1);
+});
+
+const buildingRow = (t: Awaited<ReturnType<typeof fixture>>["t"]) =>
+  t.run(async (ctx) => (await ctx.db.query("museumDownloads").unique())!);
+
+it("ends a build and frees its committed chunks when the museum opts out before the next page", async () => {
+  const { t, venueId } = await fixture();
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  const { _id: id, building } = await buildingRow(t);
+  const storageId = await t.action((ctx) => fileStorage.store(ctx, new Blob(["[]"], { type: "application/json" })));
+  await t.mutation(internal.museumDownloads.commitPage, {
+    id,
+    version: building!.version,
+    part: { storageId, size: 2, sha256: "" },
+    previews: [],
+    count: 1,
+    cursor: "",
+    isDone: false,
+  });
+  await t.run((ctx) => ctx.db.patch("museums", venueId, { optOut: true }));
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  expect((await buildingRow(t)).building).toBeUndefined();
+  expect(await t.run((ctx) => fileStorage.getMetadata(ctx, storageId))).toBeNull();
+});
+
+it("ends a failed rebuild without touching the published package", async () => {
+  const { t, user, venueId } = await fixture();
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  const published = await user.as.query(api.museumDownloads.get, { venueId });
+  const store = vi.spyOn(fileStorage, "store").mockRejectedValueOnce(new Error("Storage unavailable"));
+  try {
+    await t.mutation(internal.museumDownloads.build, { venueId });
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  } finally {
+    store.mockRestore();
+  }
+  expect((await buildingRow(t)).building).toBeUndefined();
+  expect(await user.as.query(api.museumDownloads.get, { venueId })).toEqual(published);
 });
 
 it("finishes a package when an imported vector is replaced after the page is selected", async () => {

@@ -7,6 +7,7 @@ import { isOffline } from "@/lib/network-state";
 import { useDeviceReady } from "@/lib/use-device-ready";
 
 import { api } from "../../../convex/_generated/api";
+import type { SocialStatus } from "./social-status";
 import { useSocialQuery } from "./use-social-query";
 
 export function useSocialSession() {
@@ -26,7 +27,7 @@ export function useSocialSession() {
   const accountReady =
     linked && !!token && account.data?.claimComplete === true && owner === `account:${account.data?.accountId}`;
   const profileId = accountReady ? (account.data?.profileId ?? undefined) : undefined;
-  const status = offline
+  const status: SocialStatus = offline
     ? "offline"
     : account.error
       ? "error"
@@ -52,9 +53,6 @@ export function useSocialSession() {
     error: account.error,
     offline,
     accountReady,
-    safetyChecks: account.data?.safetyChecks === true,
-    // Undefined until the check finds a linked account; a guest's null says nothing about the account it signs into.
-    safetyChecksAnswered: account.data?.linked ? account.data.safetyChecks !== null : undefined,
     prefetch: { public: checking, profile: checking && likelyProfile },
     refresh: account.refresh,
   };

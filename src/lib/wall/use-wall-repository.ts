@@ -2,6 +2,7 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { getNetworkStateAsync } from "expo-network";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { publishableWallItems } from "@/db/repos/artwork-album";
 import { flushCollectionMedia } from "@/lib/account/collection-sync";
 import { captureOwner, subscribeOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
@@ -24,10 +25,13 @@ function createSession() {
             tagFailure(error, { step: "flush_media" });
             throw error;
           });
-          return transport.setLayout(...args).catch((error: unknown) => {
-            tagFailure(error, { step: "set_layout" });
-            throw error;
-          });
+          const [layout, context] = args;
+          return transport
+            .setLayout({ ...layout, items: publishableWallItems(captureOwner().owner, layout.items) }, context)
+            .catch((error: unknown) => {
+              tagFailure(error, { step: "set_layout" });
+              throw error;
+            });
         },
       };
     })(),

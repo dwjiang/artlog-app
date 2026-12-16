@@ -34,23 +34,37 @@ export function useSeenVisits(owner: string): Set<string> {
   return new Set(parseSeenVisits(rows.data[0]?.value));
 }
 
+/** Never throws: a missed badge must not fail the save or the screen that marks it. */
 export function markVisitSeen(localId: string, owner: string): void {
-  const current = parseSeenVisits(
-    db
-      .select({ value: settings.value })
-      .from(settings)
-      .where(eq(settings.key, seenVisitsKey(owner)))
-      .get()?.value,
-  );
-  if (current.includes(localId)) return;
-  const value = JSON.stringify([...current, localId]);
-  db.insert(settings)
-    .values({ key: seenVisitsKey(owner), value })
-    .onConflictDoUpdate({ target: settings.key, set: { value } })
-    .run();
+  markVisitsSeen([localId], owner);
 }
 
-/** Open visits and manually added ones are never "new"; only a visit that ended and has not been opened since. */
+/** Never throws, like `markVisitSeen`; one write for all of them. */
+export function markVisitsSeen(localIds: readonly string[], owner: string): void {
+  try {
+    const current = parseSeenVisits(
+      db
+        .select({ value: settings.value })
+        .from(settings)
+        .where(eq(settings.key, seenVisitsKey(owner)))
+        .get()?.value,
+    );
+    const added = [...new Set(localIds)].filter((localId) => !current.includes(localId));
+    if (added.length === 0) return;
+    const value = JSON.stringify([...current, ...added]);
+    db.insert(settings)
+      .values({ key: seenVisitsKey(owner), value })
+      .onConflictDoUpdate({ target: settings.key, set: { value } })
+      .run();
+  } catch (cause) {
+    reportError(cause, "journal.seen-visits.save");
+  }
+}
+
+/**
+ * Open visits and manually added ones are never "new"; only a visit that ended on this device and has not been opened
+ * since. Visits that were never open here are marked seen as they gain an end, including ones the server sends ended.
+ */
 export function isVisitNew(visit: Pick<Visit, "localId" | "endedAt">, seen: Set<string>): boolean {
   return visit.endedAt !== null && !seen.has(visit.localId);
 }

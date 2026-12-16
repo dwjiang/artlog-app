@@ -306,6 +306,39 @@ it("counts artworks by save so a second placement of the same work adds a piece,
     artworkCount: 1,
     items: [{ layout: a.layout }, { layout: second.layout }],
   });
+  expect(await t.query(api.profiles.getPublic, { profileId: a.profile.profileId })).toMatchObject({
+    publishedWallCount: 1,
+  });
+});
+
+it("keeps a moderated placement down when a stale draft publishes it again", async () => {
+  const t = harness();
+  const a = await wallFixture(t, "a");
+  const reporter = await seedDevice(t);
+  const second = {
+    ...a.selection,
+    placementId: crypto.randomUUID(),
+    layout: { ...a.layout, x: 0.5, layer: 1 },
+  };
+  const draft = [a.selection, second];
+  const wall = await a.as.mutation(api.walls.setLayout, { ...a.input, items: draft });
+  const removed = wall.items.find((item) => item.placementId === second.placementId)!;
+  const { reportId } = await reporter.as.mutation(api.reports.submit, {
+    target: { kind: "wallItem", itemId: removed.itemId },
+    reason: "harassment",
+  });
+  await t.mutation(internal.review.decideReport, { reportId, operator: "op", decision: "remove", reason: "Confirmed" });
+  // The editor's retry after a conflict sends its old draft at the refetched revision.
+  const { revision } = await a.as.query(api.walls.getMine, {});
+  const retried = await a.as.mutation(api.walls.setLayout, { ...a.input, revision, color: "#123456", items: draft });
+  expect(retried.items.map((item) => item.placementId)).toEqual([a.selection.placementId]);
+  expect(await t.run((ctx) => ctx.db.get("wallItems", removed.itemId))).toMatchObject({
+    active: false,
+    removal: { reportId },
+  });
+  expect(await t.query(api.profiles.getPublic, { profileId: a.profile.profileId })).toMatchObject({
+    publishedWallCount: 1,
+  });
 });
 
 it.each(["deleted", "missing", "inactive", "wrong-owner", "wrong-parent"] as const)(

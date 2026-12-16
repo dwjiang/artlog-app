@@ -7,6 +7,7 @@ import { type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { bumpCounter } from "./ingest";
 import { matchingPlacements } from "./lib/placements";
+import { isLiveObject } from "./lib/recognitionEligibility";
 import { checklistExhibition } from "./lib/validators";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 
@@ -31,7 +32,7 @@ type Resolution = { object: Doc<"objects"> } | { reason: string };
 
 function selectObject(rows: Doc<"objects">[]): Resolution {
   if (rows.length > MAX_MATCHES) return { reason: "too_many_matches" };
-  const active = rows.filter((row) => !row.reverted && !row.mergedInto);
+  const active = rows.filter(isLiveObject);
   if (active.length === 0) return { reason: "object_not_found" };
   if (active.length !== 1) return { reason: "ambiguous_object" };
   return { object: active[0] };

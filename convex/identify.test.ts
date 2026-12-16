@@ -139,6 +139,22 @@ describe("identify action", () => {
     ).rejects.toMatchObject({ data: { code: "orb_file_missing" } });
   });
 
+  it("scores a candidate without ORB when its reference is released while the identification reads it", async () => {
+    const { t, user, args, work } = await fixture();
+    const reference = (await t.run((ctx) => readTestOrb(ctx, work!.objectId)))!;
+    const read = vi.mocked(r2.get).getMockImplementation()!;
+    vi.mocked(r2.get).mockImplementation(async (key) => {
+      if (key !== reference.storageId) return read(key);
+      await t.run((ctx) => patchObjectDetails(ctx, { _id: work!.objectId }, { orb: undefined }));
+      return null;
+    });
+    const result = await user.as
+      .action(api.identify.identify, { ...args, scope: (await user.as.query(api.accounts.me, {})).scope })
+      .finally(() => vi.mocked(r2.get).mockImplementation(read));
+    expect(result.status).toBe("identified");
+    expect(await storedCorners(t, result.scanId)).toBeUndefined();
+  });
+
   it("stores verified corners, returns display data, persists the embedding, and updates the visit gallery", async () => {
     const { t, user, visitId, args, work } = await fixture();
     const result = await user.as.action(api.identify.identify, {
@@ -319,6 +335,37 @@ describe("identify action", () => {
     const moved = (await t.run((ctx) => ctx.db.get("visits", visitId)))!;
     expect(moved.lastConfidentGallery).toBeUndefined();
     expect(moved.lastConfidentAt).toBeUndefined();
+  });
+
+  it("judges gallery context by the time between captures, however late the scan is identified", async () => {
+    const { t, user, venueId, visitId, args } = await fixture();
+    // A look-alike in the same gallery keeps the probabilities below 1, so the gallery signal shows in them.
+    await t.run((ctx) =>
+      seedArtworkWithObject(ctx, {
+        descriptors: pair.ref,
+        placement: { venueId, gallery: "4", onView: true, source: "feed", confidence: 1 },
+      }),
+    );
+    const { scope } = await user.as.query(api.accounts.me, {});
+    const identifyLater = async (context: { lastConfidentGallery?: string; lastConfidentAt?: number }) => {
+      await t.run((ctx) =>
+        ctx.db.patch("visits", visitId, { lastConfidentGallery: undefined, lastConfidentAt: undefined, ...context }),
+      );
+      const capturedAt = Date.now();
+      // The capture waited offline for two hours before reaching the server.
+      vi.setSystemTime(capturedAt + 2 * 60 * 60_000);
+      const result = await user.as.action(api.identify.identify, {
+        ...args,
+        localId: crypto.randomUUID(),
+        capturedAt,
+        scope,
+      });
+      const scan = await t.run((ctx) => ctx.db.get("scans", result.scanId));
+      return Math.max(...scan!.candidateSignals!.map((signal) => signal.probability));
+    };
+    const without = await identifyLater({});
+    const recent = await identifyLater({ lastConfidentGallery: "4", lastConfidentAt: Date.now() - 5 * 60_000 });
+    expect(recent).toBeGreaterThan(without);
   });
 
   it("returns an update status for unsupported models before decoding old feature formats", async () => {

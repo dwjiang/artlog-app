@@ -1,8 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
-import * as settings from "@/db/repos/settings";
-
 import { takeProfileSetupOffer } from "./profile-setup-offer";
 import { useAccount } from "./use-account";
 
@@ -51,7 +49,7 @@ jest.mock("./google-sign-in", () => ({
   googleSignIn: () => mockGoogle(),
 }));
 jest.mock("./sign-in-presentation", () => ({ presentWhenActive: (present: () => unknown) => present() }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/use-device-ready", () => ({ useDeviceStatus: () => ({ status: "ready", retry: jest.fn() }) }));
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
@@ -84,10 +82,8 @@ jest.mock("@/lib/observability", () => ({
   addBreadcrumb: (...args: unknown[]) => mockBreadcrumb(...args),
 }));
 
-beforeEach(async () => {
-  jest.restoreAllMocks();
+beforeEach(() => {
   jest.resetAllMocks();
-  await settings.removeSetting("safety-checks");
   takeProfileSetupOffer();
   mockAccount = { linked: false, deviceCount: 0 };
   mockAvailable.mockResolvedValue(true);
@@ -133,74 +129,6 @@ it("passes the challenge to native Apple sign-in and links after provider verifi
     expect.arrayContaining([["auth.apple_sign_in.start"], ["auth.apple_sign_in.success"]]),
   );
   expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it("carries an onboarding allow to the account without overriding an answer it already has", async () => {
-  await settings.setSetting("safety-checks", "on");
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-  expect(mockMutation).toHaveBeenLastCalledWith("accounts:setSafetyChecks", { enabled: true, ifUnset: true });
-  expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it("applies an onboarding decline even when the account allowed safety checks before", async () => {
-  await settings.setSetting("safety-checks", "off");
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-  expect(mockMutation).toHaveBeenLastCalledWith("accounts:setSafetyChecks", { enabled: false });
-  expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it("does not carry a failed consent upload to the next account that signs in", async () => {
-  await settings.setSetting("safety-checks", "on");
-  const failure = new Error("Consent write failed");
-  mockMutation.mockImplementation(async (name: string) => {
-    if (name === "accounts:setSafetyChecks") throw failure;
-    return { nonce: "apple-nonce" };
-  });
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(result.current.error).toBeUndefined();
-  expect(mockReportError).toHaveBeenCalledWith(failure, "social.safety_checks.carry");
-
-  await act(() => result.current.signOut());
-  mockMutation.mockResolvedValue({ nonce: "apple-nonce" });
-  await act(() => result.current.signInWithGoogle());
-  expect(mockMutation.mock.calls.filter(([name]) => name === "accounts:setSafetyChecks")).toHaveLength(1);
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-});
-
-it("consumes the guest answer before linking so an interrupted link cannot carry it to another account", async () => {
-  await settings.setSetting("safety-checks", "on");
-  let finish!: () => void;
-  mockMutation.mockImplementation((name: string) =>
-    name === "accounts:linkAccount"
-      ? new Promise<void>((resolve) => (finish = resolve))
-      : Promise.resolve({ nonce: "apple-nonce" }),
-  );
-  const { result } = await renderHook(useAccount);
-  let signIn!: Promise<void>;
-  await act(async () => {
-    signIn = result.current.signInWithApple();
-  });
-  await waitFor(() => expect(mockMutation).toHaveBeenCalledWith("accounts:linkAccount", expect.anything()));
-  expect(await settings.getSetting("safety-checks")).toBeUndefined();
-  await act(async () => {
-    finish();
-    await signIn;
-  });
-});
-
-it("does not link an account when its guest consent cannot be consumed", async () => {
-  const failure = new Error("Disk unavailable");
-  jest.spyOn(settings, "takeSetting").mockRejectedValueOnce(failure);
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current.signInWithApple());
-  expect(mockMutation).not.toHaveBeenCalledWith("accounts:linkAccount", expect.anything());
-  expect(mockMutation).not.toHaveBeenCalledWith("accounts:setSafetyChecks", expect.anything());
-  expect(result.current.error).toContain("try again");
 });
 
 it("verifies Google before linking its attested identity and offering profile setup", async () => {
@@ -370,6 +298,30 @@ it("unlinks, ends the session, and drops cached social photos before restoring t
   expect(mockClearImages.mock.invocationCallOrder[0]).toBeLessThan(mockAnonymous.mock.invocationCallOrder[0]);
 });
 
+it("names the running operation, keeps it when a second one is refused, and clears it once it fails", async () => {
+  let fail!: (error: Error) => void;
+  mockMutation.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  const { result } = await renderHook(useAccount);
+  let pending!: Promise<void>;
+  await act(() => {
+    pending = result.current.signOut();
+  });
+  await act(() => result.current.deleteAccount());
+  expect(result.current).toMatchObject({ busy: true, operation: "auth.sign_out", error: undefined });
+  await act(async () => {
+    fail(new Error("offline"));
+    await pending;
+  });
+  expect(result.current).toMatchObject({ busy: false, operation: undefined });
+  expect(result.current.error).toContain("try again");
+  expect(mockMutation).not.toHaveBeenCalledWith("accounts:deleteAccount", expect.anything());
+});
+
 it("leaves the session intact when unlink fails", async () => {
   mockMutation.mockRejectedValueOnce(new Error("offline"));
   const { result } = await renderHook(useAccount);
@@ -439,6 +391,41 @@ it("keeps this iPhone's data and resumes identity setup when the server deletion
   expect(mockResumeIdentity).toHaveBeenCalledTimes(1);
   expect(mockDismissAll).not.toHaveBeenCalled();
   expect(result.current.error).toContain("try again");
+});
+
+it("erases this iPhone once the server has deleted it, even when ending the session fails", async () => {
+  const failure = new Error("Keychain unavailable");
+  mockEndSession.mockRejectedValueOnce(failure);
+  const { result } = await renderHook(useAccount);
+  await act(() => result.current.deleteAccount());
+  expect(mockErase).toHaveBeenCalledTimes(1);
+  expect(mockErase.mock.invocationCallOrder[0]).toBeLessThan(mockResumeIdentity.mock.invocationCallOrder[0]);
+  expect(mockReportError).toHaveBeenCalledWith(failure, "auth.delete_account");
+  expect(result.current.error).toContain("try again");
+});
+
+it("runs one account operation at a time across screens", async () => {
+  let cancel: (value: null) => void = () => {};
+  mockGoogle.mockReturnValueOnce(
+    new Promise((resolve) => {
+      cancel = resolve;
+    }),
+  );
+  const sheet = await renderHook(useAccount);
+  const settings = await renderHook(useAccount);
+  let pending: Promise<void>;
+  await act(() => {
+    pending = sheet.result.current.signInWithGoogle();
+  });
+  await act(() => settings.result.current.deleteAccount());
+  expect(mockSuspend).not.toHaveBeenCalled();
+  expect(mockMutation).not.toHaveBeenCalledWith("accounts:deleteAccount", expect.anything());
+  await act(async () => {
+    cancel(null);
+    await pending;
+  });
+  await act(() => settings.result.current.deleteAccount());
+  expect(mockMutation).toHaveBeenCalledWith("accounts:deleteAccount", {});
 });
 
 it("finishes an interrupted claim before disconnecting the account", async () => {

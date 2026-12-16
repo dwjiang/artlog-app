@@ -1,4 +1,4 @@
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { randomUUID } from "expo-crypto";
 import * as Location from "expo-location";
 import { useNetworkState } from "expo-network";
@@ -6,29 +6,34 @@ import { useRouter } from "expo-router";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 
-import { activateVisit, visitSettingKeys } from "@/db/repos/current-visit";
-import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
+import { activateVisit, deactivateVisit, visitSettingKeys } from "@/db/repos/current-visit";
+import { getSetting, listSettings, removeSetting, setSetting } from "@/db/repos/settings";
 import {
   discardVisit,
   findVisitOnDay,
   getVisit,
   latestVisitSaveAt,
+  listOpenVisits,
   moveVisit,
   patchVisit,
   upsertVisit,
+  type VisitDestination,
 } from "@/db/repos/visits";
 import type { NewVisit, Visit } from "@/db/schema";
 import { flushJournal } from "@/lib/account/collection-sync";
 import { useIntroduction } from "@/lib/account/introduction";
-import { captureOwner, getLocalOwner, subscribeOwnerChange, useLocalOwner } from "@/lib/account/owner-store";
+import { captureOwner, getLocalOwner, subscribeOwnerSwitch, useLocalOwner } from "@/lib/account/owner-store";
 import { signPayload } from "@/lib/attested-write";
+import type { VisitOutcome } from "@/lib/capture/completion";
 import { convex } from "@/lib/convex-client";
 import { prepareCaptureVisit } from "@/lib/journal/capture-visit";
 import { museumDay } from "@/lib/journal/visit-date";
+import { markVisitSeen } from "@/lib/journal/visit-seen";
 import { clearWrapUp, markWrapUp } from "@/lib/journal/wrap-up";
 import { SyncUnavailableError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
 import { addBreadcrumb, reportError } from "@/lib/observability";
+import { useDeviceReady } from "@/lib/use-device-ready";
 import { calendarDate } from "@/shared/journal/limits";
 
 import { api } from "../../../convex/_generated/api";
@@ -90,6 +95,9 @@ type SaveVisitOptions = StartVisitOptions & {
   past?: boolean;
 };
 
+/** The visit a save links to, and whether the plan carried out started it, joined the open one or logged a past one. */
+export type SaveVisitLink = { visit: CurrentVisit; outcome: VisitOutcome };
+
 export type VenueController = {
   subscribe: (listener: () => void) => () => void;
   getState: () => VenueState;
@@ -121,7 +129,7 @@ export type VenueController = {
   /** Opens today's visit without a save; a prompt may replace the named open visit. Cancellation is honored until commit. */
   startVisit: (venueId: Id<"museums">, options?: StartVisitOptions) => Promise<CurrentVisit>;
   /** Moves a visit to another museum or day; the open visit carries the change into the venue state. */
-  move: (localId: string, to: Pick<Visit, "venueId" | "venueName" | "visitedOn" | "timeZone">) => Promise<void>;
+  move: (localId: string, to: VisitDestination) => Promise<void>;
   /** Whether a save at this museum joins or starts its visit unless the person chooses otherwise; false for the rest of the day after "End visit" there. */
   visitByDefault: (venueId: Id<"museums">, at?: number) => boolean;
   /**
@@ -130,6 +138,7 @@ export type VenueController = {
    * the save would start a visit while another is open.
    */
   visitForSave: (venueId: Id<"museums">, capturedAt: number, options?: SaveVisitOptions) => Promise<CurrentVisit>;
+  linkVisitForSave: (venueId: Id<"museums">, capturedAt: number, options?: SaveVisitOptions) => Promise<SaveVisitLink>;
   /** Flushes persisted visit starts and ends without blocking local resolution. */
   syncRemoteVisit: () => Promise<void>;
   appStateChanged: (status: AppStateStatus) => void;
@@ -160,6 +169,8 @@ async function joinVisit(row: Visit, capturedAt: number, owner: string): Promise
     ...(endedAt !== row.endedAt ? { endedAt } : {}),
   };
   if (Object.keys(fields).length > 0) await patchVisit(row.localId, fields, owner);
+  // A visit logged by hand was never open, so the end its saves give it does not make it new.
+  if (row.endedAt === null) markVisitSeen(row.localId, owner);
   return currentVisit({ ...row, startedAt });
 }
 
@@ -263,14 +274,18 @@ function resolveAppState(): "active" | "inactive" | "background" | "unknown" {
 export function createVenueController(): VenueController {
   let state: VenueState = initialVenueState;
   const listeners = new Set<() => void>();
-  let inFlight: Promise<Located> | undefined;
+  let inFlight: { located: Promise<Located>; forScan: boolean } | undefined;
   let localUpdate = Promise.resolve();
   let confirmationId = 0;
   let selectionRevision = 0;
-  subscribeOwnerChange(() => {
+  // Only a new owner resets: VenueResolver hydrates again on an owner change, not on a sign-in that keeps the owner.
+  subscribeOwnerSwitch(() => {
     confirmationId++;
     selectionRevision++;
-    state = initialVenueState;
+    // The previous owner's resolve dispatches nothing once superseded, so the next owner's must not join it.
+    inFlight = undefined;
+    // The ask count survives: VenueResolver opens the chooser on any change, so resetting it would read as an ask.
+    state = { ...initialVenueState, prompt: state.prompt };
     for (const listener of listeners) listener();
   });
   const pickedKey = (owner: string) => `venuePick:${owner}`;
@@ -327,7 +342,14 @@ export function createVenueController(): VenueController {
     const row = await getVisit(open.localId, ownership.owner, { discarded: true });
     if (!ownership.isCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
     if (row.endedAt !== null || row.deletedAt !== null) {
-      dispatch({ type: "visitEnded", localId: row.localId, at: row.endedAt ?? row.deletedAt! });
+      const at = row.endedAt ?? row.deletedAt!;
+      try {
+        // Ended or discarded on another device: the pointers follow, so a relaunch keeps the ending this session sees.
+        deactivateVisit(row.localId, ownership.owner, at);
+      } catch (error) {
+        reportError(error, "venue.visit.end-remote", { level: "warning" });
+      }
+      dispatch({ type: "visitEnded", localId: row.localId, at });
     } else {
       const selected = state.venue;
       dispatch({
@@ -348,17 +370,10 @@ export function createVenueController(): VenueController {
     }
   }
 
-  async function closeVisit(visit: CurrentVisit, now: number, owner: string): Promise<void> {
-    await patchVisit(visit.localId, { endedAt: now }, owner);
-    if ((await getSetting(visitSettingKeys(owner).current)) === visit.localId) {
-      await removeSetting(visitSettingKeys(owner).current);
-    }
-    if ((await getSetting(visitSettingKeys(owner).manual)) === visit.localId) {
-      await removeSetting(visitSettingKeys(owner).manual);
-    }
-    await setSetting(visitSettingKeys(owner).ended, visit.localId);
+  function closeVisit(visit: CurrentVisit, now: number, owner: string): void {
+    const endedAt = deactivateVisit(visit.localId, owner, now);
     if (owner !== getLocalOwner()) return;
-    dispatch({ type: "visitEnded", localId: visit.localId, at: now });
+    dispatch({ type: "visitEnded", localId: visit.localId, at: endedAt });
     void syncRemoteVisit();
   }
 
@@ -368,19 +383,23 @@ export function createVenueController(): VenueController {
     if (!open || !ownership.isCurrent() || isVisitToday(open, Date.now())) return;
     const latest = await latestVisitSaveAt(open.localId, ownership.owner);
     if (!ownership.isCurrent() || state.visit?.localId !== open.localId) return;
-    await closeVisit(open, Math.max(open.startedAt, latest ?? open.startedAt), ownership.owner);
     await markWrapUp(ownership.owner, open.localId);
+    closeVisit(open, Math.max(open.startedAt, latest ?? open.startedAt), ownership.owner);
   }
 
   function visitByDefault(venueId: Id<"museums">, at = Date.now()): boolean {
     return !endedToday(state, venueId, at);
   }
 
-  function visitForSave(
+  function visitForSave(venueId: Id<"museums">, capturedAt: number, options?: SaveVisitOptions): Promise<CurrentVisit> {
+    return linkVisitForSave(venueId, capturedAt, options).then(({ visit }) => visit);
+  }
+
+  function linkVisitForSave(
     venueId: Id<"museums">,
     capturedAt: number,
     { signal, replaceVisitLocalId, past = false }: SaveVisitOptions = {},
-  ): Promise<CurrentVisit> {
+  ): Promise<SaveVisitLink> {
     const ownership = captureOwner();
     const { owner } = ownership;
     const checkOwner = () => {
@@ -400,7 +419,7 @@ export function createVenueController(): VenueController {
       const plan = replacing ? "start" : past && proposed !== "join" ? "past" : proposed;
       if (current && plan === "endFirst") throw new VisitInProgressError(current);
       if (current && plan === "join") {
-        if (capturedAt >= current.startedAt) return current;
+        if (capturedAt >= current.startedAt) return { visit: current, outcome: "joined" };
         // The capture waited for its save: the visit began with this shutter.
         await patchVisit(current.localId, { startedAt: capturedAt }, owner);
         checkOwner();
@@ -408,7 +427,7 @@ export function createVenueController(): VenueController {
         if (state.visit?.localId === current.localId) {
           dispatch({ type: "visitStarted", visit: backdated });
         }
-        return backdated;
+        return { visit: backdated, outcome: "joined" };
       }
       const opens = plan === "start";
       // A starting visit never reopens one ended today; a past one joins the day's visit.
@@ -432,8 +451,11 @@ export function createVenueController(): VenueController {
           startedAt: capturedAt,
           ...day,
         };
-        // A past visit was never open: it spans exactly the saves it gets.
-        if (!opens) await upsertVisit({ ...visitRow(visit), endedAt: capturedAt }, owner);
+        // A past visit was never open: it spans exactly the saves it gets and is never new.
+        if (!opens) {
+          await upsertVisit({ ...visitRow(visit), endedAt: capturedAt }, owner);
+          markVisitSeen(visit.localId, owner);
+        }
       }
       checkOwner();
       if (opens) {
@@ -448,7 +470,7 @@ export function createVenueController(): VenueController {
         if (state.picked !== picked) await saveAnswers(owner, state);
       }
       void syncRemoteVisit();
-      return visit;
+      return { visit, outcome: opens ? "started" : "past" };
     });
   }
 
@@ -479,45 +501,87 @@ export function createVenueController(): VenueController {
     }
   }
 
-  async function hydrate(): Promise<void> {
-    const ownership = captureOwner();
+  async function restoreVisit(ownership: ReturnType<typeof captureOwner>): Promise<void> {
     const { owner } = ownership;
     const localId = await getSetting(visitSettingKeys(owner).current);
-    const row = localId ? await getVisit(localId, owner) : undefined;
-    const endedId = await getSetting(visitSettingKeys(owner).ended);
-    const endedRow = endedId ? await getVisit(endedId, owner, { discarded: true }) : undefined;
+    const row = localId ? await getVisit(localId, owner, { discarded: true }) : undefined;
     const answers = {
       picked: parseSetting<VenuePick>(await getSetting(pickedKey(owner))),
       notHere: parseSetting<VenueState["notHere"]>(await getSetting(notHereKey(owner))),
     };
-    if (!ownership.isCurrent()) return;
+    if (!ownership.isOwnerCurrent()) return;
     const now = Date.now();
-    const endedOn = endedRow?.endedAt != null && {
-      venueId: endedRow.venueId,
-      visitedOn: calendarDate(endedRow.endedAt, endedRow.timeZone),
-      timeZone: endedRow.timeZone,
-    };
+    if (localId && (row?.endedAt != null || row?.deletedAt != null)) {
+      // Ended or discarded on another device since: it ends here as it would have in a running session.
+      deactivateVisit(localId, owner, now);
+    }
+    const endedId = await getSetting(visitSettingKeys(owner).ended);
+    const endedRow = endedId ? await getVisit(endedId, owner, { discarded: true }) : undefined;
+    const endedAt = endedRow?.endedAt ?? endedRow?.deletedAt;
+    const endedOn = endedRow
+      && endedAt != null && {
+        venueId: endedRow.venueId,
+        visitedOn: calendarDate(endedAt, endedRow.timeZone),
+        timeZone: endedRow.timeZone,
+      };
     const ended = endedOn && isVisitToday(endedOn, now) ? endedOn : undefined;
     if (endedId && !ended) await removeSetting(visitSettingKeys(owner).ended);
-    if (row && row.startedAt !== null && row.endedAt === null) {
-      const manual = (await getSetting(visitSettingKeys(owner).manual)) === row.localId;
-      if (!ownership.isCurrent()) return;
-      const visit = { ...currentVisit({ ...row, startedAt: row.startedAt }), manual };
-      if (!isVisitToday(visit, now)) {
-        // The visit outlived its museum day while the app was closed: it ends where its saves stopped and waits for a review.
-        const latest = await latestVisitSaveAt(row.localId, owner);
-        if (!ownership.isCurrent()) return;
-        await closeVisit(visit, Math.max(row.startedAt, latest ?? row.startedAt), owner);
-        await markWrapUp(owner, row.localId);
-        if (!ownership.isCurrent()) return;
+    const pointed =
+      row && row.startedAt !== null && row.endedAt === null && row.deletedAt === null
+        ? { ...row, startedAt: row.startedAt }
+        : undefined;
+    // A remote visit can have local edits. Only a local-only row or a displaced pointer ties it to this phone.
+    const displaced = await listSettings(visitSettingKeys(owner).displacedPrefix);
+    const openVisits = await listOpenVisits(owner);
+    const displacedIds = new Set(displaced.map(({ value }) => value));
+    const expired = openVisits.filter(
+      (open) =>
+        open.localId !== pointed?.localId
+        && !isVisitToday(open, now)
+        && (open.remoteVisitId === null || displacedIds.has(open.localId)),
+    );
+    if (pointed && !isVisitToday(pointed, now)) expired.push(pointed);
+    // Oldest first, so the newest keeps the one review.
+    for (const open of expired.sort((a, b) => a.startedAt - b.startedAt)) {
+      const unnamed = open.localId !== pointed?.localId;
+      try {
+        const latest = await latestVisitSaveAt(open.localId, owner);
+        if (!ownership.isOwnerCurrent()) return;
+        await markWrapUp(owner, open.localId);
+        const endedAt = Math.max(open.startedAt, latest ?? open.startedAt);
+        if (unnamed) await patchVisit(open.localId, { endedAt }, owner);
+        else closeVisit(currentVisit(open), endedAt, owner);
+        displacedIds.delete(open.localId);
+      } catch (error) {
+        // An unnamed visit that cannot close is retried at the next launch instead of keeping the open one from loading.
+        if (!unnamed) throw error;
+        reportError(error, "venue.visit.expire");
+        console.warn("Could not close a visit from an earlier day", error);
+      }
+    }
+    for (const { key, value } of displaced) {
+      if (!displacedIds.has(value) || !openVisits.some((open) => open.localId === value)) await removeSetting(key);
+    }
+    if (!ownership.isOwnerCurrent()) return;
+    if (pointed) {
+      if (!isVisitToday(pointed, now)) {
         dispatch({ type: "hydrated", at: now, ...answers });
         return;
       }
-      dispatch({ type: "hydrated", at: now, visit, ...answers });
+      const manual = (await getSetting(visitSettingKeys(owner).manual)) === pointed.localId;
+      if (!ownership.isOwnerCurrent()) return;
+      dispatch({ type: "hydrated", at: now, visit: { ...currentVisit(pointed), manual }, ...answers });
     } else {
       if (localId) await removeSetting(visitSettingKeys(owner).current);
       dispatch({ type: "hydrated", at: now, ended, ...answers });
     }
+  }
+
+  // Queued behind saves and endings so it cannot overwrite a visit they start. The venue state belongs to the owner, so
+  // only an owner change abandons it, not a sync scope switch.
+  function hydrate(): Promise<void> {
+    const ownership = captureOwner();
+    return updateLocally(() => restoreVisit(ownership));
   }
 
   // A scan is the only resolve that may raise the system location prompt: launch and foreground resolves keep whatever
@@ -596,10 +660,16 @@ export function createVenueController(): VenueController {
   }
 
   function startResolve(forScan: boolean): Promise<Located> {
-    inFlight ??= runResolve(forScan).finally(() => {
-      inFlight = undefined;
+    if (inFlight && (inFlight.forScan || !forScan)) return inFlight.located;
+    // A scan arriving during a launch or foreground resolve runs next, so it can still ask for location.
+    const previous = inFlight?.located.catch(() => undefined);
+    const located: Promise<Located> = (
+      previous ? previous.then(() => runResolve(forScan)) : runResolve(forScan)
+    ).finally(() => {
+      if (inFlight?.located === located) inFlight = undefined;
     });
-    return inFlight;
+    inFlight = { located, forScan };
+    return located;
   }
 
   function resolve(): Promise<Located> {
@@ -621,7 +691,8 @@ export function createVenueController(): VenueController {
   async function confirm(option: VenueOption, signal?: AbortSignal): Promise<Id<"museums"> | undefined> {
     const ownership = captureOwner();
     const requestId = ++confirmationId;
-    const wanted = () => ownership.isCurrent() && requestId === confirmationId && !signal?.aborted;
+    // Sync setting the server scope keeps the owner, and the answer is still that owner's; a scope check would drop the tap.
+    const wanted = () => ownership.isOwnerCurrent() && requestId === confirmationId && !signal?.aborted;
     if (!wanted()) return;
     let venue: SeededOption;
     let day: MuseumDay;
@@ -678,24 +749,26 @@ export function createVenueController(): VenueController {
     return visitForSave(venueId, Date.now(), options);
   }
 
-  async function end(localId: string): Promise<void> {
-    const { visit } = state;
-    if (!visit || visit.localId !== localId) return;
-    const owner = getLocalOwner();
-    await updateLocally(() => closeVisit(visit, Date.now(), owner));
+  function end(localId: string): Promise<void> {
+    const ownership = captureOwner();
+    // Checked in the queue: a start queued ahead of it may have replaced this visit already.
+    return updateLocally(async () => {
+      const { visit } = state;
+      if (visit?.localId === localId && ownership.isOwnerCurrent()) closeVisit(visit, Date.now(), ownership.owner);
+    });
   }
 
   function discard(localId: string): Promise<void> {
     const ownership = captureOwner();
     return updateLocally(async () => {
       const { visit } = state;
-      if (visit?.localId === localId && ownership.isCurrent()) await closeVisit(visit, Date.now(), ownership.owner);
+      if (visit?.localId === localId && ownership.isCurrent()) closeVisit(visit, Date.now(), ownership.owner);
       discardVisit(localId, ownership.owner);
       await clearWrapUp(ownership.owner, localId);
     });
   }
 
-  function move(localId: string, to: Pick<Visit, "venueId" | "venueName" | "visitedOn" | "timeZone">): Promise<void> {
+  function move(localId: string, to: VisitDestination): Promise<void> {
     const ownership = captureOwner();
     return updateLocally(async () => {
       await moveVisit(localId, to, ownership.owner);
@@ -725,6 +798,7 @@ export function createVenueController(): VenueController {
     move,
     visitByDefault,
     visitForSave,
+    linkVisitForSave,
     syncRemoteVisit,
     appStateChanged(status) {
       if (status === "background") dispatch({ type: "backgrounded" });
@@ -751,7 +825,15 @@ export function visitForSave(
   return venueController.visitForSave(venueId, capturedAt, options);
 }
 
-/** The open visit's id right now, so a save can tell whether it started that visit or joined it. */
+export function linkVisitForSave(
+  venueId: Id<"museums">,
+  capturedAt: number,
+  options?: SaveVisitOptions,
+): Promise<SaveVisitLink> {
+  return venueController.linkVisitForSave(venueId, capturedAt, options);
+}
+
+/** The open visit's id right now, so a save into a visit it names can tell whether it joined the open one. */
 export function openVisitLocalId(): string | undefined {
   return venueController.getState().visit?.localId;
 }
@@ -808,8 +890,9 @@ export function useVenue(controller: VenueController = venueController): VenueVi
 export function VenueResolver({ controller = venueController }: { controller?: VenueController }): null {
   const owner = useLocalOwner();
   const router = useRouter();
-  const { isAuthenticated } = useConvexAuth();
-  const device = useQuery(api.devices.me, isAuthenticated ? {} : "skip");
+  const deviceReady = useDeviceReady();
+  // `useQuery` throws a failed device check, so the device is read only once the check has passed.
+  const device = useQuery(api.devices.me, deviceReady ? {} : "skip");
   const network = useNetworkState();
   const offline = isOffline(network);
   const prompt = useSyncExternalStore(

@@ -201,6 +201,38 @@ describe("challenges and attested writes", () => {
     ).rejects.toMatchObject({ data: { code: "challenge_invalid" } });
   });
 
+  it("keeps a challenge usable until the deadline the retention sweep deletes it at", async () => {
+    const t = harness();
+    const user = await registered(t, "simulator");
+    // Creation times carry sub-millisecond offsets; the mocked clock must stay a whole millisecond.
+    const deadline = async (nonce: string) => {
+      const row = await t.run((ctx) =>
+        ctx.db
+          .query("attestChallenges")
+          .withIndex("by_nonce", (q) => q.eq("nonce", nonce))
+          .unique(),
+      );
+      return Math.ceil(row!.expiresAt!);
+    };
+    const lastMoment = await challenge(user);
+    const atDeadline = await challenge(user);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue((await deadline(lastMoment)) - 1);
+      await expect(assertWrite(user, { nonce: lastMoment, assertionBase64: "", payload: "{}" })).resolves.toMatchObject(
+        { ok: true },
+      );
+      clock.mockReturnValue(await deadline(atDeadline));
+      await expect(assertWrite(user, { nonce: atDeadline, assertionBase64: "", payload: "{}" })).rejects.toMatchObject({
+        data: { code: "challenge_invalid" },
+      });
+      await t.mutation(internal.retention.expireBatch, {});
+      expect(await t.run((ctx) => ctx.db.query("attestChallenges").collect())).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("demands a real attestation from simulators once APP_ATTEST_REQUIRED is on, and from phones always", async () => {
     const t = harness();
     const phone = await registered(t, "ios");

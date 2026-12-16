@@ -19,8 +19,7 @@ const args = { profileId: v.id("profiles"), revision: v.number() };
 const REQUESTED_STAYS_MS = 24 * 60 * 60 * 1000;
 // Revocations stay available after the counterpart is removed so a stale edge cannot hold a friend slot.
 async function participants(ctx: QueryCtx, profileId: Id<"profiles">, revocation = false, scope?: string) {
-  const actor = await requireProfile(ctx);
-  if (scope !== undefined && actor.scope !== scope) throw new ConvexError({ code: "sync_scope_changed" });
+  const actor = await requireProfile(ctx, scope);
   if (actor.profile._id === profileId) {
     throw new ConvexError({ code: "invalid_relationship" });
   }
@@ -52,8 +51,8 @@ function transition(operation: "request" | "accept" | "decline" | "cancel" | "re
       if (!isRevision(revision)) {
         throw new ConvexError({ code: "invalid_relationship" });
       }
-      // Repeating a completed revocation cannot restore access or consume a quota.
-      if (["decline", "cancel", "remove"].includes(operation) && edge?.state === "none") {
+      // Repeating a completed revocation cannot restore access or consume a quota; a pair with no edge has none to undo.
+      if (["decline", "cancel", "remove"].includes(operation) && (edge?.state ?? "none") === "none") {
         return snapshot.state;
       }
       checkRevision(revision, edge?.revision ?? 0);

@@ -26,6 +26,28 @@ export function earlier(a: Doc<"contributions">, b: Doc<"contributions"> | null)
   return !b || a._creationTime < b._creationTime || (a._creationTime === b._creationTime && a._id < b._id);
 }
 
+type GroupedRow = Pick<Doc<"contributions">, "venueId" | "fields">;
+
+function findGroup(ctx: QueryCtx, row: GroupedRow) {
+  return ctx.db
+    .query("contributionGroups")
+    .withIndex("by_groupKey", (q) => q.eq("groupKey", contributionGroup(row)))
+    .unique();
+}
+
+export async function readGroupRevision(ctx: QueryCtx, row: GroupedRow): Promise<number> {
+  return (await findGroup(ctx, row))?.revision ?? 0;
+}
+
+export async function bumpGroupRevision(ctx: MutationCtx, row: GroupedRow): Promise<void> {
+  const group = await findGroup(ctx, row);
+  if (group) {
+    await ctx.db.patch("contributionGroups", group._id, { revision: group.revision + 1 });
+  } else {
+    await ctx.db.insert("contributionGroups", { groupKey: contributionGroup(row), revision: 1 });
+  }
+}
+
 // The displayed reference can be withdrawn or banned before its rebuild runs. The oldest surviving
 // backer anchors the group meanwhile, so a concurrent submission joins the entry instead of forking it.
 async function eligibleAnchor(ctx: QueryCtx, object: Doc<"objects">): Promise<Doc<"contributions"> | null> {
@@ -221,5 +243,6 @@ export async function publishContribution(
   await ctx.db.patch("objects", object._id, {
     supportRevision: object.supportRevision + 1,
   });
+  await bumpGroupRevision(ctx, row);
   return object._id;
 }

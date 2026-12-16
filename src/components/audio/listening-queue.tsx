@@ -51,7 +51,8 @@ function QueueList({ current, onAdd }: { current: ListeningTrack; onAdd: () => v
         onContentSizeChange={(_, content) => measure({ content })}
         // Room below the playing work lets it sit at the top even when little is queued.
         contentContainerStyle={{ minHeight: (hasHistory ? space.history : 0) + space.viewport }}
-        style={{ opacity: anchored ? 1 : 0 }}
+        // History cleared before anchoring leaves nothing to scroll past.
+        style={{ opacity: anchored || !hasHistory ? 1 : 0 }}
       >
         {hasHistory && (
           <View onLayout={(event) => measure({ history: event.nativeEvent.layout.height })}>

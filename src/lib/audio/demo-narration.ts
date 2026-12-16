@@ -6,8 +6,10 @@ import type { AudioHandle, Playback } from "./listening-controller";
 
 // The demo page seeks to the reported position past this drift; a smaller one would report every buffering hiccup.
 const DRIFT_SECONDS = 1;
+// The page stops playing along once a playing report goes unrenewed, so a killed app or stalled player goes quiet there.
+const HEARTBEAT_MS = 3000;
 
-/** The report `status` calls for, or undefined while the last report still predicts it. */
+/** The report `status` calls for, or undefined while the last report still predicts it and is fresh. */
 export function nextReport(
   last: DemoNarration | undefined,
   source: string,
@@ -16,8 +18,16 @@ export function nextReport(
 ): DemoNarration | undefined {
   // AVPlayer reports a rate of 0 while paused.
   const rate = status.playbackRate !== undefined && status.playbackRate > 0 ? status.playbackRate : (last?.rate ?? 1);
-  const next = { source, playing: status.playing, position: status.currentTime, rate, at: now };
+  const next = {
+    source,
+    playing: status.playing,
+    position: status.currentTime,
+    rate,
+    at: now,
+    heartbeatMs: HEARTBEAT_MS,
+  };
   if (!last || last.source !== source || last.playing !== next.playing || last.rate !== rate) return next;
+  if (last.playing && now - last.at >= HEARTBEAT_MS) return next;
   const predicted = last.position + (last.playing ? ((now - last.at) / 1000) * last.rate : 0);
   return Math.abs(next.position - predicted) > DRIFT_SECONDS ? next : undefined;
 }

@@ -3,6 +3,7 @@ import type { SavedWork } from "@/db/schema";
 import { isTransientError } from "@/lib/network-error";
 import type { CollectionPhotoKind } from "@/shared/collection/photo-limits";
 
+import { clearCropDownloadFailure, recordCropDownloadFailure } from "./crop-download-failures";
 import type { PhotoUpload } from "./photo-transfer";
 import { reportTransferFailure } from "./photo-transfer-failures";
 
@@ -20,9 +21,9 @@ export type PhotoSyncDependencies = Pick<
   removeFile: (path: string) => void;
 };
 
-/** A crop the account holds but this phone has not downloaded yet; the sync below fills cropPath. */
-export const cropSyncing = (work: Pick<SavedWork, "cropPath" | "cropStorageId">): boolean =>
-  !work.cropPath && !!work.cropStorageId;
+/** The server crop the account holds but this phone has not downloaded yet; the sync below fills cropPath. */
+export const cropSyncing = (work: Pick<SavedWork, "cropPath" | "cropStorageId">): string | null =>
+  (!work.cropPath && work.cropStorageId) || null;
 
 export async function syncCollectionPhotos(deps: PhotoSyncDependencies, isCurrent = () => true): Promise<void> {
   while (isCurrent()) {
@@ -70,6 +71,7 @@ export async function syncCollectionPhotos(deps: PhotoSyncDependencies, isCurren
           );
         } else if (current.cropStorageId) {
           const downloaded = await deps.download(work.localId, "crop", current.cropStorageId);
+          clearCropDownloadFailure(current.cropStorageId);
           if (
             !isCurrent()
             || !(await deps.updatePhotoTransfer(work.localId, { cropPath: downloaded }, undefined, current))
@@ -80,6 +82,7 @@ export async function syncCollectionPhotos(deps: PhotoSyncDependencies, isCurren
       } catch (error) {
         if (isTransientError(error)) throw error;
         reportTransferFailure(error, "crop", current.cropStorageId ? "download" : "upload");
+        if (current.cropStorageId && isCurrent()) recordCropDownloadFailure(current.cropStorageId);
         failure = error;
       }
     }

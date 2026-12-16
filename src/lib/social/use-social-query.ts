@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { reportError } from "@/lib/observability";
 
-import { readCursorPages, type CursorPage } from "./cursor-pages";
+import { CURSOR_PAGE_SIZE, readCursorPages, type CursorPage } from "./cursor-pages";
 import { useQueryBatchRefresh, useQueryRefresh } from "./use-query-refresh";
 
 type Query = FunctionReference<"query", "public">;
@@ -44,16 +44,18 @@ export function useBatchedSocialQuery<Q extends Query>(query: Q, args: FunctionA
   const live: (FunctionReturnType<Q> | Error | undefined)[] = args.map((_, index) => results[`${key}:${index}`]);
   const failure = live.find((result): result is Error => result instanceof Error);
   const complete = live.every((result) => result !== undefined);
-  const result = enabled ? (failure ?? (complete ? (live as FunctionReturnType<Q>[]) : retry.error)) : undefined;
+  const answer = enabled ? (failure ?? (complete ? (live as FunctionReturnType<Q>[]) : undefined)) : undefined;
+  // A refresh drops the live subscription, so the last result stays on screen until the new subscription answers,
+  // even when the refresh read itself fails.
+  const [held, setHeld] = useState<{ key: string; data: FunctionReturnType<Q>[] }>();
+  const stale = held !== undefined && (held.key !== key || args.length === 0 || answer !== undefined);
+  if (stale) setHeld(undefined);
+  const holding = held && !stale ? held : undefined;
+  const result = answer ?? (enabled && !holding ? retry.error : undefined);
   useEffect(() => {
     if (result instanceof Error) reportError(result, `social.query.${name}`);
   }, [result, name]);
   const data = args.length === 0 ? [] : result instanceof Error ? undefined : result;
-  // A refresh drops the live subscription, so the last result stays on screen until the new subscription answers.
-  const [held, setHeld] = useState<{ key: string; data: FunctionReturnType<Q>[] }>();
-  const stale = held !== undefined && (held.key !== key || args.length === 0 || result !== undefined);
-  if (stale) setHeld(undefined);
-  const holding = held && !stale ? held : undefined;
   return {
     data: holding ? holding.data : data,
     error: result instanceof Error ? result : undefined,
@@ -86,7 +88,7 @@ export function useCursorPages<Q extends Query, T>(
   if (state.key !== key) setState(current);
   const retry = useQueryRefresh(
     query,
-    args === "skip" ? "skip" : ({ ...args, cursor: null, limit: 10 } as FunctionArgs<Q>),
+    args === "skip" ? "skip" : ({ ...args, cursor: null, limit: CURSOR_PAGE_SIZE } as FunctionArgs<Q>),
     scope,
   );
   const enabled = args !== "skip" && !retry.refreshing;
@@ -96,19 +98,24 @@ export function useCursorPages<Q extends Query, T>(
       current.cursors.forEach((cursor, index) => {
         requests[`${key}:${index}:${cursor}`] = {
           query: makeFunctionReference<"query">(name),
-          args: { ...JSON.parse(serialized), cursor, limit: 10 },
+          args: { ...JSON.parse(serialized), cursor, limit: CURSOR_PAGE_SIZE },
         };
       });
     }
     return requests;
   }, [enabled, key, name, serialized, current.cursors]);
   const results = useQueries(queries);
+  const answers = current.cursors.map((cursor, index) => (enabled ? results[`${key}:${index}:${cursor}`] : undefined));
+  // A refresh drops the live subscription so it resubscribes fresh; the pages delivered before it stay on screen
+  // until the new subscription answers, so a pull-to-refresh never blanks the list, even when its read fails.
+  const [held, setHeld] = useState<{ key: string; items: T[]; first?: FunctionReturnType<Q> }>();
+  const stale = held !== undefined && (held.key !== key || args === "skip" || answers[0] !== undefined);
+  if (stale) setHeld(undefined);
+  const holding = held && !stale ? held : undefined;
   const live = readCursorPages(
     current.cursors,
-    current.cursors.map((cursor, index) => {
-      const result = results[`${key}:${index}:${cursor}`];
-      return enabled ? (result !== undefined ? result : retry.error) : undefined;
-    }),
+    // The refresh reads only the first page, so its failure stands in for that page alone.
+    answers.map((answer, index) => (answer === undefined && index === 0 && enabled && !holding ? retry.error : answer)),
     select,
     identify,
   );
@@ -118,13 +125,6 @@ export function useCursorPages<Q extends Query, T>(
       cursors: current.cursors.slice(0, live.validLength),
     });
   }
-  // A refresh drops the live subscription so it resubscribes fresh; the pages delivered before it stay on screen
-  // until the new subscription answers, so a pull-to-refresh never blanks the list.
-  const [held, setHeld] = useState<{ key: string; pages: typeof live }>();
-  const stale =
-    held !== undefined && (held.key !== key || args === "skip" || live.first !== undefined || live.error !== undefined);
-  if (stale) setHeld(undefined);
-  const holding = held && !stale ? held.pages : undefined;
   const pages = holding ? { ...live, items: holding.items, first: holding.first } : live;
   const refreshing = retry.refreshing || holding !== undefined;
   useEffect(() => {
@@ -132,11 +132,12 @@ export function useCursorPages<Q extends Query, T>(
   }, [pages.error, name, report]);
   return {
     ...pages,
+    skipped: args === "skip",
     refreshing,
     loading: args !== "skip" && (pages.loading || refreshing),
     refresh: () => {
       if (!refreshing && live.first !== undefined) {
-        setHeld({ key, pages: live });
+        setHeld({ key, items: live.items, first: live.first });
       }
       setState({ key, cursors: [null] });
       retry.refresh();

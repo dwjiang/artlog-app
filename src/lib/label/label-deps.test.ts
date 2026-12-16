@@ -1,7 +1,7 @@
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
 import { loadLabelDraft, saveLabelDraft } from "./draft";
-import { formStateFromFlow, unlockField } from "./fields";
+import { formStateFromFlow, setFieldValue } from "./fields";
 import { runLabelFlowForScan } from "./label-deps";
 
 const mockAction = jest.fn();
@@ -27,7 +27,7 @@ it("clears the previous sharing draft before reading a replacement label", async
     updatedAt: 1,
     fields: { title: { value: "Water Lilies", evidence: "qr", locked: true } },
   };
-  await saveLabelDraft(scanId, unlockField(formStateFromFlow(flow), "title"));
+  await saveLabelDraft(scanId, setFieldValue(formStateFromFlow(flow), "title", "Water Lilies (Morning)"));
   mockAction.mockImplementation(async () => {
     expect(await loadLabelDraft(scanId)).toBeUndefined();
     return flow;

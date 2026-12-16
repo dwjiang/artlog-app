@@ -1,3 +1,6 @@
+/** The app icon badge groups this many of the newest unseen notifications, in pushes and in the app. */
+export const BADGE_SCAN = 100;
+
 /** Likes on one visit share the row of the newest like; every other notification keeps a row of its own. */
 export function groupNotifications<T extends { kind: string; postId?: string }>(items: readonly T[]): T[][] {
   const rows: T[][] = [];

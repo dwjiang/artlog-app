@@ -14,7 +14,8 @@ import { getSavedWork, isPhotoFileReferenced, upsertFromRemote } from "@/db/repo
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { upsertVisitsFromRemote } from "@/db/repos/visits";
 import { convex } from "@/lib/convex-client";
-import { photoFileExists } from "@/lib/files/photo-transfer-needed";
+import { restorePhotoForUpload } from "@/lib/files/photo-original";
+import { photoSourceExists } from "@/lib/files/photo-transfer-needed";
 import { scanPreviewPath } from "@/lib/files/photos";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { isTransientError } from "@/lib/network-error";
@@ -92,15 +93,17 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
     }
     for (const photo of photos) {
       if (!isCurrent()) return;
-      const upload = photo.path && !photo.storageId && (!photo.recoveryStorageId || photoFileExists(photo.path));
+      const upload = !photo.storageId && photoSourceExists(photo.path, "album");
       try {
-        if (upload) {
+        if (upload && photo.path) {
+          await restorePhotoForUpload(photo.path);
+          if (!isCurrent()) return;
           const { storageId } = await uploadCollectionPhoto(
             token,
             context.scope,
             photo.savedLocalId,
             "photo",
-            photo.path!,
+            photo.path,
             isCurrent,
             photo.localId,
           );

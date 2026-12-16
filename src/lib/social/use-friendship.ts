@@ -32,6 +32,11 @@ export function useFriendship(profileId: Id<"profiles">, session: SocialSession,
     () => () => {
       request.current?.abort();
       request.current = null;
+      // The aborted write is no longer current and skips its own cleanup, and an overlay or error belongs to the
+      // person and session it was shown for.
+      setPending(undefined);
+      setConfirmed(undefined);
+      setError(undefined);
     },
     [profileId, session.key],
   );

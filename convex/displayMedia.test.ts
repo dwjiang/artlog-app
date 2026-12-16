@@ -498,6 +498,73 @@ it("uses trusted catalog registration first and falls back when catalog identity
   });
 });
 
+it("never republishes a revoked catalog image when the same source is registered again", async () => {
+  const f = await fixture();
+  const { objectId } = await f.t.run(async (ctx) => {
+    const catalog = await seedArtworkWithObject(ctx);
+    await ctx.db.patch("collections", f.a.saveId, { objectId: catalog.objectId, artworkId: catalog.artworkId });
+    return catalog;
+  });
+  const registration = {
+    saveId: f.a.saveId,
+    objectId,
+    source: {
+      kind: "catalog" as const,
+      url: "https://museum.example/image.jpg",
+      sourceUrl: "https://museum.example/rights",
+      rights: "licensed" as const,
+      width: 600,
+      height: 400,
+    },
+    imageRightsEvidence: "Verified image license from museum record",
+  };
+  const assetId = await f.t.mutation(internal.displayMedia.registerCatalog, registration);
+  await f.t.mutation(internal.displayMedia.revokeSave, { saveId: f.a.saveId });
+  await expect(f.t.mutation(internal.displayMedia.registerCatalog, registration)).rejects.toThrow("invalid_media");
+  expect(await f.t.run((ctx) => ctx.db.get("mediaAssets", assetId))).toMatchObject({
+    source: registration.source,
+    revokedAt: expect.any(Number),
+  });
+  expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media.kind).toBe("placeholder");
+});
+
+it("stops showing a museum's catalog image once the opt-out registry lists the museum, flag or not", async () => {
+  const f = await fixture();
+  await f.t.action(internal.displayMediaPrepare.prepare, { saveId: f.a.saveId });
+  const { objectId, venueId } = await f.t.run(async (ctx) => {
+    const venueId = await seedMuseum(ctx, { key: "lending-museum" });
+    const catalog = await seedArtworkWithObject(ctx, {
+      placement: { venueId, onView: true, source: "feed", confidence: 1 },
+    });
+    await ctx.db.patch("collections", f.a.saveId, { objectId: catalog.objectId, artworkId: catalog.artworkId });
+    return { ...catalog, venueId };
+  });
+  const source = {
+    kind: "catalog" as const,
+    url: "https://museum.example/image.jpg",
+    sourceUrl: "https://museum.example/rights",
+    rights: "licensed" as const,
+    credit: "Museum",
+    width: 600,
+    height: 400,
+  };
+  await f.t.mutation(internal.displayMedia.registerCatalog, {
+    saveId: f.a.saveId,
+    objectId,
+    source,
+    imageRightsEvidence: "Verified image license from museum record",
+  });
+  expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media).toEqual(source);
+
+  await f.t.run((ctx) =>
+    ctx.db.insert("optOuts", { target: { kind: "venue", venueId }, requester: "museum", receivedAt: Date.now() }),
+  );
+
+  expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media).toMatchObject({
+    kind: "derivative",
+  });
+});
+
 it("leaves placeholders for unconsented owner photos and corrupt contribution images", async () => {
   const t = harness();
   const a = await wallFixture(t, "a");

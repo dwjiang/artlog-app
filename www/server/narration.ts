@@ -4,14 +4,25 @@ import type { DemoNarration } from "../../shared/capture/judges-demo.ts";
  * What the page plays: a narration the phone streams (HLS) or has cached (MP3), both served from this origin. `src` is
  * relative to the page's API root.
  */
-export type PageNarration = { src: string; live: boolean; playing: boolean; position: number; rate: number } | null;
+export type PageNarration = {
+  src: string;
+  live: boolean;
+  playing: boolean;
+  position: number;
+  rate: number;
+  /** How long after it arrives a playing report stays current; absent when the phone does not renew its reports. */
+  leaseMs?: number;
+} | null;
 
 // The app's narration cache, as `src/lib/audio/narration-renderer.ts` names its files.
 const CACHED = /^Library\/Caches\/narration\/([\w-]+)\.mp3$/;
+// Covers the server's poll of the phone, the report's trip on to the page, and the page reconnecting its stream after
+// the function's duration limit cuts it (`retry` delay, function start, device connect and first read).
+const RELAY_SLACK_MS = 10_000;
 
 /**
- * The app's narration report as the page plays it. The app reports only changes, so a playing report's position is
- * moved on by its age.
+ * The app's narration report as the page plays it. The app reports only changes and renewals, so a playing report's
+ * position is moved on by its age.
  */
 export function pageNarration(
   state: DemoNarration | null,
@@ -21,9 +32,18 @@ export function pageNarration(
 ): PageNarration {
   const source = state?.source ? pageSource(state.source, sessionId, site) : undefined;
   if (!state || !source) return null;
-  const age = Math.max(now - state.at, 0) / 1000;
-  const position = state.position + (state.playing ? age * state.rate : 0);
-  return { ...source, playing: state.playing, position, rate: state.rate };
+  // A reconnect replays the last report from disk, even if the phone has stopped renewing it.
+  const ageMs = state.playing ? Math.max(now - state.at, 0) : 0;
+  const leaseMs = state.heartbeatMs === undefined ? undefined : state.heartbeatMs + RELAY_SLACK_MS - ageMs;
+  if (leaseMs !== undefined && leaseMs <= 0) return null;
+  const position = state.position + (ageMs / 1000) * state.rate;
+  return {
+    ...source,
+    playing: state.playing,
+    position,
+    rate: state.rate,
+    ...(leaseMs === undefined ? {} : { leaseMs }),
+  };
 }
 
 function pageSource(source: string, sessionId: string, site: string) {

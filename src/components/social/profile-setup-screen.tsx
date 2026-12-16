@@ -7,18 +7,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionStack } from "@/components/action-stack";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
-import { PermissionAsk } from "@/components/permissions/permission-ask";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
 import { useLocalProfile } from "@/lib/account/local-profile";
-import { captureOwner } from "@/lib/account/owner-store";
-import { answerSafetyChecks } from "@/lib/account/safety-checks-answer";
-import { convexErrorCode } from "@/lib/network-error";
+import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
+import { convexErrorCode, isBackendError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
+import { matchesProfileText } from "@/lib/social/profile-text";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
-import { useUsernameCheck, usernameMessages } from "@/lib/social/use-username-check";
+import { canSubmitUsername, useUsernameCheck, usernameMessages } from "@/lib/social/use-username-check";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -30,8 +29,11 @@ import { ProfileField, UsernameField } from "./profile-fields";
 import { ProfilePicturePicker } from "./profile-picture-picker";
 import { SocialGate } from "./social-state";
 
-const PROFILE_STEPS = ["username", "name", "photo"] as const;
-type Step = (typeof PROFILE_STEPS)[number] | "safety";
+const STEPS = ["username", "name", "photo"] as const;
+type Step = (typeof STEPS)[number];
+// "existing" belongs to the account but was created outside this setup.
+type Stage = Step | "done" | "existing";
+type Claim = { owner: string; name: string; username: string };
 
 export function ProfileSetupScreen({
   suggestedName = "",
@@ -46,18 +48,19 @@ export function ProfileSetupScreen({
   const session = useSocialSession();
   const create = useAction(api.profiles.create);
   const saveProfile = useAction(api.profilePhotos.save);
-  const [step, setStep] = useState(0);
+  const [stage, setStage] = useState<Stage>("username");
   const [name, setName] = useState(suggestedName.slice(0, LIMITS.name));
   // Undefined follows the suggestion from the sign-in name until the person types a username.
   const [username, setUsername] = useState<string>();
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
   const [picking, setPicking] = useState(false);
-  const [operation, setOperation] = useState<"username" | "name" | "picture" | "allow" | "decline">();
+  const [operation, setOperation] = useState<"username" | "name" | "picture">();
   const [error, setError] = useState<string>();
-  const [created, setCreated] = useState(false);
-  const [finished, setFinished] = useState(false);
   const [savedName, setSavedName] = useState("");
+  // Only a lost reply leaves the claim in doubt.
+  const [claim, setClaim] = useState<Claim>();
+  const localOwner = useLocalOwner();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -76,53 +79,64 @@ export function ProfileSetupScreen({
   );
   const chosenUsername = username ?? suggestion.data ?? "";
   const check = useUsernameCheck(chosenUsername, session.key);
-  // A profile that existed before setup opened needs no setup; the one claimed on the first step keeps the steps going.
-  const done = finished || (session.status === "ready" && !created && operation !== "username");
-  const mine = useSocialQuery(api.profiles.mine, done ? {} : "skip", session.key);
+  const done = stage === "done" || stage === "existing";
+  const ready = stage === "username" && operation !== "username" && session.status === "ready";
+  const mine = useSocialQuery(api.profiles.mine, done || ready ? {} : "skip", session.key);
   const busy = operation !== undefined;
-  // An account that never answered, such as one signed into after signing out, is asked last. Fixed once known, so
-  // saving the answer cannot drop the step from under the person.
-  const [asksSafety, setAsksSafety] = useState<boolean>();
-  if (asksSafety === undefined && session.safetyChecksAnswered !== undefined) {
-    setAsksSafety(!session.safetyChecksAnswered);
-  }
-  const steps: readonly Step[] = asksSafety ? [...PROFILE_STEPS, "safety"] : PROFILE_STEPS;
 
   function close() {
     router.back();
   }
-  function finish() {
-    session.refresh();
-    setFinished(true);
-  }
-  function goTo(next: number) {
+  const advance = (from: Step) => {
+    const next = STEPS[STEPS.indexOf(from) + 1];
     setError(undefined);
-    setStep(next);
-  }
-  function afterPicture() {
-    if (step < steps.length - 1) goTo(step + 1);
-    else finish();
+    if (next) {
+      setStage(next);
+      return;
+    }
+    session.refresh();
+    setStage("done");
+  };
+  const goBack = (from: Step) => {
+    const previous = STEPS[STEPS.indexOf(from) - 1];
+    if (!previous) return;
+    setError(undefined);
+    setStage(previous);
+  };
+  const claimed = (sent: Claim, profile: Pick<Claim, "name" | "username">) => {
+    // Create also returns an existing profile when another device won the race.
+    if (!matchesProfileText(profile, sent)) {
+      setStage("existing");
+      return;
+    }
+    setSavedName(profile.name);
+    setUsername(profile.username);
+    advance("username");
+  };
+  if (ready) {
+    if (claim?.owner !== localOwner) setStage("existing");
+    else if (mine.data) claimed(claim, mine.data);
   }
   // Claiming the username creates the profile, so a name taken by someone else surfaces on this step.
   async function claimUsername() {
-    if (busy || session.status !== "profile-required" || (check !== "available" && check !== "unchecked")) return;
+    if (busy || session.status !== "profile-required" || !canSubmitUsername(check)) return;
     const owner = captureOwner();
     // This step can't edit the name, so a disallowed suggested name is left for the name step to refuse.
     const initialName =
       suggestedDisplayName && isAllowedIdentity(suggestedDisplayName) ? suggestedDisplayName : chosenUsername;
+    const sent = { owner: owner.owner, name: initialName, username: chosenUsername };
+    setClaim(undefined);
     setOperation("username");
     setError(undefined);
     try {
-      await create({ name: initialName, username: chosenUsername, avatar: localProfile.avatar });
+      const profile = await create({ name: initialName, username: chosenUsername, avatar: localProfile.avatar });
       if (!owner.isOwnerCurrent() || !mounted.current) return;
-      setSavedName(initialName);
-      setUsername(chosenUsername);
-      setCreated(true);
-      setStep(1);
+      claimed(sent, profile);
     } catch (cause) {
       const taken = convexErrorCode(cause) === "username_taken";
       if (!taken) reportError(cause, "profile.create");
       if (owner.isOwnerCurrent() && mounted.current) {
+        if (!isBackendError(cause)) setClaim(sent);
         setError(
           taken ? usernameMessages.taken : (socialErrorMessage(cause) ?? "Your username couldn’t be saved. Try again."),
         );
@@ -132,9 +146,9 @@ export function ProfileSetupScreen({
     }
   }
   async function confirmName() {
-    if (busy || !trimmedName) return;
+    if (busy || session.offline || !trimmedName) return;
     if (trimmedName === savedName) {
-      goTo(2);
+      advance("name");
       return;
     }
     const owner = captureOwner();
@@ -144,7 +158,7 @@ export function ProfileSetupScreen({
       await saveProfile({ name: trimmedName });
       if (!owner.isOwnerCurrent() || !mounted.current) return;
       setSavedName(trimmedName);
-      setStep(2);
+      advance("name");
     } catch (cause) {
       reportError(cause, "profile.update");
       if (owner.isOwnerCurrent() && mounted.current) {
@@ -155,9 +169,9 @@ export function ProfileSetupScreen({
     }
   }
   async function savePicture() {
-    if (busy) return;
+    if (busy || session.offline) return;
     if (!picture) {
-      afterPicture();
+      advance("photo");
       return;
     }
     const owner = captureOwner();
@@ -167,7 +181,7 @@ export function ProfileSetupScreen({
       const pictureArgs = await profilePictureArgs(picture);
       if (!owner.isOwnerCurrent() || !mounted.current) return;
       await saveProfile({ name: savedName, ...pictureArgs });
-      if (owner.isOwnerCurrent() && mounted.current) afterPicture();
+      if (owner.isOwnerCurrent() && mounted.current) advance("photo");
     } catch (cause) {
       reportError(cause, "profile.photo.save");
       if (owner.isOwnerCurrent() && mounted.current) {
@@ -182,25 +196,9 @@ export function ProfileSetupScreen({
     }
   }
 
-  async function answerSafety(enabled: boolean) {
-    if (busy) return;
-    const owner = captureOwner();
-    setOperation(enabled ? "allow" : "decline");
-    setError(undefined);
-    try {
-      await answerSafetyChecks(enabled, true);
-      if (owner.isOwnerCurrent() && mounted.current) finish();
-    } catch (cause) {
-      reportError(cause, "profile.safety_checks");
-      if (owner.isOwnerCurrent() && mounted.current) setError("Your choice couldn’t be saved. Please try again.");
-    } finally {
-      if (mounted.current) setOperation(undefined);
-    }
-  }
-
   if (done) {
     const profile = mine.data;
-    const shownUsername = profile?.username ?? (created ? chosenUsername : undefined);
+    const shownUsername = profile?.username ?? (stage === "done" ? chosenUsername : undefined);
     return (
       <SetupPage>
         <View style={styles.summary}>
@@ -259,19 +257,19 @@ export function ProfileSetupScreen({
   const bar = (
     <View style={styles.bar}>
       {/* The username is claimed on the first step, so only the photo step can go back. */}
-      {steps[step] === "photo" ? (
+      {stage === "photo" ? (
         <GalleryIconButton
           label="Back"
           icon="chevron.left"
           tone="accent"
           disabled={busy}
-          onPress={() => goTo(step - 1)}
+          onPress={() => goBack("photo")}
         />
       ) : (
         <View style={styles.barSpacer} />
       )}
       <View style={styles.chip}>
-        <Text style={styles.chipText}>{`Step ${step + 1} of ${steps.length}`}</Text>
+        <Text style={styles.chipText}>{`Step ${STEPS.indexOf(stage) + 1} of ${STEPS.length}`}</Text>
       </View>
       <GalleryButton label="Not Now" fullWidth={false} disabled={busy} onPress={close} />
     </View>
@@ -290,9 +288,11 @@ export function ProfileSetupScreen({
       {error}
     </Text>
   );
+  // Offline, the client holds a save until the connection returns, so the step would spin with Not Now disabled.
+  const offlineNote = session.offline && <Text style={styles.footnote}>Connect to the internet to continue.</Text>;
 
-  if (steps[step] === "username") {
-    const waiting = session.status === "loading";
+  if (stage === "username") {
+    const waiting = session.status === "loading" || ready;
     return (
       <SetupPage bar={bar}>
         <Heading title="Your username" detail="Friends can find you by it. You can change it later." />
@@ -303,31 +303,38 @@ export function ProfileSetupScreen({
             setUsername(value);
           }}
           check={check}
+          hint={ready ? "Checking profile…" : undefined}
           placeholder={suggestion.loading ? "Finding a username…" : "username"}
-          editable={!busy}
+          editable={!busy && !ready}
           autoFocus
           onSubmitEditing={() => {
             void claimUsername();
           }}
         />
-        {check !== "taken" && errorText}
+        {!ready && check !== "taken" && errorText}
         {session.offline && <Text style={styles.footnote}>Connect to the internet to choose a username.</Text>}
+        {mine.error && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            Couldn’t load your profile.
+          </Text>
+        )}
         <GalleryButton
-          label="Continue"
+          label={mine.error ? "Try again" : "Continue"}
           variant="filled"
           fullWidth
-          busy={operation === "username" || waiting}
-          busyLabel={waiting ? "Finishing sign-in…" : "Saving username…"}
-          disabled={session.offline || (check !== "available" && check !== "unchecked")}
+          busy={operation === "username" || (waiting && !mine.error)}
+          busyLabel={ready ? "Checking profile…" : waiting ? "Finishing sign-in…" : "Saving username…"}
+          disabled={session.offline || (!ready && !canSubmitUsername(check))}
           onPress={() => {
-            void claimUsername();
+            if (ready) mine.refresh();
+            else void claimUsername();
           }}
         />
       </SetupPage>
     );
   }
 
-  if (steps[step] === "name") {
+  if (stage === "name") {
     return (
       <SetupPage bar={bar}>
         <Heading title="Your name" detail="It appears on your profile and on visits you share." />
@@ -348,52 +355,18 @@ export function ProfileSetupScreen({
           }}
         />
         {errorText}
+        {offlineNote}
         <GalleryButton
           label="Continue"
           variant="filled"
           fullWidth
           busy={operation === "name"}
           busyLabel="Saving name…"
-          disabled={!trimmedName}
+          disabled={session.offline || !trimmedName}
           onPress={() => {
             void confirmName();
           }}
         />
-      </SetupPage>
-    );
-  }
-
-  if (steps[step] === "safety") {
-    return (
-      <SetupPage bar={bar}>
-        <PermissionAsk kind="safetyChecks" />
-        {errorText}
-        {/* No iPhone prompt follows this step, so it holds the choice itself. */}
-        <ActionStack>
-          <GalleryButton
-            label="Allow"
-            variant="filled"
-            fullWidth
-            disabled={busy}
-            busy={operation === "allow"}
-            busyLabel="Saving…"
-            onPress={() => {
-              void answerSafety(true);
-            }}
-          />
-          <GalleryButton
-            label="Don’t Allow"
-            variant="filled"
-            tone="neutral"
-            fullWidth
-            disabled={busy}
-            busy={operation === "decline"}
-            busyLabel="Saving…"
-            onPress={() => {
-              void answerSafety(false);
-            }}
-          />
-        </ActionStack>
       </SetupPage>
     );
   }
@@ -417,11 +390,12 @@ export function ProfileSetupScreen({
         }}
       />
       {errorText}
+      {offlineNote}
       <ActionStack
         textActions={
           error
           && picture?.kind === "photo" && (
-            <GalleryButton label="Continue without photo" fullWidth disabled={busy} onPress={afterPicture} />
+            <GalleryButton label="Continue without photo" fullWidth disabled={busy} onPress={() => advance("photo")} />
           )
         }
       >
@@ -431,6 +405,7 @@ export function ProfileSetupScreen({
           fullWidth
           busy={operation === "picture"}
           busyLabel={picture?.kind === "photo" ? "Uploading photo…" : "Saving picture…"}
+          disabled={session.offline}
           onPress={() => {
             void savePicture();
           }}

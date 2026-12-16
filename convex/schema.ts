@@ -38,6 +38,7 @@ import {
   embeddingArchive,
   evidenceKind,
   factSheetEntry,
+  factSheetHoldCause,
   guideSentence,
   researchConflict,
   feedbackResolution,
@@ -50,6 +51,7 @@ import {
   placementSource,
   proposalKind,
   proposalStatus,
+  purgeProgress,
   rightNowCard,
   orbReference,
   takedownTarget,
@@ -64,6 +66,16 @@ const rightsRequest = {
   requester: v.string(),
   receivedAt: v.number(),
   appliedAt: v.optional(v.number()),
+  // The cascade step still to run; `revision` names the only scheduler chain allowed to advance it.
+  progress: v.optional(
+    v.object({
+      step: v.union(v.literal("feedback"), v.literal("linkedViews"), v.literal("objects")),
+      cursor: v.union(v.string(), v.null()),
+      revision: v.number(),
+      // Times watchRightsObjects has re-run this step after it stalled.
+      redrives: v.optional(v.number()),
+    }),
+  ),
 };
 
 export default defineSchema({
@@ -163,6 +175,8 @@ export default defineSchema({
     // Stops automatic catalog retries only after a successful search found no usable sources.
     docentNoSources: v.optional(v.boolean()),
     factSheetNeedsReview: v.optional(v.boolean()),
+    // Why `factSheetNeedsReview` is set; present only while it is.
+    factSheetHoldCauses: v.optional(v.array(factSheetHoldCause)),
     // Derived from title and artist by a database trigger; imports bypass it and require the corpus backfill.
     searchText: v.optional(v.string()),
     // Derived from artist by the same trigger and backfill; absent for placeholder names such as "Unknown artist".
@@ -246,6 +260,18 @@ export default defineSchema({
     reverted: v.boolean(),
     revertedReason: v.optional(v.string()),
     revertCompletedAt: v.optional(v.number()),
+    // The next cleanup page of a revert in progress; an incomplete revert without it starts from the first phase.
+    revertCleanup: v.optional(
+      v.object({
+        phase: v.union(
+          v.literal("vectors"),
+          v.literal("descriptors"),
+          v.literal("placements"),
+          v.literal("contributions"),
+        ),
+        cursor: v.union(v.string(), v.null()),
+      }),
+    ),
   })
     .index("by_key", ["key"])
     .index("by_artworkId", ["artworkId"])
@@ -381,6 +407,12 @@ export default defineSchema({
     dueAt: v.number(),
     checkedAt: v.optional(v.number()),
     pageHash: v.optional(v.string()),
+    // When several runs share a title, the earliest can expire without a change to the listing text.
+    firstRunEndAt: v.optional(v.number()),
+    // Match pending descriptions to the verified shows from this read, even after another listing check.
+    descriptionRetry: v.optional(
+      v.object({ checkedAt: v.number(), attempts: v.number(), titleKeys: v.optional(v.array(v.string())) }),
+    ),
     failures: v.number(),
     leasedUntil: v.optional(v.number()),
   })
@@ -415,6 +447,9 @@ export default defineSchema({
     venueId: v.id("museums"),
     requestedAt: v.number(),
     checkedAt: v.optional(v.number()),
+    // The Wikidata item looked up; unset when the museum had none to look up. A check without a photo answers only
+    // for this item.
+    wikidataId: v.optional(v.string()),
     file: v.optional(v.string()),
     // The credit shown with the photo; unset when its license asks for none.
     author: v.optional(v.string()),
@@ -546,6 +581,17 @@ export default defineSchema({
         secondDeviceId: v.id("devices"),
       }),
     ),
+    multiViewClosedReason: v.optional(
+      v.union(
+        v.literal("object_ineligible"),
+        v.literal("taken_down"),
+        v.literal("venue_opted_out"),
+        v.literal("device_banned"),
+        v.literal("expired"),
+        v.literal("embedding_missing"),
+        v.literal("check_failed"),
+      ),
+    ),
   })
     .index("by_expiresAt", ["expiresAt"])
     .index("by_rejectedObjectId", ["rejectedObjectId"])
@@ -558,6 +604,14 @@ export default defineSchema({
     .index("by_multiViewDuplicateVectorId", ["multiViewDuplicateVectorId"])
     .index("by_multiViewSecondDevice", ["multiViewAgreement.secondDeviceId"]),
 
+  // One promotion chain per (object, venue); a resolution arriving mid-chain sets `rerun` instead of starting another.
+  multiViewChains: defineTable({
+    objectId: v.id("objects"),
+    venueId: v.id("museums"),
+    rerun: v.boolean(),
+    renewedAt: v.number(),
+  }).index("by_group", ["objectId", "venueId"]),
+
   entryRebuilds: defineTable({
     objectId: v.id("objects"),
     revision: v.number(),
@@ -565,6 +619,13 @@ export default defineSchema({
     sourceId: v.optional(v.id("contributions")),
     accessionSourceId: v.optional(v.id("contributions")),
   }).index("by_object", ["objectId"]),
+
+  // Bumped whenever an entry joins, leaves or forks a label group; a submission's paged group scan commits only if
+  // its group is unchanged.
+  contributionGroups: defineTable({
+    groupKey: v.string(),
+    revision: v.number(),
+  }).index("by_groupKey", ["groupKey"]),
 
   feedbackEvents: defineTable({
     expiresAt: v.optional(v.number()),
@@ -744,7 +805,7 @@ export default defineSchema({
     provider: accountProvider,
     providerUserId: v.string(),
     email: v.optional(v.string()),
-    // Consent to send comments, posted visit notes and bios to OpenAI moderation (5.1.2(i)); absent until answered.
+    // Installed builds that ask for safety checks store the answer here; absent until answered.
     safetyChecks: v.optional(v.boolean()),
   }).index("by_provider_userId", ["provider", "providerUserId"]),
 
@@ -823,6 +884,11 @@ export default defineSchema({
     owner: journalOwner,
     version: v.number(),
   }).index("by_owner", ["owner"]),
+  // One row per data-deletion purge until nothing is left; `accounts.resumePurges` restarts rows that stop advancing.
+  purgeJobs: defineTable({
+    progress: purgeProgress,
+    updatedAt: v.number(),
+  }).index("by_updatedAt", ["updatedAt"]),
   journalClaims: defineTable({
     deviceId: v.id("devices"),
     accountId: v.id("accounts"),
@@ -992,6 +1058,8 @@ export default defineSchema({
     likeCount: v.number(),
     commentCount: v.number(),
     likePushedAt: v.optional(v.number()),
+    // When the one like batch deferred by the hourly like throttle runs.
+    deferredLikePushAt: v.optional(v.number()),
   }).index("by_publication", ["publicationId"]),
   visitLikes: defineTable({
     publicationId: v.id("sharedVisits"),

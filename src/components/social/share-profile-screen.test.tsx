@@ -132,18 +132,30 @@ it("falls back to initials if a preset avatar cannot display", async () => {
   expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
 });
 
-it("keeps exports blocked after a QR failure and offers a reload", async () => {
+it("keeps a QR failure and its retry in the card, with exports blocked until the code displays", async () => {
   const toast = await renderHook(useToast);
   mockResult = { data: person, loading: false };
   await render(<ShareProfileScreen />);
-  const failedQr = screen.getByLabelText("QR code for Jamie Lee’s Artlog profile");
-  await fireEvent(failedQr, "error", { nativeEvent: { error: "Unavailable" } });
+  const failQr = () =>
+    fireEvent(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile"), "error", {
+      nativeEvent: { error: "Unavailable" },
+    });
+  await failQr();
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load your QR code.");
+  expect(screen.queryByLabelText("QR code for Jamie Lee’s Artlog profile")).toBeNull();
   expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
-  expect(toast.result.current).toMatchObject({ message: "Couldn’t load your QR code.", action: { label: "Retry" } });
-  await act(() => toast.result.current?.action?.onPress());
-  expect(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile")).not.toBe(failedQr);
+  expect(screen.getByRole("button", { name: "Save to Photos" })).toBeDisabled();
+  expect(toast.result.current).toBeUndefined();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.queryByText("Couldn’t load your QR code.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
+  await failQr();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   await displayQr();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save to Photos" })).toBeEnabled();
 });
 
 it("requires the replacement photo to display after a profile refresh", async () => {

@@ -103,6 +103,7 @@ export function catalogData(
           sourceUrl: row.sourceUrl,
           image: row.imageUrl ? { uri: row.imageUrl, label: row.title } : undefined,
           category: row.category,
+          description: row.description,
           friends: [],
         },
       ];

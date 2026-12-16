@@ -9,17 +9,13 @@ import { SearchField } from "@/components/search-field";
 import { CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
-import { applyAlbum } from "@/db/repos/artwork-album";
-import { editSavedWork, listSavedWorks, selectSavedWork, upsertFromRemote } from "@/db/repos/saved-works";
+import { editSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
-import { flushCollectionMedia } from "@/lib/account/collection-sync";
-import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { convex } from "@/lib/convex-client";
-import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
+import { useLocalOwner } from "@/lib/account/owner-store";
+import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 import { reportError } from "@/lib/observability";
 
-import { api } from "../../../convex/_generated/api";
 import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
 import { SavedRecognition } from "./saved-recognition";
@@ -86,43 +82,26 @@ function Editor({ work }: { work: SavedWork }) {
       && target.deletedAt === null
       && `${target.title} ${target.artist}`.toLowerCase().includes(search.toLowerCase()),
   );
-  async function merge(target: SavedWork) {
-    const session = captureOwner();
-    if (!session.scope) {
-      setError("Connect to the internet to merge artworks.");
-      return;
-    }
+  const merge = async (target: SavedWork) => {
     setMergingInto(target.localId);
     setError(undefined);
-    let step = "flush_media";
-    try {
-      await flushCollectionMedia({
-        saveLocalIds: [work.localId, target.localId],
-      });
-      if (!session.isCurrent()) return;
-      step = "merge";
-      const result = await convex.mutation(api.artworkAlbums.merge, {
-        scope: session.scope,
-        sourceLocalId: work.localId,
-        targetLocalId: target.localId,
-      });
-      if (!session.isCurrent()) return;
-      step = "apply";
-      await removeUnreferencedPhotos(await upsertFromRemote(result.saves, session.owner));
-      applyAlbum(result.photos, result.encounters, session.owner);
+    const outcome = await mergeSavedWorks(work.localId, target.localId);
+    setMergingInto(undefined);
+    // Once the server has combined them, a failed apply here is caught up by the sync the merge requested.
+    const merged = outcome.kind === "merged" || (outcome.kind === "failed" && outcome.step === "apply");
+    if (outcome.kind === "offline") {
+      setError("Connect to the internet to merge artworks.");
+    } else if (merged) {
       leave(() =>
         router.replace({
           pathname: "/saved/[savedId]",
           params: { savedId: target.localId },
         }),
       );
-    } catch (cause) {
-      reportError(cause, "collection.artwork.merge", { data: { step } });
+    } else if (outcome.kind === "failed") {
       setError("Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.");
-    } finally {
-      setMergingInto(undefined);
     }
-  }
+  };
   const save = () => {
     try {
       editSavedWork(

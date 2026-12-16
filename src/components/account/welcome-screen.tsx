@@ -33,8 +33,7 @@ import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { WELCOME_SEEN_SETTING } from "@/lib/account/introduction";
 import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/lib/account/local-profile";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { profileSetupRoute, takeProfileSetupOffer } from "@/lib/account/profile-setup-offer";
-import { answerSafetyChecks } from "@/lib/account/safety-checks-answer";
+import { profileSetupRoute, takeProfileSetupOfferFor } from "@/lib/account/profile-setup-offer";
 import { useAccount } from "@/lib/account/use-account";
 import { reportError } from "@/lib/observability";
 import { shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
@@ -69,13 +68,12 @@ const SHEET_GUTTER = Spacing.two;
 const PILL = Radius.full;
 
 /** The word each step's headline sets on its pastel block. */
-const KEY_WORDS = { camera: "Scan", photos: "photo.", location: "museum.", safetyChecks: "safe." } as const;
+const KEY_WORDS = { camera: "Scan", photos: "photo.", location: "museum." } as const;
 /** The crayon sticker leading each step's first reason; the second, where access stops, always shows a raised hand. */
 const USE_STICKERS = {
   camera: STICKERS.camera,
   photos: STICKERS.photo,
   location: STICKERS.museum,
-  safetyChecks: STICKERS.speechBubble,
 };
 
 export function WelcomeScreen() {
@@ -100,17 +98,14 @@ export function WelcomeScreen() {
   const [celebrating, setCelebrating] = useState(false);
   const profileLocked = saving || celebrating;
   const [error, setError] = useState<string>();
-  const [answeringSafety, setAnsweringSafety] = useState<boolean>();
-  const [safetyError, setSafetyError] = useState<string>();
   const access = useWelcomeAccess();
   const account = useAccount();
   // An account brings its own profile, so it skips the sign-in and name pages. Fixed when the welcome opens, so
   // signing in on the way through cannot reshuffle the pages under the visitor.
   const owner = useLocalOwner();
   const [guest] = useState(!owner.startsWith("account:"));
-  const safetyPage = access.steps.length + 1;
-  const signInPage = safetyPage + 1;
-  const count = access.steps.length + (guest ? 4 : 2);
+  const signInPage = access.steps.length + 1;
+  const count = access.steps.length + (guest ? 3 : 1);
   const namePage = count - 1;
   const steps = count - 1;
   const finishing = useRef(false);
@@ -139,7 +134,12 @@ export function WelcomeScreen() {
     } catch (cause) {
       reportError(cause, "account.welcome.save");
     }
-    router.back();
+    if (guest && !reduced) {
+      setCelebrating(true);
+      closing.current = setTimeout(() => router.back(), CONFETTI_MS);
+    } else {
+      router.back();
+    }
   };
   const advance = () => (index >= count - 1 ? void close() : goTo(index + 1));
   const ask = async (key: AccessKey) => {
@@ -147,31 +147,15 @@ export function WelcomeScreen() {
     if (step) await access.answer(step);
     advance();
   };
-  const answerSafety = async (enabled: boolean) => {
-    if (savingRef.current) return;
-    savingRef.current = true;
-    setAnsweringSafety(enabled);
-    setSafetyError(undefined);
-    try {
-      await answerSafetyChecks(enabled, !guest);
-      advance();
-    } catch (cause) {
-      reportError(cause, "account.welcome.safety_checks");
-      setSafetyError("Your choice couldn’t be saved. Please try again.");
-    } finally {
-      savingRef.current = false;
-      setAnsweringSafety(undefined);
-    }
-  };
   useEffect(() => {
     // Signed in on the sign-in page: a new account continues into profile setup, an existing one is done.
     if (!guest || !account.account?.linked || account.busy || finishing.current) return;
     finishing.current = true;
-    const { hasProfile } = account.account;
+    const linkedAccount = account.account;
     void setSetting(WELCOME_SEEN_SETTING, "true")
       .catch((cause: unknown) => reportError(cause, "account.welcome.save"))
       .then(() => {
-        const offer = hasProfile === false ? takeProfileSetupOffer() : undefined;
+        const offer = takeProfileSetupOfferFor(linkedAccount);
         if (offer) router.replace(profileSetupRoute(offer));
         else router.back();
       });
@@ -188,14 +172,7 @@ export function WelcomeScreen() {
       saved = "picture";
       await setLocalProfilePicture(picture);
       commit();
-      await setSetting(WELCOME_SEEN_SETTING, "true");
-      if (reduced) {
-        router.back();
-      } else {
-        // The finish earns one burst of confetti before the welcome closes.
-        setCelebrating(true);
-        closing.current = setTimeout(() => router.back(), CONFETTI_MS);
-      }
+      await close();
     } catch (cause) {
       reportError(cause, "account.welcome.save");
       setError(`Your ${saved} couldn’t be saved. Please try again.`);
@@ -281,45 +258,6 @@ export function WelcomeScreen() {
               onPress={() => void ask(key)}
             />,
           ),
-        )}
-        {stepPage(
-          "safetyChecks",
-          safetyPage,
-          (stage) => (
-            <RoomArt room={ROOMS.safetyChecks} stage={stage} />
-          ),
-          <>
-            <StepCopy kind="safetyChecks" />
-            {safetyError && (
-              <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-                {safetyError}
-              </Text>
-            )}
-          </>,
-          // No iPhone prompt follows this page, so it holds the choice itself.
-          <>
-            <GalleryButton
-              label="Allow"
-              fullWidth
-              variant="filled"
-              cornerRadius={PILL}
-              disabled={answeringSafety !== undefined}
-              busy={answeringSafety === true}
-              busyLabel="Saving…"
-              onPress={() => void answerSafety(true)}
-            />
-            <GalleryButton
-              label="Don’t Allow"
-              fullWidth
-              variant="filled"
-              tone="neutral"
-              cornerRadius={PILL}
-              disabled={answeringSafety !== undefined}
-              busy={answeringSafety === false}
-              busyLabel="Saving…"
-              onPress={() => void answerSafety(false)}
-            />
-          </>,
         )}
         {guest
           && stepPage(
@@ -468,7 +406,7 @@ export function WelcomeScreen() {
               icon="chevron.left"
               tone="ink"
               size={17}
-              disabled={profileLocked || answeringSafety !== undefined}
+              disabled={profileLocked || account.busy}
               onPress={() => goTo(Math.max(index - 1, 0))}
             />
           </View>
@@ -483,7 +421,7 @@ export function WelcomeScreen() {
 }
 
 /** A permission step's headline and reasons, on the page's own pastel. */
-function StepCopy({ kind }: { kind: AccessKey | "safetyChecks" }) {
+function StepCopy({ kind }: { kind: AccessKey }) {
   const { name, headline, use, limit } = askCopy(kind);
   const { tone } = ROOMS[kind];
   return (

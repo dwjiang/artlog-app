@@ -32,6 +32,8 @@ final class SafeAreaBandView: ExpoView {
 
   private func reserve() {
     guard let screen = owningScreen(), let view = screen.view, view.window != nil else { return }
+    // Only the screen the band is on keeps its inset.
+    if screen !== self.screen { release() }
     self.screen = screen
     // Off-window views report no safe area, so the inherited inset is only known while the screen is shown; a tab
     // that is not selected reserves its band when it next appears, before that frame draws.

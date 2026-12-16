@@ -22,6 +22,8 @@ import { QueueRow, queueResultHref } from "./queue-row";
 
 export const QUEUE_FOOTER = "Waiting scans continue when you’re back online.";
 
+type RowOperation = "retrying" | "discarding";
+
 export function QueueSheet() {
   const owner = useLocalOwner();
   return <QueueContent key={owner} />;
@@ -32,57 +34,58 @@ function QueueContent() {
   const router = useRouter();
   const sheetStyle = useFittedFormSheetStyle();
   const { items, loading, error } = useQueue();
-  const pending = useRef(new Set<string>());
-  const [retrying, setRetrying] = useState<string[]>([]);
+  // The ref turns a second tap away before the next render; the state renders the same map.
+  const operations = useRef(new Map<string, RowOperation>());
+  const [rowOperations, setRowOperations] = useState<ReadonlyMap<string, RowOperation>>(new Map());
   const [retryError, setRetryError] = useState<string>();
-  const [discarding, setDiscarding] = useState<string[]>([]);
   const [discardError, setDiscardError] = useState<string>();
 
-  function discard(item: PendingScan) {
+  const startOperation = (localId: string, operation: RowOperation): boolean => {
+    if (operations.current.has(localId)) return false;
+    operations.current.set(localId, operation);
+    setRowOperations(new Map(operations.current));
+    return true;
+  };
+  const endOperation = (localId: string) => {
+    operations.current.delete(localId);
+    setRowOperations(new Map(operations.current));
+  };
+
+  const discard = (item: PendingScan) => {
     Alert.alert("Discard this scan?", "Its unsaved photos will be removed from this device.", [
       { text: "Keep Scan", style: "cancel" },
       {
         text: "Discard Scan",
         style: "destructive",
         onPress: () => {
-          if (pending.current.has(item.localId)) return;
-          pending.current.add(item.localId);
-          setDiscarding((ids) => [...ids, item.localId]);
+          if (!startOperation(item.localId, "discarding")) return;
           setDiscardError(undefined);
           void discardCapture(item.localId, owner)
             .catch((error: unknown) => {
               reportError(error, "queue.discard");
               setDiscardError("Couldn’t finish removing this scan. Try again.");
             })
-            .finally(() => {
-              pending.current.delete(item.localId);
-              setDiscarding((ids) => ids.filter((id) => id !== item.localId));
-            });
+            .finally(() => endOperation(item.localId));
         },
       },
     ]);
-  }
+  };
 
   function open(item: PendingScan) {
     router.dismiss();
     router.push(queueResultHref(item));
   }
 
-  function retry(item: PendingScan) {
-    if (pending.current.has(item.localId)) return;
-    pending.current.add(item.localId);
-    setRetrying([...pending.current]);
+  const retry = (item: PendingScan) => {
+    if (!startOperation(item.localId, "retrying")) return;
     setRetryError(undefined);
     void retryPendingScan(item.localId)
       .catch((error: unknown) => {
         reportError(error, "queue.retry");
         setRetryError("Couldn’t retry this scan. Your photo is still here. Tap retry again.");
       })
-      .finally(() => {
-        pending.current.delete(item.localId);
-        setRetrying([...pending.current]);
-      });
-  }
+      .finally(() => endOperation(item.localId));
+  };
 
   // The scroll view stays the root: react-native-screens sizes a form sheet's first-child scroll view to the sheet.
   return (
@@ -133,8 +136,8 @@ function QueueContent() {
               onOpen={open}
               onRetry={retry}
               onDiscard={discard}
-              retrying={retrying.includes(item.localId)}
-              discarding={discarding.includes(item.localId)}
+              retrying={rowOperations.get(item.localId) === "retrying"}
+              discarding={rowOperations.get(item.localId) === "discarding"}
             />
           ))}
         </View>

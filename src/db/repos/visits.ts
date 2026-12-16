@@ -13,11 +13,13 @@ import {
 } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
-import { moveVisitTimes } from "@/lib/journal/visit-date";
+import { moveVisitTimes, museumDayAtMost } from "@/lib/journal/visit-date";
 import { visitInput } from "@/lib/journal/visit-payload";
+import { markVisitsSeen } from "@/lib/journal/visit-seen";
 import { validateVisit } from "@/shared/journal/contracts";
 
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
+import { tombstoneEncounters } from "./artwork-album";
 
 /** Sync state is owned by markVisitsSynced and upsertVisitsFromRemote; callers describe only the visit itself. */
 export type VisitDraft = Omit<NewVisit, "owner" | "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
@@ -128,6 +130,14 @@ export async function findVisitOnDay(
     .orderBy(desc(visits.startedAt))
     .get();
 }
+/** Started visits that have neither ended nor been discarded; a visit logged by hand without times is never open. */
+export async function listOpenVisits(owner = getLocalOwner()) {
+  const rows = await db
+    .select()
+    .from(visits)
+    .where(and(eq(visits.owner, owner), isNull(visits.endedAt), isNull(visits.deletedAt)));
+  return rows.flatMap((row) => (row.startedAt === null ? [] : [{ ...row, startedAt: row.startedAt }]));
+}
 /** `sync: false` leaves the edit pending for the next sync request instead of scheduling one now. */
 export async function patchVisit(
   localId: string,
@@ -148,20 +158,20 @@ export async function patchVisit(
   });
   if (sync) requestCollectionSync();
 }
+export type VisitDestination = Pick<Visit, "venueId" | "venueName" | "timeZone"> & { visitedOn?: string };
+
 /**
  * Moves a visit to another museum or day, keeping its clock times. Saves and unsent scans recorded on it were made at
  * its museum, so they move with it; the server moves the synced saves itself.
  */
-export async function moveVisit(
-  localId: string,
-  to: Pick<Visit, "venueId" | "venueName" | "visitedOn" | "timeZone">,
-  owner = getLocalOwner(),
-): Promise<void> {
+export async function moveVisit(localId: string, to: VisitDestination, owner = getLocalOwner()): Promise<void> {
   db.transaction((tx) => {
     const target = and(eq(visits.owner, owner), eq(visits.localId, localId));
     const existing = tx.select().from(visits).where(target).get();
     if (!existing || existing.deletedAt !== null) throw new ConvexError({ code: "not_found" });
-    const fields = { ...to, ...moveVisitTimes(existing, to) };
+    // A museum retry can outlive the chooser and a later date edit.
+    const visitedOn = to.visitedOn ?? museumDayAtMost(existing.visitedOn, to.timeZone);
+    const fields = { ...to, visitedOn, ...moveVisitTimes(existing, { visitedOn, timeZone: to.timeZone }) };
     validateVisit(visitInput({ ...existing, ...fields }));
     tx.update(visits)
       .set({ ...fields, syncedAt: null, revision: sql`${visits.revision} + 1` })
@@ -276,6 +286,8 @@ export async function markVisitsSynced(
   });
 }
 export async function upsertVisitsFromRemote(rows: Doc<"visits">[], owner = getLocalOwner()) {
+  // Only a visit that ends on this device is new; one that arrives already ended was never open here.
+  const endedElsewhere: string[] = [];
   db.transaction((tx) => {
     for (const row of rows) {
       // The server accepted the row at updatedAt on its clock; a device running behind must not reject it.
@@ -316,6 +328,11 @@ export async function upsertVisitsFromRemote(rows: Doc<"visits">[], owner = getL
           set: fields,
         })
         .run();
+      if (row.deletedAt !== undefined && existing?.deletedAt === null) {
+        tombstoneEncounters(tx, owner, { visitLocalId: row.localId }, row.deletedAt);
+      }
+      if (row.endedAt !== undefined && (!existing || existing.endedAt === null)) endedElsewhere.push(row.localId);
     }
   });
+  if (endedElsewhere.length > 0) markVisitsSeen(endedElsewhere, owner);
 }

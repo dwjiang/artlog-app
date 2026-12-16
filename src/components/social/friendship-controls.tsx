@@ -22,6 +22,7 @@ import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { useSymbolBounce } from "@/hooks/use-symbol-bounce";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { friendshipActions } from "@/lib/social/presentation";
+import { needsToJoin } from "@/lib/social/social-status";
 import type { FriendshipAction, PublicProfile } from "@/lib/social/types";
 import { useFriendship, type RelationshipSource } from "@/lib/social/use-friendship";
 import type { SocialSession } from "@/lib/social/use-social-session";
@@ -61,7 +62,7 @@ export function CompactFriendshipControls({
 }) {
   if (profileId === session.profileId) return <Text style={styles.friends}>You</Text>;
   if (friend) return <Text style={styles.friends}>Friends</Text>;
-  if (session.status === "signed-out" || session.status === "profile-required") {
+  if (needsToJoin(session.status)) {
     return (
       <GalleryButton
         label="Add"
@@ -102,8 +103,9 @@ function CompactFriendshipAction({
   const { state, pending, confirmations, error, act, refresh } = useFriendship(profileId, session, relationship);
   const bounce = useSymbolBounce(confirmations);
   const busy = pending !== undefined;
-  const action =
-    state?.state === "pending" ? (state.requesterId === session.profileId ? "cancel" : "accept") : "request";
+  const allowed = state ? friendshipActions(state, session.profileId!) : [];
+  // A row shows one answer; a blocked or loading row keeps a disabled Add in its place.
+  const action = allowed.find((next) => next !== "decline") ?? "request";
   const run = (next: FriendshipAction) => {
     void act(next).then((changed) => {
       if (changed) onChanged?.();
@@ -122,7 +124,7 @@ function CompactFriendshipAction({
             iconModifiers={bounce}
             fullWidth={fullWidth || undefined}
             busy={pending === action}
-            disabled={busy || !state || state.blocked}
+            disabled={busy || !allowed.includes(action)}
             onPress={() => run(action)}
           />
           {action === "accept" && declinable && (
@@ -224,8 +226,8 @@ export function FriendshipControls({
   profileId: PublicProfile["profileId"];
   session: SocialSession;
   unblocking?: boolean;
-  /** Replaces the friendship actions while the viewer blocks this profile. */
-  onUnblock: () => void;
+  /** Replaces the friendship actions while the viewer blocks this profile; gets the block revision shown here. */
+  onUnblock: (blockRevision: number) => void;
 }) {
   const { state, pending, confirmations, error, act, refresh } = useFriendship(profileId, session);
   const bounce = useSymbolBounce(confirmations);
@@ -283,7 +285,7 @@ export function FriendshipControls({
                 fullWidth
                 minHeight={44}
                 busy={unblocking}
-                onPress={onUnblock}
+                onPress={() => onUnblock(state.blockRevision)}
               />,
             ]
           : state?.state === "accepted"

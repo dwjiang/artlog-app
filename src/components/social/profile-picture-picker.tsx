@@ -173,6 +173,8 @@ function PickerSheet({
                     accessibilityRole="button"
                     accessibilityLabel={`${avatar.title}, ${avatar.artist}`}
                     accessibilityState={{ selected }}
+                    // A pick still cropping would replace a painting chosen meanwhile.
+                    disabled={choosing}
                     onPress={() => setSelection({ kind: "avatar", avatar: avatar.id })}
                     style={[
                       styles.tile,

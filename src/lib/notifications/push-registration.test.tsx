@@ -1,5 +1,7 @@
 import { act, render, waitFor } from "@testing-library/react-native";
+import type { NetworkState } from "expo-network";
 import * as Notifications from "expo-notifications";
+import { AppState, type AppStateStatus } from "react-native";
 
 import { db } from "@/db/client";
 import { settings } from "@/db/schema";
@@ -10,20 +12,40 @@ import { PushRegistration } from "./push-registration";
 const mockRegister = jest.fn(async (_: unknown) => null);
 const mockReportError = jest.fn();
 let mockReady = true;
+const online = { isConnected: true, isInternetReachable: true };
+let mockNetwork: Partial<NetworkState> = online;
+const mockNetworkListeners = new Set<(state: Partial<NetworkState>) => void>();
 jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => mockReady }));
 jest.mock("convex/react", () => ({ useMutation: () => mockRegister }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("expo-network", () => ({
-  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
-  addNetworkStateListener: () => ({ remove: jest.fn() }),
+  getNetworkStateAsync: async () => mockNetwork,
+  addNetworkStateListener: (listener: (state: Partial<NetworkState>) => void) => {
+    mockNetworkListeners.add(listener);
+    return { remove: () => mockNetworkListeners.delete(listener) };
+  },
 }));
 
 const permission = (status: number) => ({ status: "", granted: status === 2, ios: { status } }) as never;
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+const changeAppState = (state: AppStateStatus) => act(() => appStateListeners.forEach((listener) => listener(state)));
+const changeNetwork = (state: Partial<NetworkState>) =>
+  act(() => {
+    mockNetwork = state;
+    mockNetworkListeners.forEach((listener) => listener(state));
+  });
 
 beforeEach(async () => {
   jest.clearAllMocks();
   mockReady = true;
+  mockNetwork = online;
+  mockNetworkListeners.clear();
+  appStateListeners.clear();
+  jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
+    appStateListeners.add(listener);
+    return { remove: () => appStateListeners.delete(listener) };
+  });
   await db.delete(settings);
 });
 
@@ -81,4 +103,44 @@ it("reports which step of registration failed", async () => {
       data: { stage: "register", is_device: expect.any(Boolean), attempt: 0 },
     }),
   );
+});
+
+it("retries a registration that failed offline as soon as the connection returns", async () => {
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
+  mockNetwork = { isConnected: false, isInternetReachable: false };
+  jest
+    .mocked(Notifications.getExpoPushTokenAsync)
+    .mockRejectedValueOnce(new Error("The Internet connection appears to be offline."));
+  await render(<PushRegistration />);
+  await waitFor(() => expect(Notifications.getExpoPushTokenAsync).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mockNetworkListeners.size).toBeGreaterThan(0));
+
+  await changeNetwork(online);
+
+  await waitFor(() =>
+    expect(mockRegister).toHaveBeenCalledWith(expect.objectContaining({ token: "ExponentPushToken[test]" })),
+  );
+  expect(mockReportError).not.toHaveBeenCalled();
+});
+
+it("waits for the foreground after a rejection and keeps that retry running through later foregrounds", async () => {
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
+  let finishRetry = () => {};
+  mockRegister
+    .mockRejectedValueOnce(new Error("Server Error"))
+    .mockImplementationOnce(() => new Promise((resolve) => (finishRetry = () => resolve(null))));
+  await render(<PushRegistration />);
+  await waitFor(() => expect(mockReportError).toHaveBeenCalledTimes(1));
+
+  await changeNetwork(online);
+  expect(mockRegister).toHaveBeenCalledTimes(1);
+
+  await changeAppState("active");
+  await waitFor(() => expect(mockRegister).toHaveBeenCalledTimes(2));
+  await changeAppState("background");
+  await changeAppState("active");
+  await act(() => finishRetry());
+
+  expect(Notifications.getExpoPushTokenAsync).toHaveBeenCalledTimes(2);
+  expect(mockRegister).toHaveBeenCalledTimes(2);
 });

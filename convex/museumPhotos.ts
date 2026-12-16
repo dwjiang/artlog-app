@@ -25,6 +25,7 @@ const photoView = v.object({
 });
 const checkedPhoto = v.object({
   venueId: v.id("museums"),
+  wikidataId: v.optional(v.string()),
   file: v.optional(v.string()),
   author: v.optional(v.string()),
   license: v.optional(v.string()),
@@ -43,7 +44,12 @@ async function lookupId(ctx: QueryCtx, venue: Doc<"museums">): Promise<string | 
   return (await isVenueOptedOut(ctx, venue)) ? undefined : venue.wikidataId;
 }
 
-/** The museum's photo and its credit. `checked` is false until a lookup has finished; then `request` is a no-op. */
+/** Whether a finished check answers for the museum's lookup now: one without a photo only for the item it looked up. */
+function checkedFor(row: Doc<"museumPhotos"> | null, wikidataId: string | undefined): boolean {
+  return row?.checkedAt !== undefined && (row.file !== undefined || row.wikidataId === wikidataId);
+}
+
+/** The museum's photo and its credit. `checked` is false until its lookup has finished; then `request` is a no-op. */
 export const forVenue = query({
   args: { venueId: v.string() },
   returns: v.object({ photo: v.union(photoView, v.null()), checked: v.boolean() }),
@@ -53,8 +59,9 @@ export const forVenue = query({
     const venue = venueId && (await ctx.db.get("museums", venueId));
     if (!venue) return { photo: null, checked: true };
     const row = await venueRow(ctx, venue._id);
-    const checked = row?.checkedAt !== undefined;
-    if (!row?.file || (await isVenueOptedOut(ctx, venue))) return { photo: null, checked };
+    const optedOut = await isVenueOptedOut(ctx, venue);
+    const checked = checkedFor(row, optedOut ? undefined : venue.wikidataId);
+    if (!row?.file || optedOut) return { photo: null, checked };
     const file = encodeURIComponent(row.file);
     return {
       photo: {
@@ -78,10 +85,11 @@ export const request = mutation({
     const venue = venueId && (await ctx.db.get("museums", venueId));
     if (!venue) return null;
     const row = await venueRow(ctx, venue._id);
-    const now = Date.now();
-    if (row && (row.checkedAt !== undefined || now - row.requestedAt < LOOKUP_TIMEOUT_MS)) return null;
     const wikidataId = await lookupId(ctx, venue);
-    const fields = { requestedAt: now, checkedAt: wikidataId ? undefined : now };
+    const now = Date.now();
+    const pending = !!row && row.checkedAt === undefined && now - row.requestedAt < LOOKUP_TIMEOUT_MS;
+    if (checkedFor(row, wikidataId) || pending) return null;
+    const fields = { requestedAt: now, checkedAt: wikidataId ? undefined : now, wikidataId };
     if (row) await ctx.db.patch("museumPhotos", row._id, fields);
     else await ctx.db.insert("museumPhotos", { venueId: venue._id, ...fields });
     if (wikidataId) await ctx.scheduler.runAfter(0, internal.museumPhotos.lookUp, { venueId: venue._id, wikidataId });
@@ -95,7 +103,7 @@ export const lookUp = internalAction({
   handler: async (ctx, { venueId, wikidataId }) => {
     // A failed lookup stays pending, so a view after the timeout asks again.
     const photo = await withErrorReporting("museumPhotos.lookUp", () => findMuseumPhoto(wikidataId));
-    await ctx.runMutation(internal.museumPhotos.record, { photos: [{ venueId, ...photo }] });
+    await ctx.runMutation(internal.museumPhotos.record, { photos: [{ venueId, wikidataId, ...photo }] });
     return null;
   },
 });
@@ -105,9 +113,9 @@ export const record = internalMutation({
   returns: v.null(),
   handler: async (ctx, { photos }) => {
     const now = Date.now();
-    for (const { venueId, file, author, license } of photos) {
+    for (const { venueId, wikidataId, file, author, license } of photos) {
       const row = await venueRow(ctx, venueId);
-      const fields = { checkedAt: now, file, author, license };
+      const fields = { checkedAt: now, wikidataId, file, author, license };
       if (row) await ctx.db.patch("museumPhotos", row._id, fields);
       else await ctx.db.insert("museumPhotos", { venueId, requestedAt: now, ...fields });
     }
@@ -130,8 +138,8 @@ export const backfillPage = internalQuery({
     const lookups = [];
     const nothingToLookUp = [];
     for (const venue of page.page) {
-      if ((await venueRow(ctx, venue._id))?.checkedAt !== undefined) continue;
       const wikidataId = await lookupId(ctx, venue);
+      if (checkedFor(await venueRow(ctx, venue._id), wikidataId)) continue;
       if (wikidataId) lookups.push({ venueId: venue._id, wikidataId });
       else nothingToLookUp.push(venue._id);
     }
@@ -173,7 +181,9 @@ export const backfill = internalAction({
       await reportBackendError(error, "museumPhotos.backfill");
     }
     const photos = [
-      ...(found ? page.lookups.map(({ venueId, wikidataId }) => ({ venueId, ...found.get(wikidataId) })) : []),
+      ...(found
+        ? page.lookups.map(({ venueId, wikidataId }) => ({ venueId, wikidataId, ...found.get(wikidataId) }))
+        : []),
       ...page.nothingToLookUp.map((venueId) => ({ venueId })),
     ];
     await ctx.runMutation(internal.museumPhotos.record, { photos });

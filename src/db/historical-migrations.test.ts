@@ -350,6 +350,9 @@ it("retains a recovered capture's recognition upload after downloading its photo
     .run();
   await upgrade();
   sqlite.prepare("UPDATE artworkPhotos SET path = 'collection-photos/recovered.jpg' WHERE localId = 'saved'").run();
+  // The upload waits until the journal sync gives the server the save.
+  expect(pendingSavedRecognition(`device:${installationId}`)).toEqual([]);
+  sqlite.prepare("UPDATE savedWorks SET syncedAt = 1 WHERE localId = 'saved'").run();
 
   expect(pendingSavedRecognition(`device:${installationId}`)).toEqual([{ localId: "saved", sourceLocalId: "pending" }]);
   expect(pendingSavedRecognition("account:other")).toEqual([]);

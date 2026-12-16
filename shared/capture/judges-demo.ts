@@ -29,4 +29,6 @@ export type DemoNarration = {
   rate: number;
   /** Epoch milliseconds. */
   at: number;
+  /** While playing, the app rewrites the report at least this often; absent from builds that report only changes. */
+  heartbeatMs?: number;
 };

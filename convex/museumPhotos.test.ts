@@ -205,6 +205,30 @@ it.each([
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it("looks a museum up once it gains a Wikidata item, but never repeats a lookup that found nothing", async () => {
+  world = { images: ["Museum.jpg"], files: { "Museum.jpg": {} } };
+  const { t, as, venueId } = await setUp({});
+  expect(await view(t, as, venueId)).toEqual({ photo: null, checked: true });
+
+  await t.run((ctx) => ctx.db.patch("museums", venueId, { wikidataId: "Q239303" }));
+  expect(await as.query(api.museumPhotos.forVenue, { venueId })).toEqual({ photo: null, checked: false });
+  expect((await view(t, as, venueId)).photo?.imageUrl).toContain("Museum.jpg");
+
+  world = {};
+  const empty = await setUp();
+  expect(await view(empty.t, empty.as, empty.venueId)).toEqual({ photo: null, checked: true });
+  const lookups = fetchMock.mock.calls.length;
+  expect(await view(empty.t, empty.as, empty.venueId)).toEqual({ photo: null, checked: true });
+  expect(fetchMock).toHaveBeenCalledTimes(lookups);
+});
+
+it("repeats a check without a photo that did not record the item it looked up", async () => {
+  world = { images: ["Museum.jpg"], files: { "Museum.jpg": {} } };
+  const { t, as, venueId } = await setUp();
+  await t.run((ctx) => ctx.db.insert("museumPhotos", { venueId, requestedAt: 1, checkedAt: 1 }));
+  expect((await view(t, as, venueId)).photo?.imageUrl).toContain("Museum.jpg");
+});
+
 it("asks again after a failed lookup once the first has had time to finish, not while it may be running", async () => {
   fetchMock.mockRejectedValue(new TypeError("fetch failed"));
   const { t, as, venueId } = await setUp();
@@ -263,6 +287,21 @@ it("backfills every museum not yet checked, following Commons redirects, and lea
     .filter((url) => url.host === "www.wikidata.org")
     .map((url) => url.searchParams.get("ids"));
   expect(requested).toEqual(["Q1|Q2|Q5"]);
+});
+
+it("backfills a museum checked with nothing to look up once it gains a Wikidata item", async () => {
+  world = { museums: { Q6: { images: ["F.jpg"] } }, files: { "F.jpg": {} } };
+  const t = harness();
+  const [gained, still] = await t.run(async (ctx) => {
+    const ids = [await seedMuseum(ctx, { wikidataId: "Q6" }), await seedMuseum(ctx, {})];
+    for (const venueId of ids) await ctx.db.insert("museumPhotos", { venueId, requestedAt: 1, checkedAt: 1 });
+    return ids;
+  });
+
+  await backfill(t);
+  const saved = await rows(t);
+  expect(saved.get(gained)).toMatchObject({ file: "F.jpg", wikidataId: "Q6" });
+  expect(saved.get(still)).toMatchObject({ checkedAt: 1 });
 });
 
 it("walks every page of museums, and a pilot run stops at its limit", async () => {

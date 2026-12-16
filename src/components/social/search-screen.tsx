@@ -86,7 +86,8 @@ export function SearchScreen() {
   );
   // `settled` has already waited for typing to pause.
   const venues = useVenueSearch(art, 0);
-  const museumCandidates = venues.result?.rows ?? [];
+  const venueAnswer = venues.search?.status === "pending" ? undefined : venues.search;
+  const museumCandidates = venueAnswer?.status === "answered" ? venueAnswer.rows : [];
   const museumVisibility = useSocialQuery(
     api.exhibitions.discoverableMuseumIds,
     online && art && museumCandidates.length > 0 ? { museumIds: museumCandidates.map((museum) => museum.id) } : "skip",
@@ -147,16 +148,22 @@ export function SearchScreen() {
   const exhibitionResults = art ? (shows.data?.exhibitions ?? []) : [];
   const tagResults = settled && tagPrefix ? (tags.data ?? []).slice(0, SHOWN) : [];
   const peopleResults = people ? (profiles.data?.page ?? []) : [];
+  // A failed device check skips the catalog search, so it stands in for that search's own failure.
+  const catalogError = catalogResults.error ?? catalog.error;
   const searching =
     settled !== query
     || (!!tagPrefix && tags.loading)
     || (!!people && profiles.loading)
     || (!!art
-      && (!catalog.ready || catalogResults.loading || !venues.result || museumVisibility.loading || shows.loading));
+      && ((!catalog.ready && !catalog.error)
+        || catalogResults.loading
+        || !venueAnswer
+        || museumVisibility.loading
+        || shows.loading));
   const searchError =
     (!!tagPrefix && tags.error)
     || (!!people && profiles.error)
-    || (!!art && (catalogResults.error || venues.result?.failed || museumVisibility.error || shows.error));
+    || (!!art && (catalogError || venueAnswer?.status === "failed" || museumVisibility.error || shows.error));
   const results =
     artistResults.length
     + artworkResults.length
@@ -348,8 +355,8 @@ export function SearchScreen() {
   } else {
     content = (
       <View style={styles.sections}>
-        {!!art && catalogResults.error && (
-          <SearchFailure noun="artists and artworks" onRetry={catalogResults.refresh} />
+        {!!art && catalogError && (
+          <SearchFailure noun="artists and artworks" onRetry={catalog.error ? catalog.retry : catalogResults.refresh} />
         )}
         {artistResults.length > 0 && (
           <ListSection title="Artists">
@@ -390,8 +397,11 @@ export function SearchScreen() {
             ))}
           </ListSection>
         )}
-        {!!art && (venues.result?.failed || museumVisibility.error) && (
-          <SearchFailure noun="museums" onRetry={venues.result?.failed ? venues.retry : museumVisibility.refresh} />
+        {!!art && (venueAnswer?.status === "failed" || museumVisibility.error) && (
+          <SearchFailure
+            noun="museums"
+            onRetry={venueAnswer?.status === "failed" ? venues.retry : museumVisibility.refresh}
+          />
         )}
         {museumResults.length > 0 && (
           <ListSection title="Museums">

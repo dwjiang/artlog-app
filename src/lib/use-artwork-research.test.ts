@@ -40,6 +40,44 @@ it("asks once for a work's missing story and shows it as writing until the run i
   expect(mockStart).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ["has never been researched", "writing", undefined],
+  ["failed recently", "failed", "failed"],
+] as const)(
+  "shows a work that %s as being written until its first ask answers, then as the backend left it",
+  async (_, docentStatus, settled) => {
+    let answer!: (started: boolean) => void;
+    mockStart.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    mockEnrichment = story({ docentStatus });
+    const { result } = await renderHook(() => useArtworkResearch(artworkId));
+    expect(mockStart).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe("writing");
+    await act(async () => answer(false));
+    expect(result.current.status).toBe(settled);
+  },
+);
+
+it("shows the story as being written while the work loads, and asks once it has", async () => {
+  mockEnrichment = undefined;
+  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
+  expect(result.current.status).toBe("writing");
+  expect(mockStart).not.toHaveBeenCalled();
+  mockEnrichment = story({ docent: [{ sentence: "Monet painted this pond.", factIds: ["f1"] }] });
+  await rerender({});
+  expect(result.current.status).toBeUndefined();
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it("shows nothing to read at once for a work the backend can't research again, or one that won't load", async () => {
+  mockStart.mockImplementation(() => new Promise<boolean>(() => {}));
+  mockEnrichment = story({ docentStatus: "unavailable" });
+  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
+  expect(result.current.status).toBeUndefined();
+  mockEnrichment = new Error("Server error");
+  await rerender({});
+  expect(result.current.status).toBeUndefined();
+});
+
 it("offers a retry once a run ends without a story, and asks again only when it is tapped", async () => {
   const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
   mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });

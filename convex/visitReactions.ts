@@ -9,7 +9,7 @@ import type { Id } from "./_generated/dataModel";
 import { action, internalAction, query, type QueryCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { linkedMentions, resolveMentions } from "./lib/mentions";
-import { flaggedUserTexts, requireSafetyChecks } from "./lib/moderation";
+import { flaggedUserTexts } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
 import { optionalProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
@@ -17,10 +17,12 @@ import { requireSharedVisit } from "./lib/publicationAccess";
 import { limitKey } from "./lib/rateLimits";
 import { publicationRecordTitles } from "./lib/sharedPublications";
 import {
-  changeCommentLikes,
-  changeEngagement,
   commentLikeCount,
+  deleteCommentLike,
+  deleteVisitComment,
+  deleteVisitLike,
   engagement,
+  insertCommentLike,
   insertVisitComment,
   insertVisitLike,
   visibleParticipant,
@@ -119,8 +121,7 @@ export const setLike = mutation({
     if (!!current === liked) return null;
     await limitKey(ctx, "likeVisit", accountId);
     if (current) {
-      await ctx.db.delete("visitLikes", current._id);
-      await changeEngagement(ctx, publication._id, "likeCount", -1);
+      await deleteVisitLike(ctx, current);
     } else {
       await insertVisitLike(ctx, publication._id, profile._id);
     }
@@ -225,7 +226,6 @@ export const prepareComment = internalMutation({
   handler: async (ctx, input) => {
     const { publication, accountId, existing } = await readCommentRequest(ctx, input);
     if (existing) return { commentId: existing._id, titles: [] };
-    await requireSafetyChecks(ctx, accountId);
     // Commit the attempt before moderation, so rejected text also consumes the quota.
     await limitKey(ctx, "commentVisit", accountId);
     return { commentId: null, titles: await publicationRecordTitles(ctx, publication._id) };
@@ -265,11 +265,10 @@ export const setCommentLike = mutation({
     if (!!current === liked) return null;
     await limitKey(ctx, "likeComment", accountId);
     if (current) {
-      await ctx.db.delete("commentLikes", current._id);
+      await deleteCommentLike(ctx, current);
     } else {
-      await ctx.db.insert("commentLikes", { commentId, profileId: profile._id });
+      await insertCommentLike(ctx, commentId, profile._id);
     }
-    await changeCommentLikes(ctx, commentId, liked ? 1 : -1);
     return null;
   },
 });
@@ -285,8 +284,7 @@ export const deleteComment = mutation({
     if (row.publicationId !== publication._id || row.profileId !== profile._id) {
       throw new ConvexError({ code: "not_found" });
     }
-    await ctx.db.delete("visitComments", commentId);
-    await changeEngagement(ctx, publication._id, "commentCount", -1);
+    await deleteVisitComment(ctx, row);
     return null;
   },
 });

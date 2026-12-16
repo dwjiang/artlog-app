@@ -3,7 +3,19 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { MUSEUM_SEARCH_LIMIT, searchVenues } from "./search-venues";
 
-jest.mock("./venue-db", () => ({ onVenueMetadataChange: () => () => {} }));
+jest.mock("./venue-db", () => {
+  const listeners = new Set<() => void>();
+  return {
+    onVenueMetadataChange: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    venueMetadataChanged: () => {
+      for (const listener of listeners) listener();
+    },
+  };
+});
+const { venueMetadataChanged } = jest.requireMock<{ venueMetadataChanged: () => void }>("./venue-db");
 let sql: Database.Database;
 let db: SQLiteDatabase;
 beforeEach(() => {
@@ -49,4 +61,46 @@ it("hides excluded venues even when a search index predates their withdrawal", a
   expect((await searchVenues("musee", db)).map((row) => row.id)).toEqual(["orsay"]);
   sql.prepare("UPDATE venues SET excludedFromDiscovery = 1 WHERE id = 'orsay'").run();
   expect(await searchVenues("musee", db)).toEqual([]);
+});
+
+// Like expo-sqlite: each call is a native round trip, and a read prepares its statement before stepping it.
+function nativeConnection(): SQLiteDatabase {
+  const roundTrip = () => new Promise((resolve) => setTimeout(resolve, 0));
+  return {
+    execAsync: async (query: string) => {
+      await roundTrip();
+      sql.exec(query);
+    },
+    runAsync: async (query: string, ...args: unknown[]) => {
+      await roundTrip();
+      return sql.prepare(query).run(...args);
+    },
+    getAllAsync: async (query: string, ...args: unknown[]) => {
+      await roundTrip();
+      const statement = sql.prepare(query);
+      await roundTrip();
+      return statement.all(...args);
+    },
+  } as unknown as SQLiteDatabase;
+}
+
+it("finishes a running search before a venue change rebuilds the index under it", async () => {
+  const connection = nativeConnection();
+  expect((await searchVenues("musee", connection)).map((row) => row.id)).toEqual(["orsay"]);
+  const running = searchVenues("musee", connection);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  sql.prepare("UPDATE venues SET name = 'Musée d’Orsay Paris' WHERE id = 'orsay'").run();
+  venueMetadataChanged();
+  const next = searchVenues("orsay paris", connection);
+  expect((await running).map((row) => row.id)).toEqual(["orsay"]);
+  expect((await next).map((row) => row.id)).toEqual(["orsay"]);
+});
+
+it("builds the index again for a search that was waiting on a build that failed", async () => {
+  const exec = db.execAsync;
+  db.execAsync = jest.fn().mockRejectedValueOnce(new Error("disk I/O error")).mockImplementation(exec);
+  const failed = searchVenues("musee", db);
+  const waiting = searchVenues("musee", db);
+  await expect(failed).rejects.toThrow("disk I/O error");
+  expect((await waiting).map((row) => row.id)).toEqual(["orsay"]);
 });

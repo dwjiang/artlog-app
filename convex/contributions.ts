@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalQuery, type MutationCtx } from "./_generated/server";
 import { removeContribution } from "./contributionRemoval";
 import { requireAttestedWrite } from "./devices";
+import { resolveWithContribution } from "./feedback";
 import { internalMutation, mutation } from "./functions";
 import { decodeQuery } from "./identify";
 import { AGREEMENT_MIN_COSINE, REPLAY_COSINE, contributionGroup } from "./lib/agreement";
@@ -18,8 +19,14 @@ import { withErrorReporting } from "./lib/observability";
 import { storeOrb } from "./lib/orbStorage";
 import { r2 } from "./lib/r2";
 import { limitDevice } from "./lib/rateLimits";
-import { recognitionPartition } from "./lib/recognitionEligibility";
-import { checkedGroup, groupAnchor, publishContribution, replayArchives } from "./lib/tentativeEntries";
+import { isLiveObject, recognitionPartition } from "./lib/recognitionEligibility";
+import {
+  checkedGroup,
+  groupAnchor,
+  publishContribution,
+  readGroupRevision,
+  replayArchives,
+} from "./lib/tentativeEntries";
 import {
   contributionRejectedReason,
   embeddingArchive,
@@ -280,13 +287,12 @@ export const findGroupPage = internalQuery({
     if (!scan || scan.deviceId !== device._id || !scan.venueId || !scan.labelFlow) {
       throw new ConvexError({ code: "invalid_scan" });
     }
-    const venue = await ctx.db.get("museums", scan.venueId);
-    const revision = venue?.contributionRevision ?? 0;
     const candidate = {
       venueId: scan.venueId,
       modelVersion: scan.modelVersion,
       fields: resolveFields(scan.labelFlow, fields),
     };
+    const revision = await readGroupRevision(ctx, candidate);
     const page = await ctx.db
       .query("objectContributionState")
       .withIndex("by_groupKey", (q) => q.eq("groupKey", contributionGroup(candidate)))
@@ -296,7 +302,7 @@ export const findGroupPage = internalQuery({
     for (const state of page.page) {
       const object = await ctx.db.get("objects", state.objectId);
       if (!object) continue;
-      if (object.reverted || object.mergedInto) continue;
+      if (!isLiveObject(object)) continue;
       const anchor = await groupAnchor(ctx, candidate, object);
       entries.push({
         objectId: object._id,
@@ -323,7 +329,7 @@ export const commit = internalMutation({
     duplicate: v.boolean(),
     previousContributionId: v.union(v.id("contributions"), v.null()),
     group: v.optional(checkedGroup),
-    venueRevision: v.number(),
+    groupRevision: v.number(),
   },
   returns: contributionResult,
   handler: async (ctx, args): Promise<ContributionResult> => {
@@ -359,8 +365,7 @@ export const commit = internalMutation({
     if (!orb || orb.size !== args.keypointCount * (DESCRIPTOR_BYTES + KEYPOINT_BYTES)) {
       throw new ConvexError({ code: "bad_orb_file" });
     }
-    const venue = (await ctx.db.get("museums", scan.venueId))!;
-    if (venue.contributionRevision !== args.venueRevision) {
+    if ((await readGroupRevision(ctx, { venueId: scan.venueId, fields })) !== args.groupRevision) {
       throw new ConvexError({ code: "contributions_changed" });
     }
     const own = args.group?.objectId
@@ -403,10 +408,8 @@ export const commit = internalMutation({
       await retainFile(ctx, args.orbStorageId);
       await publishContribution(ctx, (await ctx.db.get("contributions", contributionId))!, args.group);
     }
-    await ctx.db.patch("museums", venue._id, {
-      contributionRevision: venue.contributionRevision + 1,
-    });
     await ctx.db.patch("devices", device._id, { lastContributionId: contributionId });
+    await resolveWithContribution(ctx, scanId, contributionId);
     return duplicate
       ? { contributionId, status: "rejected", reason: "duplicate" }
       : { contributionId, status: "tentative" };
@@ -493,7 +496,7 @@ export const contribute = action({
           } while (cursor !== null);
           try {
             let group: Infer<typeof checkedGroup> | undefined;
-            let venueRevision: number | undefined;
+            let groupRevision: number | undefined;
             let groupCursor: string | null = null;
             do {
               const page: GroupPage = await ctx.runQuery(internal.contributions.findGroupPage, {
@@ -501,10 +504,10 @@ export const contribute = action({
                 fields: args.fields,
                 cursor: groupCursor,
               });
-              if (venueRevision !== undefined && venueRevision !== page.revision) {
+              if (groupRevision !== undefined && groupRevision !== page.revision) {
                 throw new ConvexError({ code: "contributions_changed" });
               }
-              venueRevision = page.revision;
+              groupRevision = page.revision;
               for (const entry of page.entries) {
                 for (const reference of entry.replays) {
                   if (cosine(vector, await readVector(ctx, reference)) >= REPLAY_COSINE) {
@@ -531,7 +534,7 @@ export const contribute = action({
               duplicate,
               previousContributionId,
               group,
-              venueRevision: venueRevision!,
+              groupRevision: groupRevision!,
               orbStorageId: orb.storageId,
               orbSha256: orb.sha256,
             });
