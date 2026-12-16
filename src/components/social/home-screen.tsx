@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { use, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { type FlatList, StyleSheet, View } from "react-native";
 
 import { WelcomePrompt } from "@/components/account/welcome-prompt";
@@ -40,6 +40,7 @@ import { VisitSeparator } from "./visit-separator";
 
 // Suggestions sit above the Friends feed only until there are enough friends for the feed to carry the screen.
 const STRIP_FRIEND_LIMIT = 5;
+const FIRST_FEED_PAGE = 4;
 const feedPage = (result: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => result;
 const visitId = (visit: SharedVisit) => visit.postId;
 const INVITATION_FACES = (["vermeer", "sunflowers", "klee"] as const).map((avatar) => ({ profileId: avatar, avatar }));
@@ -75,7 +76,7 @@ export function HomeScreen() {
     session.key,
     feedPage,
     visitId,
-    { report: canBrowseFriends },
+    { report: canBrowseFriends, firstPageSize: FIRST_FEED_PAGE },
   );
   const globalFeed = useCursorPages(
     api.sharedVisits.listPublic,
@@ -83,7 +84,7 @@ export function HomeScreen() {
     session.key,
     feedPage,
     visitId,
-    { report: canBrowseGlobal },
+    { report: canBrowseGlobal, firstPageSize: FIRST_FEED_PAGE },
   );
   // Profiles land on Friends when it has visits or fails to load, and on Global when it is empty. The first answer
   // sticks so a later friend post cannot pull the reader off Global.
@@ -97,6 +98,9 @@ export function HomeScreen() {
   const tab = chosenTab ?? (canBrowseFriends ? landed : session.status === "loading" ? undefined : "global");
   const canBrowse = tab === "global" ? canBrowseGlobal : canBrowseFriends;
   const feed = tab === "global" ? globalFeed : friendsFeed;
+  useEffect(() => {
+    if (canBrowse && feed.validLength === 1 && feed.canLoadMore) feed.loadMore();
+  }, [canBrowse, feed]);
   const router = useRouter();
   const requests = useSocialQuery(api.profiles.requests, canBrowseFriends ? {} : "skip", session.key).data?.length ?? 0;
   const unseen = use(UnseenNotificationCount);
@@ -157,8 +161,8 @@ export function HomeScreen() {
         data={items}
         keyExtractor={visitId}
         ItemSeparatorComponent={VisitSeparator}
-        initialNumToRender={4}
-        maxToRenderPerBatch={4}
+        initialNumToRender={FIRST_FEED_PAGE}
+        maxToRenderPerBatch={FIRST_FEED_PAGE}
         renderItem={({ item }) => (
           <VisitCard
             visit={item}

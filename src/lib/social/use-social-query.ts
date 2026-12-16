@@ -75,11 +75,11 @@ export function useCursorPages<Q extends Query, T>(
   select: (result: FunctionReturnType<Q>) => CursorPage<T>,
   identify: (item: T) => string,
   // A read started before the session allows it can fail because it was not allowed; it reports only once allowed.
-  { report = true }: { report?: boolean } = {},
+  { report = true, firstPageSize = CURSOR_PAGE_SIZE }: { report?: boolean; firstPageSize?: number } = {},
 ) {
   const name = getFunctionName(query);
   const serialized = JSON.stringify(args);
-  const key = `${scope}:${name}:${serialized}`;
+  const key = `${scope}:${name}:${firstPageSize}:${serialized}`;
   const [state, setState] = useState({
     key,
     cursors: [null] as (string | null)[],
@@ -88,22 +88,25 @@ export function useCursorPages<Q extends Query, T>(
   if (state.key !== key) setState(current);
   const retry = useQueryRefresh(
     query,
-    args === "skip" ? "skip" : ({ ...args, cursor: null, limit: CURSOR_PAGE_SIZE } as FunctionArgs<Q>),
+    args === "skip" ? "skip" : ({ ...args, cursor: null, limit: firstPageSize } as FunctionArgs<Q>),
     scope,
   );
   const enabled = args !== "skip" && !retry.refreshing;
   const queries = useMemo(() => {
     const requests: RequestForQueries = {};
     if (enabled) {
+      // Split the first page so the initial read and its continuation still fetch one page in total.
+      const opening = [firstPageSize, CURSOR_PAGE_SIZE - firstPageSize];
       current.cursors.forEach((cursor, index) => {
+        const limit = opening[index] > 0 ? opening[index] : CURSOR_PAGE_SIZE;
         requests[`${key}:${index}:${cursor}`] = {
           query: makeFunctionReference<"query">(name),
-          args: { ...JSON.parse(serialized), cursor, limit: CURSOR_PAGE_SIZE },
+          args: { ...JSON.parse(serialized), cursor, limit },
         };
       });
     }
     return requests;
-  }, [enabled, key, name, serialized, current.cursors]);
+  }, [enabled, key, name, serialized, current.cursors, firstPageSize]);
   const results = useQueries(queries);
   const answers = current.cursors.map((cursor, index) => (enabled ? results[`${key}:${index}:${cursor}`] : undefined));
   // A refresh drops the live subscription so it resubscribes fresh; the pages delivered before it stay on screen

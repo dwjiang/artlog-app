@@ -225,16 +225,30 @@ it.each(["17.7", "18.7"])("keeps pending requests visible after notifications ar
   expect(screen.getByRole("button", { name: "Find Friends" })).toHaveTextContent("person.badge.plus");
 });
 
-it("retains loaded later pages separately for each feed", async () => {
+it("loads four posts per feed, fills only the active feed to ten, then waits for demand", async () => {
+  const requests = (name: string) =>
+    [...mockSubscriptions.values()]
+      .flatMap(Object.values)
+      .filter(({ query }) => getFunctionName(query) === name)
+      .map(({ args }) => args);
+  const first = { cursor: null, limit: 4 };
   await renderHome();
+  expect(requests("sharedVisits:listPublic")).toEqual([first]);
+  expect(requests("sharedVisits:listFeed")).toEqual([first]);
   await deliver({
     "sharedVisits:listFeed:first": page("Friends museum", "friends-next"),
     "sharedVisits:listPublic:first": page("Global museum", "global-next"),
   });
+  expect(screen.getByText("Friends museum")).toBeOnTheScreen();
+  expect(requests("sharedVisits:listFeed")).toEqual([first, { cursor: "friends-next", limit: 6 }]);
+  expect(requests("sharedVisits:listPublic")).toEqual([first]);
+  await deliver({ "sharedVisits:listFeed:friends-next": page("Another friends museum", "third") });
+  expect(requests("sharedVisits:listFeed")).toHaveLength(2);
   await fireEvent.press(screen.getByRole("button", { name: "More visits" }));
-  await deliver({ "sharedVisits:listFeed:friends-next": page("Another friends museum") });
+  expect(requests("sharedVisits:listFeed")[2]).toEqual({ cursor: "third", limit: 10 });
+  await deliver({ "sharedVisits:listFeed:third": page("Last friends museum") });
   await fireEvent.press(screen.getByRole("button", { name: "Global" }));
-  await fireEvent.press(screen.getByRole("button", { name: "More visits" }));
+  expect(requests("sharedVisits:listPublic")).toEqual([first, { cursor: "global-next", limit: 6 }]);
   await deliver({ "sharedVisits:listPublic:global-next": page("Another global museum") });
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
   expect(screen.getByText("Another friends museum")).toBeOnTheScreen();
@@ -242,6 +256,17 @@ it("retains loaded later pages separately for each feed", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Global" }));
   expect(screen.getByText("Another global museum")).toBeOnTheScreen();
   expect(screen.queryByLabelText("Loading visits…")).toBeNull();
+});
+
+it("replaces a pending background page when a live Global update changes the cursor", async () => {
+  mockSession = { ...mockSession, key: "guest", status: "signed-out", token: null, profileId: undefined };
+  await renderHome();
+  await deliver({ "sharedVisits:listPublic:first": page("First", "old") });
+  await deliver({ "sharedVisits:listPublic:first": page("New", "next"), "sharedVisits:listPublic:old": page("Stale") });
+  expect(screen.getByText("New")).toBeOnTheScreen();
+  expect(screen.queryByText("Stale")).toBeNull();
+  await deliver({ "sharedVisits:listPublic:next": page("Later") });
+  expect(screen.getByText("Later")).toBeOnTheScreen();
 });
 
 it("shows loading for a pending feed without displaying the other feed or an empty result", async () => {

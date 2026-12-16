@@ -439,6 +439,25 @@ it("updates dates atomically, leaves shared text unchanged, and retains a post a
   expect(await t.run((ctx) => ctx.db.get("visits", draft.visit._id))).not.toBeNull();
 });
 
+it("fills a short opening page past hidden posts and resumes in order with a different page size", async () => {
+  const t = harness({ transactionLimits: true });
+  const visible = await socialUser(t);
+  const hidden = await socialUser(t);
+  const expected = [];
+  for (const [i, user] of [visible, hidden, visible, visible, visible, hidden, visible, visible].entries()) {
+    const draft = await socialVisit(t, user, i % 4, `2026-09-0${8 - i}`);
+    const result = await user.as.action(api.sharedVisits.publish, draft.selection);
+    if (user === visible) expected.push(result.postId);
+  }
+  await t.run((ctx) => ctx.db.patch("profiles", hidden.profileId, { active: false }));
+  const first = await t.query(api.sharedVisits.listPublic, { limit: 4 });
+  expect(first.page.map((post) => post.postId)).toEqual(expected.slice(0, 4));
+  expect(first.isDone).toBe(false);
+  const rest = await t.query(api.sharedVisits.listPublic, { cursor: first.cursor, limit: 6 });
+  expect(rest.page.map((post) => post.postId)).toEqual(expected.slice(4));
+  expect(rest.isDone).toBe(true);
+});
+
 it("merges date and post-ID keysets across friends without losing tied records or accepting foreign cursors", async () => {
   const t = harness();
   const viewer = await socialUser(t);

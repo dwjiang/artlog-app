@@ -35,6 +35,7 @@ import {
   companionHistory,
   compareHistory,
   header,
+  historyBatchSize,
   historyCursor,
   type HistoryStream,
   ownedVisit,
@@ -48,7 +49,6 @@ import {
   publicationState,
   publicationView,
   publicHistory,
-  readHeadroom,
   selectedSaves,
   projectVisitAlbum,
   stateForPublication,
@@ -242,6 +242,26 @@ export const getArtwork = query({
   },
 });
 
+async function historyPost(
+  ctx: QueryCtx,
+  candidate: Doc<"sharedVisits">,
+  viewerId: Id<"profiles"> | undefined,
+  profileId: Id<"profiles"> | undefined,
+) {
+  // Revoked companion rows may await cleanup.
+  if (profileId && candidate.profileId !== profileId && !(await isSelectedCompanion(ctx, candidate, profileId))) {
+    return null;
+  }
+  const access = await readablePublication(ctx, candidate, viewerId);
+  if (!access) return null;
+  const items = await publicationItems(ctx, candidate._id);
+  const [details, artworks] = await Promise.all([
+    header(ctx, candidate, access.profile, access.visit, viewerId, items.length),
+    projectArtworkPage(ctx, candidate, access.visit, { limit: 3, highlightsOnly: true }, items),
+  ]);
+  return { ...details, artworks };
+}
+
 async function historyPage(
   ctx: QueryCtx,
   viewerId: Id<"profiles"> | undefined,
@@ -262,42 +282,40 @@ async function historyPage(
   let projected = 0;
   let bytes = 0;
   let last = before;
-  while (scanned < LIMITS.maxPage && page.length < numItems) {
-    const stream = streams
-      .filter((s): s is { source: HistoryStream; head: Doc<"sharedVisits"> } => !!s.head)
-      .sort((a, b) => -compareHistory(a.head, b.head))[0];
-    if (!stream || !(await readHeadroom(ctx)) || projected + 3 > PAGE_ARTWORKS) {
-      break;
+  while (scanned < LIMITS.maxPage && page.length < numItems && projected + 3 <= PAGE_ARTWORKS) {
+    const batchSize = Math.min(
+      await historyBatchSize(ctx),
+      LIMITS.maxPage - scanned,
+      numItems - page.length,
+      Math.floor((PAGE_ARTWORKS - projected) / 3),
+    );
+    const batch: Doc<"sharedVisits">[] = [];
+    while (batch.length < batchSize) {
+      let stream;
+      for (const source of streams) {
+        if (source.head && (!stream?.head || compareHistory(source.head, stream.head) > 0)) stream = source;
+      }
+      if (!stream?.head) break;
+      batch.push(stream.head);
+      stream.head = await stream.source(stream.head);
     }
-    const candidate = stream.head;
-    // Revoked companion rows may await cleanup; never list them on the former companion's profile.
-    const listed =
-      !input.profileId
-      || candidate.profileId === input.profileId
-      || (await isSelectedCompanion(ctx, candidate, input.profileId));
-    const access = listed && (await readablePublication(ctx, candidate, viewerId));
-    if (access) {
-      const items = await publicationItems(ctx, candidate._id);
-      const artworks = await projectArtworkPage(
-        ctx,
-        candidate,
-        access.visit,
-        { limit: 3, highlightsOnly: true },
-        items,
-      );
-      const result = {
-        ...(await header(ctx, candidate, access.profile, access.visit, viewerId, items.length)),
-        artworks,
-      };
-      const size = utf8Bytes(result);
-      if (page.length > 0 && bytes + size > PAGE_BYTES) break;
-      page.push(result);
-      bytes += size;
-      projected += artworks.page.length;
+    if (batch.length === 0) break;
+
+    // Select in cursor order, then project concurrently. Only advance the cursor past consumed posts.
+    const posts = await Promise.all(batch.map((candidate) => historyPost(ctx, candidate, viewerId, input.profileId)));
+    for (const [index, post] of posts.entries()) {
+      if (post) {
+        const size = utf8Bytes(post);
+        if (page.length > 0 && last && bytes + size > PAGE_BYTES) {
+          return { page, isDone: false, cursor: historyCursor(scope, last) };
+        }
+        page.push(post);
+        bytes += size;
+        projected += post.artworks.page.length;
+      }
+      last = batch[index];
+      scanned++;
     }
-    last = candidate;
-    scanned++;
-    streams.find((s) => s.source === stream.source)!.head = await stream.source(candidate);
   }
   const isDone = streams.every((s) => !s.head);
   return {
