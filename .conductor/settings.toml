@@ -18,7 +18,10 @@ Title the pull request as a Conventional Commit: `type(scope): summary`. Keep th
 """
 
 [scripts]
-setup = "npm ci --no-audit --no-fund"
+setup = '''
+git show "origin/${CONDUCTOR_DEFAULT_BRANCH:-main}:.conductor/setup-workspace.sh" | sh
+npm ci --no-audit --no-fund
+'''
 archive = '''
 set -e
 [ "${CONDUCTOR_IS_LOCAL:-0}" = "1" ] || exit 0
