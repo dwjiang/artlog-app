@@ -4,11 +4,12 @@ import { LIMITS } from "../shared/journal/limits";
 import { STARTER_WALLS } from "../shared/wall/defaults";
 import { WALL_FRAMES } from "../shared/wall/frames";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
 import { upsertJournalSave } from "./lib/journal";
-import { befriend, setVisitVisibility } from "./lib/socialTestFixtures";
+import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
-import { photoWallFixture, wallFixture } from "./lib/wallFixtures";
+import { wallFixture } from "./lib/wallFixtures";
 import { type Harness, harness } from "./test.helpers";
 
 async function syncNote(t: Harness, a: Awaited<ReturnType<typeof wallFixture>>, note: string) {
@@ -445,8 +446,54 @@ it("sorts layers and rejects simultaneous replacements based on the same revisio
   expect(await t.run((ctx) => ctx.db.query("sharedVisits").collect())).toEqual([]);
 });
 
+async function galleryFixture() {
+  const t = harness();
+  const owner = await socialUser(t);
+  const viewer = await socialUser(t);
+  const visit = await socialVisit(t, owner, 1);
+  const save = visit.saves[0];
+  const photos = await t.run(async (ctx) => {
+    const rows: { id: Id<"artworkPhotos">; localId: string; storageId: Id<"files"> }[] = [];
+    for (const kind of ["full", "detail", "label"] as const) {
+      const localId = crypto.randomUUID();
+      const storageId = await fileStorage.store(ctx, new Blob([kind], { type: "image/jpeg" }));
+      const id = await ctx.db.insert("artworkPhotos", {
+        owner: { kind: "account", accountId: owner.accountId },
+        saveId: save.id,
+        savedLocalId: save.localId,
+        localId,
+        kind,
+        visitLocalId: visit.visit.localId,
+        capturedAt: rows.length + 1,
+        storageId,
+        width: 400,
+        height: 600,
+        updatedAt: 1,
+        changeVersion: 1,
+      });
+      rows.push({ id, localId, storageId });
+    }
+    return rows;
+  });
+  const input = {
+    scope: owner.scope,
+    revision: 0,
+    color: "#FCFCF9",
+    items: [
+      {
+        placementId: crypto.randomUUID(),
+        saveLocalId: save.localId,
+        photoLocalId: photos[0].localId,
+        layout: { x: 0, y: 0, width: 0.4, layer: 0, frame: "black" as const },
+      },
+    ],
+  };
+  const wall = await owner.as.mutation(api.walls.setLayout, input);
+  return { t, owner, viewer, visit, save, photos, wall, input, itemId: wall.items[0].itemId };
+}
+
 it("shows the linked crop on the public wall and opens the full photo without publishing the rest of the album", async () => {
-  const f = await photoWallFixture(harness());
+  const f = await galleryFixture();
   const cropStorageId = await f.t.run((ctx) =>
     fileStorage.store(ctx, new Blob(["cropped painting"], { type: "image/jpeg" })),
   );
@@ -485,7 +532,7 @@ it("shows the linked crop on the public wall and opens the full photo without pu
 });
 
 it("includes only photos already shared with this viewer and revokes them when visit access changes", async () => {
-  const f = await photoWallFixture(harness());
+  const f = await galleryFixture();
   await f.owner.as.action(api.sharedVisits.publish, {
     ...f.visit.selection,
     photoSelections: [{ saveLocalId: f.save.localId, photoLocalIds: [f.photos[0].localId, f.photos[1].localId] }],
@@ -512,7 +559,7 @@ it("includes only photos already shared with this viewer and revokes them when v
 });
 
 it("includes other live wall placements of the artwork once and drops removed photos", async () => {
-  const f = await photoWallFixture(harness());
+  const f = await galleryFixture();
   const items = [
     ...f.input.items,
     ...[1, 1].map((photoIndex, index) => ({
@@ -529,7 +576,7 @@ it("includes other live wall placements of the artwork once and drops removed ph
 });
 
 it("versions replacement crops and refuses stale or malformed crop references", async () => {
-  const f = await photoWallFixture(harness());
+  const f = await galleryFixture();
   async function uploadCrop(bytes: string) {
     const storageId = await f.t.run((ctx) => fileStorage.store(ctx, new Blob([bytes], { type: "image/jpeg" })));
     const { photoUpdatedAt } = await f.owner.as.mutation(internal.collectionPhotos.attach, {

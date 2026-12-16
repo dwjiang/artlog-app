@@ -27,7 +27,7 @@ type Props = {
 export function DisplayMedia(props: Props) {
   const { media, token, feedSize } = props;
   let uri: string | undefined;
-  if (media.kind === "catalog" || (media.kind === "photo" && media.url)) {
+  if (media.kind === "catalog") {
     uri = media.url;
   } else if (media.kind === "derivative" || media.kind === "photo") {
     const site = process.env.EXPO_PUBLIC_CONVEX_SITE_URL;
@@ -92,13 +92,11 @@ function MediaImage({
         }}
         style={size}
         contentFit={fit}
-        // A shared visit photo, like its feed copy, and a wall photo's CDN copy never change under their URLs, so they
-        // persist and screens reopen without downloading them again. Derivatives can be replaced under the same URL and
-        // wall photos without a CDN copy stay off disk; RAM still lets the wall→detail push reuse their bytes. Sign-out
-        // clears both caches.
+        // A shared visit photo, like its feed copy, never changes under its URL, so it persists and the feed reopens
+        // without downloading it again. Derivatives can be replaced under the same URL and wall photos stay off disk;
+        // RAM still lets the wall→detail push reuse their bytes. Sign-out clears both caches.
         cachePolicy={
-          media.kind === "catalog"
-          || (media.kind === "photo" && (!!media.url || media.reference.kind === "sharedVisit"))
+          media.kind === "catalog" || (media.kind === "photo" && media.reference.kind === "sharedVisit")
             ? "memory-disk"
             : "memory"
         }

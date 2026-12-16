@@ -3,8 +3,6 @@ import { beforeEach, vi } from "vitest";
 vi.mock("./lib/r2", async () => {
   const { createHash } = await import("node:crypto");
   const objects = new Map<string, Blob>();
-  const publicObjects = new Map<string, Blob>();
-  const purged: string[] = [];
   return {
     UPLOAD_LIFETIME_SECONDS: 900,
     r2: {
@@ -27,20 +25,6 @@ vi.mock("./lib/r2", async () => {
       }),
       remove: vi.fn(async (key: string) => {
         objects.delete(key);
-      }),
-    },
-    // The public CDN bucket keeps its own objects, and records which URLs were purged from the cache.
-    publicR2: {
-      objects: publicObjects,
-      purged,
-      put: vi.fn(async (key: string, blob: Blob) => {
-        publicObjects.set(key, blob);
-      }),
-      remove: vi.fn(async (key: string) => {
-        publicObjects.delete(key);
-      }),
-      purge: vi.fn(async (urls: string[]) => {
-        purged.push(...urls);
       }),
     },
   };
