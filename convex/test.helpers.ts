@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { register as registerMigrations } from "@convex-dev/migrations/test";
 import { register } from "@convex-dev/rate-limiter/test";
 import { convexTest, type TestConvex } from "convex-test";
 import { v } from "convex/values";
@@ -34,6 +35,7 @@ export function harness(
       };
   const t = convexTest({ schema, modules: testModules, ...limits });
   register(t);
+  registerMigrations(t);
   const { run } = t;
   t.run = (handler) => run((ctx) => handler(databaseTriggers.wrapDB(ctx)));
   return t;

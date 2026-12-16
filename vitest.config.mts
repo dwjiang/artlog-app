@@ -7,6 +7,6 @@ export default defineConfig({
     environment: "edge-runtime",
     // Transaction-limit tests write thousands of documents in convex-test; some take over 30 s on CI runners.
     testTimeout: 120_000,
-    server: { deps: { inline: ["convex-test", "@convex-dev/rate-limiter"] } },
+    server: { deps: { inline: ["convex-test", "@convex-dev/migrations", "@convex-dev/rate-limiter"] } },
   },
 });

@@ -71,19 +71,56 @@ job process with a target-specific checkpoint. Preserve development `.env.local`
 A push to `main` that changes the backend runs
 [the deploy workflow](../../.github/workflows/convex-deploy.yml): typecheck and
 Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
-`convex-production` GitHub environment, which admits only `main`. Pull requests
-run the same checks without deploying. The checks include
-[compatibility with installed builds](app-updates.md#breaking-backend-changes),
-which can make the deploy raise the minimum iOS build first.
+`convex-production` GitHub environment, which admits only `main`, then the deploy
+migrations below. [CI](../../.github/workflows/ci.yml) runs lint, typecheck,
+and every test suite on pull requests, plus
+[compatibility with installed builds](app-updates.md#breaking-backend-changes)
+when a pull request changes files the deploy workflow watches. That check can make the deploy
+raise the minimum iOS build first.
+
+To block merges when CI fails, create an active branch ruleset targeting
+`main`, require a pull request, and add `ci` from GitHub Actions as a required
+status check. To let [compatibility rechecks](app-updates.md#breaking-backend-changes)
+unblock a merge automatically, enable **Allow auto-merge** in the repository
+settings and turn on auto-merge for the individual pull request.
+
 A deploy replaces every function, so do
 not deploy a branch to production; the next merge would revert it. A deploy does
-not run the data jobs below. When schema validation rejects production data, fix
-the data, then re-run the workflow. A manual deploy of `main` needs explicit
-authorization:
+not run the derived data jobs below. When schema validation rejects production
+data, fix the data, then re-run the workflow. A manual deploy of `main` needs
+explicit authorization:
 
 ```sh
 npx convex deploy --env-file .context/production-target.env
 ```
+
+### Deploy migrations
+
+Production runs only `main`, so a backfill merges before the change that needs
+its data. Change a stored shape in two pull requests:
+
+1. Merge a schema and readers that accept both shapes. In the same change,
+   make every writer persist the new shape, including for requests from older
+   clients. Otherwise a write can restore the old shape after the backfill
+   passes a document. Define the backfill with `migrations.define` in
+   `convex/migrations.ts` and append it to `deployMigrations`.
+2. After the backfill succeeds, merge the schema that accepts only the new
+   shape. Its deploy fails schema validation while any document has the old one.
+
+The `migrate` job starts pending migrations in order and polls for about 13
+minutes. Convex checks active batches once a minute, even after workflow
+polling ends. It starts the next migration once the previous one succeeds.
+If a scheduled progress check throws, Convex retries it once after a minute.
+A second error or a canceled handoff stops the series. The workflow reports
+the migration name, state, and processed count for failures it observes.
+Check the Convex logs for error details, which can include document content.
+Resume from the last completed batch with **Re-run failed jobs**
+on a failed migration job or the next backend deploy. Retrying just the
+migration job runs against the live backend. A full re-run rejects a backend
+that differs from the current one on `main` before changing production.
+`npm run release:ios` stops until every deploy migration has succeeded. Public
+functions that installed builds call keep their shapes throughout; see
+[app compatibility](app-updates.md#breaking-backend-changes).
 
 ## Derived catalog data
 

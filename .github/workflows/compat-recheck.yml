@@ -1,0 +1,34 @@
+name: Recheck pull requests waiting on installed builds
+
+# A pull request whose Convex change would break a supported app build fails CI until the App Store offers a build
+# that no longer needs the old API. This re-runs that CI once the answer may have changed; pull requests with
+# auto-merge on then merge and deploy. See docs/operations/app-updates.md.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: compat-recheck
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  recheck:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/convex-api/recheck.mts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPAT_RECHECK_TOKEN: ${{ secrets.COMPAT_RECHECK_TOKEN }}

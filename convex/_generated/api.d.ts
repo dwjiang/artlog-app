@@ -173,6 +173,7 @@ import type * as lib_wallLayouts from "../lib/wallLayouts.js";
 import type * as lib_wikidata from "../lib/wikidata.js";
 import type * as linkedViews from "../linkedViews.js";
 import type * as mentions from "../mentions.js";
+import type * as migrations from "../migrations.js";
 import type * as museumAudit from "../museumAudit.js";
 import type * as museumDownloads from "../museumDownloads.js";
 import type * as museumPhotos from "../museumPhotos.js";
@@ -388,6 +389,7 @@ declare const fullApi: ApiFromModules<{
   "lib/wikidata": typeof lib_wikidata;
   linkedViews: typeof linkedViews;
   mentions: typeof mentions;
+  migrations: typeof migrations;
   museumAudit: typeof museumAudit;
   museumDownloads: typeof museumDownloads;
   museumPhotos: typeof museumPhotos;
@@ -459,5 +461,6 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
+  migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
 };
