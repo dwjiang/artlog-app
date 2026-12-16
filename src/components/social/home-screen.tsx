@@ -36,6 +36,7 @@ import { loadingFirstPage, PageFooter, SocialGate } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { SuggestionList, SuggestionStrip } from "./suggested-people";
 import { VisitCard } from "./visit-card";
+import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 
 // Suggestions sit above the Friends feed only until there are enough friends for the feed to carry the screen.
@@ -98,9 +99,11 @@ export function HomeScreen() {
   const tab = chosenTab ?? (canBrowseFriends ? landed : session.status === "loading" ? undefined : "global");
   const canBrowse = tab === "global" ? canBrowseGlobal : canBrowseFriends;
   const feed = tab === "global" ? globalFeed : friendsFeed;
+  // Fill the split opening page and rebuild any later pages invalidated by a live reorder.
+  const refill = canBrowse && feed.canLoadMore && feed.validLength < Math.max(2, feed.requestedPages);
   useEffect(() => {
-    if (canBrowse && feed.validLength === 1 && feed.canLoadMore) feed.loadMore();
-  }, [canBrowse, feed]);
+    if (refill) feed.loadMore();
+  }, [refill, feed]);
   const router = useRouter();
   const requests = useSocialQuery(api.profiles.requests, canBrowseFriends ? {} : "skip", session.key).data?.length ?? 0;
   const unseen = use(UnseenNotificationCount);
@@ -121,6 +124,9 @@ export function HomeScreen() {
   const opening = canBrowse ? loadingFirstPage(feed, items.length) : session.status === "loading";
   const list = useRef<FlatList<SharedVisit>>(null);
   const room = usePaneRoom(list, { empty: items.length === 0 });
+  // Keep UIKit from clamping the scroll position while invalidated rows are out of the list.
+  const minHeight =
+    room.minHeight && (refill || feed.loading) ? room.viewport + Math.max(room.pinned, room.offset()) : room.minHeight;
   const [titleEnd, setTitleEnd] = useState(0);
   // Header cards load independently of the feed; the title alone does not count as content.
   const hasHeaderContent = room.pinned > titleEnd;
@@ -141,122 +147,122 @@ export function HomeScreen() {
       <HomeToolbar requests={requests} unseen={unseen} feed={tab} onFeedChange={choose} />
       <WelcomePrompt />
       <WrapUpPrompt />
-      {/* Each card's comments sheet renders in this tree; "handled" lets taps reach its composer. */}
-      <SafeAreaFlatList
-        ref={list}
-        keyboardShouldPersistTaps="handled"
-        style={socialStyles.root}
-        contentContainerStyle={[
-          socialStyles.content,
-          { paddingBottom: room.empty ? 0 : 28, minHeight: room.minHeight },
-        ]}
-        contentInsetAdjustmentBehavior="automatic"
-        bounces={!room.empty || !!pull.refreshControl}
-        scrollEnabled={!opening || hasHeaderContent}
-        onLayout={room.onLayout}
-        onScroll={(event) => {
-          room.onScroll(event);
-          onNowCardScroll(event);
-        }}
-        data={items}
-        keyExtractor={visitId}
-        ItemSeparatorComponent={VisitSeparator}
-        initialNumToRender={FIRST_FEED_PAGE}
-        maxToRenderPerBatch={FIRST_FEED_PAGE}
-        renderItem={({ item }) => (
-          <VisitCard
-            visit={item}
-            token={session.token}
-            viewerProfileId={session.profileId}
-            onBlock={session.status === "ready" ? blocking.block : undefined}
-          />
-        )}
-        refreshControl={pull.refreshControl}
-        ListHeaderComponent={
-          <>
-            <TabPageTitle onLayout={({ nativeEvent: { layout } }) => setTitleEnd(layout.y + layout.height)}>
-              {HOME_TITLE}
-            </TabPageTitle>
-            {invitation && (
-              <View style={styles.invitation}>
-                <EmptyCard
-                  title="Add your friends."
-                  detail="Sign in to see the museum visits and artworks they share."
-                  visual={<AvatarStack people={INVITATION_FACES} size={40} />}
-                  action={{ label: "Sign In", onPress: () => router.push(signInRoute("friends")) }}
-                  secondaryAction={{ label: "Not Now", onPress: () => setDismissedPrompt(true) }}
-                />
-              </View>
-            )}
-            <NowCard onLayout={onCardLayout} />
-            <VisitlessSavesCard />
-            {/* Each feed starts here; the suggestion strip below belongs to Friends. */}
-            <View testID="home-feed-start" onLayout={room.onPinnedLayout} />
-            {showStrip && <SuggestionStrip people={suggestions.people} {...suggestionActions} />}
-          </>
-        }
-        ListEmptyComponent={
-          !canBrowse ? (
-            session.status === "loading" ? (
-              <FeedSkeleton label="Loading your account…" />
-            ) : invitation ? undefined : (
-              // A guest's invitation above already asks them to sign in for friends; dismissed, the gate takes over.
-              <SocialGate session={session} onBrowseGlobal={() => choose("global")} card={card} />
-            )
-          ) : pageStatus(feed) === "done" ? (
-            tab === "global" ? (
-              <SocialInvitation
-                card={card}
-                title="No public visits yet."
-                detail="Find friends to see their collections."
-                action={{ label: "Find friends", onPress: () => router.push("/people") }}
-                secondaryAction={{ label: "Scan an artwork", onPress: () => router.navigate("/scan") }}
-              />
-            ) : suggestions.people.length > 0 ? (
-              card ? (
-                <View>
+      <VisitFeed key={session.key} session={session}>
+        <SafeAreaFlatList
+          ref={list}
+          keyboardShouldPersistTaps="handled"
+          style={socialStyles.root}
+          contentContainerStyle={[socialStyles.content, { paddingBottom: room.empty ? 0 : 28, minHeight }]}
+          contentInsetAdjustmentBehavior="automatic"
+          bounces={!room.empty || !!pull.refreshControl}
+          scrollEnabled={!opening || hasHeaderContent}
+          onLayout={room.onLayout}
+          onScroll={(event) => {
+            room.onScroll(event);
+            onNowCardScroll(event);
+          }}
+          data={items}
+          keyExtractor={visitId}
+          ItemSeparatorComponent={VisitSeparator}
+          initialNumToRender={FIRST_FEED_PAGE}
+          maxToRenderPerBatch={FIRST_FEED_PAGE}
+          renderItem={({ item }) => (
+            <VisitCard
+              visit={item}
+              token={session.token}
+              viewerProfileId={session.profileId}
+              onBlock={session.status === "ready" ? blocking.block : undefined}
+            />
+          )}
+          refreshControl={pull.refreshControl}
+          ListHeaderComponent={
+            <>
+              <TabPageTitle onLayout={({ nativeEvent: { layout } }) => setTitleEnd(layout.y + layout.height)}>
+                {HOME_TITLE}
+              </TabPageTitle>
+              {invitation && (
+                <View style={styles.invitation}>
                   <EmptyCard
-                    title="No visits from friends yet."
-                    detail="Add friends to see the museum visits they share."
-                    action={{ label: "Share your profile", icon: "qrcode", onPress: shareProfile }}
+                    title="Add your friends."
+                    detail="Sign in to see the museum visits and artworks they share."
+                    visual={<AvatarStack people={INVITATION_FACES} size={40} />}
+                    action={{ label: "Sign In", onPress: () => router.push(signInRoute("friends")) }}
+                    secondaryAction={{ label: "Not Now", onPress: () => setDismissedPrompt(true) }}
                   />
-                  <SuggestionList people={suggestions.people.slice(0, 5)} {...suggestionActions} />
                 </View>
-              ) : (
-                <View>
-                  <View style={styles.emptyFeed}>
-                    <Text variant="section" accessibilityRole="header">
-                      No visits from friends yet.
-                    </Text>
-                    <Text themeColor="textSecondary">Add friends to see the museum visits they share.</Text>
-                  </View>
-                  <SuggestionList people={suggestions.people.slice(0, 5)} {...suggestionActions} />
-                  <View style={styles.emptyFeedAction}>
-                    <GalleryButton
-                      label="Share your profile"
-                      icon="qrcode"
-                      variant="outlined"
-                      fullWidth
-                      onPress={shareProfile}
-                    />
-                  </View>
-                </View>
+              )}
+              <NowCard onLayout={onCardLayout} />
+              <VisitlessSavesCard />
+              {/* Each feed starts here; the suggestion strip below belongs to Friends. */}
+              <View testID="home-feed-start" onLayout={room.onPinnedLayout} />
+              {showStrip && <SuggestionStrip people={suggestions.people} {...suggestionActions} />}
+            </>
+          }
+          ListEmptyComponent={
+            !canBrowse ? (
+              session.status === "loading" ? (
+                <FeedSkeleton label="Loading your account…" />
+              ) : invitation ? undefined : (
+                // A guest's invitation above already asks them to sign in for friends; dismissed, the gate takes over.
+                <SocialGate session={session} onBrowseGlobal={() => choose("global")} card={card} />
               )
-            ) : (
-              <SocialInvitation
-                card={card}
-                title="No visits from friends yet."
-                detail="Add friends to see the museum visits they share."
-                action={{ label: "Find friends", onPress: () => router.push("/people") }}
-                secondaryAction={{ label: "Browse Global", onPress: () => choose("global") }}
-              />
-            )
-          ) : undefined
-        }
-        ListFooterComponent={canBrowse ? <PageFooter {...feed} count={feed.items.length} skeleton="feed" /> : undefined}
-        onEndReached={canBrowse ? feed.loadMore : undefined}
-        onEndReachedThreshold={0.4}
-      />
+            ) : pageStatus(feed) === "done" ? (
+              tab === "global" ? (
+                <SocialInvitation
+                  card={card}
+                  title="No public visits yet."
+                  detail="Find friends to see their collections."
+                  action={{ label: "Find friends", onPress: () => router.push("/people") }}
+                  secondaryAction={{ label: "Scan an artwork", onPress: () => router.navigate("/scan") }}
+                />
+              ) : suggestions.people.length > 0 ? (
+                card ? (
+                  <View>
+                    <EmptyCard
+                      title="No visits from friends yet."
+                      detail="Add friends to see the museum visits they share."
+                      action={{ label: "Share your profile", icon: "qrcode", onPress: shareProfile }}
+                    />
+                    <SuggestionList people={suggestions.people.slice(0, 5)} {...suggestionActions} />
+                  </View>
+                ) : (
+                  <View>
+                    <View style={styles.emptyFeed}>
+                      <Text variant="section" accessibilityRole="header">
+                        No visits from friends yet.
+                      </Text>
+                      <Text themeColor="textSecondary">Add friends to see the museum visits they share.</Text>
+                    </View>
+                    <SuggestionList people={suggestions.people.slice(0, 5)} {...suggestionActions} />
+                    <View style={styles.emptyFeedAction}>
+                      <GalleryButton
+                        label="Share your profile"
+                        icon="qrcode"
+                        variant="outlined"
+                        fullWidth
+                        onPress={shareProfile}
+                      />
+                    </View>
+                  </View>
+                )
+              ) : (
+                <SocialInvitation
+                  card={card}
+                  title="No visits from friends yet."
+                  detail="Add friends to see the museum visits they share."
+                  action={{ label: "Find friends", onPress: () => router.push("/people") }}
+                  secondaryAction={{ label: "Browse Global", onPress: () => choose("global") }}
+                />
+              )
+            ) : undefined
+          }
+          ListFooterComponent={
+            canBrowse ? <PageFooter {...feed} count={feed.items.length} skeleton="feed" /> : undefined
+          }
+          onEndReached={canBrowse ? feed.loadMore : undefined}
+          onEndReachedThreshold={0.4}
+        />
+      </VisitFeed>
     </>
   );
 }

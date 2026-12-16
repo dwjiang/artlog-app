@@ -75,17 +75,18 @@ export const PAGE_ARTWORKS = 50;
 export const SAVE_READ_RESERVE = 1.1 * 1024 * 1024;
 
 const POST_READ_RESERVE = 6 * 1024 * 1024;
+// Each post can read 300 highlight photos plus the visibility checks for 30 mentions and 10 companions.
+const POST_QUERY_RESERVE = 1024;
 
 export async function readHeadroom(ctx: QueryCtx, reserve = POST_READ_RESERVE) {
   const metrics = await ctx.meta.getTransactionMetrics();
   return metrics.bytesRead.remaining > reserve && metrics.databaseQueries.remaining > 100;
 }
 
-// Two posts can be in flight only if both have room for their photos, companions and mentions.
 export async function historyBatchSize(ctx: QueryCtx) {
   const { bytesRead, databaseQueries } = await ctx.meta.getTransactionMetrics();
-  if (bytesRead.remaining > 2 * POST_READ_RESERVE && databaseQueries.remaining > 2048) return 2;
-  return bytesRead.remaining > POST_READ_RESERVE && databaseQueries.remaining > 100 ? 1 : 0;
+  if (bytesRead.remaining > 2 * POST_READ_RESERVE && databaseQueries.remaining > 2 * POST_QUERY_RESERVE) return 2;
+  return bytesRead.remaining > POST_READ_RESERVE && databaseQueries.remaining > POST_QUERY_RESERVE ? 1 : 0;
 }
 
 export function publicationForVisit(ctx: QueryCtx, profileId: Id<"profiles">, visitLocalId: string) {

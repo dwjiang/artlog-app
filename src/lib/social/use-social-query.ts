@@ -80,11 +80,9 @@ export function useCursorPages<Q extends Query, T>(
   const name = getFunctionName(query);
   const serialized = JSON.stringify(args);
   const key = `${scope}:${name}:${firstPageSize}:${serialized}`;
-  const [state, setState] = useState({
-    key,
-    cursors: [null] as (string | null)[],
-  });
-  const current = state.key === key ? state : { key, cursors: [null] };
+  const initial = { key, cursors: [null] as (string | null)[], requestedPages: 1 };
+  const [state, setState] = useState(initial);
+  const current = state.key === key ? state : initial;
   if (state.key !== key) setState(current);
   const retry = useQueryRefresh(
     query,
@@ -135,6 +133,7 @@ export function useCursorPages<Q extends Query, T>(
   }, [pages.error, name, report]);
   return {
     ...pages,
+    requestedPages: current.requestedPages,
     skipped: args === "skip",
     refreshing,
     loading: args !== "skip" && (pages.loading || refreshing),
@@ -142,16 +141,16 @@ export function useCursorPages<Q extends Query, T>(
       if (!refreshing && live.first !== undefined) {
         setHeld({ key, items: live.items, first: live.first });
       }
-      setState({ key, cursors: [null] });
+      setState(initial);
       retry.refresh();
     },
     loadMore: () => {
       if (enabled && pages.canLoadMore) {
-        setState((previous) =>
-          previous.key === key && !previous.cursors.includes(pages.next!)
-            ? { ...previous, cursors: [...previous.cursors, pages.next!] }
-            : previous,
-        );
+        setState((previous) => {
+          if (previous.key !== key || previous.cursors.includes(pages.next!)) return previous;
+          const cursors = [...previous.cursors, pages.next!];
+          return { key, cursors, requestedPages: Math.max(previous.requestedPages, cursors.length) };
+        });
       }
     },
   };

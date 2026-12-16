@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import type { ReactElement, ReactNode } from "react";
+import { useRef, type ReactElement, type ReactNode } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -31,13 +31,19 @@ export function ArtBand({
   accessory,
   footer,
   onEndReached,
+  initialOffset,
+  onOffsetChange,
 }: {
   wallpaper: Wallpaper;
   artworks: BandArtwork[];
   accessory?: ReactNode;
   footer?: ReactElement;
   onEndReached?: () => void;
+  initialOffset?: number;
+  onOffsetChange?: (offset: number) => void;
 }) {
+  const list = useRef<FlatList<BandArtwork>>(null);
+  const restoring = useRef(initialOffset ?? 0);
   const width = useSafeAreaWidth();
   const insets = useSafeAreaInsets();
   const band = safeAreaBleed(styles.track, insets);
@@ -47,7 +53,20 @@ export function ArtBand({
   return (
     <View style={[wallpaperStyle(wallpaper), band.style]}>
       <FlatList
+        ref={list}
         testID="art-band"
+        onContentSizeChange={() => {
+          // A wide row can take several pages to reach the saved position.
+          if (restoring.current > 0) list.current?.scrollToOffset({ offset: restoring.current, animated: false });
+        }}
+        onScrollBeginDrag={() => {
+          restoring.current = 0;
+        }}
+        onScroll={({ nativeEvent: { contentOffset } }) => {
+          if (contentOffset.x < restoring.current - 0.5) return;
+          restoring.current = 0;
+          onOffsetChange?.(Math.max(0, contentOffset.x));
+        }}
         horizontal
         data={artworks}
         keyExtractor={(artwork) => artwork.key}

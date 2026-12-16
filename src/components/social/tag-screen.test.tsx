@@ -5,6 +5,7 @@ import { TagScreen } from "./tag-screen";
 let mockSummary: { data?: { tag: string; postCount: number } | null };
 let mockPosts: { postId: string }[];
 const mockScreen = jest.fn();
+jest.mock("convex/react", () => ({ useMutation: () => jest.fn() }));
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => ({ status: "signed-out", key: "guest", offline: false }),
 }));

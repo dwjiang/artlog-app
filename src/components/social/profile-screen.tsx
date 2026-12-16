@@ -36,6 +36,7 @@ import { ReportToolbar } from "./report-toolbar";
 import { PageFooter, SocialGate, SocialState, StateScreen } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { VisitCard } from "./visit-card";
+import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 import { useWallBehindBar } from "./wall-behind-bar";
 
@@ -209,7 +210,6 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
           )}
         </ReportToolbar>
       )}
-      {/* Each card's comments sheet renders in this tree; "handled" lets taps reach its composer. */}
       <SafeAreaScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
@@ -314,7 +314,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
             icon="lock"
           />
         ) : (
-          <View>
+          <VisitFeed key={session.key} session={session}>
             {audiences.length > 0 && !(audience === "all" && visits.done && visits.items.length === 0) && (
               <View
                 style={{ paddingHorizontal: 20, paddingVertical: 6, flexDirection: "row", justifyContent: "flex-end" }}
@@ -344,7 +344,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
                 <EmptyState title={FILTERED_EMPTY[audience]} />
               ))}
             <PageFooter {...visits} count={visits.items.length} skeleton="feed" />
-          </View>
+          </VisitFeed>
         )}
       </SafeAreaScrollView>
     </GestureHandlerRootView>

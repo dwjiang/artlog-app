@@ -3,7 +3,7 @@ import type { RequestForQueries } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { PropsWithChildren } from "react";
-import { Platform } from "react-native";
+import { FlatList, Platform, StyleSheet } from "react-native";
 
 import { scrollViewHolding } from "@/components/scroll-view.testing";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -19,6 +19,7 @@ let mockUnseen: number;
 let mockParams: { feed?: string; posted?: string };
 let mockDelivered: Record<string, unknown>;
 const mockSubscriptions = new Map<object, RequestForQueries>();
+const mockSetLike = jest.fn();
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
 let mockVisit: object | undefined;
@@ -68,11 +69,24 @@ jest.mock("expo-router", () => {
 jest.mock("./visit-card", () => ({
   VisitCard: ({ visit }: { visit: SharedVisit }) => {
     const { Text } = jest.requireActual("react-native");
-    return <Text>{visit.venue.name}</Text>;
+    if (visit.artworks) {
+      const { VisitCard } = jest.requireActual("./visit-card");
+      return <VisitCard visit={visit} />;
+    }
+    const { VisitReactions } = jest.requireActual("./visit-reactions");
+    return (
+      <>
+        <Text>{visit.venue.name}</Text>
+        {visit.author && <VisitReactions visit={visit} />}
+      </>
+    );
   },
 }));
 jest.mock("convex/react", () => ({
-  useMutation: () => jest.fn(),
+  useMutation: (query: never) =>
+    jest.requireActual("convex/server").getFunctionName(query) === "visitReactions:setLike" ? mockSetLike : jest.fn(),
+  useAction: () => jest.fn(),
+  useConvexConnectionState: () => ({ isWebSocketConnected: true }),
   useQueries: (requests: RequestForQueries) => {
     const { useEffect, useRef } = jest.requireActual<typeof import("react")>("react");
     const subscription = useRef({}).current;
@@ -99,9 +113,11 @@ function UnseenCount({ children }: PropsWithChildren) {
 
 const renderHome = () => render(<HomeScreen />, { wrapper: UnseenCount });
 
+const visit = (name: string) => ({ postId: name, venue: { name } });
+
 function page(name: string, cursor: string | null = null) {
   return {
-    page: [{ postId: name, venue: { name } }],
+    page: [visit(name)],
     cursor,
     isDone: cursor === null,
   };
@@ -225,12 +241,13 @@ it.each(["17.7", "18.7"])("keeps pending requests visible after notifications ar
   expect(screen.getByRole("button", { name: "Find Friends" })).toHaveTextContent("person.badge.plus");
 });
 
+const requests = (name: string) =>
+  [...mockSubscriptions.values()]
+    .flatMap(Object.values)
+    .filter(({ query }) => getFunctionName(query) === name)
+    .map(({ args }) => args);
+
 it("loads four posts per feed, fills only the active feed to ten, then waits for demand", async () => {
-  const requests = (name: string) =>
-    [...mockSubscriptions.values()]
-      .flatMap(Object.values)
-      .filter(({ query }) => getFunctionName(query) === name)
-      .map(({ args }) => args);
   const first = { cursor: null, limit: 4 };
   await renderHome();
   expect(requests("sharedVisits:listPublic")).toEqual([first]);
@@ -258,6 +275,35 @@ it("loads four posts per feed, fills only the active feed to ten, then waits for
   expect(screen.queryByLabelText("Loading visits…")).toBeNull();
 });
 
+it("restores requested visits beyond ten when a live edit swaps the fourth and fifth visits", async () => {
+  const visits = (ids: number[], cursor: string | null) => ({
+    page: ids.map((id) => visit(`Museum ${id}`)),
+    cursor,
+    isDone: cursor === null,
+  });
+  const cursors = () => requests("sharedVisits:listFeed").map(({ cursor }) => cursor);
+  await renderHome();
+  await deliver({ "sharedVisits:listFeed:first": visits([1, 2, 3, 4], "four") });
+  await deliver({ "sharedVisits:listFeed:four": visits([5, 6, 7, 8, 9, 10], "ten") });
+  await fireEvent.press(screen.getByRole("button", { name: "More visits" }));
+  await deliver({ "sharedVisits:listFeed:ten": visits([11, 12, 13, 14], null) });
+  expect(cursors()).toEqual([null, "four", "ten"]);
+  const list = scrollViewHolding(screen.getByText("Museum 1"));
+  const minHeight = () => StyleSheet.flatten(list.props.contentContainerStyle).minHeight;
+  await fireEvent(list, "layout", { nativeEvent: { layout: { width: 390, height: 820, x: 0, y: 0 } } });
+  await fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y: 630 } } });
+
+  await deliver({ "sharedVisits:listFeed:first": visits([1, 2, 3, 5], "five") });
+  expect(cursors()).toEqual([null, "five"]);
+  expect(minHeight()).toBeGreaterThanOrEqual(820 + 630);
+  await deliver({ "sharedVisits:listFeed:five": visits([4, 6, 7, 8, 9, 10], "ten") });
+  expect(cursors()).toEqual([null, "five", "ten"]);
+  expect(minHeight()).toBeGreaterThanOrEqual(820 + 630);
+  await deliver({ "sharedVisits:listFeed:ten": visits([11, 12, 13, 14], "fourteen") });
+  expect(minHeight()).toBe(820);
+  expect(screen.getByRole("button", { name: "More visits" })).toBeOnTheScreen();
+});
+
 it("replaces a pending background page when a live Global update changes the cursor", async () => {
   mockSession = { ...mockSession, key: "guest", status: "signed-out", token: null, profileId: undefined };
   await renderHome();
@@ -268,6 +314,95 @@ it("replaces a pending background page when a live Global update changes the cur
   await deliver({ "sharedVisits:listPublic:next": page("Later") });
   expect(screen.getByText("Later")).toBeOnTheScreen();
 });
+
+it("restores artwork pages and keeps an in-flight like locked when a feed cursor changes", async () => {
+  const scroll = jest.spyOn(FlatList.prototype, "scrollToOffset");
+  const write = Promise.withResolvers<void>();
+  mockSetLike.mockReturnValueOnce(write.promise);
+  const work = (title: string) => ({
+    itemId: title,
+    artwork: { title, artist: "Monet", media: { kind: "placeholder", width: 1, height: 1 } },
+  });
+  const post = {
+    ...visit("Later"),
+    author: { name: "Jules", profileId: "jules" },
+    audience: "public",
+    visitedOn: "2026-09-01",
+    color: "#FFFFFF",
+    companions: [],
+    revision: 1,
+    artworkCount: 3,
+    artworks: { page: [work("Lilies")], cursor: "more", isDone: false },
+  };
+  const later = { page: [post], cursor: null, isDone: true };
+  const summary = { likeCount: 0, commentCount: 0, liked: false, latestComment: null };
+  const first = { artworks: { ...post.artworks, page: [work("Lilies"), work("Haystacks")] } };
+  const last = { artworks: { page: [work("The Garden")], cursor: null, isDone: true } };
+  await renderHome();
+  await deliver({ "sharedVisits:listFeed:first": page("First", "old") });
+  await deliver({ "sharedVisits:listFeed:old": later });
+  await deliver({ "visitReactions:getSummary:first": summary });
+  await fireEvent(screen.getByTestId("art-band"), "endReached");
+  await deliver({ "sharedVisits:get:first": first });
+  await fireEvent(screen.getByTestId("art-band"), "endReached");
+  await deliver({ "sharedVisits:get:more": last });
+  expect(screen.getByText("The Garden")).toBeOnTheScreen();
+  await fireEvent.scroll(screen.getByTestId("art-band"), { nativeEvent: { contentOffset: { x: 172, y: 0 } } });
+  await fireEvent.press(screen.getByRole("button", { name: "Like visit" }));
+
+  await deliver({ "sharedVisits:listFeed:first": page("New", "next") });
+  expect(screen.queryByText("The Garden")).toBeNull();
+  await deliver({ "sharedVisits:listFeed:next": later });
+  await deliver({ "visitReactions:getSummary:first": summary, "sharedVisits:get:first": first });
+  await deliver({ "sharedVisits:get:more": last });
+  expect(screen.getByText("The Garden")).toBeOnTheScreen();
+  await fireEvent(screen.getByTestId("art-band"), "contentSizeChange", 670, 280);
+  expect(scroll).toHaveBeenCalledWith({ offset: 172, animated: false });
+  const pending = screen.getByRole("button", { name: "Unlike visit", busy: true });
+  expect(pending).toBeDisabled();
+  await fireEvent.press(pending);
+  expect(mockSetLike).toHaveBeenCalledTimes(1);
+  mockSession = { ...mockSession, key: "account-b", profileId: "profile-b" as never };
+  await screen.rerender(<HomeScreen />);
+  await deliver({ "sharedVisits:listFeed:first": later });
+  await deliver({ "visitReactions:getSummary:first": summary });
+  expect(requests("sharedVisits:get")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Like visit" })).toBeEnabled();
+  await act(() => write.resolve());
+  expect(screen.getByRole("button", { name: "Like visit" })).toBeEnabled();
+});
+
+it.each(["account change", "revoked access"])(
+  "keeps a comment through a cursor change and dismisses it on %s",
+  async (reason) => {
+    await renderHome();
+    const later = {
+      page: [{ postId: "later", venue: { name: "Later" }, author: { name: "Jules" } }],
+      cursor: null,
+      isDone: true,
+    };
+    await deliver({ "sharedVisits:listFeed:first": page("First", "old") });
+    await deliver({ "sharedVisits:listFeed:old": later });
+    await deliver({
+      "visitReactions:getSummary:first": { likeCount: 0, commentCount: 0, liked: false, latestComment: null },
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "Open 0 comments" }));
+    await fireEvent.changeText(screen.getByLabelText("Add a comment"), "A favorite.");
+    await deliver({ "sharedVisits:listFeed:first": page("New", "next") });
+    expect(screen.queryByText("Later")).toBeNull();
+    expect(screen.getByLabelText("Add a comment")).toHaveTextContent("A favorite.");
+    await deliver({ "sharedVisits:listFeed:next": later });
+    expect(screen.getByText("Later")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Add a comment")).toHaveTextContent("A favorite.");
+    if (reason === "account change") {
+      mockSession = { ...mockSession, key: "account-b", profileId: "profile-b" as never };
+      await screen.rerender(<HomeScreen />);
+    } else {
+      await deliver({ "visitReactions:getSummary:first": new ConvexError({ code: "not_found" }) });
+    }
+    expect(screen.queryByLabelText("Add a comment")).toBeNull();
+  },
+);
 
 it("shows loading for a pending feed without displaying the other feed or an empty result", async () => {
   await renderHome();

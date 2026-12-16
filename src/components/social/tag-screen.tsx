@@ -16,6 +16,7 @@ import { api } from "../../../convex/_generated/api";
 import { loadingFirstPage, PageFooter, SocialGate, SocialState } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { VisitCard } from "./visit-card";
+import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 
 const feedPage = (result: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => result;
@@ -51,9 +52,8 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
   const items = ready && !unavailable ? feed.items : [];
   const opening = ready && !unavailable && loadingFirstPage(feed, items.length);
   return (
-    <>
+    <VisitFeed key={session.key} session={session}>
       <Stack.Screen options={{ title: `#${tag}` }} />
-      {/* Each card's comments sheet renders in this tree; "handled" lets taps reach its composer. */}
       <SafeAreaFlatList
         style={socialStyles.root}
         keyboardShouldPersistTaps="handled"
@@ -98,7 +98,7 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
         onEndReached={ready ? feed.loadMore : undefined}
         onEndReachedThreshold={0.4}
       />
-    </>
+    </VisitFeed>
   );
 }
 
