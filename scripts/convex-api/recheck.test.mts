@@ -24,9 +24,9 @@ await test("re-checks a pull request blocked by installed builds once the App St
   assert.equal(shouldRecheck(waiting, startedAt + hour, startedAt + 2 * hour), true);
 });
 
-await test("re-checks a blocked pull request daily, when protection for old builds can lapse", () => {
-  assert.equal(shouldRecheck(waiting, releasedBefore, startedAt + 23 * hour), false);
-  assert.equal(shouldRecheck(waiting, releasedBefore, startedAt + 24 * hour), true);
+await test("re-checks a blocked pull request on each scheduled run, when protection for old builds can lapse", () => {
+  assert.equal(shouldRecheck(waiting, releasedBefore, startedAt + 11 * hour), false);
+  assert.equal(shouldRecheck(waiting, releasedBefore, startedAt + 23 * hour), true);
 });
 
 await test("leaves runs that other failures, success, or progress explain", () => {
