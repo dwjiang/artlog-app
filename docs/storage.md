@@ -23,8 +23,8 @@ period, allowing in-flight readers to finish. Reattaching the archive cancels ex
 
 ## Configuration
 
-Create a separate private bucket for each deployment. Keep public bucket access
-and `r2.dev` disabled. Create S3 credentials with **Object Read & Write** permission
+Create a separate private bucket for each deployment. Keep public access and
+`r2.dev` disabled on it. Create S3 credentials with **Object Read & Write** permission
 scoped to that bucket. Set these four variables on the corresponding Convex
 deployment, using the placeholders in `.env.example`:
 
@@ -41,7 +41,8 @@ the dev deployment before deploying. Native iOS uploads do not require browser C
 
 Private collection photos and shared media retain their authenticated HTTP
 routes. Shared-media requests recheck publication permissions after reading R2.
-Their bytes still pass through Convex to preserve revocation behavior. A shared
+Their bytes still pass through Convex to preserve revocation behavior, except wall
+photos that have a [public copy](#public-wall-photo-copies). A shared
 visit photo can also be served at feed size (`size=feed`) from a smaller copy
 that is authorized like the original and deleted with it.
 
@@ -68,6 +69,33 @@ reservations and files never attached. Deletion immediately hides the registry
 entry and queues an idempotent R2 deletion. Failures report through Sentry and
 retry with backoff; the hourly sweep recovers interrupted deletion actions. Direct
 uploads defer physical deletion until their upload URL has expired.
+
+## Public wall photo copies
+
+Anyone can already load a public wall's photos by URL, so a deployment can also serve
+them from a second, public R2 bucket behind a Cloudflare custom domain. The bucket
+holds only the files a public wall item shows (its album photo and, when it was cut
+from that photo, the save's crop), each copied under a random key that is never reused.
+Database triggers schedule `publicWallCopies:sync` whenever an item, its save, its
+photo or its owner's profile changes. The sync deletes the copies the item no longer
+publishes, purges their URLs from the CDN cache and uploads missing copies, retrying
+failures with backoff. Wall queries return a copy's URL only while the item
+still publishes that file; until then the photo loads through `/display-media`.
+Copies are immutable, so the app keeps them in its disk cache. A phone that loaded a
+copy before its removal keeps it until that cache evicts it or the viewer signs out.
+
+Copies need all four of these Convex variables. Without any one of them, wall photos
+load only through Convex:
+
+- `PUBLIC_MEDIA_BUCKET` — the public bucket's name
+- `PUBLIC_MEDIA_URL` — its custom domain, for example `https://media.example.com`
+- `CLOUDFLARE_ZONE_ID` — the zone holding that domain
+- `CLOUDFLARE_CACHE_PURGE_TOKEN` — an API token with Zone → Cache Purge on that zone
+
+The `R2_ACCESS_KEY_ID` credentials also need Object Read & Write on the public bucket.
+Serve it from a custom domain, not `r2.dev`, which is rate-limited and skips the CDN
+cache. Once a deployment is configured, run `npx convex run publicWallCopies:backfill`
+to copy the photos already on walls; it is safe to rerun.
 
 ## File identity
 

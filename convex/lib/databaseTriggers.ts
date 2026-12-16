@@ -9,6 +9,7 @@ import { registerNotifications } from "./notifications";
 import { isUsableProfile } from "./ownership";
 import { registerPostTags } from "./postTags";
 import { withdrawProfilePosts } from "./publicationUpdates";
+import { registerPublicWallCopies } from "./publicWallCopies";
 import { CHALLENGE_RETENTION_MS, COMPLETED_REMOVAL_RETENTION_MS, EVIDENCE_RETENTION_MS } from "./retentionPolicy";
 import { registerVisitCompanions } from "./visitCompanions";
 import { registerCommentLikeCleanup } from "./visitReactions";
@@ -21,6 +22,7 @@ registerPostTags(databaseTriggers);
 registerVisitCompanions(databaseTriggers);
 registerArtists(databaseTriggers);
 registerDemoPhotoCleanup(databaseTriggers);
+registerPublicWallCopies(databaseTriggers);
 
 databaseTriggers.register("attestChallenges", async (ctx, { newDoc, operation }) => {
   if (operation === "insert") {

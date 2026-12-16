@@ -37,6 +37,8 @@ type Env = {
   readonly APP_ATTEST_ALLOW_DEV: string | undefined;
   readonly APP_ATTEST_APP_ID: string | undefined;
   readonly APP_ATTEST_REQUIRED: string | undefined;
+  readonly CLOUDFLARE_CACHE_PURGE_TOKEN: string | undefined;
+  readonly CLOUDFLARE_ZONE_ID: string | undefined;
   readonly CRAWLER_CONTACT: string | undefined;
   readonly DAILY_TAVILY_CREDIT_CAP: string | undefined;
   readonly DAILY_TOKEN_FACTORY_CALL_CAP: string | undefined;
@@ -55,6 +57,8 @@ type Env = {
   readonly OPENAI_API_KEY: string | undefined;
   readonly PINECONE_API_KEY: string | undefined;
   readonly PINECONE_INDEX_HOST: string | undefined;
+  readonly PUBLIC_MEDIA_BUCKET: string | undefined;
+  readonly PUBLIC_MEDIA_URL: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;

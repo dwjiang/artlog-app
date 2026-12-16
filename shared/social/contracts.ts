@@ -120,6 +120,8 @@ export const displayMedia = v.union(
     reference: displayMediaContext,
     /** A shared visit photo with a feed-sized copy, served at `size=feed`. */
     feedSize: v.optional(v.literal(true)),
+    /** A published wall photo's CDN copy, used in place of the reference's route. */
+    url: v.optional(v.string()),
   }),
 );
 export const publicArtwork = v.object({

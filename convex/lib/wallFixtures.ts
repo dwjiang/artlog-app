@@ -1,5 +1,8 @@
 import { api } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import type { Harness } from "../test.helpers";
+import { fileStorage } from "./fileStorage";
+import { socialUser, socialVisit } from "./socialTestFixtures";
 import { seedDevice } from "./testFactories";
 
 let readers = 0;
@@ -60,4 +63,50 @@ export async function wallFixture(t: Harness, sub = String(++readers)) {
     selection,
     input,
   };
+}
+
+/** An owner whose public wall hangs one of three album photos of a saved artwork, and a signed-in viewer. */
+export async function photoWallFixture(t: Harness) {
+  const owner = await socialUser(t);
+  const viewer = await socialUser(t);
+  const visit = await socialVisit(t, owner, 1);
+  const save = visit.saves[0];
+  const photos = await t.run(async (ctx) => {
+    const rows: { id: Id<"artworkPhotos">; localId: string; storageId: Id<"files"> }[] = [];
+    for (const kind of ["full", "detail", "label"] as const) {
+      const localId = crypto.randomUUID();
+      const storageId = await fileStorage.store(ctx, new Blob([kind], { type: "image/jpeg" }));
+      const id = await ctx.db.insert("artworkPhotos", {
+        owner: { kind: "account", accountId: owner.accountId },
+        saveId: save.id,
+        savedLocalId: save.localId,
+        localId,
+        kind,
+        visitLocalId: visit.visit.localId,
+        capturedAt: rows.length + 1,
+        storageId,
+        width: 400,
+        height: 600,
+        updatedAt: 1,
+        changeVersion: 1,
+      });
+      rows.push({ id, localId, storageId });
+    }
+    return rows;
+  });
+  const input = {
+    scope: owner.scope,
+    revision: 0,
+    color: "#FCFCF9",
+    items: [
+      {
+        placementId: crypto.randomUUID(),
+        saveLocalId: save.localId,
+        photoLocalId: photos[0].localId,
+        layout: { x: 0, y: 0, width: 0.4, layer: 0, frame: "black" as const },
+      },
+    ],
+  };
+  const wall = await owner.as.mutation(api.walls.setLayout, input);
+  return { t, owner, viewer, visit, save, photos, wall, input, itemId: wall.items[0].itemId };
 }

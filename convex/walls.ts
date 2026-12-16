@@ -11,7 +11,7 @@ import { activeProfile, optionalProfile, requireClaimComplete, requireProfile } 
 import { projectArtworkDetail } from "./lib/projections";
 import { projectArtworkStory, publicArtworkStory } from "./lib/publicArtworkStory";
 import { requirePublicWallItem, requireSharedVisitItem } from "./lib/publicationAccess";
-import { activeWallItems, publicWallProjection } from "./lib/publicWall";
+import { activeWallItems, publicWallProjection, wallPhotoMedia } from "./lib/publicWall";
 import { setWallLayout, wallEdit } from "./lib/wallLayouts";
 
 const ownerItem = v.object({
@@ -135,9 +135,10 @@ export const getArtwork = query({
         await requirePublicWallItem(ctx, placement._id);
         photos.set(
           placement.photoLocalId,
-          await selectedPhotoMedia(ctx, current.save, placement.photoLocalId, {
-            kind: "wallItem",
+          await wallPhotoMedia(ctx, current.save, {
             itemId: placement._id,
+            photoLocalId: placement.photoLocalId,
+            crop: false,
           }),
         );
       } catch (error) {

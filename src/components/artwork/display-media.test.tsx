@@ -93,6 +93,31 @@ it("reloads a replaced wall crop even when its dimensions stay the same", async 
   expect(screen.getByRole("progressbar", { name: "Loading image: Painting" })).toBeOnTheScreen();
 });
 
+it("loads a wall photo from its CDN copy and keeps it on disk, else from the route in memory only", async () => {
+  const media = {
+    kind: "photo" as const,
+    width: 300,
+    height: 200,
+    reference: { kind: "wallItem" as const, itemId: "item-a" as never, photoLocalId: "photo-a" },
+  };
+  const view = await render(<DisplayMedia media={media} label="Painting" width={200} token="token-a" />);
+  expect(screen.getByRole("image").props).toMatchObject({
+    source: { uri: "https://test.convex.site/display-media?kind=wallItem&itemId=item-a&photoLocalId=photo-a" },
+    cachePolicy: "memory",
+  });
+  await view.rerender(
+    <DisplayMedia
+      media={{ ...media, url: "https://media.example/copy-a" }}
+      label="Painting"
+      width={200}
+      token="token-a"
+    />,
+  );
+  const image = screen.getByRole("image");
+  expect(image.props).toMatchObject({ source: { uri: "https://media.example/copy-a" }, cachePolicy: "memory-disk" });
+  expect(image.props.source.headers).toBeUndefined();
+});
+
 it("renders accessible square placeholders for absent and broken images and recovers for a new source", async () => {
   const view = await render(
     <DisplayMedia media={{ kind: "placeholder", width: 1, height: 1 }} label="Saved title" width={100} />,

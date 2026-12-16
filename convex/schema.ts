@@ -950,6 +950,15 @@ export default defineSchema({
     .index("by_wall_active", ["wallId", "active"])
     .index("by_wall_placement", ["wallId", "placementId"])
     .index("by_save_active", ["saveId", "active"]),
+  // CDN copies of published wall photos in the public bucket, one per wall item and file. Once an item stops
+  // publishing a file, a sync deletes its copy and purges the CDN cache. Keys are random and never reused.
+  publicWallCopies: defineTable({
+    itemId: v.id("wallItems"),
+    storageId: v.id("files"),
+    key: v.string(),
+  }).index("by_item_storage", ["itemId", "storageId"]),
+  // Wall items with a sync scheduled and not yet started, so a burst of changes to one item schedules one sync.
+  publicWallCopyJobs: defineTable({ itemId: v.id("wallItems") }).index("by_itemId", ["itemId"]),
   friendships: defineTable({
     firstProfileId: v.id("profiles"),
     secondProfileId: v.id("profiles"),
