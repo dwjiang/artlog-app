@@ -54,9 +54,11 @@ jest.mock("@/lib/convex-client", () => ({
   convex: { mutation: (...args: unknown[]) => mockConvexMutation(...args) },
 }));
 jest.mock("expo-audio", () => ({
-  useAudioPlayer: () => ({ pause: () => {} }),
-  useAudioPlayerStatus: () => ({ playing: false, currentTime: 0 }),
+  useAudioPlayer: () => ({ pause: () => {}, play: () => {}, replace: () => {}, seekTo: async () => {} }),
+  useAudioPlayerStatus: () => ({ playing: false, currentTime: 0, duration: 0 }),
 }));
+let mockReduced = true;
+jest.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => mockReduced }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   useSafeAreaFrame: () => ({ x: 0, y: 0, width: 750, height: 1334 }),
@@ -112,6 +114,7 @@ beforeEach(async () => {
   jest.restoreAllMocks();
   jest.clearAllMocks();
   mockConvexMutation.mockReset().mockResolvedValue(true);
+  mockReduced = true;
   await settings.removeSetting("safety-checks");
   await settings.removeSetting("local-profile-name");
   await settings.setSetting("local-profile-avatar", "vermeer");
@@ -138,13 +141,14 @@ it("raises each iPhone prompt before saving a name and completing onboarding", a
   expect(screen.getByRole("header", { name: /Welcome to Artlog/ })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-  expect(screen.getByText("Washington Crossing the Delaware")).toBeOnTheScreen();
+  // Every painting around Pearl plays its story.
+  for (const title of ["Washington Crossing the Delaware", "The Starry Night", "Mona Lisa", "Sunflowers"]) {
+    expect(screen.getByRole("button", { name: title })).toBeOnTheScreen();
+  }
 
   await fireEvent.press(screen.getByRole("button", { name: "Get started" }));
   expect(screen.getByLabelText("Step 1 of 6")).toBeOnTheScreen();
-  // Artlog's icon linked to the permission's own makes each page read as a permission request.
-  expect(screen.getByRole("image", { name: "Camera permission" })).toBeOnTheScreen();
-  expect(screen.getByRole("header", { name: "Scan artworks." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Camera permission. Scan artworks." })).toBeOnTheScreen();
   expect(screen.getByText("Identifies paintings and reads their wall labels.")).toBeOnTheScreen();
   expect(screen.getByText("Only used while Artlog is open.")).toBeOnTheScreen();
   expect(screen.queryByRole("header", { name: /Welcome to Artlog/ })).toBeNull();
@@ -154,8 +158,7 @@ it("raises each iPhone prompt before saving a name and completing onboarding", a
   await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
   expect(mockRequestCamera).toHaveBeenCalledTimes(1);
   expect(await screen.findByLabelText("Step 2 of 6")).toBeOnTheScreen();
-  expect(screen.getByRole("image", { name: "Photos permission" })).toBeOnTheScreen();
-  expect(screen.getByRole("header", { name: "Keep the photo." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Photos permission. Keep the photo." })).toBeOnTheScreen();
   expect(screen.getByText("Artlog can’t see your other photos.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: /^(Allow|Not Now)/ })).toBeNull();
 
@@ -163,16 +166,14 @@ it("raises each iPhone prompt before saving a name and completing onboarding", a
   await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
   expect(mockRequestPhotos).toHaveBeenCalledTimes(1);
   expect(await screen.findByLabelText("Step 3 of 6")).toBeOnTheScreen();
-  expect(screen.getByRole("image", { name: "Location permission" })).toBeOnTheScreen();
-  expect(screen.getByRole("header", { name: "Find the museum." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Location permission. Find the museum." })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: /^(Allow|Not Now)/ })).toBeNull();
 
   await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
   expect(mockRequestLocation).toHaveBeenCalledTimes(1);
   // No iPhone prompt follows the safety-checks page, so it asks itself and names who gets the text.
   expect(await screen.findByLabelText("Step 4 of 6")).toBeOnTheScreen();
-  expect(screen.getByRole("image", { name: "Safety checks permission" })).toBeOnTheScreen();
-  expect(screen.getByRole("header", { name: "Keep posts safe." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Safety checks permission. Keep posts safe." })).toBeOnTheScreen();
   expect(screen.getByText(/Our moderation provider, OpenAI, checks your comments/)).toBeOnTheScreen();
   expect(screen.getByText("It gets only the text, not your name or account.")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Allow" })).toBeOnTheScreen();
@@ -229,11 +230,11 @@ it("goes back one page at a time without raising a prompt", async () => {
   await render(<WelcomeScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Get started" }));
   await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByRole("header", { name: "Keep the photo." })).toBeOnTheScreen();
+  expect(await screen.findByRole("header", { name: "Photos permission. Keep the photo." })).toBeOnTheScreen();
 
   await fireEvent.press(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByLabelText("Step 1 of 6")).toBeOnTheScreen();
-  expect(screen.getByRole("header", { name: "Scan artworks." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Camera permission. Scan artworks." })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("header", { name: /Welcome to Artlog/ })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
@@ -340,7 +341,7 @@ async function reachSafetyPage() {
   for (let page = 0; page < 3; page++) {
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
   }
-  expect(screen.getByRole("header", { name: "Keep posts safe." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Safety checks permission. Keep posts safe." })).toBeOnTheScreen();
 }
 
 it("keeps a failed signed-in opt-out on screen and retries the explicit choice", async () => {
@@ -385,7 +386,7 @@ it("keeps a guest on the consent page when saving their changed answer fails", a
   jest.spyOn(settings, "setSetting").mockRejectedValueOnce(new Error("Disk unavailable"));
   await fireEvent.press(screen.getByRole("button", { name: "Don’t Allow" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Your choice couldn’t be saved. Please try again.");
-  expect(screen.getByRole("header", { name: "Keep posts safe." })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Safety checks permission. Keep posts safe." })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Don’t Allow" }));
   expect(await screen.findByRole("header", { name: "Save your collection." })).toBeOnTheScreen();
   expect(await settings.getSetting("safety-checks")).toBe("off");
@@ -426,4 +427,29 @@ it("saves a picked painting with the name", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
   await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
   expect(await settings.getSetting("local-profile-avatar")).toBe("klee");
+});
+
+it("rolls another painting for the profile picture, never the one already showing", async () => {
+  // The first pick lands on the painting already showing in a list that includes it; the roll must skip it.
+  jest.spyOn(Math, "random").mockReturnValue(0);
+  await render(<WelcomeScreen />);
+  await reachNamePage();
+  await fireEvent.press(screen.getByRole("button", { name: "Random painting" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+  expect(await settings.getSetting("local-profile-avatar")).toBe("rembrandt");
+});
+
+it("lets the confetti fall before closing, unless Reduce Motion is on", async () => {
+  mockReduced = false;
+  await render(<WelcomeScreen />);
+  await reachNamePage();
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(async () => expect(await settings.getSetting("welcome-seen")).toBe("true"));
+  expect(mockBack).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Random painting" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Change picture" })).toBeDisabled();
+  expect(screen.getByLabelText("Name")).toBeDisabled();
+  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1), { timeout: 3000 });
 });

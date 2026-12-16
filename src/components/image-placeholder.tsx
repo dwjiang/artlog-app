@@ -66,7 +66,7 @@ export function ImagePlaceholder({
       {symbol > 0 && (
         <Image
           source={`sf:${SYMBOLS[subject]}`}
-          tintColor={tone.symbol}
+          tintColor={tone.deep}
           contentFit="contain"
           accessible={false}
           style={[

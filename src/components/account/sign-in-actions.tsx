@@ -16,7 +16,8 @@ type SignInState = Pick<
   "available" | "googleAvailable" | "busy" | "error" | "ready" | "signInWithApple" | "signInWithGoogle"
 >;
 
-export function SignInActions({ state }: { state: SignInState }) {
+/** `cornerRadius` shapes both provider buttons, for pages whose own buttons are capsules. */
+export function SignInActions({ state, cornerRadius }: { state: SignInState; cornerRadius?: number }) {
   const network = useNetworkState();
   const [buttonHeight, setButtonHeight] = useState(SIGN_IN_BUTTON_HEIGHT);
   const [provider, setProvider] = useState<"apple" | "google">();
@@ -33,6 +34,7 @@ export function SignInActions({ state }: { state: SignInState }) {
           disabled={disabled}
           busy={signingIn === "apple"}
           minHeight={buttonHeight}
+          cornerRadius={cornerRadius}
           onPress={() => {
             setProvider("apple");
             void state.signInWithApple();
@@ -47,6 +49,7 @@ export function SignInActions({ state }: { state: SignInState }) {
           provider="google"
           disabled={googleDisabled}
           busy={signingIn === "google"}
+          cornerRadius={cornerRadius}
           onPress={() => {
             setProvider("google");
             void state.signInWithGoogle();

@@ -1,27 +1,33 @@
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from "react-native";
+import { type ReactNode, type Ref, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  KeyboardAvoidingView,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  useWindowDimensions,
+  type ViewInstance,
+} from "react-native";
 import Animated, {
   Extrapolation,
   interpolate,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
-import { GlassSurface } from "@/components/glass-surface";
 import { MotionPressable } from "@/components/motion-pressable";
-import { AskReasons, PermissionAsk } from "@/components/permissions/permission-ask";
+import { askCopy } from "@/components/permissions/permission-ask";
 import { ProfileAvatar } from "@/components/social/profile-avatar";
 import { ProfilePicturePicker } from "@/components/social/profile-picture-picker";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Fonts, Gallery, Radius, Spacing, Typography } from "@/constants/theme";
+import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { setSetting } from "@/db/repos/settings";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { WELCOME_SEEN_SETTING } from "@/lib/account/introduction";
@@ -34,36 +40,54 @@ import { reportError } from "@/lib/observability";
 import { shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { LIMITS } from "@/shared/journal/limits";
+import { AVATARS } from "@/shared/social/avatars";
 
 import { LegalNotice } from "./legal-notice";
 import { SignInActions } from "./sign-in-actions";
-import { SignInHeader } from "./sign-in-header";
-import { useWelcomeAccess, type AccessStep } from "./welcome-access";
+import { useWelcomeAccess, type AccessKey } from "./welcome-access";
+import { Confetti, CONFETTI_MS } from "./welcome-confetti";
+import { WelcomeGallery } from "./welcome-gallery";
+import { canvasFrame, LANDED_AT, NameArt, PictureFlight, type ShownPicture } from "./welcome-name-art";
 import {
-  AccessArt,
-  CheckedComment,
-  NameArt,
-  SafetyChecksArt,
-  SavedPhotoTile,
-  ScanResult,
-  SignInArt,
-  WelcomeArt,
-} from "./welcome-art";
+  CAST_CLIP,
+  CheckBadge,
+  castFrame,
+  Enter,
+  ROOMS,
+  RoomArt,
+  RoomHeadline,
+  RoomReasons,
+  STICKERS,
+  type Pastel,
+  type RoomKey,
+  type Stage,
+} from "./welcome-room";
 
-const BRAND_STATEMENT = "Point at a painting. Learn its story.";
-const SHEET_RADIUS = 28;
 const HEADER_HEIGHT = Spacing.two + 44;
+/** The inset between the floating sheet and the screen's edges. */
+const SHEET_GUTTER = Spacing.two;
+const PILL = Radius.full;
+
+/** The word each step's headline sets on its pastel block. */
+const KEY_WORDS = { camera: "Scan", photos: "photo.", location: "museum.", safetyChecks: "safe." } as const;
+/** The crayon sticker leading each step's first reason; the second, where access stops, always shows a raised hand. */
+const USE_STICKERS = {
+  camera: STICKERS.camera,
+  photos: STICKERS.photo,
+  location: STICKERS.museum,
+  safetyChecks: STICKERS.speechBubble,
+};
 
 export function WelcomeScreen() {
   const router = useRouter();
-  const { top, bottom } = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { top } = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   const headerPadding = useHorizontalSafeAreaPadding(styles.headerRow);
   const reduced = useReducedMotion();
   const pager = useRef<Animated.ScrollView>(null);
   const scrollX = useSharedValue(0);
   const [index, setIndex] = useState(0);
-  // Each page's picture plays its entrance once, the first time the page arrives.
+  // Each page's picture enters once, the first time the page arrives.
   const [reached, setReached] = useState(0);
   const localProfile = useLocalProfile();
   const [draft, setDraft] = useState<string>();
@@ -73,6 +97,8 @@ export function WelcomeScreen() {
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [celebrating, setCelebrating] = useState(false);
+  const profileLocked = saving || celebrating;
   const [error, setError] = useState<string>();
   const [answeringSafety, setAnsweringSafety] = useState<boolean>();
   const [safetyError, setSafetyError] = useState<string>();
@@ -85,8 +111,11 @@ export function WelcomeScreen() {
   const safetyPage = access.steps.length + 1;
   const signInPage = safetyPage + 1;
   const count = access.steps.length + (guest ? 4 : 2);
+  const namePage = count - 1;
   const steps = count - 1;
   const finishing = useRef(false);
+  const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(closing.current), []);
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollX.set(event.contentOffset.x);
@@ -94,6 +123,9 @@ export function WelcomeScreen() {
   });
   const controls = useAnimatedStyle(() => ({
     opacity: interpolate(scrollX.get(), [0, width], [0, 1], Extrapolation.CLAMP),
+  }));
+  const progress = useAnimatedStyle(() => ({
+    width: `${interpolate(scrollX.get() / width, [0, steps], [0, 100], Extrapolation.CLAMP)}%`,
   }));
   // Pages change only through their buttons, so a swipe can never pass a permission without an answer.
   const goTo = (page: number) => {
@@ -110,8 +142,9 @@ export function WelcomeScreen() {
     router.back();
   };
   const advance = () => (index >= count - 1 ? void close() : goTo(index + 1));
-  const ask = async (current: AccessStep) => {
-    await access.answer(current);
+  const ask = async (key: AccessKey) => {
+    const step = access.steps.find((candidate) => candidate.key === key);
+    if (step) await access.answer(step);
     advance();
   };
   const answerSafety = async (enabled: boolean) => {
@@ -145,7 +178,7 @@ export function WelcomeScreen() {
   }, [account.account, account.busy, guest, router]);
 
   const finish = async () => {
-    if (localProfile.loading || savingRef.current) return;
+    if (localProfile.loading || savingRef.current || celebrating) return;
     savingRef.current = true;
     setSaving(true);
     setError(undefined);
@@ -156,7 +189,13 @@ export function WelcomeScreen() {
       await setLocalProfilePicture(picture);
       commit();
       await setSetting(WELCOME_SEEN_SETTING, "true");
-      router.back();
+      if (reduced) {
+        router.back();
+      } else {
+        // The finish earns one burst of confetti before the welcome closes.
+        setCelebrating(true);
+        closing.current = setTimeout(() => router.back(), CONFETTI_MS);
+      }
     } catch (cause) {
       reportError(cause, "account.welcome.save");
       setError(`Your ${saved} couldn’t be saved. Please try again.`);
@@ -165,11 +204,34 @@ export function WelcomeScreen() {
       setSaving(false);
     }
   };
+  const rollPicture = () => {
+    const others = shown.photoUrl ? AVATARS : AVATARS.filter(({ id }) => id !== shown.avatar);
+    choose({ kind: "avatar", avatar: others[Math.floor(Math.random() * others.length)].id });
+  };
 
-  const sheetBottom = Math.max(Spacing.four, bottom);
+  const stepPage = (
+    key: RoomKey,
+    page: number,
+    art: (stage: Stage) => ReactNode,
+    body: ReactNode,
+    actions: ReactNode,
+  ) => (
+    <WelcomePage
+      key={key}
+      tone={ROOMS[key].tone}
+      active={index === page}
+      shown={reached >= page}
+      width={width}
+      art={art}
+      actions={actions}
+    >
+      {body}
+    </WelcomePage>
+  );
+
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.root}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <Animated.ScrollView
         ref={pager}
         horizontal
@@ -184,264 +246,387 @@ export function WelcomeScreen() {
         style={styles.root}
       >
         <WelcomePage
+          tone={Gallery.pastels.stone}
           active={index === 0}
+          shown
           width={width}
-          art={(clear) => <WelcomeArt clear={clear} />}
-          overlay={<ScanResult active={index === 0} />}
-          bottom={sheetBottom}
+          art={() => <WelcomeGallery active={index === 0} />}
           actions={
             <>
-              <GalleryButton label="Get started" fullWidth variant="filled" onPress={advance} />
+              <GalleryButton label="Get started" fullWidth variant="filled" cornerRadius={PILL} onPress={advance} />
               <LegalNotice />
             </>
           }
-        >
-          <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.wordmark}>
-            Artlog
-          </Text>
-          <Headline accessibilityLabel={`Welcome to Artlog. ${BRAND_STATEMENT}`}>
-            {"Point at a painting.\nLearn its story."}
-          </Headline>
-        </WelcomePage>
-        {access.steps.map((current, position) => {
-          const page = position + 1;
-          return (
-            <WelcomePage
-              key={current.key}
-              active={index === page}
-              width={width}
-              art={<AccessArt step={current.key} active={index === page} shown={reached >= page} />}
-              overlay={current.key === "photos" ? <SavedPhotoTile shown={reached >= page} /> : undefined}
-              bottom={sheetBottom}
-              // App Review (5.1.1(iv)) rejects pre-prompts that say "Allow" or offer a way past the iPhone prompt.
-              actions={
-                <GalleryButton
-                  label="Continue"
-                  fullWidth
-                  variant="filled"
-                  busy={access.asking === current.key}
-                  busyLabel="Asking…"
-                  onPress={() => void ask(current)}
-                />
-              }
-            >
-              <PermissionAsk kind={current.key} />
-            </WelcomePage>
-          );
-        })}
-        <WelcomePage
-          active={index === safetyPage}
-          width={width}
-          art={<SafetyChecksArt active={index === safetyPage} />}
-          overlay={<CheckedComment shown={reached >= safetyPage} />}
-          bottom={sheetBottom}
+        />
+        {access.steps.map(({ key }, position) =>
+          stepPage(
+            key,
+            position + 1,
+            (stage) => (
+              <RoomArt room={ROOMS[key]} stage={stage}>
+                {key === "photos" && (
+                  <CheckBadge at={{ x: 0.448, y: 0.442 }} size={34 * (castFrame(ROOMS.photos, stage).width / 288)} />
+                )}
+              </RoomArt>
+            ),
+            <StepCopy kind={key} />,
+            // App Review (5.1.1(iv)) rejects pre-prompts that say "Allow" or offer a way past the iPhone prompt.
+            <GalleryButton
+              label="Continue"
+              fullWidth
+              variant="filled"
+              cornerRadius={PILL}
+              busy={access.asking === key}
+              busyLabel="Asking…"
+              onPress={() => void ask(key)}
+            />,
+          ),
+        )}
+        {stepPage(
+          "safetyChecks",
+          safetyPage,
+          (stage) => (
+            <RoomArt room={ROOMS.safetyChecks} stage={stage} />
+          ),
+          <>
+            <StepCopy kind="safetyChecks" />
+            {safetyError && (
+              <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
+                {safetyError}
+              </Text>
+            )}
+          </>,
           // No iPhone prompt follows this page, so it holds the choice itself.
-          actions={
-            <>
-              <GalleryButton
-                label="Allow"
-                fullWidth
-                variant="filled"
-                disabled={answeringSafety !== undefined}
-                busy={answeringSafety === true}
-                busyLabel="Saving…"
-                onPress={() => void answerSafety(true)}
+          <>
+            <GalleryButton
+              label="Allow"
+              fullWidth
+              variant="filled"
+              cornerRadius={PILL}
+              disabled={answeringSafety !== undefined}
+              busy={answeringSafety === true}
+              busyLabel="Saving…"
+              onPress={() => void answerSafety(true)}
+            />
+            <GalleryButton
+              label="Don’t Allow"
+              fullWidth
+              variant="filled"
+              tone="neutral"
+              cornerRadius={PILL}
+              disabled={answeringSafety !== undefined}
+              busy={answeringSafety === false}
+              busyLabel="Saving…"
+              onPress={() => void answerSafety(false)}
+            />
+          </>,
+        )}
+        {guest
+          && stepPage(
+            "signIn",
+            signInPage,
+            (stage) => <RoomArt room={ROOMS.signIn} stage={stage} />,
+            <View style={styles.ask}>
+              <RoomHeadline text="Save your collection." word="collection." color={ROOMS.signIn.tone.deep} center />
+              <RoomReasons
+                tint={ROOMS.signIn.tone.ground}
+                reasons={[
+                  { sticker: STICKERS.heart, text: "Lets you share your wall and visits with friends." },
+                  {
+                    sticker: STICKERS.phone,
+                    text: "Brings your collection and visits to a new iPhone when you sign in.",
+                  },
+                ]}
               />
+            </View>,
+            <>
+              <SignInActions state={account} cornerRadius={PILL} />
               <GalleryButton
-                label="Don’t Allow"
+                label="Not Now"
                 fullWidth
                 variant="filled"
                 tone="neutral"
-                disabled={answeringSafety !== undefined}
-                busy={answeringSafety === false}
-                busyLabel="Saving…"
-                onPress={() => void answerSafety(false)}
+                cornerRadius={PILL}
+                disabled={account.busy}
+                onPress={advance}
               />
-            </>
-          }
-        >
-          <PermissionAsk kind="safetyChecks" />
-          {safetyError && (
-            <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-              {safetyError}
-            </Text>
+            </>,
           )}
-        </WelcomePage>
         {guest && (
-          <WelcomePage
-            active={index === signInPage}
+          <NamePage
+            active={index === namePage}
+            shown={reached >= namePage}
             width={width}
-            art={<SignInArt />}
-            bottom={sheetBottom}
-            actions={
-              <>
-                <SignInActions state={account} />
-                <GalleryButton
-                  label="Not Now"
-                  fullWidth
-                  variant="filled"
-                  tone="neutral"
-                  disabled={account.busy}
-                  onPress={advance}
-                />
-              </>
-            }
-          >
-            <View style={styles.signIn}>
-              <SignInHeader title="Save your collection." />
-              <AskReasons
-                reasons={[
-                  { symbol: "person.2.fill", text: "Lets you share your wall and visits with friends." },
-                  { symbol: "iphone", text: "Brings your collection and visits to a new iPhone when you sign in." },
-                ]}
-              />
-            </View>
-          </WelcomePage>
-        )}
-        {guest && (
-          <WelcomePage
-            active={index === count - 1}
-            width={width}
-            art={<NameArt active={index === count - 1} />}
-            bottom={sheetBottom}
+            picture={shown}
             actions={
               <GalleryButton
                 label="Continue"
                 fullWidth
                 variant="filled"
-                disabled={localProfile.loading}
+                cornerRadius={PILL}
+                disabled={localProfile.loading || celebrating}
                 busy={saving}
                 busyLabel="Saving…"
                 onPress={() => void finish()}
               />
             }
-          >
-            <Headline>Your name.</Headline>
-            <View style={styles.nameRow}>
-              {/* The text button below is the accessible way to change the picture. */}
-              <MotionPressable
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                disabled={saving}
-                onPress={() => setPicking(true)}
-              >
-                <ProfileAvatar
-                  name={name.trim() || undefined}
-                  photoUrl={shown.photoUrl}
-                  avatar={shown.avatar}
-                  size={72}
-                />
-                <View style={styles.photoBadge}>
-                  <Image source="sf:pencil" tintColor={Gallery.surface} style={styles.photoBadgeIcon} />
+            renderRow={(avatarRef) => (
+              <>
+                <View style={styles.nameRow}>
+                  <View ref={avatarRef}>
+                    {/* The text button below is the accessible way to change the picture. */}
+                    <MotionPressable
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
+                      disabled={profileLocked}
+                      onPress={() => setPicking(true)}
+                    >
+                      <ProfileAvatar
+                        name={name.trim() || undefined}
+                        photoUrl={shown.photoUrl}
+                        avatar={shown.avatar}
+                        size={72}
+                      />
+                    </MotionPressable>
+                    {!reduced && reached >= namePage && <AvatarCover />}
+                    <Enter motion="pop" delay={reduced ? 0 : LANDED_AT} style={styles.diceBadge}>
+                      <MotionPressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Random painting"
+                        accessibilityHint="Picks another painting for your profile picture."
+                        hitSlop={8}
+                        disabled={profileLocked}
+                        onPress={rollPicture}
+                        style={styles.diceButton}
+                      >
+                        <Image
+                          source="sf:dice.fill"
+                          tintColor={Gallery.surface}
+                          accessible={false}
+                          style={styles.diceIcon}
+                        />
+                      </MotionPressable>
+                    </Enter>
+                  </View>
+                  <TextInput
+                    accessibilityLabel="Name"
+                    value={name}
+                    onChangeText={setDraft}
+                    placeholder="Name or nickname"
+                    placeholderTextColor={Gallery.muted}
+                    selectionColor={Gallery.accent}
+                    keyboardAppearance="light"
+                    maxLength={LIMITS.name}
+                    textContentType="nickname"
+                    autoCapitalize="words"
+                    returnKeyType="done"
+                    editable={!profileLocked && !localProfile.loading}
+                    onSubmitEditing={() => void finish()}
+                    style={styles.nameInput}
+                  />
                 </View>
-              </MotionPressable>
-              <TextInput
-                accessibilityLabel="Name"
-                value={name}
-                onChangeText={setDraft}
-                placeholder="Name or nickname"
-                placeholderTextColor={Gallery.muted}
-                selectionColor={Gallery.accent}
-                keyboardAppearance="light"
-                maxLength={LIMITS.name}
-                textContentType="nickname"
-                autoCapitalize="words"
-                returnKeyType="done"
-                editable={!saving && !localProfile.loading}
-                onSubmitEditing={() => void finish()}
-                style={styles.nameInput}
-              />
-            </View>
-            <View style={styles.photoAction}>
-              <GalleryButton
-                label="Change picture"
-                fullWidth={false}
-                contentAlignment="leading"
-                disabled={saving}
-                onPress={() => setPicking(true)}
-              />
-            </View>
-            <ProfilePicturePicker
-              visible={picking}
-              name={name.trim() || undefined}
-              shown={shown}
-              onCancel={() => setPicking(false)}
-              onSave={(next) => {
-                choose(next);
-                setPicking(false);
-              }}
-            />
-            {error && (
-              <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-                {error}
-              </Text>
+                <View style={styles.photoAction}>
+                  <GalleryButton
+                    label="Change picture"
+                    fullWidth={false}
+                    contentAlignment="leading"
+                    disabled={profileLocked}
+                    onPress={() => setPicking(true)}
+                  />
+                </View>
+                <ProfilePicturePicker
+                  visible={picking}
+                  name={name.trim() || undefined}
+                  shown={shown}
+                  onCancel={() => setPicking(false)}
+                  onSave={(next) => {
+                    choose(next);
+                    setPicking(false);
+                  }}
+                />
+                {error && (
+                  <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
+                    {error}
+                  </Text>
+                )}
+              </>
             )}
-          </WelcomePage>
+          />
         )}
       </Animated.ScrollView>
+      {/* The welcome is not a step, so the controls arrive with the first permission page. */}
       <View pointerEvents="box-none" style={[styles.header, { paddingTop: top }]}>
-        <View pointerEvents="none" style={[styles.scrim, { height: top + 110 }]} />
-        {/* The welcome is not a step, so the controls arrive with the first permission page. */}
         <Animated.View
           pointerEvents={index === 0 ? "none" : "box-none"}
           accessibilityElementsHidden={index === 0}
           importantForAccessibility={index === 0 ? "no-hide-descendants" : "auto"}
           style={[styles.headerRow, headerPadding, controls]}
         >
-          <GlassSurface isInteractive style={styles.backGlass}>
+          <View style={styles.back}>
             <GalleryIconButton
               label="Back"
               icon="chevron.left"
-              tone="surface"
+              tone="ink"
               size={17}
-              disabled={saving || answeringSafety !== undefined}
+              disabled={profileLocked || answeringSafety !== undefined}
               onPress={() => goTo(Math.max(index - 1, 0))}
             />
-          </GlassSurface>
-          <View accessible accessibilityLabel={`Step ${index} of ${steps}`} style={styles.progress}>
-            {Array.from({ length: steps }, (_, position) => (
-              <ProgressSegment key={position} page={position + 1} scrollX={scrollX} width={width} />
-            ))}
+          </View>
+          <View accessible accessibilityLabel={`Step ${index} of ${steps}`} style={styles.track}>
+            <Animated.View style={[styles.fill, progress]} />
           </View>
         </Animated.View>
       </View>
+      {celebrating && <Confetti height={height} />}
     </KeyboardAvoidingView>
   );
 }
 
+/** A permission step's headline and reasons, on the page's own pastel. */
+function StepCopy({ kind }: { kind: AccessKey | "safetyChecks" }) {
+  const { name, headline, use, limit } = askCopy(kind);
+  const { tone } = ROOMS[kind];
+  return (
+    <View style={styles.ask}>
+      <RoomHeadline
+        text={headline}
+        word={KEY_WORDS[kind]}
+        color={tone.deep}
+        accessibilityLabel={`${name} permission. ${headline}`}
+        center
+      />
+      <RoomReasons
+        tint={tone.ground}
+        reasons={[
+          { sticker: USE_STICKERS[kind], text: use.text },
+          { sticker: STICKERS.hand, text: limit },
+        ]}
+      />
+    </View>
+  );
+}
+
 /**
- * One page: its picture fills the room above a white sheet holding the copy and the page's own buttons. A picture
- * drawn from a function learns the room it has clear of the status bar and the overlay.
+ * The Name step. Artemisia paints the visitor's picture; once her stroke is done, a copy of it flies off the canvas
+ * into the round avatar beside the name field.
+ */
+function NamePage({
+  active,
+  shown,
+  width,
+  picture,
+  actions,
+  renderRow,
+}: {
+  active: boolean;
+  shown: boolean;
+  width: number;
+  picture: ShownPicture;
+  actions: ReactNode;
+  renderRow: (avatarRef: RefObject<ViewInstance | null>) => ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
+  const sheet = useRef<ViewInstance>(null);
+  const avatar = useRef<ViewInstance>(null);
+  const [to, setTo] = useState<{ left: number; top: number; width: number; height: number }>();
+  const [flying, setFlying] = useState(true);
+  useEffect(() => {
+    if (!shown || reduced || !flying) return;
+    // Keep both ends of the flight relative to the sheet as it scrolls or moves above the keyboard.
+    const frame = requestAnimationFrame(() => {
+      if (sheet.current) {
+        avatar.current?.measureLayout(sheet.current, (left, top, w, h) => setTo({ left, top, width: w, height: h }));
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shown, reduced, flying, width, fontScale]);
+  return (
+    <WelcomePage
+      sheetRef={sheet}
+      tone={ROOMS.name.tone}
+      active={active}
+      shown={shown}
+      width={width}
+      art={(stage) => <NameArt stage={stage} picture={picture} />}
+      overlay={(stage, sheetLeft) =>
+        !reduced
+        && flying
+        && to && (
+          <PictureFlight
+            picture={picture}
+            from={canvasFrame(stage, sheetLeft)}
+            to={to}
+            onLanded={() => setFlying(false)}
+          />
+        )
+      }
+      actions={actions}
+    >
+      <RoomHeadline text="Your name." word="name." color={ROOMS.name.tone.deep} />
+      {renderRow(avatar)}
+    </WelcomePage>
+  );
+}
+
+/** Keeps the avatar empty until the flying copy lands in it. */
+function AvatarCover() {
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.avatarCover,
+        {
+          animationName: { from: { opacity: 1 }, to: { opacity: 1 } },
+          animationDuration: LANDED_AT,
+          animationFillMode: "none",
+        },
+      ]}
+    />
+  );
+}
+
+/**
+ * One page: its picture fills the room above a white sheet floating inside the screen's edges, which holds the copy
+ * and the page's own buttons. The picture is drawn once the page first arrives, from the room it has.
  */
 function WelcomePage({
+  sheetRef,
+  tone,
   active,
+  shown,
   width,
   art,
   overlay,
-  bottom,
   actions,
   children,
 }: {
+  sheetRef?: Ref<ViewInstance>;
+  tone: Pastel;
   active: boolean;
+  shown: boolean;
   width: number;
-  art: ReactNode | ((clear: { top: number; bottom: number }) => ReactNode);
-  overlay?: ReactNode;
-  bottom: number;
+  art: (stage: Stage) => ReactNode;
+  overlay?: (stage: Stage, sheetLeft: number) => ReactNode;
   actions: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
-  const { top, left, right } = useSafeAreaInsets();
+  const { top, bottom, left, right } = useSafeAreaInsets();
+  const sheetLeft = SHEET_GUTTER + left;
   const { height } = useWindowDimensions();
-  const [overlayHeight, setOverlayHeight] = useState(0);
-  // Absolute overlays do not grow the scroll content; reserve their full height below the fixed header. The picture
-  // gives up height in landscape so the copy and buttons stay in view.
-  const artHeight = Math.max(
-    Math.min(300, height / 2),
-    top + HEADER_HEIGHT + Spacing.three + overlayHeight + SHEET_RADIUS,
-  );
+  const [artHeight, setArtHeight] = useState(0);
+  // The tallest the picture has been at this window size. The keyboard shrinks the room, and the picture then rides
+  // up with the sheet at its full size instead of shrinking under the visitor's typing.
+  const windowKey = `${width}x${height}`;
+  const [tallest, setTallest] = useState({ windowKey, height: 0 });
+  const span = tallest.windowKey === windowKey ? Math.max(tallest.height, artHeight) : artHeight;
+  const header = top + HEADER_HEIGHT;
+  // The picture gives up height in landscape so the copy and buttons stay in view.
+  const minArt = Math.max(Math.min(300, height / 2), header + 100) + CAST_CLIP;
+  const stage: Stage = { width, sheet: artHeight - CAST_CLIP, header: header - (span - artHeight) };
   return (
     <View
-      style={{ width }}
+      style={{ width, backgroundColor: tone.ground }}
       accessibilityElementsHidden={!active}
       importantForAccessibility={active ? "auto" : "no-hide-descendants"}
     >
@@ -452,116 +637,96 @@ function WelcomePage({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.page}
       >
-        <View style={[styles.art, { minHeight: artHeight }]}>
-          {typeof art === "function"
-            ? art({ top: top + Spacing.three, bottom: overlayHeight + SHEET_RADIUS + Spacing.three })
-            : art}
+        <View
+          onLayout={({ nativeEvent }) => {
+            const measured = nativeEvent.layout.height;
+            setArtHeight(measured);
+            setTallest((current) =>
+              current.windowKey === windowKey && current.height >= measured ? current : { windowKey, height: measured },
+            );
+          }}
+          style={[styles.art, { minHeight: minArt }]}
+        >
+          {/* Drawn from the first render; sizes settle once the room has been measured. */}
+          {shown && art(stage)}
         </View>
-        <View>
-          <View style={[styles.sheet, { paddingBottom: bottom, paddingLeft: left, paddingRight: right }]}>
-            <View style={styles.copy}>{children}</View>
-            <View style={styles.actions}>{actions}</View>
-          </View>
-          {/* After the sheet, so a picture rising out of its edge draws on top of it. */}
-          {overlay && (
-            <View
-              pointerEvents="box-none"
-              onLayout={({ nativeEvent }) => setOverlayHeight(nativeEvent.layout.height)}
-              style={[styles.overlay, { left, right }]}
-            >
-              {overlay}
+        <View
+          ref={sheetRef}
+          style={[
+            styles.sheet,
+            {
+              marginLeft: sheetLeft,
+              marginRight: SHEET_GUTTER + right,
+              marginBottom: SHEET_GUTTER,
+              paddingBottom: Math.max(Spacing.four, bottom - Spacing.one),
+              borderRadius: bottom > 0 ? 44 : Spacing.four,
+            },
+          ]}
+        >
+          {/* Remounted when the page first arrives, so the copy's entrances play then and not when the welcome opens. */}
+          {children && (
+            <View key={shown ? "shown" : "waiting"} style={styles.copy}>
+              {children}
             </View>
           )}
+          <View style={[styles.actions, !children && styles.actionsOnly]}>{actions}</View>
+          {shown && artHeight > 0 && overlay?.(stage, sheetLeft)}
         </View>
       </ScrollView>
     </View>
   );
 }
 
-function Headline({ accessibilityLabel, children }: { accessibilityLabel?: string; children: string }) {
-  return (
-    <Text accessibilityRole="header" accessibilityLabel={accessibilityLabel} style={styles.title}>
-      {children}
-    </Text>
-  );
-}
-
-function ProgressSegment({ page, scrollX, width }: { page: number; scrollX: SharedValue<number>; width: number }) {
-  const fill = useAnimatedStyle(() => ({
-    transform: [
-      {
-        scaleX: interpolate(scrollX.get() / width, [page - 1, page], [0, 1], Extrapolation.CLAMP),
-      },
-    ],
-  }));
-  return (
-    <View style={styles.track}>
-      <Animated.View style={[styles.fill, fill]} />
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.ink },
+  root: { flex: 1, backgroundColor: Gallery.pastels.stone.ground },
   header: { position: "absolute", top: 0, left: 0, right: 0 },
-  // Keeps the status bar and the white controls legible over bright paintings.
-  scrim: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    experimental_backgroundImage:
-      "linear-gradient(180deg, rgba(8,11,16,0.62) 0%, rgba(8,11,16,0.3) 55%, rgba(8,11,16,0) 100%)",
-  },
   headerRow: {
     height: HEADER_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.compact,
+    gap: 14,
     paddingTop: Spacing.two,
     paddingLeft: Spacing.compact,
-    paddingRight: Spacing.content,
+    paddingRight: Spacing.four,
   },
-  backGlass: { width: 44, height: 44, borderRadius: 22, overflow: "hidden" },
-  progress: { flex: 1, flexDirection: "row", gap: Spacing.one },
-  track: {
-    flex: 1,
-    height: 3,
-    borderRadius: Radius.full,
-    overflow: "hidden",
-    backgroundColor: "rgba(255,255,255,0.36)",
+  back: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.86)",
+    boxShadow: "inset 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 4px 14px rgba(0, 0, 0, 0.08)",
   },
-  fill: { flex: 1, backgroundColor: Gallery.surface, transformOrigin: "left" },
+  track: { flex: 1, height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: "rgba(27, 37, 49, 0.1)" },
+  fill: { position: "absolute", left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: Gallery.accent },
   page: { flexGrow: 1 },
-  art: { flex: 1, marginBottom: -SHEET_RADIUS, overflow: "hidden" },
+  // Reaches under the sheet's top edge, so a character's cut edge stays hidden behind it while hopping.
+  art: { flexGrow: 1, marginBottom: -CAST_CLIP, overflow: "hidden" },
   sheet: {
-    paddingTop: SHEET_RADIUS,
-    borderTopLeftRadius: SHEET_RADIUS,
-    borderTopRightRadius: SHEET_RADIUS,
+    paddingTop: 26,
+    borderCurve: "continuous",
     backgroundColor: Gallery.paper,
-    boxShadow: "0 -10px 30px -8px rgba(8,11,16,0.32)",
+    boxShadow: "0 18px 40px -12px rgba(8, 11, 16, 0.45), 0 1px 3px rgba(8, 11, 16, 0.14)",
   },
-  overlay: { position: "absolute", left: 0, right: 0, bottom: "100%" },
-  copy: { gap: Spacing.two, paddingHorizontal: Spacing.content },
+  copy: { gap: Spacing.three, paddingHorizontal: Spacing.content },
   actions: { gap: Spacing.two, paddingHorizontal: Spacing.content, paddingTop: Spacing.four },
-  wordmark: { fontFamily: Fonts.display, fontSize: 20, lineHeight: 26, letterSpacing: -0.5, color: Gallery.ink },
-  title: { ...Typography.display, color: Gallery.ink },
-  signIn: { gap: Spacing.three },
+  actionsOnly: { paddingTop: 0 },
+  ask: { gap: Spacing.three },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: Spacing.two },
-  photoBadge: {
-    position: "absolute",
-    right: -2,
-    bottom: -2,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+  avatarCover: { position: "absolute", inset: 0, opacity: 0, borderRadius: 36, backgroundColor: Gallery.fill },
+  diceBadge: { position: "absolute", right: -5, bottom: -5, width: 30, height: 30 },
+  diceButton: {
+    flex: 1,
+    borderRadius: 15,
     borderWidth: 2.5,
     borderColor: Gallery.surface,
     backgroundColor: Gallery.accent,
     alignItems: "center",
     justifyContent: "center",
+    boxShadow: "0 4px 10px -3px rgba(27, 37, 49, 0.45)",
   },
-  photoBadgeIcon: { width: 12, height: 12 },
+  diceIcon: { width: 15, height: 15 },
   nameInput: {
     flex: 1,
     minHeight: 52,

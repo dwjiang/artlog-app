@@ -5,6 +5,17 @@ import { Platform, StyleSheet, type TextStyle, type ViewStyle } from "react-nati
 import { isIOS26OrLater } from "@/lib/ios-version";
 import { WALL_COLORS } from "@/shared/wall/defaults";
 
+/** Flat pastel grounds, each with a deeper tone of the same hue for a symbol or shape drawn on it. */
+const Pastels = {
+  blue: { ground: "#E3EAFB", deep: "#B7C6EE" },
+  peach: { ground: "#F9E2D4", deep: "#EDBEA2" },
+  mint: { ground: "#DCEFE5", deep: "#A9D6BE" },
+  lilac: { ground: "#E8E4F7", deep: "#C4BAEA" },
+  butter: { ground: "#F8EDC9", deep: "#E6CF84" },
+  stone: { ground: "#EEECE6", deep: "#D3CEC1" },
+  rose: { ground: "#F8E3EA", deep: "#E9B8C8" },
+} as const;
+
 export const Gallery = {
   ink: "#1B2531",
   muted: "#66717C",
@@ -28,15 +39,9 @@ export const Gallery = {
   accentBorder: "#C4D0F4",
   sage: "#CDD0CA",
   colors: WALL_COLORS,
-  /** Missing-picture tiles: blue, peach, mint, lilac, butter and stone, each with a deeper tone for its symbol. */
-  placeholders: [
-    { ground: "#E3EAFB", symbol: "#B7C6EE" },
-    { ground: "#F9E2D4", symbol: "#EDBEA2" },
-    { ground: "#DCEFE5", symbol: "#A9D6BE" },
-    { ground: "#E8E4F7", symbol: "#C4BAEA" },
-    { ground: "#F8EDC9", symbol: "#E6CF84" },
-    { ground: "#EEECE6", symbol: "#D3CEC1" },
-  ],
+  pastels: Pastels,
+  /** Missing-picture tiles, each with a deeper tone for its symbol. */
+  placeholders: [Pastels.blue, Pastels.peach, Pastels.mint, Pastels.lilac, Pastels.butter, Pastels.stone],
 } as const;
 
 export const Colors = {

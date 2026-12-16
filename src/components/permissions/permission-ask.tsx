@@ -73,7 +73,12 @@ const PERMISSION_COPY: Record<AskKind, PermissionCopy> = {
   },
 };
 
-/** A permission page's copy, laid out the same on the welcome pages and in the notifications sheet. */
+/** What a permission page says, for layouts other than `PermissionAsk`'s. */
+export function askCopy(kind: AskKind): Pick<PermissionCopy, "name" | "headline" | "use" | "limit"> {
+  return PERMISSION_COPY[kind];
+}
+
+/** A permission page's copy with Artlog's icon linked to the permission's tile, for asks shown without a picture. */
 export function PermissionAsk({ kind }: { kind: AskKind }) {
   return (
     <View style={styles.ask}>
@@ -106,8 +111,8 @@ function PermissionMark({ kind }: { kind: AskKind }) {
   );
 }
 
-/** A welcome step's reasons, one row each, on one gray card. */
-export function AskReasons({ reasons }: { reasons: AskReason[] }) {
+/** The ask's reasons, one row each, on one gray card. */
+function AskReasons({ reasons }: { reasons: AskReason[] }) {
   return (
     <View style={styles.reasons}>
       {reasons.map(({ symbol, text }) => (
