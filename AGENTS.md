@@ -105,4 +105,5 @@ tied to an event or release phase.
   or unresolved concerns. Report checks that could not run and verification gaps.
 - Documentation-only changes: check the diff, referenced paths, and commands;
   app tests are unnecessary unless behavior also changes.
-- EAS deployment, submission, and store commands require an explicit request.
+- Committing, pushing, creating pull requests, and running EAS deployment,
+  submission, or store commands require an explicit request.
