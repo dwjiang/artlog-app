@@ -128,11 +128,7 @@ export function photoCorners(corners: Quad, photo: FrameSize, view: FrameSize, f
 }
 
 /** Where a lifted painting comes to rest: upright and centered between the insets. */
-export function liftedPlacement(
-  content: { width: number; height: number },
-  view: FrameSize,
-  insets = { top: 0, bottom: 0 },
-) {
+function liftedPlacement(content: { width: number; height: number }, view: FrameSize, insets = { top: 0, bottom: 0 }) {
   const availableHeight = view.height - insets.top - insets.bottom;
   const scale = Math.min(
     (view.width - 48) / content.width,

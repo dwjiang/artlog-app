@@ -18,12 +18,14 @@ export function ProviderSignInButton({
   disabled,
   busy,
   minHeight = SIGN_IN_BUTTON_HEIGHT,
+  cornerRadius = Radius.button,
   onPress,
 }: {
   provider: "apple" | "google";
   disabled: boolean;
   busy: boolean;
   minHeight?: number;
+  cornerRadius?: number;
   onPress: () => void;
 }) {
   const fontScale = Math.min(useWindowDimensions().fontScale, MAX_FONT_SCALE);
@@ -47,7 +49,12 @@ export function ProviderSignInButton({
       accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy}
       onPress={onPress}
-      style={[styles.button, { minHeight }, apple && styles.appleButton, dimmed && styles.dimmed]}
+      style={[
+        styles.button,
+        { minHeight, borderRadius: cornerRadius },
+        apple && styles.appleButton,
+        dimmed && styles.dimmed,
+      ]}
     >
       {/* Hidden content keeps the button's size while the ring replaces it. */}
       <View
@@ -86,7 +93,6 @@ const styles = StyleSheet.create({
     backgroundColor: Gallery.surface,
     borderWidth: 1,
     borderColor: Gallery.softBorder,
-    borderRadius: Radius.button,
   },
   appleButton: { backgroundColor: "#000000", borderColor: "#000000" },
   dimmed: { opacity: 0.5 },

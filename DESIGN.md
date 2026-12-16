@@ -81,9 +81,9 @@ and cool gray grouping surfaces. Notes use plain text and quiet separators. A fo
 takes a hairline separator on its top edge. Interface surfaces carry no gradients. Soft paper shadows
 lift prints, postcards, empty-state papers, and the Now card. Material finishes
 stay on glass bars and controls over the wall, wall frames, camera, visit-band and
-wall-edge scrims; onboarding
-artwork shown full-bleed under a white sheet takes the camera's scrim and glass
-controls. Toasts
+wall-edge scrims. Onboarding is the one playful surface: each page is a placeholder-pastel
+room of crayon sticker art above a floating white sheet with capsule buttons, under a
+white back button and one progress bar. Toasts
 are opaque ink pills with white text. Reduce Transparency replaces camera glass
 with an opaque backing; reduced-motion settings govern animated transitions.
 

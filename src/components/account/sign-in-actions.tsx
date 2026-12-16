@@ -34,9 +34,11 @@ const HAND_OFF_LIMIT_MS = 20_000;
 export function SignInActions({
   state,
   waitingForJournal = false,
+  cornerRadius,
 }: {
   state: SignInState;
   waitingForJournal?: boolean;
+  cornerRadius?: number;
 }) {
   const offline = isOffline(useNetworkState());
   const [buttonHeight, setButtonHeight] = useState(SIGN_IN_BUTTON_HEIGHT);
@@ -72,6 +74,7 @@ export function SignInActions({
           disabled={disabled}
           busy={signingIn === "apple"}
           minHeight={buttonHeight}
+          cornerRadius={cornerRadius}
           onPress={() => {
             setProvider("apple");
             void state.signInWithApple();
@@ -86,6 +89,7 @@ export function SignInActions({
           provider="google"
           disabled={googleDisabled}
           busy={signingIn === "google"}
+          cornerRadius={cornerRadius}
           onPress={() => {
             setProvider("google");
             void state.signInWithGoogle();
