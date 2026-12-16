@@ -11,12 +11,15 @@ import Database from "better-sqlite3";
 import { pushReleaseTag, readIpaVersion } from "./artifacts.mts";
 import {
   backendPaths,
+  deployedBackendSha,
+  migrationProblems,
   parseEnvList,
   production,
   productionEnvProblems,
   releaseTag,
   releaseTagMessage,
   venueProblems,
+  type MigrationStatus,
   type VenueBundle,
 } from "./checks.mts";
 
@@ -57,6 +60,12 @@ function productionCliEnv(): NodeJS.ProcessEnv {
   );
 }
 
+function runProduction(envFile: string, name: string, args: unknown): unknown {
+  return JSON.parse(
+    capture("npx", ["convex", "run", name, JSON.stringify(args), "--prod", "--env-file", envFile], productionCliEnv()),
+  );
+}
+
 async function runLogged(command: string, args: string[], log: string, onLine?: (line: string) => void) {
   const file = createWriteStream(log);
   const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
@@ -94,27 +103,16 @@ function checkEasEnvironment() {
   if (problems.length > 0) stop(`EAS production environment: ${problems.join("; ")}`);
 }
 
-function checkBackendDeployed(sha: string) {
-  const [run] = JSON.parse(
-    capture("gh", [
-      "run",
-      "list",
-      "--workflow=convex-deploy.yml",
-      "--branch=main",
-      "--event=push",
-      "--status=success",
-      "--limit=1",
-      "--json=headSha",
-    ]),
-  ) as { headSha: string }[];
-  if (!run) stop("No successful production deploy of main was found.");
-  capture("git", ["fetch", "--quiet", "origin", run.headSha]);
-  const changed = capture("git", ["diff", "--name-only", run.headSha, sha, "--", ...backendPaths]).trim();
+function checkBackendDeployed(sha: string, envFile: string) {
+  const deployed = deployedBackendSha((args) => capture("gh", args));
+  if (!deployed) stop("No successful production deploy was found in the last 100 main workflow runs.");
+  capture("git", ["fetch", "--quiet", "origin", deployed]);
+  const changed = capture("git", ["diff", "--name-only", deployed, sha, "--", ...backendPaths]).trim();
   if (changed) {
-    stop(
-      `Production runs the backend from ${run.headSha.slice(0, 8)}; wait for the deploy of these changes:\n${changed}`,
-    );
+    stop(`Production runs the backend from ${deployed.slice(0, 8)}; wait for the deploy of these changes:\n${changed}`);
   }
+  const problems = migrationProblems(runProduction(envFile, "migrations:status", {}) as MigrationStatus[]);
+  if (problems.length > 0) stop(`Production deploy migrations have not finished: ${problems.join("; ")}`);
 }
 
 async function checkVenues(envFile: string) {
@@ -123,9 +121,7 @@ async function checkVenues(envFile: string) {
   const bundle: VenueBundle = { ...meta, rows: db.prepare("SELECT id, key FROM venues").all() as VenueBundle["rows"] };
   db.close();
 
-  const env = productionCliEnv();
-  const run = (name: string, args: unknown) =>
-    JSON.parse(capture("npx", ["convex", "run", name, JSON.stringify(args), "--prod", "--env-file", envFile], env));
+  const run = (name: string, args: unknown) => runProduction(envFile, name, args);
   // Read the version before paging so the comparison never credits production with rows it has not returned.
   const version = run("venueChanges:latestVersion", {}) as number;
   const keys = new Map<string, string>();
@@ -201,8 +197,8 @@ async function main() {
   checkEasEnvironment();
   console.log("3. Model assets");
   capture("npm", ["run", "--silent", "model:check"]);
-  console.log("4. Production runs this commit's backend");
-  checkBackendDeployed(sha);
+  console.log("4. Production runs this commit's backend and finished its migrations");
+  checkBackendDeployed(sha, envFile);
   console.log("5. Bundled venue table matches production (about 1 minute)");
   await checkVenues(envFile);
   if (checkOnly) {

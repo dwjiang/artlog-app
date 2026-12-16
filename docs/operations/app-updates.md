@@ -51,8 +51,9 @@ for retry.
 
 Merging to `main` deploys the backend at once, while installed builds keep calling
 the API they shipped with. `npm run release:ios` tags each distributed build's
-commit `ios-build-<build>`, and the deploy workflow's `npm run convex:compat`
-checks the working tree against every tagged build production still supports:
+commit `ios-build-<build>`, and `npm run convex:compat`, in pull request CI and
+again before each deploy, checks the working tree against every tagged build
+production still supports:
 
 - A build at or above the minimum keeps every public function its `src/` calls
   through `api`, plus `auth:signIn` and `auth:signOut`, and every HTTP route it
@@ -71,6 +72,23 @@ apps show the update screen. Otherwise the check fails: keep the old function
 next to the new one, release a build that stops calling it, and remove it once
 the minimum passes the builds that call it. The check also fails while the App
 Store version has no tag.
+
+The [hourly workflow](../../.github/workflows/compat-recheck.yml) retries CI
+after an App Store release and daily while a change waits for protection to
+expire. With [the required check and auto-merge configured](production.md#backend-deploys),
+the change can then merge and deploy.
+
+On a rerun CI checks out the current merge ref so it includes backend changes
+on the base branch. It stops if the head has changed since the original run.
+
+After [GitHub's rerun limit](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+of 30 days or 50 reruns, the workflow adds or removes `compat-recheck` to
+trigger fresh CI on the current head. Set the Actions secret
+`COMPAT_RECHECK_TOKEN` to a fine-grained token scoped to this repository with
+[Issues write access](https://docs.github.com/en/rest/issues/labels).
+GitHub [suppresses label events](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+from the built-in token. Without the secret, add or remove the label manually.
+An error on one change is reported after the workflow checks the others.
 
 Only the user applies the `breaking-api` label, which lets a failing check
 deploy. After labeling a merged pull request, re-run its failed workflow.
