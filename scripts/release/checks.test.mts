@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  deployedBackendSha,
+  migrationProblems,
   parseEnvList,
   parseRelease,
   production,
@@ -78,4 +80,47 @@ await test("names release tags by build number and reads the version back from t
   });
   assert.throws(() => parseRelease("ios-build-32", releaseTagMessage("1.0.4", "31")), /does not name a build/);
   assert.throws(() => parseRelease("ios-build-31", "1.0.4"), /does not name a build/);
+});
+
+await test("uses the deployed backend even when migration polling fails and a revert is queued", () => {
+  const runs = [
+    { databaseId: 3, headSha: "revert", conclusion: "" },
+    { databaseId: 2, headSha: "live", conclusion: "failure" },
+    { databaseId: 1, headSha: "old", conclusion: "success" },
+  ];
+  const sha = deployedBackendSha((args) => {
+    if (args[0] === "run") return JSON.stringify(args.includes("--status=success") ? runs.slice(2) : runs);
+    if (args[1].includes("/runs/3/")) return JSON.stringify([{ jobs: [] }]);
+    assert.match(args[1], /\/runs\/2\/jobs\?filter=all/);
+    return JSON.stringify([
+      { jobs: [{ name: "migrate", conclusion: "failure" }] },
+      { jobs: [{ name: "deploy", conclusion: "success" }] },
+    ]);
+  });
+  assert.equal(sha, "live");
+});
+
+await test("does not credit a migration or check job for a skipped deployment", () => {
+  const sha = deployedBackendSha((args) =>
+    args[0] === "run"
+      ? JSON.stringify([{ databaseId: 1, headSha: "skipped" }])
+      : JSON.stringify([
+          {
+            jobs: [
+              { name: "check", conclusion: "success" },
+              { name: "deploy", conclusion: "skipped" },
+            ],
+          },
+        ]),
+  );
+  assert.equal(sha, undefined);
+});
+
+await test("waits for every deploy migration without printing raw backend errors", () => {
+  assert.deepEqual(migrationProblems([{ name: "migrations:a", state: "success" }]), []);
+  const failed = { name: "migrations:b", state: "failed", error: "private document content" };
+  assert.deepEqual(migrationProblems([{ name: "migrations:a", state: "inProgress" }, failed]), [
+    "migrations:a is inProgress",
+    "migrations:b is failed",
+  ]);
 });

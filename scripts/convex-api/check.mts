@@ -11,6 +11,7 @@ import { anyApi } from "convex/server";
 import { build } from "esbuild";
 
 import { parseRelease, production, releaseTagPattern, type Release } from "../release/checks.mts";
+import { appStoreRelease } from "./app-store.mts";
 import type { FunctionSpec } from "./compatibility.mts";
 import { functionReferences, outcome, protection, releaseProblems, type Finding, type Raise } from "./policy.mts";
 
@@ -26,7 +27,6 @@ type Registered = {
 const root = fileURLToPath(new URL("../../", import.meta.url));
 // Bundles stay inside the repository so their external imports resolve from its node_modules.
 const cache = join(root, "node_modules/.cache/convex-api");
-const appStoreLookup = "https://itunes.apple.com/lookup?bundleId=app.artlog.ios&country=us";
 
 const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
 
@@ -104,14 +104,6 @@ async function withRetries<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-async function appStoreVersion(): Promise<string> {
-  const response = await fetch(appStoreLookup, { signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`App Store lookup answered ${response.status}`);
-  const { results } = (await response.json()) as { results: { version?: string }[] };
-  if (!results[0]?.version) throw new Error("App Store lookup did not find Artlog");
-  return results[0].version;
-}
-
 async function productionRaises(): Promise<Raise[]> {
   const client = new ConvexHttpClient(production.convexUrl, { logger: false });
   // Before the first raise there is nothing to read, including on deployments that predate the raise history.
@@ -136,7 +128,7 @@ const name = (release: Release) => `Artlog ${release.version} (${release.build})
 
 rmSync(cache, { recursive: true, force: true });
 const tagged = releases();
-const [version, raises] = await Promise.all([withRetries(appStoreVersion), withRetries(productionRaises)]);
+const [{ version }, raises] = await Promise.all([withRetries(appStoreRelease), withRetries(productionRaises)]);
 const now = Date.now();
 const supported = tagged.flatMap((release) => {
   const level = protection(release.build, raises, now);
@@ -164,9 +156,14 @@ if (result.kind === "pass") {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `raise-to=${result.build}\n`);
 } else {
   for (const reason of result.reasons) console.error(reason);
-  console.error(
-    "Keep the old API until those builds are unsupported; see docs/operations/app-updates.md. "
-      + "Only the user applies the breaking-api label.",
-  );
-  process.exitCode = 1;
+  // CI passes the labels of the change's pull request.
+  if ((JSON.parse(process.env.PR_LABELS ?? "[]") as string[]).includes("breaking-api")) {
+    console.log("::warning::The breaking-api label allows these changes.");
+  } else {
+    console.error(
+      "Keep the old API until those builds are unsupported; see docs/operations/app-updates.md. "
+        + "Only the user applies the breaking-api label.",
+    );
+    process.exitCode = 1;
+  }
 }

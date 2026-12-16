@@ -81,6 +81,9 @@ const rightsRequest = {
 export default defineSchema({
   ...authTables,
 
+  // One job coordinates deploy migrations. A null id records an exhausted retry.
+  deployMigrationMonitor: defineTable({ jobId: v.union(v.id("_scheduled_functions"), v.null()) }),
+
   files: defineTable({
     state: v.union(v.literal("pending"), v.literal("ready"), v.literal("deleting")),
     refCount: v.number(),

@@ -3,7 +3,8 @@ name: Convex production deploy
 on:
   push:
     branches: [main]
-    paths: &backend-paths
+    # Pull requests that change these paths run the installed-builds check in ci.yml.
+    paths:
       - "convex/**"
       - "shared/**"
       - "convex.json"
@@ -12,14 +13,11 @@ on:
       - "scripts/convex-api/**"
       - "scripts/release/checks.mts"
       - ".github/workflows/convex-deploy.yml"
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-    paths: *backend-paths
 
-# Serializes main so an older commit never deploys after a newer one.
+# Keep a pending deploy queued when someone retries an older migration job.
 concurrency:
-  group: convex-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: convex-production
+  queue: max
 
 permissions:
   contents: read
@@ -43,22 +41,15 @@ jobs:
         id: compat
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            PR_LABELS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[].labels[].name]')
-          fi
-          if jq -e 'any(.[]?; . == "breaking-api")' <<<"$PR_LABELS" >/dev/null; then
-            npm run convex:compat || echo "::warning::The breaking-api label allows these changes."
-          else
-            npm run convex:compat
-          fi
+          PR_LABELS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[].labels[].name]')
+          export PR_LABELS
+          npm run convex:compat
       - run: npm run typecheck
       - run: npm run test:convex
       - run: npm run test:convex-api
 
   deploy:
-    if: github.event_name == 'push'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -71,6 +62,14 @@ jobs:
           node-version: 26
           package-manager-cache: false
       - run: npm ci
+      - name: Reject a superseded backend before changing production
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/main
+          changes=$(bash scripts/convex-api/backend-changes.sh FETCH_HEAD)
+          if [ -n "$changes" ]; then
+            echo "::error::The backend on main has changed. Use its latest deploy workflow."
+            exit 1
+          fi
       # Open apps get the update screen before the functions they call change.
       - name: Raise the minimum iOS build
         if: needs.check.outputs.raise-to != ''
@@ -82,3 +81,40 @@ jobs:
       - run: npx convex deploy --typecheck enable
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+
+  # Retrying failed jobs must resume the live migrations without deploying the original commit again.
+  migrate:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: convex-production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm ci
+      - name: Run deploy migrations
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+        run: |
+          # Convex forwards component logs, including errors that can quote document values.
+          if ! npx convex run migrations:runAll >/dev/null 2>&1; then
+            echo "::error::Could not start deploy migrations. Check the Convex logs."
+            exit 1
+          fi
+          for _ in $(seq 60); do
+            if ! status=$(npx convex run migrations:status 2>/dev/null); then
+              echo "::error::Could not read deploy migration status. Check the Convex logs."
+              exit 1
+            fi
+            if jq -e 'any(.[]; .state == "failed" or .state == "canceled")' <<<"$status" >/dev/null; then
+              jq 'map({name, state, processed})' <<<"$status"
+              echo "::error::A deploy migration stopped before finishing."
+              exit 1
+            fi
+            if jq -e 'all(.[]; .state == "success")' <<<"$status" >/dev/null; then exit 0; fi
+            sleep 10
+          done
+          echo "::warning::Deploy migrations are still running; npm run release:ios waits for them."

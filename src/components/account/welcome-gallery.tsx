@@ -19,7 +19,6 @@ import { Fonts, Gallery, Motion, Radius, Spacing } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { configureSpokenAudio } from "@/lib/audio/spoken-audio-mode";
 import { reportError } from "@/lib/observability";
-import { AVATAR_IMAGES } from "@/lib/social/avatar-images";
 
 import { CAST_CLIP, Character, DESIGN_WIDTH, Enter, fitStage, RoomHeadline } from "./welcome-room";
 
@@ -27,6 +26,13 @@ const BRAND_STATEMENT = "Point at a painting. Learn its story.";
 const PRINT = require("../../../assets/images/onboarding/washington-crossing-the-delaware.webp");
 const PEARL = require("../../../assets/images/onboarding/stickers/cast-pearl-headphones.webp");
 const PRESS_ME = require("../../../assets/images/onboarding/stickers/press-me.webp");
+
+const PAINTINGS: Record<Exclude<StoryKey, "washington">, number> = {
+  "starry-night": require("../../../assets/images/onboarding/paintings/starry-night.webp"),
+  "mona-lisa": require("../../../assets/images/onboarding/paintings/mona-lisa.webp"),
+  sunflowers: require("../../../assets/images/onboarding/paintings/sunflowers.webp"),
+  "great-wave": require("../../../assets/images/onboarding/paintings/great-wave.webp"),
+};
 
 const PRINT_ASPECT = 1135 / 1937;
 
@@ -140,7 +146,7 @@ function useStories(active: boolean) {
 }
 
 /**
- * The welcome's picture: the brand set large, an arch of crayon paintings around Pearl in her headphones, and the
+ * The welcome's picture: the brand set large, an arch of paintings around Pearl in her headphones, and the
  * Washington print she faces. Every painting plays its story; the chip follows the one playing.
  */
 export function WelcomeGallery({ active }: { active: boolean }) {
@@ -216,7 +222,7 @@ export function WelcomeGallery({ active }: { active: boolean }) {
           >
             <StoryButton storyKey={key} stories={stories} style={[styles.tile, { borderRadius: width * k * 0.18 }]}>
               <Image
-                source={AVATAR_IMAGES[key]}
+                source={PAINTINGS[key]}
                 contentFit="cover"
                 accessible={false}
                 style={[styles.fill, { borderRadius: width * k * 0.18 - TILE_BORDER }]}

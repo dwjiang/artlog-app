@@ -57,6 +57,41 @@ export function venueProblems(bundle: VenueBundle, productionKeys: Map<string, s
   return problems;
 }
 
+export function deployedBackendSha(gh: (args: string[]) => string): string | undefined {
+  const runs = JSON.parse(
+    gh([
+      "run",
+      "list",
+      "--workflow=convex-deploy.yml",
+      "--branch=main",
+      "--event=push",
+      "--limit=100",
+      "--json=databaseId,headSha",
+    ]),
+  ) as { databaseId: number; headSha: string }[];
+  for (const run of runs) {
+    // Polling can fail after deployment, and a retry may run only the migration job.
+    const pages = JSON.parse(
+      gh([
+        "api",
+        `repos/{owner}/{repo}/actions/runs/${run.databaseId}/jobs?filter=all&per_page=100`,
+        "--paginate",
+        "--slurp",
+      ]),
+    ) as { jobs: { name: string; conclusion: string | null }[] }[];
+    if (pages.some(({ jobs }) => jobs.some((job) => job.name === "deploy" && job.conclusion === "success"))) {
+      return run.headSha;
+    }
+  }
+}
+
+export type MigrationStatus = { name: string; state: string };
+
+/** Deploy migrations that have not finished; a build may read the data they write. */
+export function migrationProblems(statuses: MigrationStatus[]): string[] {
+  return statuses.filter((migration) => migration.state !== "success").map(({ name, state }) => `${name} is ${state}`);
+}
+
 export function releaseTag(build: string) {
   if (!/^\d+$/.test(build)) throw new Error(`Build number ${build} is not an integer`);
   return `ios-build-${build}`;
