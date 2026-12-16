@@ -1,5 +1,5 @@
 // Re-runs pull request CI that the installed-builds check failed, once the answer may have changed: the App Store
-// released a version after the run, or a day passed (protection for builds through 30 ends on a schedule).
+// released a version after the run, or half a day passed (protection for builds through 30 ends on a schedule).
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,8 @@ import { appStoreRelease, type AppStoreRelease } from "./app-store.mts";
 // The step name in .github/workflows/ci.yml.
 export const compatStep = "Check compatibility with installed app builds";
 const dayMs = 24 * 60 * 60 * 1000;
+// Well under the weekly schedule because GitHub starts scheduled runs late by varying amounts.
+const recheckAfterMs = 12 * 60 * 60 * 1000;
 
 export type CiRun = {
   databaseId: number;
@@ -26,7 +28,7 @@ export function shouldRecheck(run: CiRun, releasedAt: number, now: number): bool
     steps.some((step) => step.name === compatStep && step.conclusion === "failure"),
   );
   const startedAt = Date.parse(run.startedAt);
-  return blocked && (startedAt < releasedAt || now - startedAt >= dayMs);
+  return blocked && (startedAt < releasedAt || now - startedAt >= recheckAfterMs);
 }
 
 type Pull = { number: number; headRefName: string; headRefOid: string; labels: { name: string }[] };

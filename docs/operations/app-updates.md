@@ -73,9 +73,10 @@ next to the new one, release a build that stops calling it, and remove it once
 the minimum passes the builds that call it. The check also fails while the App
 Store version has no tag.
 
-The [hourly workflow](../../.github/workflows/compat-recheck.yml) retries CI
-after an App Store release and daily while a change waits for protection to
-expire. With [the required check and auto-merge configured](production.md#backend-deploys),
+The [weekly workflow](../../.github/workflows/compat-recheck.yml) retries CI
+while a change waits for an App Store release or for protection to expire. Run
+it manually after a release to skip the wait. With
+[the required check and auto-merge configured](production.md#backend-deploys),
 the change can then merge and deploy.
 
 On a rerun CI checks out the current merge ref so it includes backend changes
