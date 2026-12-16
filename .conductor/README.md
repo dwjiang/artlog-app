@@ -1,4 +1,18 @@
-# Workspace archive cleanup
+# Conductor workspace scripts
+
+Conductor runs the setup and archive commands saved in its repository settings,
+not `settings.toml`; keep the two identical. Both commands read their script from
+the local `origin/<default branch>` Git ref, so changes take effect once merged
+into `main`, even in workspaces whose checkout predates them.
+
+## Setup
+
+Archiving deletes a workspace's gitignored `.env.local`, and restoring it reruns
+setup but not Conductor's Files to copy. `setup-workspace.sh` copies the
+repository root's `.env.local` into local workspaces that lack one before
+`npm ci` runs.
+
+## Archive cleanup
 
 Archiving a local workspace stops its Expo, Metro, and Convex development
 processes, including detached descendants, based on their working directory.
@@ -23,11 +37,9 @@ Artlog Xcode builds in DerivedData whose project lies in this workspace or in no
 remaining worktree are deleted, except the three most recently built, which
 JS-only checks can install instead of rebuilding natively.
 
-The hook reads `archive-workspace.cjs` from the local `origin/<default branch>`
-Git ref, so even workspaces without the script get current cleanup. Conductor
-loads shared settings from that branch; merge into `main` to activate it. A local
-`scripts.archive` override takes precedence. Closing lingering Device Hub
-windows uses the Accessibility API and requires macOS Accessibility permission;
-failures are reported without skipping server shutdown.
+Closing lingering Device Hub windows uses the Accessibility API and requires
+macOS Accessibility permission; failures are reported without skipping server
+shutdown.
 
-Run `npm run test:conductor` to check isolation and archive failure handling.
+Run `npm run test:conductor` to check setup, isolation, and archive failure
+handling.
