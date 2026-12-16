@@ -3,6 +3,7 @@ import type { ConvexError } from "convex/values";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LIMITS, utf8Bytes } from "../shared/journal/limits";
+import { MAX_MENTIONS } from "../shared/social/mentions";
 import { DEFAULT_WALL_COLOR } from "../shared/wall/defaults";
 import { api, internal } from "./_generated/api";
 import { compareHistory, PAGE_BYTES } from "./lib/sharedPublications";
@@ -437,6 +438,51 @@ it("updates dates atomically, leaves shared text unchanged, and retains a post a
   expect(post.artworks.page).toEqual([]);
   expect(post.revision).toBe(3);
   expect(await t.run((ctx) => ctx.db.get("visits", draft.visit._id))).not.toBeNull();
+});
+
+it("fills a short opening page past hidden posts and resumes in order with a different page size", async () => {
+  const t = harness({ transactionLimits: true });
+  const visible = await socialUser(t);
+  const hidden = await socialUser(t);
+  const expected = [];
+  for (const [i, user] of [visible, hidden, visible, visible, visible, hidden, visible, visible].entries()) {
+    const draft = await socialVisit(t, user, i % 4, `2026-09-0${8 - i}`);
+    const result = await user.as.action(api.sharedVisits.publish, draft.selection);
+    if (user === visible) expected.push(result.postId);
+  }
+  await t.run((ctx) => ctx.db.patch("profiles", hidden.profileId, { active: false }));
+  const first = await t.query(api.sharedVisits.listPublic, { limit: 4 });
+  expect(first.page.map((post) => post.postId)).toEqual(expected.slice(0, 4));
+  expect(first.isDone).toBe(false);
+  const rest = await t.query(api.sharedVisits.listPublic, { cursor: first.cursor, limit: 6 });
+  expect(rest.page.map((post) => post.postId)).toEqual(expected.slice(4));
+  expect(rest.isDone).toBe(true);
+});
+
+it("paginates mention-heavy posts before the next post would exhaust the query budget", async () => {
+  const t = harness({ transactionLimits: true });
+  const viewer = await socialUser(t);
+  const author = await socialUser(t);
+  const handles = [];
+  for (let i = 0; i < MAX_MENTIONS; i++) {
+    const person = await socialUser(t);
+    const profile = await t.run((ctx) => ctx.db.get("profiles", person.profileId));
+    handles.push(`@${profile!.username}`);
+  }
+  const reflection = handles.join(" ");
+  const expected = [];
+  for (let day = 25; day >= 10; day--) {
+    const draft = await socialVisit(t, author, 3, `2026-09-${day}`);
+    await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection }));
+    const post = await author.as.action(api.sharedVisits.publish, { ...draft.selection, reflection });
+    expected.push(post.postId);
+  }
+  const first = await viewer.as.query(api.sharedVisits.listPublic, { limit: expected.length });
+  expect(first.isDone).toBe(false);
+  expect(first.page[0].mentions).toHaveLength(MAX_MENTIONS);
+  const rest = await viewer.as.query(api.sharedVisits.listPublic, { cursor: first.cursor, limit: expected.length });
+  expect(rest.isDone).toBe(true);
+  expect([...first.page, ...rest.page].map((post) => post.postId)).toEqual(expected);
 });
 
 it("merges date and post-ID keysets across friends without losing tied records or accepting foreign cursors", async () => {

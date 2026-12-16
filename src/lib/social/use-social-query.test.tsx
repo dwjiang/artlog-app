@@ -97,12 +97,34 @@ it("gates requests and clears content when the account changes or becomes unavai
   mockResults = {};
   await view.rerender({ scope: "account-b", enabled: true });
   expect(view.result.current.items).toEqual([]);
+  expect(view.result.current.requestedPages).toBe(1);
   expect(view.result.current.loading).toBe(true);
   expect(view.result.current.refreshing).toBe(false);
   expect(Object.values(mockRequests).map((request) => request.args.cursor)).toEqual([null]);
   await view.rerender({ scope: "account-b", enabled: false });
   expect(mockRequests).toEqual({});
   expect(view.result.current.items).toEqual([]);
+});
+
+it("refreshes only the opening slice of a split page", async () => {
+  mockResults.first = { page: [], cursor: "more", isDone: false };
+  mockHttpQuery.mockResolvedValue(undefined);
+  const view = await renderHook(() =>
+    useCursorPages(
+      api.sharedVisits.listPublic,
+      {},
+      "guest",
+      (result) => result,
+      (item) => item.postId,
+      { firstPageSize: 4 },
+    ),
+  );
+  await act(() => view.result.current.loadMore());
+  expect(view.result.current.requestedPages).toBe(2);
+  await act(() => view.result.current.refresh());
+  expect(view.result.current.requestedPages).toBe(1);
+  expect(mockHttpQuery.mock.calls[0][1]).toEqual({ cursor: null, limit: 4 });
+  expect(Object.values(mockRequests).map((request) => request.args)).toEqual([{ cursor: null, limit: 4 }]);
 });
 
 it("keeps delivered pages on screen through a pull-to-refresh, then restarts from the first page", async () => {

@@ -74,10 +74,21 @@ export const PAGE_ARTWORKS = 50;
 // Reserve for one more maximum-size save plus its media rows, so publishing stops before the read limit.
 export const SAVE_READ_RESERVE = 1.1 * 1024 * 1024;
 
-export async function readHeadroom(ctx: QueryCtx, reserve = 6 * 1024 * 1024) {
+const POST_READ_RESERVE = 6 * 1024 * 1024;
+// Each post can read 300 highlight photos plus the visibility checks for 30 mentions and 10 companions.
+const POST_QUERY_RESERVE = 1024;
+
+export async function readHeadroom(ctx: QueryCtx, reserve = POST_READ_RESERVE) {
   const metrics = await ctx.meta.getTransactionMetrics();
   return metrics.bytesRead.remaining > reserve && metrics.databaseQueries.remaining > 100;
 }
+
+export async function historyBatchSize(ctx: QueryCtx) {
+  const { bytesRead, databaseQueries } = await ctx.meta.getTransactionMetrics();
+  if (bytesRead.remaining > 2 * POST_READ_RESERVE && databaseQueries.remaining > 2 * POST_QUERY_RESERVE) return 2;
+  return bytesRead.remaining > POST_READ_RESERVE && databaseQueries.remaining > POST_QUERY_RESERVE ? 1 : 0;
+}
+
 export function publicationForVisit(ctx: QueryCtx, profileId: Id<"profiles">, visitLocalId: string) {
   return ctx.db
     .query("sharedVisits")
@@ -246,13 +257,8 @@ export async function projectArtworkPage(
   let bytes = 0;
   for (const item of items) {
     if (page.length >= numItems || !(await readHeadroom(ctx))) break;
-    const save = await ctx.db.get("collections", item.saveId);
-    if (
-      save
-      && save.deletedAt === undefined
-      && item.saveLocalId === save.localId
-      && (!input.highlightsOnly || item.highlighted)
-    ) {
+    const save = input.highlightsOnly && !item.highlighted ? null : await ctx.db.get("collections", item.saveId);
+    if (save && save.deletedAt === undefined && item.saveLocalId === save.localId) {
       await requireMembership(ctx, save, visit);
       const card = await projectVisitAlbum(ctx, item, save, publication.postId);
       const size = utf8Bytes(card);
@@ -392,13 +398,6 @@ export async function projectVisitAlbum(
   save: Doc<"collections">,
   postId: string,
 ): Promise<Infer<typeof sharedVisitCard>> {
-  const card = projectSharedVisitCard(
-    item,
-    save,
-    await resolveDisplayAsset(ctx, save),
-    postId,
-    await matchesRecord(ctx, save),
-  );
   const photos = [];
   for (const localId of item.photoLocalIds ?? []) {
     try {
@@ -415,5 +414,10 @@ export async function projectVisitAlbum(
       }
     }
   }
+  const [asset, fromRecord] = await Promise.all([
+    photos.length > 0 ? null : resolveDisplayAsset(ctx, save),
+    matchesRecord(ctx, save),
+  ]);
+  const card = projectSharedVisitCard(item, save, asset, postId, fromRecord);
   return photos.length > 0 ? { ...card, artwork: { ...card.artwork, media: photos[0] }, photos } : card;
 }

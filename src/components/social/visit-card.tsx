@@ -1,6 +1,6 @@
 import { useMutation } from "convex/react";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { ActionSheetIOS, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { DisplayMedia } from "@/components/artwork/display-media";
@@ -25,6 +25,7 @@ import { api } from "../../../convex/_generated/api";
 import { ProfileAvatar } from "./profile-avatar";
 import { PageFooter } from "./social-state";
 import { profileHref, TaggedText } from "./tagged-text";
+import { ArtworkProgressContext } from "./visit-feed";
 import { VisitReactions } from "./visit-reactions";
 import { WentWithLine } from "./went-with-line";
 
@@ -38,7 +39,13 @@ const hasMoreArtworks = (visit: SharedVisit) =>
 function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null }) {
   const router = useRouter();
   const session = useSocialSession();
-  const [more, setMore] = useState(false);
+  const progress = use(ArtworkProgressContext);
+  const { postId, revision } = visit;
+  const [resume] = useState(() => {
+    const saved = progress?.get(postId);
+    return saved?.revision === revision ? saved : undefined;
+  });
+  const [more, setMore] = useState(!!resume?.pages);
   const loadRest = more || visit.artworks.page.length === 0;
   const rest = useCursorPages(
     api.sharedVisits.get,
@@ -50,16 +57,25 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
   const first = new Set(visit.artworks.page.map(artworkId));
   const extra = loadRest ? rest.items.filter((item) => !first.has(item.itemId)) : [];
   const artworks = [...visit.artworks.page, ...extra];
-  const { canLoadMore, loadMore } = rest;
-  // Later pages start over from the first artwork, so keep loading until one adds an artwork the card lacks.
-  const repeating = loadRest && extra.length === 0;
+  const { canLoadMore, loadMore, requestedPages, validLength } = rest;
+  // Rebuild through fresh cursors, even if another reorder interrupts the restore.
+  const pages = loadRest ? Math.max(requestedPages, resume?.pages ?? 0) : 0;
   useEffect(() => {
-    if (repeating && canLoadMore) loadMore();
-  }, [repeating, canLoadMore, loadMore]);
+    if (!progress || !pages) return;
+    const saved = progress.get(postId);
+    progress.set(postId, { revision, pages, offset: saved?.revision === revision ? saved.offset : 0 });
+  }, [progress, postId, revision, pages]);
+  // Later pages start over from the first artwork, so keep loading until one adds an artwork the card lacks.
+  const needsPage = loadRest && (extra.length === 0 || validLength < pages);
+  useEffect(() => {
+    if (needsPage && canLoadMore) loadMore();
+  }, [needsPage, canLoadMore, loadMore]);
   return (
     <>
       <ArtBand
         wallpaper={visit}
+        initialOffset={resume?.offset}
+        onOffsetChange={(offset) => progress?.set(postId, { revision, pages, offset })}
         artworks={artworks.map(({ itemId, artwork, photos }) => {
           const media = photos?.[0] ?? artwork.media;
           return {
@@ -201,7 +217,7 @@ export function VisitCard({
       )}
       {hasArtworks && (
         <View style={styles.art}>
-          <VisitArt visit={visit} token={token} />
+          <VisitArt key={visit.revision} visit={visit} token={token} />
         </View>
       )}
       <VisitReactions visit={visit} openComments={openComments} />

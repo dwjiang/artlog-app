@@ -1,75 +1,54 @@
-import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { use } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
-import { signInRoute } from "@/lib/account/sign-in-context";
 import { withPendingLike } from "@/lib/social/presentation";
 import { canReadPublic, needsToJoin } from "@/lib/social/social-status";
 import type { SharedVisit } from "@/lib/social/types";
-import { usePendingLikes } from "@/lib/social/use-pending-likes";
 import { useSocialQuery } from "@/lib/social/use-social-query";
-import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
+import { useSocialSession } from "@/lib/social/use-social-session";
 
 import { api } from "../../../convex/_generated/api";
 import { LikeHeart } from "./like-heart";
 import { ReactionIcon } from "./reaction-icon";
 import { profileHref, TaggedText, TextLink } from "./tagged-text";
-import { VisitReactionsSheet } from "./visit-reactions-sheet";
+import { joinRoute, VisitFeed, VisitReactionsContext } from "./visit-feed";
 
 export type ReactionVisit = Pick<SharedVisit, "postId">;
 export type ReactionSummary = FunctionReturnType<typeof api.visitReactions.getSummary>;
 
 export function VisitReactions({ visit, openComments = false }: { visit: ReactionVisit; openComments?: boolean }) {
+  if (use(VisitReactionsContext)) return <LiveReactions visit={visit} />;
+  return <StandaloneReactions visit={visit} openComments={openComments} />;
+}
+
+function StandaloneReactions({ visit, openComments }: { visit: ReactionVisit; openComments: boolean }) {
   const session = useSocialSession();
   return (
-    <LiveReactions key={`${session.key}:${visit.postId}`} visit={visit} session={session} openComments={openComments} />
+    <VisitFeed
+      key={`${session.key}:${visit.postId}`}
+      session={session}
+      initialCommentsFor={openComments ? visit.postId : undefined}
+    >
+      <LiveReactions visit={visit} />
+    </VisitFeed>
   );
 }
 
-function LiveReactions({
-  visit,
-  session,
-  openComments,
-}: {
-  visit: ReactionVisit;
-  session: SocialSession;
-  openComments: boolean;
-}) {
+function LiveReactions({ visit }: { visit: ReactionVisit }) {
   const router = useRouter();
+  const { session, open, likes } = use(VisitReactionsContext)!;
+  const show = (kind: "comments" | "likes") => open({ kind, postId: visit.postId });
   const ready = canReadPublic(session.status);
   const summary = useSocialQuery(api.visitReactions.getSummary, ready ? { postId: visit.postId } : "skip", session.key);
-  const setLike = useMutation(api.visitReactions.setLike);
-  const [sheet, setSheet] = useState<"comments" | "likes" | null>(openComments ? "comments" : null);
-  const likes = usePendingLikes((postId, liked) => setLike({ postId, liked }));
   const likeTarget = likes.target(visit.postId);
-  const [leaving, setLeaving] = useState(false);
-  // A modal route presented while the native sheet is still closing can't be dismissed afterwards, so it waits.
-  const afterSheet = useRef<() => void>(undefined);
-  const leaveSheet = (open: () => void) => {
-    afterSheet.current = open;
-    setLeaving(true);
-  };
-  const sheetClosed = () => {
-    const open = afterSheet.current;
-    afterSheet.current = undefined;
-    setLeaving(false);
-    setSheet(null);
-    open?.();
-  };
-  const join = () => {
-    const open = () =>
-      router.push(session.status === "profile-required" ? "/create-profile" : signInRoute("reactions"));
-    if (sheet) leaveSheet(open);
-    else open();
-  };
   const like = () => {
     if (needsToJoin(session.status)) {
-      join();
+      router.push(joinRoute(session));
       return;
     }
     if (!summary.data || session.status !== "ready") return;
@@ -82,8 +61,8 @@ function LiveReactions({
         busy={likeTarget !== undefined}
         disabled={!ready || !summary.data}
         onLike={like}
-        onComments={() => setSheet("comments")}
-        onLikes={() => setSheet("likes")}
+        onComments={() => show("comments")}
+        onLikes={() => show("likes")}
       />
       {summary.error && (
         <MotionPressable
@@ -96,19 +75,6 @@ function LiveReactions({
             Couldn’t load reactions. Tap to retry.
           </Text>
         </MotionPressable>
-      )}
-      {sheet && (
-        <VisitReactionsSheet
-          kind={sheet}
-          visit={visit}
-          summary={summary.data}
-          session={session}
-          presented={!leaving}
-          onDismiss={() => setSheet(null)}
-          onDismissed={sheetClosed}
-          onLeave={leaveSheet}
-          onJoin={join}
-        />
       )}
     </>
   );
