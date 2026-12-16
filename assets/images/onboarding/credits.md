@@ -9,6 +9,17 @@ Bundled reproductions used as decorative examples, separate from saved journal c
 | `washington-crossing-the-delaware.webp` | Emanuel Leutze, _Washington Crossing the Delaware_, 1851. [The Met, 97.34, Open Access](https://www.metmuseum.org/art/collection/search/11417).                                                                      | CC0           |
 | `water-lilies.webp`                     | Claude Monet, _Water Lilies_, 1906. [Art Institute of Chicago, 16568](https://www.artic.edu/artworks/16568).                                                                                                         | CC0           |
 
+## Paintings
+
+Square crops for the welcome's tappable paintings.
+
+| File                          | Work and source                                                                                                                                                                                                | Rights        |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `paintings/starry-night.webp` | Cropped from `starry-night.webp` above.                                                                                                                                                                        | Public domain |
+| `paintings/mona-lisa.webp`    | Leonardo da Vinci, _Mona Lisa_, c. 1503–19, Louvre. [C2RMF reproduction on Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Mona_Lisa,_by_Leonardo_da_Vinci,_from_C2RMF_retouched.jpg).              | Public domain |
+| `paintings/sunflowers.webp`   | Vincent van Gogh, _Sunflowers_, 1888, National Gallery, London. [Wikimedia Commons reproduction](<https://commons.wikimedia.org/wiki/File:Vincent_van_Gogh_-_Sunflowers_(1888,_National_Gallery_London).jpg>). | Public domain |
+| `paintings/great-wave.webp`   | Katsushika Hokusai, _Under the Wave off Kanagawa (The Great Wave)_, 1830/33. [Art Institute of Chicago, 24645](https://www.artic.edu/artworks/24645).                                                          | CC0           |
+
 ## Stickers
 
 Crayon die-cut stickers for the welcome pages, drawn with OpenAI `gpt-image-2` using `assets/images/icon.png` as the
