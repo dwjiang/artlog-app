@@ -22,14 +22,14 @@ Square crops for the welcome's tappable paintings.
 
 ## Stickers
 
-Crayon die-cut stickers for the welcome pages, drawn with OpenAI `gpt-image-2` using `assets/images/icon.png` as the
-style reference. The characters are new drawings of figures from public-domain paintings; every other sticker is an
-object. `stickers/press-me.webp` is lettered in Apple's Noteworthy face and roughened like a crayon line.
+The character and object stickers were made with OpenAI image generation. The characters are based on figures
+from public-domain paintings. The Girl with a Pearl Earring sticker sets the crayon style for the rest of the set.
+`stickers/press-me.webp` is lettered in Apple's Noteworthy face and roughened like a crayon line.
 
 | File                                     | Subject                                                                                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `stickers/cast-pearl-headphones.webp`    | The girl from Johannes Vermeer's _Girl with a Pearl Earring_, c. 1665, listening on headphones.    |
-| `stickers/cast-van-gogh-camera.webp`     | Vincent van Gogh as in his _Self-Portrait_, 1887, taking a photo.                                  |
+| `stickers/cast-van-gogh-camera.webp`     | Vincent van Gogh as in _Self-Portrait with a Straw Hat_, 1887, holding a camera.                   |
 | `stickers/cast-mona-lisa-photo.webp`     | Leonardo da Vinci's _Mona Lisa_, c. 1503–19, holding up a photo of water lilies.                   |
 | `stickers/cast-american-gothic-pin.webp` | The couple from Grant Wood's _American Gothic_, 1930, with a map pin for the pitchfork.            |
 | `stickers/cast-napoleon-phone.webp`      | Napoleon from Jacques-Louis David's _Napoleon Crossing the Alps_, 1801, holding up a phone.        |

@@ -12,7 +12,7 @@ import { castFrame, EASE_OUT, ROOMS, RoomArt, type Stage } from "./welcome-room"
 /** Artemisia's brush, hand, arm and easel ledge, cut from her sticker, drawn over whatever is on her canvas. */
 const FRONT = require("../../../assets/images/onboarding/stickers/cast-artemisia-front.webp");
 /** The canvas face on her sticker, as fractions of it; its sides lean right by `CANVAS_LEAN`. */
-const CANVAS = { left: 0.093, top: 0.1847, width: 0.2631, height: 0.622 };
+const CANVAS = { left: 0.112, top: 0.228, width: 0.282, height: 0.53 };
 const CANVAS_LEAN = "11deg";
 /** When her stroke finishes the picture, and when a copy of it lands in the avatar beside the name. */
 export const PAINTED_AT = 1080;
