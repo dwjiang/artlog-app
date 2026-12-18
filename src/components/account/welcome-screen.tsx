@@ -242,7 +242,7 @@ export function WelcomeScreen() {
             (stage) => (
               <RoomArt room={ROOMS[key]} stage={stage}>
                 {key === "photos" && (
-                  <CheckBadge at={{ x: 0.448, y: 0.442 }} size={34 * (castFrame(ROOMS.photos, stage).width / 288)} />
+                  <CheckBadge at={{ x: 0.428, y: 0.478 }} size={34 * (castFrame(ROOMS.photos, stage).width / 288)} />
                 )}
               </RoomArt>
             ),

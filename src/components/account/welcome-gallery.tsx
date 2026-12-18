@@ -62,7 +62,7 @@ const ARCH: { key: Exclude<StoryKey, "washington">; left: number; above: number;
 ];
 const PRINT_AT = { left: 14, above: 177, width: 136, tilt: -4 };
 const HINT_AT = { left: 44, above: 80, width: 140, height: 58 };
-const PEARL_AT = { left: 186, width: 190, aspect: 934 / 644, overlap: 40 };
+const PEARL_AT = { left: 186, width: 190, aspect: 960 / 649, overlap: 40 };
 // Keep the smallest painting tappable even if the page has to scroll.
 const MIN_HEIGHT = Math.ceil((COMPOSITION_HEIGHT * 44) / Math.min(...ARCH.map(({ width }) => width)));
 const CHIP_BUTTON = 38;
