@@ -507,7 +507,6 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       >
         <Sentry.Mask style={StyleSheet.absoluteFill}>
           <TapToFocusCamera
-            device="back"
             orientationSource="interface"
             resizeMode="cover"
             isActive={active}
