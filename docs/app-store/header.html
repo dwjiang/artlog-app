@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>App Store product page header</title>
+<style>
+  body {
+    margin: 0;
+    background: #1749dc;
+  }
+  /* Laid out in output pixels; README.md renders it at twice this scale. */
+  .canvas {
+    position: relative;
+    width: 3840px;
+    height: 1646px;
+    overflow: hidden;
+    transform: scale(0.5);
+    transform-origin: 0 0;
+  }
+  .canvas img {
+    position: absolute;
+    filter: drop-shadow(0 10px 26px rgba(4, 16, 72, 0.32));
+  }
+</style>
+<div class="canvas">
+  <img
+    src="../../assets/images/onboarding/stickers/cast-van-gogh-camera.webp"
+    alt=""
+    style="left: 732px; top: 616px; height: 1050px"
+  />
+  <img
+    src="../../assets/images/onboarding/stickers/cast-mona-lisa-photo.webp"
+    alt=""
+    style="left: 2248px; top: 596px; height: 1070px"
+  />
+  <!-- Centered on her face and headphones; centering the whole sticker looks off because of the scarf. -->
+  <img
+    src="../../assets/images/onboarding/stickers/cast-pearl-headphones.webp"
+    alt=""
+    style="left: 1617px; top: 546px; height: 1120px"
+  />
+</div>
