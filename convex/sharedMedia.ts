@@ -3,7 +3,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 import { sharedVisitMediaContext, validateMediaContext } from "../shared/social/contracts";
 import { internal } from "./_generated/api";
 import { internalQuery, type ActionCtx } from "./_generated/server";
-import { ownedAlbumPhoto } from "./lib/albumMedia";
+import { referencedPhotoFile } from "./lib/albumMedia";
 import { resolveDisplayAsset } from "./lib/displayMedia";
 import { fileStorage } from "./lib/fileStorage";
 import { reportBackendError, reportMissingStoredFile } from "./lib/observability";
@@ -24,12 +24,11 @@ export const authorize = internalQuery({
       throw new ConvexError({ code: "not_found" });
     }
     if (context.photoLocalId) {
-      const photo = await ownedAlbumPhoto(ctx, save, context.photoLocalId);
-      if (!photo.storageId) throw new ConvexError({ code: "not_found" });
-      // Until its copy exists, a photo's feed size is the original.
-      return (size === "feed" && photo.feedStorageId) || photo.storageId;
+      const storageId = await referencedPhotoFile(ctx, save, { ...context, photoLocalId: context.photoLocalId }, size);
+      if (!storageId) throw new ConvexError({ code: "not_found" });
+      return storageId;
     }
-    if (size) throw new ConvexError({ code: "not_found" });
+    if (size || context.variant || context.cropRevision !== undefined) throw new ConvexError({ code: "not_found" });
     const asset = await resolveDisplayAsset(ctx, save);
     if (!asset?.storageId || projectArtwork(save, asset, context).media.kind !== "derivative") {
       throw new ConvexError({ code: "not_found" });

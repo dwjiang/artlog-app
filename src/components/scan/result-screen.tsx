@@ -15,6 +15,7 @@ import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
+import { scanFrame } from "@/lib/capture/scan-frame";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { canShareLabel, confirmedLabelForm } from "@/lib/label/fields";
@@ -270,7 +271,12 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   }
   const cropAction = capture && !saving && !savedId ? adjustCrop : undefined;
   const header = (
-    <CardHeader cropUri={cropUri} artworkTitle={view.primary?.title} loading={!captureUpdatedAt && !captureError} />
+    <CardHeader
+      frame={capture && scanFrame(capture.capturedAt, labelOnly)}
+      cropUri={cropUri}
+      artworkTitle={view.primary?.title}
+      loading={!captureUpdatedAt && !captureError}
+    />
   );
   const visit = capture && !savedId && <CaptureContextButton capture={capture} disabled={saving} />;
   // An earlier scan can outlive the model that made it. Only the launch check can require an update.

@@ -150,6 +150,8 @@ async function flush(queue: Queue): Promise<unknown> {
   return failure;
 }
 
+// Skip only the paths this transfer pass couldn't decode. A replacement still needs to upload.
+const unreadableCropPaths = new Set<string>();
 // Photo transfers run in their own queue so a large backlog never delays note, deletion or import sync.
 const transfers: Queue = {
   label: "Photo transfer",
@@ -162,6 +164,7 @@ const transfers: Queue = {
   reportedFailures: new Set(),
   stuck: createStuckRetryTracker(),
   run: async (context, token, isCurrent) => {
+    unreadableCropPaths.clear();
     let failure: unknown;
     let photosFailed = false;
     transfers.stage = "albums";
@@ -193,6 +196,7 @@ const transfers: Queue = {
         },
         download: (localId, kind, storageId) => downloadCollectionPhoto(token, context.scope, localId, kind, storageId),
         removeFile: removePhotoFile,
+        onUnreadableCrop: (path) => unreadableCropPaths.add(path),
       },
       isCurrent,
     ).catch((error: unknown) => {
@@ -299,6 +303,7 @@ function retrySync(): void {
 
 function stop(): void {
   generation++;
+  unreadableCropPaths.clear();
   for (const queue of queues) {
     clearTimeout(queue.timer);
     queue.timer = undefined;
@@ -345,7 +350,7 @@ export async function flushCollectionMedia(dependsOn: Parameters<typeof albumMed
   if (current !== generation || !ready()) throw new SyncUnavailableError();
   const failure = await flush(transfers);
   if (current !== generation || !ready()) throw new SyncUnavailableError();
-  if (albumMediaPending(owner, dependsOn)) {
+  if (albumMediaPending(owner, dependsOn, unreadableCropPaths)) {
     // A clean transfer run that still leaves the media missing will not change on a retry.
     if (failure === undefined) {
       reportError(new Error("Photos still missing after a clean transfer"), "sync.media_stuck", {

@@ -1,6 +1,17 @@
 import { LIMITS } from "../../shared/journal/limits";
+import type { WallFrame } from "../../shared/wall/frames";
+import { framesBySave, startingFrame } from "../../shared/wall/starting-frame";
 import type { Doc } from "../_generated/dataModel";
-import type { MutationCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
+
+/** The frame an artwork hangs in on its owner's wall, or its scan's while it isn't hung there. */
+export async function artworkFrame(ctx: QueryCtx, save: Doc<"collections">): Promise<WallFrame> {
+  const hung = await ctx.db
+    .query("wallItems")
+    .withIndex("by_save_active", (q) => q.eq("saveId", save._id).eq("active", true))
+    .take(LIMITS.wallItems);
+  return framesBySave(hung).get(save.localId) ?? startingFrame(save.savedAt);
+}
 
 /** Counts artworks, not placements: a save hung twice is one artwork. Removed or deleted profiles keep their zero. */
 export async function refreshPublishedWallCount(

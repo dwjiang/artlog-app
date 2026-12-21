@@ -68,18 +68,22 @@ export const mentionSuggestion = v.object({
   profile: publicProfile,
   role: v.optional(v.union(v.literal("author"), v.literal("companion"))),
 });
+const photoReference = {
+  photoLocalId: v.optional(v.string()),
+  /** The painting cut out of the photo. A replaced crop gets a new revision, so its URL never serves the old one. */
+  variant: v.optional(v.literal("crop")),
+  cropRevision: v.optional(v.number()),
+};
 export const sharedVisitMediaContext = v.object({
   kind: v.literal("sharedVisit"),
   postId: v.string(),
   itemId: v.id("sharedVisitItems"),
-  photoLocalId: v.optional(v.string()),
+  ...photoReference,
 });
 export const wallItemMediaContext = v.object({
   kind: v.literal("wallItem"),
   itemId: v.id("wallItems"),
-  photoLocalId: v.optional(v.string()),
-  variant: v.optional(v.literal("crop")),
-  cropRevision: v.optional(v.number()),
+  ...photoReference,
 });
 export const displayMediaContext = v.union(wallItemMediaContext, sharedVisitMediaContext);
 export const mediaContext = v.union(
@@ -140,6 +144,8 @@ export const sharedVisitCard = v.object({
   itemId: v.id("sharedVisitItems"),
   artwork: publicArtwork,
   photos: v.optional(v.array(displayMedia)),
+  /** The artwork as it hangs: its picture without the room around it, and its frame. Absent when no such picture is shared. */
+  framed: v.optional(v.object({ frame, media: displayMedia })),
 });
 export const commonArtwork = v.object({
   itemId: v.id("wallItems"),

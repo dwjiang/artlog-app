@@ -4,7 +4,7 @@ import { catalogMedia, validateMedia, wallItemMediaContext } from "../shared/soc
 import { internal } from "./_generated/api";
 import { httpAction, internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { ownedAlbumPhoto } from "./lib/albumMedia";
+import { referencedPhotoFile } from "./lib/albumMedia";
 import {
   contributionSource,
   isCurrentAsset,
@@ -182,15 +182,7 @@ export const findForWallItem = internalQuery({
       if (context.photoLocalId !== item.photoLocalId) {
         throw new ConvexError({ code: "not_found" });
       }
-      const photo = await ownedAlbumPhoto(ctx, save, context.photoLocalId);
-      if (context.variant === "crop") {
-        if (save.cropPhotoLocalId !== photo.localId || context.cropRevision !== save.photoUpdatedAt) {
-          throw new ConvexError({ code: "not_found" });
-        }
-        return save.cropStorageId ?? null;
-      }
-      if (context.cropRevision !== undefined) throw new ConvexError({ code: "not_found" });
-      return photo.storageId ?? null;
+      return (await referencedPhotoFile(ctx, save, { ...context, photoLocalId: context.photoLocalId })) ?? null;
     }
     if (context.variant || context.cropRevision !== undefined) throw new ConvexError({ code: "not_found" });
     const asset = await resolveDisplayAsset(ctx, save);
@@ -218,8 +210,7 @@ export const download = httpAction(async (ctx, request) => {
       || [...params.keys()].some(
         (key) =>
           key !== "kind"
-          && key !== "photoLocalId"
-          && !(kind === "wallItem" && (key === "variant" || key === "cropRevision"))
+          && !["photoLocalId", "variant", "cropRevision"].includes(key)
           && !(kind === "sharedVisit" && key === "size")
           && !keys.includes(key),
       )

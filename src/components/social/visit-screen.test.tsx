@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { ActionSheetIOS } from "react-native";
+import type { ReactNode } from "react";
+import { ActionSheetIOS, StyleSheet } from "react-native";
 
 import { Gallery } from "@/constants/theme";
 import type { SharedVisit } from "@/lib/social/types";
@@ -52,6 +53,13 @@ jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
   router: { push: (...args: unknown[]) => mockPush(...args), dismissAll: jest.fn(), navigate: jest.fn() },
   useRouter: () => ({ push: mockPush }),
+}));
+// The frame is decoration with nothing to read, so the test finds it by its finish.
+jest.mock("@/components/collection/wall-frame", () => ({
+  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
+    const { View } = jest.requireActual("react-native");
+    return <View testID={`frame-${frame}`}>{children}</View>;
+  },
 }));
 jest.mock("expo-image", () => ({
   Image: (props: object) => {
@@ -174,6 +182,59 @@ it("hangs a shared photo's feed copy in the art band", async () => {
   const uri = new URL(screen.getByRole("image", { name: "Water Lilies" }).props.source.uri);
   expect(uri.searchParams.get("photoLocalId")).toBe("photo-a");
   expect(uri.searchParams.get("size")).toBe("feed");
+});
+
+function framedVisit(cropRevision: number): SharedVisit {
+  const reference = { kind: "sharedVisit" as const, postId: "post-a", itemId: "a" as never, photoLocalId: "photo-a" };
+  const item = {
+    ...works[0],
+    photos: [{ kind: "photo" as const, width: 300, height: 400, reference, feedSize: true as const }],
+    framed: {
+      frame: "gilt" as const,
+      media: {
+        kind: "photo" as const,
+        width: 200,
+        height: 100,
+        reference: { ...reference, variant: "crop" as const, cropRevision },
+      },
+    },
+  };
+  return { ...visit, artworks: { ...visit.artworks, page: [item, works[1]] } };
+}
+
+it("hangs an artwork cut out of its shared photo in the frame the post names", async () => {
+  process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
+  mockVisit = { data: framedVisit(7) };
+  await render(<VisitScreen postId="post-a" />);
+  const picture = within(screen.getByTestId("frame-gilt")).getByRole("image", { name: "Water Lilies" });
+  const uri = new URL(picture.props.source.uri);
+  expect(Object.fromEntries(uri.searchParams)).toMatchObject({
+    photoLocalId: "photo-a",
+    variant: "crop",
+    cropRevision: "7",
+  });
+  // A post from a server that names no frame shows its picture as before.
+  expect(screen.getAllByTestId(/^frame-/)).toHaveLength(1);
+  expect(screen.getByRole("image", { name: "The Dance" })).toBeOnTheScreen();
+});
+
+it("shows the shared original without a frame on crop failure and tries the next revision", async () => {
+  process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
+  mockVisit = { data: framedVisit(7) };
+  const view = await render(<VisitScreen postId="post-a" />);
+  const image = () => screen.getByRole("image", { name: "Water Lilies" });
+  await fireEvent(image(), "error", { error: "404" });
+  expect(screen.queryByTestId("frame-gilt")).toBeNull();
+  const original = new URL(image().props.source.uri);
+  expect(original.searchParams.get("variant")).toBeNull();
+  expect(original.searchParams.get("photoLocalId")).toBe("photo-a");
+  expect(original.searchParams.get("size")).toBe("feed");
+  const { width, height } = StyleSheet.flatten(image().props.style);
+  expect(width / height).toBeCloseTo(300 / 400);
+  mockVisit = { data: framedVisit(8) };
+  await view.rerender(<VisitScreen postId="post-a" />);
+  expect(screen.getByTestId("frame-gilt")).toBeOnTheScreen();
+  expect(new URL(image().props.source.uri).searchParams.get("cropRevision")).toBe("8");
 });
 
 it("labels artworks in ink that stays legible on light and dark wallpapers", async () => {

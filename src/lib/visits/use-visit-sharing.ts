@@ -35,9 +35,10 @@ export function useVisitSharing(visitLocalId: string, saveLocalIds: string[], in
       })(),
       capture: () => ({ ...captureOwner(), token: input.token }),
       subscribeOwner,
-      flush: () => {
+      flush: (cropSaveLocalIds) => {
         const { draft } = controller.getSnapshot();
         return flushCollectionMedia({
+          cropSaveLocalIds,
           saveLocalIds: draft?.saveLocalIds ?? input.saveLocalIds,
           photoLocalIds: draft?.photoSelections?.flatMap((row) => row.photoLocalIds) ?? [],
         });

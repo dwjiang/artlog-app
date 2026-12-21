@@ -78,7 +78,7 @@ Flat by default: hierarchy comes from type weight, ink versus muted, separators,
 and cool gray grouping surfaces. Notes use plain text and quiet separators. A footer pinned under scrolling content
 takes a hairline separator on its top edge. Interface surfaces carry no gradients. Soft paper shadows
 lift prints, postcards, empty-state papers, and the Now card. Material finishes
-stay on glass bars and controls over the wall, wall frames, camera, visit-band and
+stay on glass bars and controls over the wall, artwork frames, camera, visit-band and
 wall-edge scrims. Onboarding is the one playful surface: each page is a placeholder-pastel
 room of crayon sticker art above a floating white sheet with capsule buttons, under a
 white back button and one progress bar. Toasts

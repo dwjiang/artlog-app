@@ -22,6 +22,7 @@ type Props = {
   fit?: "contain" | "cover";
   /** Small views ask for a shared visit photo's feed-sized copy when it has one. */
   feedSize?: boolean;
+  onError?: () => void;
 };
 
 export function DisplayMedia(props: Props) {
@@ -45,7 +46,7 @@ export function DisplayMedia(props: Props) {
       if (feedSize && media.kind === "photo" && media.feedSize) {
         url.searchParams.set("size", "feed");
       }
-      if (reference.kind === "wallItem" && reference.variant) {
+      if (reference.variant) {
         url.searchParams.set("variant", reference.variant);
         if (reference.cropRevision !== undefined) {
           url.searchParams.set("cropRevision", String(reference.cropRevision));
@@ -66,6 +67,7 @@ function MediaImage({
   token,
   uri,
   fit = "contain",
+  onError,
 }: Props & { uri?: string }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -92,7 +94,7 @@ function MediaImage({
         }}
         style={size}
         contentFit={fit}
-        // A shared visit photo, like its feed copy, never changes under its URL, so it persists and the feed reopens
+        // A shared visit photo, like its feed copy and its crop, never changes under its URL, so it persists and the feed reopens
         // without downloading it again. Derivatives can be replaced under the same URL and wall photos stay off disk;
         // RAM still lets the wall→detail push reuse their bytes. Sign-out clears both caches.
         cachePolicy={
@@ -108,6 +110,7 @@ function MediaImage({
             data: { kind: media.kind },
           });
           setFailed(true);
+          onError?.();
         }}
       />
       {!loaded && <ImageSkeleton label={`Loading image: ${label}`} style={StyleSheet.absoluteFill} />}

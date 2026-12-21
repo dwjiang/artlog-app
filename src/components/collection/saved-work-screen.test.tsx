@@ -15,6 +15,7 @@ import { Gallery } from "@/constants/theme";
 import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { editSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit } from "@/db/repos/visits";
+import { startingFrame } from "@/shared/wall/starting-frame";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { SavedWorkScreen } from "./saved-work-screen";
@@ -31,7 +32,7 @@ let mockWall: Partial<ReturnType<typeof import("@/lib/wall/use-collection-wall")
   signedIn: false,
 };
 jest.mock("@/lib/wall/use-collection-wall", () => ({
-  useCollectionWall: () => mockWall,
+  useCollectionWall: () => ({ frameOf: () => "oak", ...mockWall }),
 }));
 jest.mock("@/lib/collection/pending-removals", () => ({
   scheduleRemoval: jest.fn(),
@@ -178,7 +179,7 @@ it("opens in reading mode with no note to add", async () => {
   expect(screen.queryByLabelText("Notes")).toBeNull();
   expect(screen.queryByRole("button", { name: /(Add|Edit) note/ })).toBeNull();
   expect(screen.getByLabelText("full photo 1 of Water Lilies").props.source).toEqual([
-    { uri: "file:///documents/photos/lilies.jpg" },
+    { uri: "file:///documents/crops/lilies.jpg" },
   ]);
 });
 
@@ -312,6 +313,8 @@ it("hangs an available album photo after the original photo was removed", async 
         expect.objectContaining({
           saveLocalId: "replacement-work",
           photoLocalId: "replacement-photo",
+          // The frame its scan was shown in.
+          layout: expect.objectContaining({ frame: startingFrame(1) }),
         }),
       ],
     }),
@@ -420,7 +423,7 @@ it("shows the photo on this device for a hung work rather than its published med
   };
   await render(detail("lilies"));
   expect((await screen.findByLabelText("full photo 1 of Water Lilies")).props.source).toEqual([
-    { uri: "file:///documents/photos/lilies.jpg" },
+    { uri: "file:///documents/crops/lilies.jpg" },
   ]);
 });
 

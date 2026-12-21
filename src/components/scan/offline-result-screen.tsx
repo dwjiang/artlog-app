@@ -12,6 +12,7 @@ import { draftFromCandidate } from "@/lib/result/snapshot";
 import { selectResultCandidates, type ResultCandidate, type ResultViewState } from "@/lib/result/state";
 import { useSaveResult } from "@/lib/result/use-save-result";
 import type { OfflineResult } from "@/shared/offline/types";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import { CaptureContextButton } from "./capture-context-button";
 import { CardHeader, CardStatus } from "./result/card-header";
@@ -25,10 +26,12 @@ type Card = { kind: "match" } | { kind: "picked"; candidate: ResultCandidate } |
 
 export function OfflineResultScreen({
   capture,
+  frame,
   result,
   onViewResult,
 }: {
   capture: PendingScan;
+  frame: WallFrame | undefined;
   result: OfflineResult;
   onViewResult?: () => void;
 }) {
@@ -94,7 +97,7 @@ export function OfflineResultScreen({
         savedId={saved.savedId}
         saveError={saved.error}
         captureInput={{ capture, view }}
-        header={<CardHeader cropUri={cropUri} artworkTitle={view.primary?.title} />}
+        header={<CardHeader frame={frame} cropUri={cropUri} artworkTitle={view.primary?.title} />}
         status={
           <CardStatus
             kind={view.kind}

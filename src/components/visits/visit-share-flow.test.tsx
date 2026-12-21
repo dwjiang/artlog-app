@@ -1,9 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Alert, type AlertButton } from "react-native";
 
 import type { ArtworkPhoto } from "@/db/schema";
+import { switchOwner } from "@/lib/account/owner-store";
+import { captureFileUri } from "@/lib/files/photos";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { playErrorHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
 import type { useVisitSharing } from "@/lib/visits/use-visit-sharing";
@@ -59,6 +61,18 @@ jest.mock("@/db/repos/visits", () => ({
   patchVisit: (...args: unknown[]) => mockPatchVisit(...args),
 }));
 jest.mock("@/lib/ui/haptics");
+jest.mock("expo-file-system", () => ({
+  Paths: { document: "file:///documents" },
+  File: class {
+    uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+    get exists() {
+      return !this.uri.includes("missing.jpg");
+    }
+  },
+}));
 jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
 }));
@@ -123,14 +137,26 @@ const mockFriend = (profileId: string, name: string, username: string) => ({
 });
 let mockFriends = [mockFriend("maya", "Maya Chen", "maya"), mockFriend("jonah", "Jonah Park", "jonahp")];
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ key: "a", status: "ready", profileId: "me", offline: false }),
+  useSocialSession: () => ({ key: "a", scope: "owner", status: "ready", profileId: "me", offline: false }),
 }));
 jest.mock("@/lib/social/use-friends", () => ({
   useFriends: () => ({ data: mockFriends, loading: false, error: undefined, refresh: jest.fn() }),
 }));
 jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: (reference: never, args: unknown) => {
-    if (jest.requireActual("convex/server").getFunctionName(reference) === "mentions:suggest") {
+    const name = jest.requireActual("convex/server").getFunctionName(reference);
+    if (name === "walls:getMine" && args !== "skip") {
+      return {
+        data: {
+          scope: "owner",
+          items: [
+            { saveLocalId: "save", layout: { frame: "gilt", layer: 0 } },
+            { saveLocalId: "save", layout: { frame: "oak", layer: 1 } },
+          ],
+        },
+      };
+    }
+    if (name === "mentions:suggest") {
       mockMentionQuery(args);
     }
     return { data: [], refresh: jest.fn() };
@@ -143,11 +169,25 @@ jest.mock("drizzle-orm/expo-sqlite", () => ({
   ...jest.requireActual("drizzle-orm/expo-sqlite"),
   useLiveQuery: () => ({ data: mockPhotos }),
 }));
+const mockPublishClaimedWall = jest.fn();
+const mockWallRepository = { refresh: async () => {} };
+jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token" }));
+jest.mock("@/lib/wall/use-wall-repository", () => ({
+  useWallRepository: () => ({ acknowledged: null, layoutDraft: null, repository: mockWallRepository }),
+}));
+jest.mock("@/lib/wall/claimed-wall", () => ({ publishClaimedWall: () => mockPublishClaimedWall() }));
+// The frame is decoration with nothing to read, so the test finds it by its finish.
+jest.mock("@/components/collection/wall-frame", () => ({
+  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
+    const { View } = jest.requireActual("react-native");
+    return <View testID={`frame-${frame}`}>{children}</View>;
+  },
+}));
 jest.mock("@/components/collection/saved-work-image", () => ({
-  SavedWorkImage: ({ title, path }: { title: string; path: string | null }) => {
+  SavedWorkImage: ({ title, path, onError }: { title: string; path: string | null; onError?: () => void }) => {
     const { Text } = jest.requireActual("react-native");
     return (
-      <Text>
+      <Text onError={onError}>
         {title}: {path ?? "no selected photo"}
       </Text>
     );
@@ -358,6 +398,107 @@ it("uses the explicitly selected visit photo on the tile and the wallpaper row, 
   expect(screen.getAllByText("Water Lilies: no selected photo")).toHaveLength(2);
 });
 
+it("can cancel a private visit preview without publishing a claimed wall", async () => {
+  switchOwner(mockVisit.owner, "owner");
+  mockSharing.draft!.audience = "private";
+  await render(<VisitShareLayout />);
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  expect(mockDismiss).toHaveBeenCalledTimes(1);
+  expect(mockPublishClaimedWall).not.toHaveBeenCalled();
+});
+
+it("previews a framed crop and lets the owner check the full photos before posting", async () => {
+  Object.assign(mockVisit.works[0], { cropPath: "crop.jpg", cropPhotoLocalId: "front" });
+  const photo = { owner: "account:a", savedLocalId: "save", visitLocalId: "visit", deletedAt: null };
+  mockPhotos = [
+    { ...photo, localId: "front", path: "front.jpg", kind: "full" },
+    { ...photo, localId: "detail", path: "detail.jpg", kind: "detail" },
+  ] as ArtworkPhoto[];
+  mockSharing.draft!.photoSelections = [{ saveLocalId: "save", photoLocalIds: ["front", "detail"] }];
+  const view = await render(<VisitShareLayout />);
+  expect(within(screen.getByTestId("frame-gilt")).getByText("Water Lilies: crop.jpg")).toBeOnTheScreen();
+  expect(screen.getByText(/Your post includes the full photos/)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "View Water Lilies, 2 photos" }));
+  const original = screen.getByRole("image", { name: "Original photo of Water Lilies" });
+  expect(original.queryAll((node) => !!node.props.source).map((node) => node.props.source)).toEqual([
+    [{ uri: captureFileUri("front.jpg") }],
+  ]);
+  await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+  expect(mockController.publish).not.toHaveBeenCalled();
+  mockSharing.draft!.photoSelections = [{ saveLocalId: "save", photoLocalIds: ["detail"] }];
+  await view.rerender(<VisitShareLayout />);
+  expect(screen.queryByTestId("frame-gilt")).toBeNull();
+  expect(screen.queryByText(/Your post includes the full photos/)).toBeNull();
+  expect(screen.queryByText("Water Lilies: crop.jpg")).toBeNull();
+});
+
+async function previewFramedPhoto(path: string | null, storageId: string | null = null) {
+  Object.assign(mockVisit.works[0], { cropPath: "crop.jpg", cropPhotoLocalId: "front" });
+  mockPhotos = [
+    {
+      owner: "account:a",
+      savedLocalId: "save",
+      visitLocalId: "visit",
+      localId: "front",
+      kind: "full",
+      path,
+      storageId,
+      recoveryStorageId: null,
+      deletedAt: null,
+    } as ArtworkPhoto,
+  ];
+  mockSharing.draft!.photoSelections = [{ saveLocalId: "save", photoLocalIds: ["front"] }];
+  await render(<VisitShareLayout />);
+}
+
+it("previews the next selected photo when a crop outlives its only original", async () => {
+  Object.assign(mockVisit.works[0], { cropPath: "crop.jpg", cropPhotoLocalId: "front", cropStorageId: "crop" });
+  const photo = { owner: "account:a", savedLocalId: "save", visitLocalId: "visit", deletedAt: null };
+  mockPhotos = [
+    { ...photo, localId: "front", path: "missing.jpg", kind: "full", storageId: null, recoveryStorageId: null },
+    { ...photo, localId: "detail", path: "detail.jpg", kind: "detail" },
+  ] as ArtworkPhoto[];
+  mockSharing.draft!.photoSelections = [{ saveLocalId: "save", photoLocalIds: ["front", "detail"] }];
+  await render(<VisitShareLayout />);
+  expect(screen.getAllByText("Water Lilies: detail.jpg")).toHaveLength(2);
+  expect(screen.queryByText(/Your post includes the full photos/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Choose photos for Water Lilies, 1 of 1 selected" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Post" }));
+  expect(mockController.publish).toHaveBeenCalledWith(mockVisit.reflection, []);
+});
+
+it("keeps a framed preview when the lost local original has a server copy", async () => {
+  await previewFramedPhoto("missing.jpg", "backed-up");
+  expect(screen.getByText("Water Lilies: crop.jpg")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "View Water Lilies" }));
+  expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/visit-share/[visitId]/photos" }));
+});
+
+it("includes the previewed crop in the media to sync before posting", async () => {
+  await previewFramedPhoto("front.jpg");
+  await fireEvent.press(screen.getByRole("button", { name: "Post" }));
+  expect(mockController.publish).toHaveBeenCalledWith(mockVisit.reflection, ["save"]);
+});
+
+it("falls back to the selected original and posts without waiting for an unreadable crop", async () => {
+  await previewFramedPhoto("front.jpg");
+  await fireEvent(screen.getByText("Water Lilies: crop.jpg"), "error");
+  expect(screen.queryByTestId("frame-gilt")).toBeNull();
+  expect(within(screen.getByTestId("art-band")).getByText("Water Lilies: front.jpg")).toBeOnTheScreen();
+  expect(screen.queryByText(/Your post includes the full photos/)).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Post" }));
+  expect(mockController.publish).toHaveBeenCalledWith(mockVisit.reflection, []);
+});
+
+it("opens the photo choices when a framed original is unavailable on this iPhone", async () => {
+  await previewFramedPhoto(null);
+  await fireEvent.press(screen.getByRole("button", { name: "View Water Lilies" }));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: "/visit-share/[visitId]/photos",
+    params: { visitId: "visit", saveId: "save" },
+  });
+});
+
 it("counts only the selected photos that are still available on the wallpaper row", async () => {
   const photo = { owner: "account:a", savedLocalId: "save", visitLocalId: "visit", kind: "full", deletedAt: null };
   mockPhotos = [
@@ -499,14 +640,22 @@ it("chooses an artwork's shared photos on its own screen, all at once or one by 
   mockPage = "photos";
   const photo = { owner: "account:a", savedLocalId: "save", visitLocalId: "visit", deletedAt: null, caption: "Mine" };
   mockPhotos = [
+    { ...photo, localId: "lost", path: "missing.jpg", kind: "full", storageId: null, recoveryStorageId: null },
     { ...photo, localId: "full", path: "full.jpg", kind: "full" },
     { ...photo, localId: "label", path: "label.jpg", kind: "label" },
   ] as ArtworkPhoto[];
   mockVisit.works[0].owner = "account:a";
-  mockSharing.draft = { ...mockSharing.draft!, photoSelections: [{ saveLocalId: "save", photoLocalIds: ["full"] }] };
+  mockSharing.draft = {
+    ...mockSharing.draft!,
+    photoSelections: [{ saveLocalId: "save", photoLocalIds: ["lost", "full"] }],
+  };
   const view = await render(<VisitShareLayout />);
   expect(screen.queryByText("Water Lilies")).toBeNull();
   expect(screen.getByText("1 of 2 photos selected")).toBeOnTheScreen();
+  expect(screen.getByLabelText("full artwork photo", { includeHiddenElements: true })).toHaveProp(
+    "contentFit",
+    "contain",
+  );
   expect(screen.queryByText("Full artwork")).toBeNull();
   expect(screen.queryByText("Mine")).toBeNull();
   expect(screen.queryByText(/stay private/)).toBeNull();
@@ -542,6 +691,8 @@ it("identifies a missing visit photo visually and to VoiceOver", async () => {
       visitLocalId: "visit",
       localId: "detail",
       path: null,
+      storageId: null,
+      recoveryStorageId: null,
       kind: "detail",
     },
   ] as ArtworkPhoto[];
@@ -745,7 +896,7 @@ it("saves only the note before posting and returns Home on success", async () =>
   mockPatchVisit.mockClear();
   await fireEvent.press(screen.getByRole("button", { name: "Post" }));
   expect(mockPatchVisit).not.toHaveBeenCalled();
-  expect(mockController.publish).toHaveBeenLastCalledWith("Stayed for the blue.");
+  expect(mockController.publish).toHaveBeenLastCalledWith("Stayed for the blue.", []);
   expect(playSuccessHaptic).toHaveBeenCalledTimes(1);
   expect(mockToast).toHaveBeenCalledWith("Shared with friends.");
   expect(mockOfferNotifications).toHaveBeenCalledTimes(1);

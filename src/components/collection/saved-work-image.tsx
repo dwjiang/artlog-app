@@ -20,6 +20,7 @@ export function SavedWorkImage({
   syncing,
   blurRadius,
   onLoad,
+  onError,
 }: {
   path: string | null;
   title: string;
@@ -29,6 +30,7 @@ export function SavedWorkImage({
   syncing?: string | false | null;
   blurRadius?: number;
   onLoad?: (size: { width: number; height: number }) => void;
+  onError?: () => void;
 }) {
   const downloadFailed = useCropDownloadFailed((!path && syncing) || null);
   const [failedPath, setFailedPath] = useState<string>();
@@ -68,6 +70,7 @@ export function SavedWorkImage({
               level: "warning",
             });
             setFailedPath(path);
+            onError?.();
           }}
           accessibilityLabel={`Your photo of ${title}`}
           style={StyleSheet.absoluteFill}

@@ -11,11 +11,14 @@ export type FrameSource = {
   ornaments?: { horizontal: RailOrnaments; vertical: RailOrnaments };
 };
 
+/** `mirror` names the axis the source is flipped along when drawn. */
+type FramePatch = { src: Rect; dest: Rect; mirror?: "x" | "y" };
+
 export function framePatches(source: FrameSource, width: number, height: number, inset: number) {
-  const patches: { src: Rect; dest: Rect }[] = [];
+  const patches: FramePatch[] = [];
   if (width <= inset * 2 || height <= inset * 2 || inset <= 0) return patches;
   const { width: sw, height: sh, top, right, bottom, left } = source;
-  const add = (src: Rect, dest: Rect) => patches.push({ src, dest });
+  const add = (src: Rect, dest: Rect, mirror?: FramePatch["mirror"]) => patches.push({ src, dest, mirror });
   for (const [sx, sy, w, h, dx, dy] of [
     [0, 0, left, top, 0, 0],
     [sw - right, 0, right, top, width - inset, 0],
@@ -25,7 +28,8 @@ export function framePatches(source: FrameSource, width: number, height: number,
     add({ x: sx, y: sy, width: w, height: h }, { x: dx, y: dy, width: inset, height: inset });
   }
 
-  // Carved rails tile to preserve ornament proportions; plain rails stretch to avoid lighting seams.
+  // Carved rails tile to preserve ornament proportions, every other tile mirrored so its ends match its neighbors';
+  // plain rails stretch to avoid lighting seams.
   for (const [sy, thickness, dy] of [
     [0, top, 0],
     [sh - bottom, bottom, height - inset],
@@ -55,9 +59,15 @@ export function framePatches(source: FrameSource, width: number, height: number,
     }
     const scale = inset / thickness;
     const tile = (sw - left - right) * scale;
+    let mirrored = false;
     for (let x = inset; x < width - inset - 0.001; x += tile) {
       const length = Math.min(tile, width - inset - x);
-      add({ x: left, y: sy, width: length / scale, height: thickness }, { x, y: dy, width: length, height: inset });
+      add(
+        { x: mirrored ? sw - right - length / scale : left, y: sy, width: length / scale, height: thickness },
+        { x, y: dy, width: length, height: inset },
+        mirrored ? "x" : undefined,
+      );
+      mirrored = !mirrored;
     }
   }
   for (const [sx, thickness, dx] of [
@@ -89,9 +99,15 @@ export function framePatches(source: FrameSource, width: number, height: number,
     }
     const scale = inset / thickness;
     const tile = (sh - top - bottom) * scale;
+    let mirrored = false;
     for (let y = inset; y < height - inset - 0.001; y += tile) {
       const length = Math.min(tile, height - inset - y);
-      add({ x: sx, y: top, width: thickness, height: length / scale }, { x: dx, y, width: inset, height: length });
+      add(
+        { x: sx, y: mirrored ? sh - bottom - length / scale : top, width: thickness, height: length / scale },
+        { x: dx, y, width: inset, height: length },
+        mirrored ? "y" : undefined,
+      );
+      mirrored = !mirrored;
     }
   }
   return patches;

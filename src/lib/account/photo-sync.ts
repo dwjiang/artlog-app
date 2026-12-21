@@ -1,5 +1,6 @@
 import type * as repository from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { failureDetails } from "@/lib/failure-step";
 import { isTransientError } from "@/lib/network-error";
 import type { CollectionPhotoKind } from "@/shared/collection/photo-limits";
 
@@ -19,6 +20,7 @@ export type PhotoSyncDependencies = Pick<
   upload: (localId: string, kind: CollectionPhotoKind, path: string) => Promise<PhotoUpload>;
   download: (localId: string, kind: CollectionPhotoKind, storageId: string) => Promise<string>;
   removeFile: (path: string) => void;
+  onUnreadableCrop?: (path: string) => void;
 };
 
 /** The server crop the account holds but this phone has not downloaded yet; the sync below fills cropPath. */
@@ -82,7 +84,13 @@ export async function syncCollectionPhotos(deps: PhotoSyncDependencies, isCurren
       } catch (error) {
         if (isTransientError(error)) throw error;
         reportTransferFailure(error, "crop", current.cropStorageId ? "download" : "upload");
-        if (current.cropStorageId && isCurrent()) recordCropDownloadFailure(current.cropStorageId);
+        if (!isCurrent()) return;
+        const details = failureDetails(error);
+        if (current.cropStorageId) {
+          recordCropDownloadFailure(current.cropStorageId);
+        } else if (current.cropPath && details?.step === "read_source" && details.source_exists) {
+          deps.onUnreadableCrop?.(current.cropPath);
+        }
         failure = error;
       }
     }

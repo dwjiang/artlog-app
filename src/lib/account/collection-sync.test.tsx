@@ -553,6 +553,27 @@ it("rejects flushJournal with the sync failure, keeps the scheduled retry, and r
   await expect(flushJournal()).rejects.toBeInstanceOf(SyncUnavailableError);
 });
 
+it("allows posting with an unreadable crop only for the pass that failed to decode it", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  await render(<CollectionSync />);
+  await tick();
+  const media = { cropSaveLocalIds: ["save"] };
+  const offline = new Error("Network request failed");
+  mockPhotos
+    .mockImplementationOnce(async ({ onUnreadableCrop }) => {
+      onUnreadableCrop("crop.jpg");
+      throw new Error("Cannot decode crop");
+    })
+    .mockRejectedValueOnce(offline);
+  await mockAlbumPending.withImplementation(
+    (_owner, _media, unreadable) => !(unreadable instanceof Set && unreadable.has("crop.jpg")),
+    async () => {
+      await expect(flushCollectionMedia(media)).resolves.toBeUndefined();
+      await expect(flushCollectionMedia(media)).rejects.toBe(offline);
+    },
+  );
+});
+
 it("lets flushCollectionMedia through a transfer failure unless the caller depends on the missing media", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);

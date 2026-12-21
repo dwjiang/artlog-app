@@ -21,6 +21,7 @@ import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { wallAspect, type WallArrangement, type WallPiece } from "@/lib/wall/wall-layout";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
+import { startingFrame } from "@/shared/wall/starting-frame";
 
 import { CollectionScreen } from "./collection-screen";
 import { CollectionWall } from "./collection-wall";
@@ -270,6 +271,17 @@ async function openWall() {
   await screen.findByRole("button", { name: "The Milkmaid" });
   return view;
 }
+
+it("hangs the artwork when the wall was measured while loading and its bounds stay the same", async () => {
+  const response = Promise.withResolvers<OwnerWall>();
+  mockTransport.getMine.mockReturnValueOnce(response.promise);
+  await render(<CollectionWall works={libraryWorks} />);
+  await fireEvent(screen.getByLabelText("Opening your wall…"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 741, y: 232 } },
+  });
+  await act(async () => response.resolve(published));
+  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+});
 
 it("gives signed-out owners a private wall on this iPhone without contacting the server", async () => {
   mockToken = null;
@@ -1341,6 +1353,11 @@ it("publishes a reviewed multi-artwork selection in one wall update", async () =
   await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(1));
   const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
   expect(input.items.map((item) => item.saveLocalId)).toEqual(["save-a", "save-b", "save-c"]);
+  // Each new artwork keeps the frame its scan was shown in; the one already hanging keeps its own.
+  expect(input.items.map((item) => item.layout.frame)).toEqual([
+    published.items[0].layout.frame,
+    ...works.map((work) => startingFrame(work.savedAt)),
+  ]);
   expect(screen.queryByRole("header", { name: "Selected artworks" })).toBeNull();
 });
 

@@ -25,10 +25,19 @@ jest.mock("@shopify/react-native-skia", () => {
     FilterMode: { Linear: 1 },
     MipmapMode: { None: 0 },
     createPicture: (
-      draw: (canvas: { translate: () => void; drawImageRectOptions: (image: Texture) => void }) => void,
+      draw: (canvas: {
+        save: () => void;
+        restore: () => void;
+        scale: () => void;
+        translate: () => void;
+        drawImageRectOptions: (image: Texture) => void;
+      }) => void,
     ) => {
       let texture = "";
       draw({
+        save: () => {},
+        restore: () => {},
+        scale: () => {},
         translate: () => {},
         drawImageRectOptions: (image) => {
           texture = image.id;

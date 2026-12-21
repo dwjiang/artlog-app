@@ -23,7 +23,13 @@ import {
   unlinkArtworkVisit,
 } from "./artwork-album";
 import { createJournalRepository } from "./journal";
-import { insertSavedWork, softDeleteSavedWork, selectSavedWork } from "./saved-works";
+import {
+  insertSavedWork,
+  replaceSavedCrop,
+  softDeleteSavedWork,
+  selectSavedWork,
+  updatePhotoTransfer,
+} from "./saved-works";
 import { discardVisit, upsertVisit } from "./visits";
 
 jest.mock("@/db/client", () => ({
@@ -302,6 +308,29 @@ it("reports media a publish depends on as pending until its rows and bytes reach
       saveLocalIds: ["pending-work"],
     }),
   ).toBe(false);
+});
+
+it("waits for a replacement crop only when the post uses it and its file can upload", async () => {
+  const localId = "recropped";
+  await insertSavedWork({
+    localId,
+    title: "Lilies",
+    artist: "",
+    savedAt: 1,
+    syncedAt: 2,
+    photoPath: "full.jpg",
+    cropStorageId: "previous",
+  });
+  db.update(artworkPhotos).set({ syncedAt: 2, storageId: "original" }).where(eq(artworkPhotos.localId, localId)).run();
+  const original = { photoLocalIds: [localId], saveLocalIds: [localId] };
+  const framed = { ...original, cropSaveLocalIds: [localId] };
+  replaceSavedCrop(localId, "edit.jpg", null, "full.jpg", owner);
+  expect(albumMediaPending(owner, framed)).toBe(false);
+  mockFiles.add("file:///documents/edit.jpg");
+  expect(albumMediaPending(owner, original)).toBe(false);
+  expect(albumMediaPending(owner, framed)).toBe(true);
+  await updatePhotoTransfer(localId, { cropStorageId: "new" }, owner);
+  expect(albumMediaPending(owner, framed)).toBe(false);
 });
 
 it("links a selection atomically and rolls every new link back if one artwork is unavailable", async () => {

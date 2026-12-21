@@ -10,6 +10,7 @@ import type { ShareState } from "./visit-sharing-transport";
 
 const mockGetState = jest.fn();
 const mockPublish = jest.fn();
+const mockFlush = jest.fn().mockResolvedValue(undefined);
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token" }));
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -22,7 +23,9 @@ jest.mock("expo-file-system", () => ({
     }
   },
 }));
-jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: async () => {} }));
+jest.mock("@/lib/account/collection-sync", () => ({
+  flushCollectionMedia: (media: unknown) => mockFlush(media),
+}));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn(), addBreadcrumb: jest.fn() }));
 jest.mock("./visit-sharing-transport", () => ({
   createVisitSharingTransport: () => ({
@@ -43,6 +46,27 @@ const saved: ShareState = {
   companions: [],
 };
 const saveLocalIds = ["kept-work", "lost-work"];
+
+it("holds a post for its previewed crop and lets the owner retry after the upload fails", async () => {
+  switchOwner("account:a", "account:a:1");
+  const ids = ["framed"];
+  mockGetState.mockResolvedValue(saved);
+  mockPublish.mockResolvedValue({ ...saved, status: "active", postId: "post", revision: 1 });
+  const view = await renderHook(() => useVisitSharing("visit", ids));
+  await act(async () => {
+    await view.result.current.controller.load();
+  });
+  mockFlush.mockRejectedValueOnce(new Error("Crop upload failed"));
+  await act(async () => {
+    expect(await view.result.current.controller.publish("", ids)).toBe("failed");
+  });
+  expect(mockFlush).toHaveBeenLastCalledWith(expect.objectContaining({ cropSaveLocalIds: ids }));
+  expect(mockPublish).not.toHaveBeenCalled();
+  await act(async () => {
+    expect(await view.result.current.controller.publish("", ids)).toBe("published");
+  });
+  expect(mockPublish).toHaveBeenCalledTimes(1);
+});
 
 it("posts a visit without the photos that can never reach the server", async () => {
   switchOwner("account:a", "account:a:1");

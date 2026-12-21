@@ -46,6 +46,7 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
     return saved?.revision === revision ? saved : undefined;
   });
   const [more, setMore] = useState(!!resume?.pages);
+  const [failedCrops, setFailedCrops] = useState<Record<string, number>>({});
   const loadRest = more || visit.artworks.page.length === 0;
   const rest = useCursorPages(
     api.sharedVisits.get,
@@ -76,21 +77,36 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
         wallpaper={visit}
         initialOffset={resume?.offset}
         onOffsetChange={(offset) => progress?.set(postId, { revision, pages, offset })}
-        artworks={artworks.map(({ itemId, artwork, photos }) => {
-          const media = photos?.[0] ?? artwork.media;
+        artworks={artworks.map(({ itemId, artwork, photos, framed }) => {
+          const cropRevision =
+            framed?.media.kind === "photo" && photos?.[0] ? framed.media.reference.cropRevision : undefined;
+          const picture = cropRevision !== undefined && failedCrops[itemId] === cropRevision ? undefined : framed;
+          const media = picture?.media ?? photos?.[0] ?? artwork.media;
           return {
             key: itemId,
             title: artwork.title,
             artist: artwork.artist,
             aspect: media.width / media.height,
             photoCount: photos?.length,
+            frame: picture?.frame,
             onPress: () =>
               router.push({
                 pathname: "/artwork",
                 params: { kind: "visit", postId: visit.postId, itemId },
               }),
             renderImage: (size) => (
-              <DisplayMedia media={media} label={artwork.title} token={token} feedSize {...size} />
+              <DisplayMedia
+                media={media}
+                label={artwork.title}
+                token={token}
+                feedSize
+                {...size}
+                onError={
+                  picture && cropRevision !== undefined
+                    ? () => setFailedCrops((previous) => ({ ...previous, [itemId]: cropRevision }))
+                    : undefined
+                }
+              />
             ),
           };
         })}

@@ -10,9 +10,8 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Colors, Spacing } from "@/constants/theme";
 import { safeAreaBleed, useSafeAreaWidth } from "@/lib/ui/safe-area";
 import type { Wallpaper } from "@/lib/wall/wall-layout";
-import { FULL_FRAME_WIDTH, wallFrameInset, type WallFrame as Frame } from "@/shared/wall/frames";
+import { fitWallFrame, wallFrameInset, type WallFrame as Frame } from "@/shared/wall/frames";
 
-const VISIT_FRAMES = ["oak", "gilt", "walnut", "mat"] as const;
 const ART_HEIGHT = 164;
 const PREVIEW_HEIGHT = 130;
 const MIN_PIECE_WIDTH = 120;
@@ -24,6 +23,7 @@ export type BandArtwork = {
   /** Width over height; a local photo's is unknown until it loads. */
   aspect?: number;
   photoCount?: number;
+  frame?: Frame;
   onPress?: () => void;
   renderImage: (size: { width: number; height: number }) => ReactNode;
 };
@@ -85,13 +85,8 @@ export function ArtBand({
         onEndReachedThreshold={0.5}
         ListFooterComponent={footer}
         ListFooterComponentStyle={styles.footer}
-        renderItem={({ item, index }) => (
-          <BandPiece
-            artwork={item}
-            frame={VISIT_FRAMES[index % VISIT_FRAMES.length]}
-            maxWidth={maxWidth}
-            labelColor={inset ? undefined : labelColor}
-          />
+        renderItem={({ item }) => (
+          <BandPiece artwork={item} maxWidth={maxWidth} labelColor={inset ? undefined : labelColor} />
         )}
       />
       {accessory && (
@@ -107,37 +102,33 @@ export function ArtBand({
   );
 }
 
-function BandPiece({
-  artwork,
-  frame,
-  maxWidth,
-  labelColor,
-}: {
-  artwork: BandArtwork;
-  frame: Frame;
-  maxWidth: number;
-  labelColor?: string;
-}) {
+function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; maxWidth: number; labelColor?: string }) {
   const { title, onPress, photoCount = 1 } = artwork;
   const artist = artwork.artist || "Artist unknown";
   const photos = photoCount > 1 ? `, ${photoCount} photos` : "";
   const ratio = artwork.aspect && Number.isFinite(artwork.aspect) && artwork.aspect > 0 ? artwork.aspect : 1;
   const height = labelColor ? ART_HEIGHT : PREVIEW_HEIGHT;
-  // Below FULL_FRAME_WIDTH the border is proportional to the outside width, not the photo.
-  const border = 2 * wallFrameInset(frame, FULL_FRAME_WIDTH);
-  const full = (height - border) * ratio + border;
-  const scaled = (height * ratio) / (1 + ((ratio - 1) * border) / FULL_FRAME_WIDTH);
-  const width = Math.min(maxWidth, full >= FULL_FRAME_WIDTH ? full : scaled);
-  const inset = wallFrameInset(frame, width);
-  const size = { width: width - 2 * inset, height: (width - 2 * inset) / ratio };
+  const { frame } = artwork;
+  const framed = frame && fitWallFrame(frame, ratio, { width: maxWidth, height });
+  const inset = framed ? wallFrameInset(frame, framed.width) * 2 : 0;
+  const width = framed?.width ?? Math.min(height * ratio, maxWidth);
+  const size = framed
+    ? { width: framed.width - inset, height: framed.height - inset }
+    : { width, height: width / ratio };
   const style = { width: Math.max(width, MIN_PIECE_WIDTH) };
   const content = (
     <>
       <View style={{ height, justifyContent: "center" }}>
-        <WallFrame frame={frame} width={width} height={size.height + 2 * inset}>
-          {artwork.renderImage(size)}
+        <View style={framed ?? [styles.print, size]}>
+          {framed ? (
+            <WallFrame frame={frame} {...framed}>
+              {artwork.renderImage(size)}
+            </WallFrame>
+          ) : (
+            artwork.renderImage(size)
+          )}
           {photoCount > 1 && (
-            <View style={[styles.stack, { top: inset + 6, right: inset + 6 }]}>
+            <View style={[styles.stack, { top: inset / 2 + 6, right: inset / 2 + 6 }]}>
               <Image
                 source="sf:square.fill.on.square.fill"
                 tintColor={Colors.light.overlayText}
@@ -146,7 +137,7 @@ function BandPiece({
               />
             </View>
           )}
-        </WallFrame>
+        </View>
       </View>
       {labelColor && (
         <View style={styles.label}>
@@ -177,6 +168,12 @@ const styles = StyleSheet.create({
   track: { gap: 22, paddingHorizontal: Spacing.content, paddingTop: 22, paddingBottom: 17 },
   preview: { gap: Spacing.content, padding: Spacing.content },
   footer: { height: ART_HEIGHT, justifyContent: "center" },
+  print: {
+    boxShadow: [
+      { offsetX: 1, offsetY: 2, blurRadius: 2, color: "rgba(27,20,12,0.22)" },
+      { offsetX: 2, offsetY: 5, blurRadius: 7, color: "rgba(27,20,12,0.18)" },
+    ],
+  },
   stack: {
     position: "absolute",
     width: 22,

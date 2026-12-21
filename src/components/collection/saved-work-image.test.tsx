@@ -67,12 +67,14 @@ it("measures percentage-sized thumbnails before deciding whether failure text fi
 });
 
 it("keeps artwork identity visible when an image fails and tries a changed photo path", async () => {
+  const onError = jest.fn();
   const view = await render(
-    <SavedWorkImage path="broken.jpg" title="Water Lilies" style={{ width: 100, height: 100 }} />,
+    <SavedWorkImage path="broken.jpg" title="Water Lilies" style={{ width: 100, height: 100 }} onError={onError} />,
   );
   await fireEvent(screen.getByLabelText("Your photo of Water Lilies"), "error", {
     nativeEvent: { error: "Image could not load" },
   });
+  expect(onError).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText("Water Lilies: image unavailable")).toBeOnTheScreen();
   await view.rerender(<SavedWorkImage path="new.jpg" title="Water Lilies" style={{ width: 100, height: 100 }} />);
   expect(screen.getByLabelText("Your photo of Water Lilies")).toBeOnTheScreen();

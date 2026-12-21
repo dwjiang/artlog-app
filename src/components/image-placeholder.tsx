@@ -4,6 +4,7 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { Gallery } from "@/constants/theme";
 import type { ExhibitionCategory } from "@/shared/exhibitions/category";
+import { pickBySeed } from "@/shared/pick-by-seed";
 
 /** What a missing picture showed: a museum, an artwork, or what a show mainly displays. */
 export type PlaceholderSubject = "museum" | "artwork" | ExhibitionCategory;
@@ -28,9 +29,7 @@ const SYMBOLS: Record<PlaceholderSubject, string> = {
 
 /** The same seed always gets the same pastel, so an item keeps its tile on every screen. */
 export function placeholderTone(seed: string) {
-  let hash = 0;
-  for (const char of seed) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
-  return Gallery.placeholders[hash % Gallery.placeholders.length];
+  return pickBySeed(seed, Gallery.placeholders);
 }
 
 /**

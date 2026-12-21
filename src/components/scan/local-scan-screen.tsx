@@ -14,6 +14,7 @@ import { selectPendingScan } from "@/db/repos/pending-scans";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
+import { scanFrame } from "@/lib/capture/scan-frame";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { retryPendingScan } from "@/lib/queue/queue";
@@ -51,7 +52,9 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
   }, [offlineError]);
   const offlineResult = offlineResults?.find((result) => result.owner === owner)?.result;
   const row = data.find((row) => row.owner === owner);
-  const stage = row && localScanStage(row, { labelCapture: !manual && !!row.photoPath && isLabelCapture(row) });
+  const labelOnly = !!row?.photoPath && isLabelCapture(row);
+  const stage = row && localScanStage(row, { labelCapture: !manual && labelOnly });
+  const frame = row && scanFrame(row.capturedAt, labelOnly);
   const scanId = stage?.kind === "answered" ? stage.scanId : undefined;
   const { saving, savedId, completion, error: saveError, save } = useSaveResult();
   const offlineCard = row && offlineResult && !manual && !completion;
@@ -135,6 +138,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
       <OfflineResultScreen
         key={`${owner}:${localId}`}
         capture={row}
+        frame={frame}
         result={offlineResult}
         onViewResult={scanId ? openResult : undefined}
       />
@@ -156,7 +160,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
         keyboardDismissMode="interactive"
         contentContainerStyle={styles.content}
       >
-        {row && <CardHeader cropUri={captureFileUri(scanDisplayPath(row.cropPath))} />}
+        {row && <CardHeader frame={frame} cropUri={captureFileUri(scanDisplayPath(row.cropPath))} />}
         {row && !savedId && <CaptureContextButton capture={row} disabled={saving} />}
         {loadError ? (
           <ThemedText themeColor="error" accessibilityRole="alert">

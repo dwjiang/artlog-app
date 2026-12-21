@@ -2,9 +2,10 @@ import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useEffect, useState, type ComponentRef, type ReactNode, type Ref } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { ActionStack } from "@/components/action-stack";
+import { PhotoButton } from "@/components/artwork/artwork-frame";
 import { ArtworkIdentity } from "@/components/artwork/artwork-identity";
 import { PhotoGallery } from "@/components/artwork/photo-gallery";
 import { EmptyState, EmptySymbol } from "@/components/empty-state";
@@ -18,6 +19,8 @@ import type { SavedWork } from "@/db/schema";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { knownImageSize, rememberImageSize } from "@/lib/ui/image-sizes";
+import { useFramedPhotos } from "@/lib/wall/framed-crop";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import { GalleryButton } from "./gallery-button";
 import { NativeSegmentedPicker } from "./native-segmented-picker";
@@ -26,6 +29,7 @@ import { SavedWorkToolbar } from "./saved-work-toolbar";
 
 export function ArtworkAlbum({
   work,
+  frame,
   visitId,
   photoId,
   headingRef,
@@ -33,6 +37,8 @@ export function ArtworkAlbum({
   children,
 }: {
   work: SavedWork;
+  /** Hangs the cropped painting; other photos stay as they were taken. */
+  frame: WallFrame;
   visitId?: string;
   photoId?: string;
   headingRef?: Ref<ComponentRef<typeof Text>>;
@@ -46,7 +52,7 @@ export function ArtworkAlbum({
   const [scope, setScope] = useState<"all" | "visit">(visitId ? "visit" : "all");
   const [requestedPhoto, setRequestedPhoto] = useState(photoId);
   const [page, setPage] = useState(0);
-  const [failedPhotos, setFailedPhotos] = useState<Record<string, boolean>>({});
+  const { cropOf, failedPhotos, markFailed } = useFramedPhotos();
   const [photoSizes, setPhotoSizes] = useState<Record<string, { width: number; height: number }>>({});
   // The viewer keeps its photo while it fades out after closing.
   const [viewer, setViewer] = useState<{ photoId: string; open: boolean }>();
@@ -104,9 +110,16 @@ export function ArtworkAlbum({
         />
       )}
       {loading ? (
-        // The album opens on the saved capture's photo, so the loading gallery takes that photo's place and shape.
+        // The album opens on the saved capture, so the loading gallery takes its place and shape.
         <PhotoGallery
-          photos={[{ id: "loading", label: "photo 1", ...sizeOf(work.photoPath, true) }]}
+          photos={[
+            {
+              id: "loading",
+              label: "photo 1",
+              frame: work.cropPath ? frame : undefined,
+              ...sizeOf(work.cropPath ?? work.photoPath, true),
+            },
+          ]}
           page={0}
           onPageChange={() => {}}
           onAddPhotos={addPhotos}
@@ -134,60 +147,65 @@ export function ArtworkAlbum({
       )}
       {rows.length > 0 && (
         <PhotoGallery
-          photos={rows.map((photo, index) => ({
-            ...photo,
-            ...sizeOf(photo.path, index === page),
-            id: photo.localId,
-            label: `${photo.kind} photo ${index + 1}`,
-          }))}
+          photos={rows.map((photo, index) => {
+            const crop = cropOf(work, photo);
+            return {
+              ...photo,
+              ...sizeOf(crop ?? photo.path, !!crop || index === page),
+              id: photo.localId,
+              label: `${photo.kind} photo ${index + 1}`,
+              shown: crop ?? photo.path,
+              frame: crop ? frame : undefined,
+            };
+          })}
           page={page}
           onPageChange={setPage}
           onAddPhotos={addPhotos}
-          renderPhoto={(photo, index, size) => {
+          renderPhoto={({ shown, kind, path }, index, size) =>
+            shown && !failedPhotos[shown] ? (
+              <LoadingImage
+                uri={captureFileUri(shown)}
+                label={`${kind} photo ${index + 1} of ${work.title}`}
+                onLoad={({ source: { width, height } }) => {
+                  rememberImageSize(captureFileUri(shown), { width, height });
+                  setPhotoSizes((previous) =>
+                    previous[shown]?.width === width && previous[shown]?.height === height
+                      ? previous
+                      : { ...previous, [shown]: { width, height } },
+                  );
+                }}
+                onError={() => markFailed(shown)}
+                style={size}
+                contentFit="contain"
+              />
+            ) : (
+              <View style={[size, styles.unavailable]}>
+                <Text style={styles.secondary}>
+                  {path ? `Image unavailable · ${work.title}` : `Photo unavailable on this iPhone · ${work.title}`}
+                </Text>
+              </View>
+            )
+          }
+          wrapPhoto={(photo, index, picture) => {
             // A photo that can't be shown still opens its details, where it can be moved or deleted.
             const viewable = !!photo.path && !failedPhotos[photo.path];
             return (
-              <Pressable
-                accessibilityRole="button"
+              <PhotoButton
                 accessibilityLabel={`${viewable ? "View" : "Edit"} ${photo.kind} photo ${index + 1}`}
                 accessibilityActions={viewable ? [{ name: "details", label: "Photo details" }] : undefined}
                 onAccessibilityAction={() => openPhotoDetails(photo)}
                 onPress={() => (viewable ? setViewer({ photoId: photo.localId, open: true }) : openPhotoDetails(photo))}
-                style={size}
               >
-                {photo.path && !failedPhotos[photo.path] ? (
-                  <LoadingImage
-                    uri={captureFileUri(photo.path)}
-                    label={`${photo.kind} photo ${index + 1} of ${work.title}`}
-                    onLoad={({ source: { width, height } }) => {
-                      rememberImageSize(captureFileUri(photo.path!), { width, height });
-                      setPhotoSizes((previous) =>
-                        previous[photo.path!]?.width === width && previous[photo.path!]?.height === height
-                          ? previous
-                          : { ...previous, [photo.path!]: { width, height } },
-                      );
-                    }}
-                    onError={() => setFailedPhotos((previous) => ({ ...previous, [photo.path!]: true }))}
-                    style={size}
-                    contentFit="contain"
-                  />
-                ) : (
-                  <View style={[size, styles.unavailable]}>
-                    <Text style={styles.secondary}>
-                      {photo.path
-                        ? `Image unavailable · ${work.title}`
-                        : `Photo unavailable on this iPhone · ${work.title}`}
-                    </Text>
-                  </View>
-                )}
-              </Pressable>
+                {picture}
+              </PhotoButton>
             );
           }}
-          renderThumbnail={(photo, index) =>
-            photo.path && !failedPhotos[photo.path] ? (
+          renderThumbnail={({ path, kind }, index) =>
+            path && !failedPhotos[path] ? (
               <LoadingImage
-                uri={captureFileUri(photo.path)}
-                label={`${photo.kind} thumbnail ${index + 1}`}
+                uri={captureFileUri(path)}
+                label={`${kind} thumbnail ${index + 1}`}
+                onError={() => markFailed(path)}
                 contentFit="cover"
                 style={{ width: "100%", height: "100%" }}
               />

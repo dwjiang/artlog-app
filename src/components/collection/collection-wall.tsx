@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { Image, StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,6 +38,7 @@ import {
 import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 import { DEFAULT_WALL_COLOR } from "@/shared/wall/defaults";
+import { startingFrame } from "@/shared/wall/starting-frame";
 
 import { WallBackdrop } from "./collection-tabs";
 import { CollectionWallEmpty } from "./collection-wall-empty";
@@ -162,6 +163,14 @@ export function CollectionWallContent({
   }, [pieces, width, editing, scroll]);
   useWallFocusRefresh(wall, editing);
 
+  // Loading and loaded walls can share the same bounds, so the first layout may be the only one.
+  function onWallLayout({ nativeEvent: { layout } }: LayoutChangeEvent) {
+    setWallWidth(layout.width);
+    wallTop.current = layout.y;
+    edge.wallTop.set(layout.y);
+    setCanvasTop(layout.y);
+  }
+
   function changeEditing(value: boolean) {
     setEditing(value);
     onEditingChange?.(value);
@@ -277,7 +286,7 @@ export function CollectionWallContent({
         }
         const placementId = randomUUID();
         firstPlacement ??= placementId;
-        const layout = nextWallLayout(nextPieces, width || undefined);
+        const layout = nextWallLayout(nextPieces, startingFrame(selection.savedAt), width || undefined);
         const photoLocalId = selectArtworkPhotos(localId)
           .all()
           .find((photo) => photo.kind !== "label")?.localId;
@@ -409,7 +418,7 @@ export function CollectionWallContent({
             </View>
           )}
           {opening || blank ? (
-            <View style={{ flexGrow: 1 }} onLayout={(event) => edge.wallTop.set(event.nativeEvent.layout.y)}>
+            <View style={{ flexGrow: 1 }} onLayout={onWallLayout}>
               {/* Cover the screen below short content without growing the scrollable area. */}
               <WallBackdrop
                 wallpaper={wallpaper}
@@ -440,16 +449,7 @@ export function CollectionWallContent({
               )}
             </View>
           ) : (
-            <View
-              accessibilityLabel="Collection wall"
-              style={{ flexGrow: 1 }}
-              onLayout={(event) => {
-                setWallWidth(event.nativeEvent.layout.width);
-                wallTop.current = event.nativeEvent.layout.y;
-                edge.wallTop.set(event.nativeEvent.layout.y);
-                setCanvasTop(event.nativeEvent.layout.y);
-              }}
-            >
+            <View accessibilityLabel="Collection wall" style={{ flexGrow: 1 }} onLayout={onWallLayout}>
               {width === 0 && (
                 <>
                   <WallBackdrop wallpaper={wallpaper} joined={joined} />

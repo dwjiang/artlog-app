@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 
-import { ArtworkFrame } from "@/components/artwork/artwork-frame";
+import { ArtworkFrame, PhotoButton } from "@/components/artwork/artwork-frame";
 import { MotionPressable } from "@/components/motion-pressable";
 import { PhotoViewer } from "@/components/photo-viewer";
 import { ThemedText } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
 import type { ResultKind } from "@/lib/result/state";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import type { ConfirmedSource } from "../../../../convex/lib/validators";
 import { ConfidenceChip } from "./confidence-chip";
@@ -15,11 +16,13 @@ import { ConfidenceChip } from "./confidence-chip";
 export function CardHeader({
   cropUri,
   artworkTitle,
+  frame,
   loading = false,
 }: {
   /** The user's unpadded artwork preview. */
   cropUri?: string;
   artworkTitle?: string;
+  frame?: WallFrame;
   loading?: boolean;
 }) {
   const [viewing, setViewing] = useState(false);
@@ -29,26 +32,23 @@ export function CardHeader({
     <>
       <ArtworkFrame
         uri={cropUri}
+        frame={frame}
         loading={loading}
         cachePolicy="memory"
         accessibilityLabel="Your photo of this painting"
         unavailableTitle={artworkTitle}
+        wrapPhoto={(picture) => (
+          <PhotoButton accessibilityLabel="View photo" onPress={() => setViewing(true)}>
+            {picture}
+          </PhotoButton>
+        )}
         onError={(message) => {
           setFailedUri(cropUri);
           reportError(new Error(message ?? "Painting preview unavailable"), "result.load_preview", {
             level: "warning",
           });
         }}
-      >
-        {viewable && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="View photo"
-            onPress={() => setViewing(true)}
-            style={StyleSheet.absoluteFill}
-          />
-        )}
-      </ArtworkFrame>
+      />
       {viewable && (
         <PhotoViewer
           visible={viewing}

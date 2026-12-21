@@ -26,6 +26,7 @@ import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 import { nextWallLayout } from "@/lib/wall/wall-layout";
 import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
+import { startingFrame } from "@/shared/wall/starting-frame";
 
 import { ArtworkAlbum } from "./artwork-album";
 import { ArtworkEncounterList, useArtworkEncounters } from "./artwork-encounters";
@@ -116,7 +117,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
                 placementId: randomUUID(),
                 saveLocalId: work.localId,
                 photoLocalId: wallPhoto?.localId,
-                layout: nextWallLayout(wall.pieces),
+                layout: nextWallLayout(wall.pieces, startingFrame(work.savedAt)),
               },
             ],
           }
@@ -146,6 +147,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
       <ArtworkAlbum
         key={currentEncounter?.visit.localId ?? "all"}
         work={work}
+        frame={wall.frameOf(work)}
         visitId={currentEncounter?.visit.localId}
         photoId={photoId}
         headingRef={headingRef}

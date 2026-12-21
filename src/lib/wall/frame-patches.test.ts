@@ -69,6 +69,16 @@ it("handles asymmetric source rails and skips a frame before it has a measured s
   expect(patches.reduce((sum, { dest }) => sum + dest.width * dest.height, 0)).toBeCloseTo(166 * 220 - 146 * 200);
 });
 
+it("joins repeated rail tiles at the same point of the texture", () => {
+  const top = framePatches(source, 330, 280, 10).filter(({ dest }) => dest.y === 0 && dest.x > 0 && dest.x < 320);
+  expect(top.length).toBeGreaterThan(2);
+  const ends = top.map(({ src, mirror }) => {
+    const edges = [src.x, src.x + src.width];
+    return mirror ? edges.reverse() : edges;
+  });
+  for (let index = 1; index < ends.length; index++) expect(ends[index][0]).toBeCloseTo(ends[index - 1][1]);
+});
+
 const carved: FrameSource = {
   ...source,
   ornaments: { horizontal: { corner: 160, center: 100 }, vertical: { corner: 160, center: 100 } },

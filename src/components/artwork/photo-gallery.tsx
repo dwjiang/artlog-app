@@ -2,15 +2,17 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { ScrollView, StyleSheet, View, type ScrollViewInstance } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
+import { WallFrame } from "@/components/collection/wall-frame";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, PaperShadow, Spacing } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
+import { fitWallFrame, wallFrameInset, type WallFrame as Frame } from "@/shared/wall/frames";
 
 import { useArtworkFrameHeight } from "./artwork-frame";
 
-type Photo = { id: string; label: string; width?: number; height?: number };
+type Photo = { id: string; label: string; width?: number; height?: number; frame?: Frame };
 
 function aspectOf(photo?: Photo) {
   const ratio = photo?.width && photo.height ? photo.width / photo.height : 0;
@@ -22,6 +24,7 @@ export function PhotoGallery<T extends Photo>({
   page,
   onPageChange,
   renderPhoto,
+  wrapPhoto,
   renderThumbnail,
   onAddPhotos,
 }: {
@@ -29,6 +32,7 @@ export function PhotoGallery<T extends Photo>({
   page: number;
   onPageChange: (page: number) => void;
   renderPhoto: (photo: T, index: number, size: { width: number; height: number }) => ReactNode;
+  wrapPhoto?: (photo: T, index: number, picture: ReactNode) => ReactNode;
   renderThumbnail: (photo: T, index: number) => ReactNode;
   onAddPhotos?: () => void;
 }) {
@@ -38,10 +42,16 @@ export function PhotoGallery<T extends Photo>({
   const filmstrip = useRef<ScrollViewInstance>(null);
   const reduceMotion = useReducedMotion();
   const selected = Math.max(0, Math.min(photos.length - 1, page));
-  const aspectRatio = aspectOf(photos[selected]);
+  const current = photos[selected];
+  const aspectRatio = aspectOf(current);
   const imageWidth = width - 2 * Spacing.content;
-  const imageHeight = aspectRatio ? Math.min(imageWidth / aspectRatio, maxHeight) : maxHeight;
+  const imageHeight = !aspectRatio
+    ? maxHeight
+    : current.frame
+      ? fitWallFrame(current.frame, aspectRatio, { width: imageWidth, height: maxHeight }).height
+      : Math.min(imageWidth / aspectRatio, maxHeight);
   const filmstripOffset = Math.max(0, selected * 48 - (imageWidth - 44) / 2);
+  const pageHeight = wrapPhoto ? Math.max(imageHeight, 44) : imageHeight;
 
   useEffect(() => {
     gallery.current?.scrollTo({ x: selected * width, animated: !reduceMotion });
@@ -61,17 +71,29 @@ export function PhotoGallery<T extends Photo>({
         onMomentumScrollEnd={({ nativeEvent }) =>
           onPageChange(Math.max(0, Math.min(photos.length - 1, Math.round(nativeEvent.contentOffset.x / width))))
         }
-        style={{ height: imageHeight, overflow: "visible" }}
+        style={{ height: pageHeight, overflow: "visible" }}
       >
         {photos.map((photo, index) => {
           const ratio = aspectOf(photo);
-          const size = {
-            width: ratio ? Math.min(imageWidth, imageHeight * ratio) : imageWidth,
-            height: ratio ? Math.min(imageHeight, imageWidth / ratio) : imageHeight,
-          };
+          let picture: ReactNode;
+          if (photo.frame && ratio) {
+            const framed = fitWallFrame(photo.frame, ratio, { width: imageWidth, height: imageHeight });
+            const inset = wallFrameInset(photo.frame, framed.width);
+            picture = (
+              <WallFrame frame={photo.frame} {...framed}>
+                {renderPhoto(photo, index, { width: framed.width - inset * 2, height: framed.height - inset * 2 })}
+              </WallFrame>
+            );
+          } else {
+            const size = {
+              width: ratio ? Math.min(imageWidth, imageHeight * ratio) : imageWidth,
+              height: ratio ? Math.min(imageHeight, imageWidth / ratio) : imageHeight,
+            };
+            picture = <View style={[size, !!ratio && PaperShadow]}>{renderPhoto(photo, index, size)}</View>;
+          }
           return (
-            <View key={photo.id} style={[styles.page, { width, height: imageHeight }]}>
-              <View style={[size, !!ratio && PaperShadow]}>{renderPhoto(photo, index, size)}</View>
+            <View key={photo.id} style={[styles.page, { width, height: pageHeight }]}>
+              {wrapPhoto ? wrapPhoto(photo, index, picture) : picture}
             </View>
           );
         })}

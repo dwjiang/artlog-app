@@ -85,8 +85,17 @@ function FrameTexture({ frame, width, height, inset }: { frame: Frame; width: nu
           );
           canvas.saveLayer(paint);
         }
-        for (const { src, dest } of framePatches(asset.bounds, width, height, inset)) {
+        for (const { src, dest, mirror } of framePatches(asset.bounds, width, height, inset)) {
+          canvas.save();
+          if (mirror === "x") {
+            canvas.translate(dest.x * 2 + dest.width, 0);
+            canvas.scale(-1, 1);
+          } else if (mirror === "y") {
+            canvas.translate(0, dest.y * 2 + dest.height);
+            canvas.scale(1, -1);
+          }
           canvas.drawImageRectOptions(image, src, dest, FilterMode.Linear, MipmapMode.None);
+          canvas.restore();
         }
         if (asset.sculpted) canvas.restore();
       },

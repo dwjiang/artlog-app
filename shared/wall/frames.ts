@@ -21,3 +21,18 @@ export function wallFrameInset(frame: WallFrame, width: number) {
   const finish = WALL_FRAMES.find((item) => item.value === frame)!;
   return Math.min(finish.width, (finish.width * width) / FULL_FRAME_WIDTH);
 }
+
+/** The framed size of a picture as large as fits `room`, keeping the picture's proportions inside the border. */
+export function fitWallFrame(frame: WallFrame, aspectRatio: number, room: { width: number; height: number }) {
+  const borders = wallFrameInset(frame, FULL_FRAME_WIDTH) * 2;
+  const fullHeight = (FULL_FRAME_WIDTH - borders) / aspectRatio + borders;
+  // Below the full-width threshold, the picture and its borders scale together.
+  const widthAtHeight =
+    room.height < fullHeight
+      ? (FULL_FRAME_WIDTH * room.height) / fullHeight
+      : (room.height - borders) * aspectRatio + borders;
+  if (widthAtHeight <= room.width) return { width: widthAtHeight, height: room.height };
+  const { width } = room;
+  const inset = wallFrameInset(frame, width);
+  return { width, height: (width - inset * 2) / aspectRatio + inset * 2 };
+}

@@ -16,7 +16,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing, Typography } from "@/constants/theme";
 import type { PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
-import { useSocialSession } from "@/lib/social/use-social-session";
+import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
 import { LIMITS, normalizeSearch } from "@/shared/journal/limits";
 
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -24,8 +24,11 @@ import type { Id } from "../../../convex/_generated/dataModel";
 type ProfileId = Id<"profiles">;
 
 /** Profiles for the picked ids, from the friend list or, for people it no longer has, the last published post. */
-export function usePickedCompanions(ids: readonly ProfileId[], published: readonly PublicProfile[]) {
-  const session = useSocialSession();
+export function usePickedCompanions(
+  session: SocialSession,
+  ids: readonly ProfileId[],
+  published: readonly PublicProfile[],
+) {
   const friends = useFriends(session, session.profileId ?? undefined);
   const known = new Map([...published, ...(friends.data ?? [])].map((person) => [person.profileId, person]));
   return ids.flatMap((id) => known.get(id) ?? []);

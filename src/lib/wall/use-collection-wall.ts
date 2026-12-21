@@ -12,6 +12,7 @@ import { reportError } from "@/lib/observability";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { publishClaimedWall } from "./claimed-wall";
+import { useArtworkFrames } from "./use-artwork-frames";
 import { useWallRepository } from "./use-wall-repository";
 import type { WallDraft, WallPiece } from "./wall-layout";
 import type { OwnerWall } from "./wall-transport";
@@ -116,6 +117,8 @@ export function useCollectionWall(works: SavedWork[]) {
         }
       : null);
 
+  const frameOf = useArtworkFrames(owner, (state.layoutDraft ?? state.acknowledged)?.items);
+
   const albumPhotos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
   useEffect(() => {
     if (albumPhotos.error) reportError(albumPhotos.error, "wall.photos.load");
@@ -196,6 +199,7 @@ export function useCollectionWall(works: SavedWork[]) {
     profileRequired,
     refresh,
     draft,
+    frameOf,
     pieces,
   };
 }

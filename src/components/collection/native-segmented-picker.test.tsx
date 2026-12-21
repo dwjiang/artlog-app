@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import { dynamicTypeSizeCaps } from "@/components/dynamic-type-test-utils";
-import { CompactBarMaxTypeSize } from "@/constants/theme";
+import { CompactBarMaxTypeSize, Gallery } from "@/constants/theme";
 import { playSelectionHaptic } from "@/lib/ui/haptics";
 
 import { NativeSegmentedPicker } from "./native-segmented-picker";
@@ -29,6 +29,23 @@ it("keeps icon options labeled and exposes the selected visit view", async () =>
   );
   expect(screen.getByRole("button", { name: "List", selected: true })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Globe", selected: false })).toBeOnTheScreen();
+});
+
+it("uses darker unselected labels on a grouped track", async () => {
+  await render(
+    <NativeSegmentedPicker
+      grouped
+      label="Visibility"
+      value="private"
+      options={[
+        { value: "private", label: "Private" },
+        { value: "friends", label: "Friends" },
+      ]}
+      onChange={jest.fn()}
+    />,
+  );
+  expect(screen.getByText("Friends")).toHaveProp("textStyle", { color: Gallery.widgetCaption });
+  expect(screen.getByText("Private")).toHaveProp("textStyle", { color: Gallery.accent });
 });
 
 it("preserves selection and blocks changes while disabled", async () => {
