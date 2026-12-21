@@ -17,7 +17,7 @@ const run = (steps: Record<string, string>, overrides: Partial<CiRun> = {}): CiR
   jobs: [{ steps: Object.entries(steps).map(([name, conclusion]) => ({ name, conclusion })) }],
   ...overrides,
 });
-const waiting = run({ "Run npm test": "success", [compatStep]: "failure" });
+const waiting = run({ "Run npm run typecheck": "success", [compatStep]: "failure" });
 const releasedBefore = startedAt - hour;
 
 await test("re-checks a pull request blocked by installed builds once the App Store releases a newer version", () => {
@@ -31,7 +31,10 @@ await test("re-checks a blocked pull request on each scheduled run, when protect
 
 await test("leaves runs that other failures, success, or progress explain", () => {
   const later = startedAt + 48 * hour;
-  assert.equal(shouldRecheck(run({ "Run npm test": "failure", [compatStep]: "skipped" }), later, later), false);
+  assert.equal(
+    shouldRecheck(run({ "Run npm run typecheck": "failure", [compatStep]: "skipped" }), later, later),
+    false,
+  );
   assert.equal(shouldRecheck(run({ [compatStep]: "success" }, { conclusion: "success" }), later, later), false);
   assert.equal(shouldRecheck({ ...waiting, status: "in_progress", conclusion: "" }, later, later), false);
 });
@@ -106,7 +109,7 @@ await test("continues to the next head when one rerun fails and reports the fail
     if (args[0] === "pr") return JSON.stringify(pulls);
     if (args[1] === "list") return ciRuns(args);
     if (args[1] === "view") return JSON.stringify({ ...waiting, databaseId: Number(args[2]) });
-    assert.equal(args[1], "rerun");
+    assert.deepEqual(args, ["run", "rerun", args[2]]);
     attempted.push(args[2]);
     if (args[2] === "1") throw new Error("already running");
     return "";

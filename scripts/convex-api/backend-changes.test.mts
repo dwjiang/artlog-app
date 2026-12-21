@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const script = join(root, "scripts/convex-api/backend-changes.sh");
 const workflow = ".github/workflows/convex-deploy.yml";
+const ci = ".github/workflows/ci.yml";
 
 // GitHub's Ubuntu runner includes yq. Local development only needs it for these workflow tests.
 const skip = spawnSync("yq", ["--version"]).status !== 0 && "requires yq";
@@ -62,12 +63,11 @@ async function repository(t: TestContext) {
 
 await test("a refreshed merge accepts a new base but rejects a different head", { skip }, async (t) => {
   const { cwd, git } = await repository(t);
-  const ci = ".github/workflows/ci.yml";
   // GitHub cancels competing runs before the head check can reject a stale rerun.
   assert.match(workflowValue(ci, ".concurrency.group"), /github\.event\.pull_request\.head\.sha/);
-  const ref = workflowValue(ci, ".jobs.ci.steps[0].with.ref");
+  const ref = workflowValue(ci, ".jobs.checks.steps[0].with.ref");
   assert.match(ref, /github\.run_attempt > 1 && github\.ref/);
-  const verify = workflowValue(ci, ".jobs.ci.steps[] | select(.env.PR_HEAD) | .run");
+  const verify = workflowValue(ci, ".jobs.checks.steps[] | select(.env.PR_HEAD) | .run");
   const check = (head: string) =>
     spawnSync("bash", ["-e", "-c", verify], { cwd, env: { ...process.env, PR_HEAD: head } });
   git("checkout", "-qb", "topic");
@@ -95,4 +95,39 @@ await test("detects superseded backend files in either direction but allows app-
   assert.equal(changes("HEAD^1"), "convex/lib/query.ts");
   git("checkout", "--quiet", "--detach", "HEAD^1");
   assert.equal(changes("main"), "convex/lib/query.ts");
+});
+
+await test("the required check waits for every other CI job", { skip }, () => {
+  assert.equal(
+    workflowValue(ci, '.jobs.ci.needs | sort | join(" ")'),
+    workflowValue(ci, '.jobs | keys | map(select(. != "ci")) | sort | join(" ")'),
+  );
+});
+
+await test("skips test suites only when every changed file is documentation", { skip }, async (t) => {
+  const { cwd, git } = await repository(t);
+  const detect = workflowValue(ci, '.jobs.changes.steps[] | select(.id == "diff") | .run');
+  const output = join(cwd, ".git/output");
+  const code = async (base = "HEAD^1") => {
+    await writeFile(output, "");
+    const env = { ...process.env, BASE: base, GITHUB_OUTPUT: output };
+    assert.equal(spawnSync("bash", ["-e", "-c", detect], { cwd, env }).status, 0);
+    return (await readFile(output, "utf8")).trim();
+  };
+  const commit = async (files: string[]) => {
+    for (const file of files) {
+      await mkdir(dirname(join(cwd, file)), { recursive: true });
+      await writeFile(join(cwd, file), file);
+    }
+    git("add", ".");
+    git("commit", "-qm", "change");
+  };
+  await commit(["README.md", "docs/screenshots/app.jpg", "scripts/data/README.md"]);
+  assert.equal(await code(), "code=false");
+  assert.equal(await code("0".repeat(40)), "code=true");
+  await commit(["docs/guide.md", "src/app.ts"]);
+  assert.equal(await code(), "code=true");
+  git("mv", "src/app.ts", "docs/app.ts");
+  git("commit", "-qm", "move code into docs");
+  assert.equal(await code(), "code=true");
 });

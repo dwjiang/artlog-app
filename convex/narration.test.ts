@@ -106,6 +106,22 @@ async function setup({ researched = true } = {}) {
   };
   return { t, ...device, artworkId, fetcher, rows, files, render, args: { artworkId } };
 }
+// Module loads and hashing finish outside the fake clock, so time must keep advancing until a play settles.
+async function settle<T>(playing: Promise<T>): Promise<T> {
+  let settled = false;
+  const finish = () => {
+    settled = true;
+  };
+  playing.then(finish, finish);
+  await vi.waitFor(
+    async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(settled).toBe(true);
+    },
+    { timeout: 10_000 },
+  );
+  return playing;
+}
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -256,7 +272,7 @@ it("waits for research already in flight, such as a scan's, instead of starting 
     await ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, factSheetUpdatedAt: 5 });
   });
   await vi.advanceTimersByTimeAsync(3000);
-  expect((await waiting).sentences).toEqual(guideFixture);
+  expect((await settle(waiting)).sentences).toEqual(guideFixture);
   expect(searches(fetcher)).toBe(0);
 });
 
@@ -286,7 +302,7 @@ it("waits for another research run when it loses the claim after reading missing
     await ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, factSheetUpdatedAt: 5 });
   });
   await vi.advanceTimersByTimeAsync(3000);
-  expect(await waiting).toMatchObject({ sentences: guideFixture });
+  expect(await settle(waiting)).toMatchObject({ sentences: guideFixture });
 });
 
 it("narrates from its own research that outlasts the research wait instead of refusing while it finishes", async () => {
@@ -298,15 +314,7 @@ it("narrates from its own research that outlasts the research wait instead of re
     await ctx.runMutation(internal.docent.claim, { artworkId: id });
     await researching;
   });
-  let outcome: unknown;
-  void as.action(api.narration.render, args).then(
-    (audio) => {
-      outcome = audio;
-    },
-    (error: unknown) => {
-      outcome = error;
-    },
-  );
+  const playing = as.action(api.narration.render, args);
   await vi.waitFor(() => expect(research).toHaveBeenCalled());
   await vi.advanceTimersByTimeAsync(121_000);
   await t.run(async (ctx) => {
@@ -314,15 +322,7 @@ it("narrates from its own research that outlasts the research wait instead of re
     await ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, factSheetUpdatedAt: 5 });
   });
   finishResearch();
-  // Hashing stored speech completes outside the fake clock, so time advances until the play settles.
-  await vi.waitFor(
-    async () => {
-      await vi.advanceTimersByTimeAsync(250);
-      expect(outcome).toBeDefined();
-    },
-    { timeout: 10_000 },
-  );
-  expect(outcome).toMatchObject({ sentences: guideFixture });
+  expect(await settle(playing)).toMatchObject({ sentences: guideFixture });
 });
 
 it("tells a first play there is no guide when its research finds nothing to cite, then stops offering one", async () => {
@@ -781,7 +781,7 @@ it("takes over a shared generation once its owner releases it instead of waiting
   expect(fetcher).not.toHaveBeenCalled();
   await t.mutation(internal.narration.finish, { ...args, claim: "failing" });
   await vi.advanceTimersByTimeAsync(2000);
-  expect((await waiting).sentences).toEqual(guideFixture);
+  expect((await settle(waiting)).sentences).toEqual(guideFixture);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
@@ -819,7 +819,7 @@ it("takes over a generation whose owner stopped renewing its claim", async () =>
   await vi.advanceTimersByTimeAsync(179_000);
   expect(fetcher).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(5000);
-  expect((await waiting).sentences).toEqual(guideFixture);
+  expect((await settle(waiting)).sentences).toEqual(guideFixture);
 });
 
 // A claim whose script is written; the returned function appends a segment as `speak` would.
@@ -886,11 +886,15 @@ it("reports a listener left waiting behind a generation that keeps its claim wit
   const { as, args, artworkId, fetcher } = await setup();
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   expect((await as.mutation(internal.narration.claim, { ...args, claim: "stuck" })).owned).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  const timers = vi.getTimerCount();
   const waiting = as.action(api.narration.render, args).catch((error: unknown) => error);
+  // The listener must start polling before time advances, or the claim lapses before it gives up.
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(timers));
   await vi.advanceTimersByTimeAsync(100_000);
   await as.mutation(internal.narration.renewClaim, { ...args, claim: "stuck" });
   await vi.advanceTimersByTimeAsync(100_000);
-  expect(await waiting).toMatchObject({ data: { code: "narration_busy" } });
+  expect(await settle(waiting)).toMatchObject({ data: { code: "narration_busy" } });
   const [url, init] = fetcher.mock.calls.at(-1) as unknown as [string, RequestInit];
   expect(url).toContain("ingest.sentry.io");
   const event = JSON.parse(String(init.body).split("\n")[2]);

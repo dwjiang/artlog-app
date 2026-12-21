@@ -73,7 +73,8 @@ A push to `main` that changes the backend runs
 Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
 `convex-production` GitHub environment, which admits only `main`, then the deploy
 migrations below. [CI](../../.github/workflows/ci.yml) runs lint, typecheck,
-and every test suite on pull requests, plus
+and every test suite on pull requests, skipping the app and Convex suites when
+only documentation changes, plus
 [compatibility with installed builds](app-updates.md#breaking-backend-changes)
 when a pull request changes files the deploy workflow watches. That check can make the deploy
 raise the minimum iOS build first.
