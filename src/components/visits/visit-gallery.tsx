@@ -19,6 +19,7 @@ export function VisitGallerySearch({ value, onChangeText }: { value: string; onC
   return (
     <SearchField
       label="Search visit artworks"
+      variant="grouped"
       placeholder="Search this visit"
       value={value}
       showLabel={false}

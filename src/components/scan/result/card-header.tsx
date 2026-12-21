@@ -13,43 +13,23 @@ import type { WallFrame } from "@/shared/wall/frames";
 import type { ConfirmedSource } from "../../../../convex/lib/validators";
 import { ConfidenceChip } from "./confidence-chip";
 
-export type CardHeaderProps = {
-  /** The user's unpadded artwork preview. */
-  cropUri?: string;
-  artworkTitle?: string;
-  frame?: WallFrame;
-  loading?: boolean;
-  kind: ResultKind;
-  probability?: number;
-  source?: ConfirmedSource;
-  /** The owner chose the named work from the other matches. */
-  picked?: boolean;
-  onNotRight?: () => void;
-  /** Reopens the owner's confirmed details; replaces "Not right?" on a confirmed card. */
-  onEditDetails?: () => void;
-};
-
 export function CardHeader({
   cropUri,
   artworkTitle,
   frame,
   loading = false,
-  kind,
-  probability,
-  source,
-  picked = false,
-  onNotRight,
-  onEditDetails,
-}: CardHeaderProps) {
-  const correction = onEditDetails
-    ? { label: "Edit details", onPress: onEditDetails }
-    : onNotRight && { label: "Not right?", onPress: onNotRight };
-  const { fontScale } = useWindowDimensions();
+}: {
+  /** The user's unpadded artwork preview. */
+  cropUri?: string;
+  artworkTitle?: string;
+  frame?: WallFrame;
+  loading?: boolean;
+}) {
   const [viewing, setViewing] = useState(false);
   const [failedUri, setFailedUri] = useState<string>();
   const viewable = !!cropUri && failedUri !== cropUri;
   return (
-    <View style={styles.header}>
+    <>
       <ArtworkFrame
         uri={cropUri}
         frame={frame}
@@ -77,19 +57,42 @@ export function CardHeader({
           onClose={() => setViewing(false)}
         />
       )}
-      {kind !== "loading" && (
-        <View style={[styles.status, fontScale > 1.4 && styles.stackedStatus]}>
-          <ConfidenceChip kind={kind} probability={probability} source={source} picked={picked} />
-          {correction && (
-            // The row is as tall as the chip, which outgrows the link, so hiding the link during a save doesn't
-            // shift the card; the slop restores a 44-pt target.
-            <MotionPressable accessibilityRole="button" onPress={correction.onPress} hitSlop={CORRECTION_SLOP}>
-              <ThemedText variant="secondary" themeColor="accent">
-                {correction.label}
-              </ThemedText>
-            </MotionPressable>
-          )}
-        </View>
+    </>
+  );
+}
+
+export function CardStatus({
+  kind,
+  probability,
+  source,
+  picked,
+  onNotRight,
+  onEditDetails,
+}: {
+  kind: ResultKind;
+  probability?: number;
+  source?: ConfirmedSource;
+  /** The owner chose the named work from the other matches. */
+  picked?: boolean;
+  onNotRight?: () => void;
+  /** Reopens the owner's confirmed details; replaces "Not right?" on a confirmed card. */
+  onEditDetails?: () => void;
+}) {
+  const correction = onEditDetails
+    ? { label: "Edit details", onPress: onEditDetails }
+    : onNotRight && { label: "Not right?", onPress: onNotRight };
+  const { fontScale } = useWindowDimensions();
+  return (
+    <View style={[styles.status, fontScale > 1.4 && styles.stackedStatus]}>
+      <ConfidenceChip kind={kind} probability={probability} source={source} picked={picked} />
+      {correction && (
+        // The row is as tall as the chip, which outgrows the link, so hiding the link during a save doesn't
+        // shift the card; the slop restores a 44-pt target.
+        <MotionPressable accessibilityRole="button" onPress={correction.onPress} hitSlop={CORRECTION_SLOP}>
+          <ThemedText variant="secondary" themeColor="accent">
+            {correction.label}
+          </ThemedText>
+        </MotionPressable>
       )}
     </View>
   );
@@ -98,11 +101,13 @@ export function CardHeader({
 const CORRECTION_SLOP = { top: 12, bottom: 12, left: 8, right: 8 };
 
 const styles = StyleSheet.create({
-  header: { gap: Spacing.three, paddingHorizontal: Spacing.two },
   status: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: Spacing.two,
+    flexWrap: "wrap",
+    marginBottom: Spacing.one,
   },
   stackedStatus: { flexDirection: "column", alignItems: "flex-start" },
 });

@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/react-native";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 import type { ReactNode } from "react";
-import { Image, ScrollView, Text, type ScrollViewInstance } from "react-native";
+import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import { addArtworkPhoto } from "@/db/repos/artwork-album";
@@ -1085,10 +1085,13 @@ it("saves an empty wall’s wallpaper with Done and has no separate apply or can
   expect(screen.getByRole("button", { name: "Trellis" })).toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Done" }));
   await fireEvent.press(screen.getByRole("button", { name: "Done" }));
-  expect(screen.getByRole("button", { name: "Wall" })).toHaveStyle({
-    backgroundColor: "#6C2F2B",
-    experimental_backgroundImage: expect.stringContaining("linear-gradient"),
+  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
+  const wallpapers = screen.root!.queryAll((node) => {
+    const style = StyleSheet.flatten(node.props.style);
+    return style?.backgroundColor === "#6C2F2B" && !!style.experimental_backgroundImage;
   });
+  expect(wallpapers).toHaveLength(1);
+  expect(wallpapers[0]).toHaveStyle({ experimental_backgroundImage: expect.stringContaining("linear-gradient") });
 });
 
 it("shows a blank wall and opens Scan when there is no saved art", async () => {

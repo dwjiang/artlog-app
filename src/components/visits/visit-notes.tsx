@@ -1,14 +1,14 @@
 import { Host, Switch } from "@expo/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { AppState, StyleSheet, TextInput, View } from "react-native";
+import { AppState, StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { MotionPressable } from "@/components/motion-pressable";
 import { useRichTextInput } from "@/components/social/rich-text-input";
 import { TaggedText } from "@/components/social/tagged-text";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Spacing } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { patchVisit } from "@/db/repos/visits";
 import type { Visit } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
@@ -19,7 +19,7 @@ import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import { visitStyles as styles } from "./visit-ui";
+import { VisitNoteInput, visitStyles as styles } from "./visit-ui";
 
 type NotesVisit = Pick<Visit, "localId" | "owner" | "reflection" | "visibility">;
 export type VisitNotesHandle = { save: () => Promise<boolean>; text: () => string };
@@ -28,7 +28,6 @@ type VisitNotesProps = {
   /** Saves as the person types and on blur; off, the field stays open and saves only through the handle. */
   autoSave?: boolean;
   editable?: boolean;
-  grouped?: boolean;
   sharing?: { included: boolean; onChange: (included: boolean) => void };
   /** The friends picked for Went with, who lead the people offered for an @mention. */
   companionIds?: readonly Id<"profiles">[];
@@ -96,7 +95,6 @@ function NoteField({
   visit,
   autoSave = true,
   editable = true,
-  grouped = false,
   sharing,
   companionIds = [],
   onDraftChange,
@@ -178,7 +176,7 @@ function NoteField({
   });
 
   return (
-    <View style={{ gap: 8 }}>
+    <View style={sharing ? notes.sharing : styles.card}>
       <View style={notes.header}>
         {sharing ? (
           <Host
@@ -195,7 +193,7 @@ function NoteField({
             />
           </Host>
         ) : (
-          <Text accessibilityRole="header" style={grouped ? notes.title : styles.eyebrow}>
+          <Text accessibilityRole="header" style={styles.heading}>
             Notes
           </Text>
         )}
@@ -203,6 +201,7 @@ function NoteField({
           <GalleryButton
             label={editing ? "Done" : draft ? "Edit" : "Add"}
             accessibilityLabel={editing ? "Save note" : draft ? "Edit note" : "Add a note"}
+            fullWidth={false}
             disabled={!editable}
             onPress={() => {
               if (editing) void persist(latest.current);
@@ -215,12 +214,7 @@ function NoteField({
         <Text style={styles.caption}>Your note and any edits stay in your journal.</Text>
       ) : editing ? (
         <>
-          <TextInput
-            keyboardAppearance="light"
-            selectionColor={Gallery.accent}
-            placeholderTextColor={Gallery.muted}
-            accessibilityLabel="Notes"
-            placeholder="Add a note about this visit…"
+          <VisitNoteInput
             onFocus={() => {
               latest.current.focused = true;
             }}
@@ -230,13 +224,11 @@ function NoteField({
               if (autoSave) void persist(latest.current);
             }}
             autoFocus={autoSave}
-            multiline
-            style={[styles.input, styles.reflection, grouped && notes.card]}
           />
           {tagging.suggestions}
         </>
       ) : draft ? (
-        <TaggedText selectable style={[styles.body, grouped && notes.card]}>
+        <TaggedText selectable style={notes.body}>
           {draft}
         </TaggedText>
       ) : (
@@ -247,7 +239,7 @@ function NoteField({
           disabled={!editable}
           onPress={() => setEditing(true)}
         >
-          <Text style={[styles.caption, grouped && notes.card]}>No notes yet.</Text>
+          <Text style={[notes.body, styles.caption]}>No notes yet.</Text>
         </MotionPressable>
       )}
       {error && (
@@ -270,15 +262,12 @@ function NoteField({
 }
 
 const notes = StyleSheet.create({
-  title: { fontSize: 20, lineHeight: 25, fontWeight: "600", color: Gallery.ink },
-  card: {
-    borderWidth: 0,
-    borderRadius: Radius.panel,
-    backgroundColor: Gallery.surface,
-    padding: Spacing.three,
-    minHeight: 104,
-    fontSize: 17,
-    lineHeight: 24,
+  body: { minHeight: 56 },
+  sharing: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Gallery.separator,
+    paddingTop: Spacing.two,
+    gap: Spacing.one,
   },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" },
 });

@@ -303,9 +303,12 @@ it("keeps the full header when switching between Wall and Visits", async () => {
     screen.getByText("Friendship controls"),
   ];
   header().forEach((element) => expect(element).toBeOnTheScreen());
+  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  expect(screen.getByRole("button", { name: "Visits" })).toBeSelected();
   header().forEach((element) => expect(element).toBeOnTheScreen());
   await fireEvent.press(screen.getByRole("button", { name: "Wall" }));
+  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
   header().forEach((element) => expect(element).toBeOnTheScreen());
 });
 
@@ -376,13 +379,23 @@ it("blocks from the header menu, then hides the wall, visits, and In common unti
   expect(mockUnblock).toHaveBeenCalledWith(expect.objectContaining({ profileId: "friend" }), 3);
 });
 
-it("uses the same shared visit card as Home", async () => {
+it("credits the author when the profile belongs to a companion on the visit", async () => {
+  mockVisits = [{ ...visit, author: friendRow("Ana"), companions: [mockPerson] }];
+  await render(<ProfileScreen profileId="friend" />);
+  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  expect(screen.getByText("Ana")).toBeOnTheScreen();
+  expect(screen.getByText("Sep 12, 2026 · New York")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "View Ana’s profile" }));
+  expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ params: { profileId: "ana" } }));
+});
+
+it("shows the visit date and city above the museum without repeating the profile name", async () => {
   mockVisits = [visit];
   await render(<ProfileScreen profileId="friend" />);
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  expect(screen.getByText("Museum of Modern Art · New York")).toBeOnTheScreen();
-  expect(screen.getByLabelText("Sep 12, 2026")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "View Jamie Chen’s profile" })).toBeOnTheScreen();
+  expect(screen.getByText("Museum of Modern Art")).toBeOnTheScreen();
+  expect(screen.getByText("Sep 12, 2026 · New York")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "View Jamie Chen’s profile" })).toBeNull();
   expect(screen.getByRole("button", { name: "More options" })).toBeOnTheScreen();
 });
 

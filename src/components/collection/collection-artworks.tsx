@@ -1,8 +1,10 @@
+import { Host, Icon } from "@expo/ui";
+import { contentShape, frame, shapes } from "@expo/ui/swift-ui/modifiers";
 import { Link, router } from "expo-router";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { View, useWindowDimensions, type ViewStyle } from "react-native";
 
-import { ChoiceMenu } from "@/components/choice-menu";
+import { NativeChoiceMenu } from "@/components/choice-menu";
 import { SearchEmptyState } from "@/components/empty-state";
 import { CollectionEmptyState } from "@/components/guest/collection-empty-state";
 import { VisitSkeleton } from "@/components/loading-skeleton";
@@ -10,51 +12,46 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { SocialState } from "@/components/social/social-state";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
-import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { filterWorks } from "@/lib/collection/search";
 import type { useCollectionData } from "@/lib/collection/use-collection-data";
 import { addBreadcrumb } from "@/lib/observability";
-import { gridColumns } from "@/lib/ui/grid-columns";
-import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { sectionWorksByArtist } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 
+import {
+  ArtworkGridContent,
+  ArtworkSearch,
+  ArtworkTotal,
+  artworkGridGap,
+  useArtworkGrid,
+  useArtworkPhoto,
+} from "./artwork-grid";
 import { GalleryButton } from "./gallery-button";
 import { savedWorkActions } from "./saved-work-actions";
 import { SavedWorkImage } from "./saved-work-image";
 import { WorkLink } from "./work-link";
 
 type Work = ReturnType<typeof useCollectionData>["works"][number];
-type Row =
-  | { key: string; kind: "element"; element: ReactElement }
-  | { key: string; kind: "artist"; title: string }
-  | { key: string; kind: "works"; works: Work[] };
+type Row = { key: string; kind: "artist"; title: string } | { key: string; kind: "works"; works: Work[] };
 
 export function CollectionArtworks({
   works,
   loading,
   error,
-  search,
-  header,
-  onClearSearch,
   onRetry,
 }: Pick<ReturnType<typeof useCollectionData>, "works" | "loading" | "error"> & {
-  search: string;
-  header?: ReactElement;
-  onClearSearch?: () => void;
   onRetry?: () => void;
 }) {
   const wall = useCollectionWall(works);
-  const { fontScale } = useWindowDimensions();
-  const width = useSafeAreaWidth();
+  const { columns, tileWidth } = useArtworkGrid();
+  const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"recent" | "artist">("recent");
   useWallFocusRefresh(wall);
   const filtered = filterWorks(works, search);
-  const columns = gridColumns(2, width, fontScale);
   const filtering = search.trim().length > 0;
   const results =
     filtered.length === 0 ? "0" : filtered.length < 25 ? "1-24" : filtered.length < 100 ? "25-99" : "100+";
@@ -64,7 +61,6 @@ export function CollectionArtworks({
     layoutBreadcrumbs.current += 1;
     addBreadcrumb("collection.artworks.layout", { sort, filtering, results, columns });
   }, [sort, filtering, results, columns, loading, error]);
-  const tileWidth = Math.max(1, (width - 40 - (columns - 1) * 14) / columns);
   const rows: Row[] = [];
   function addWorks(items: Work[]) {
     for (let index = 0; index < items.length; index += columns) {
@@ -77,25 +73,6 @@ export function CollectionArtworks({
     }
   }
   const initialLoading = loading && !error && works.length === 0;
-  if (!initialLoading && works.length > 0) {
-    rows.push({
-      key: "sort",
-      kind: "element",
-      element: (
-        <View style={{ paddingHorizontal: 20, paddingVertical: 6, flexDirection: "row", justifyContent: "flex-end" }}>
-          <ChoiceMenu
-            label="Sort by"
-            value={sort}
-            onChange={setSort}
-            options={[
-              { value: "recent", label: "Recent" },
-              { value: "artist", label: "Artist" },
-            ]}
-          />
-        </View>
-      ),
-    });
-  }
   if (sort === "artist") {
     for (const section of sectionWorksByArtist(filtered, columns)) {
       if (section.title) rows.push({ key: `artist:${section.key}`, kind: "artist", title: section.title });
@@ -116,8 +93,9 @@ export function CollectionArtworks({
   ) : search.trim() ? (
     <SearchEmptyState
       title="No artworks found."
-      detail="Try another title, artist, or place."
-      onClear={() => onClearSearch?.()}
+      detail="Try another title, artist, date, or place."
+      clearLabel="Reset search"
+      onClear={() => setSearch("")}
     />
   ) : (
     <CollectionEmptyState kind="artworks" />
@@ -133,14 +111,43 @@ export function CollectionArtworks({
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingBottom: empty ? 0 : 28 }}
-      ListHeaderComponent={header}
+      ListHeaderComponent={
+        <View style={{ paddingHorizontal: Spacing.three }}>
+          <ArtworkSearch
+            search={search}
+            onChange={setSearch}
+            placeholder="Title, artist, date or place"
+            active={sort !== "recent"}
+          >
+            <Host matchContents colorScheme="light" ignoreSafeArea="all">
+              <NativeChoiceMenu
+                label="Sort by"
+                value={sort}
+                onChange={setSort}
+                options={[
+                  { value: "recent", label: "Recently Saved" },
+                  { value: "artist", label: "Artist" },
+                ]}
+              >
+                <Icon
+                  name="arrow.up.arrow.down"
+                  size={20}
+                  color={sort === "recent" ? Gallery.accent : Gallery.surface}
+                  modifiers={[frame({ width: 46, height: 46 }), contentShape(shapes.circle())]}
+                />
+              </NativeChoiceMenu>
+            </Host>
+          </ArtworkSearch>
+        </View>
+      }
       ListFooterComponent={
         <>
           {empty}
+          <ArtworkTotal count={filtered.length} />
           {!wall.signedIn && works.length > 0 && (
             <View
               style={{
-                padding: 20,
+                padding: Spacing.three,
                 gap: 6,
                 borderTopWidth: 0.5,
                 borderColor: Gallery.softBorder,
@@ -155,14 +162,13 @@ export function CollectionArtworks({
         </>
       }
       renderItem={({ item }) => {
-        if (item.kind === "element") return item.element;
         if (item.kind === "artist") {
           return (
             <Text
               variant="section"
               accessibilityRole="header"
               style={{
-                paddingHorizontal: 20,
+                paddingHorizontal: Spacing.three,
                 paddingVertical: 12,
                 color: Gallery.ink,
               }}
@@ -175,8 +181,8 @@ export function CollectionArtworks({
           <View
             style={{
               flexDirection: "row",
-              gap: 14,
-              paddingHorizontal: 20,
+              gap: artworkGridGap,
+              paddingHorizontal: Spacing.three,
               paddingBottom: 22,
             }}
           >
@@ -196,9 +202,6 @@ export function CollectionArtworks({
   );
 }
 
-// Tall photos stop at this height-to-width ratio so one portrait doesn't stretch its row.
-const MAX_TILE_RATIO = 1.18;
-
 /** A saved work in a grid: your photo, title and artist, opening the saved page. */
 export function ArtworkTile({
   work,
@@ -212,41 +215,13 @@ export function ArtworkTile({
   /** A long press previews the photo with the saved page's actions. */
   menu?: boolean;
 }) {
-  const [photo, setPhoto] = useState<{ path: string; aspect: number }>();
-  const aspect = photo && photo.path === work.cropPath ? photo.aspect : 1;
-  const height = Math.min(width / aspect, width * MAX_TILE_RATIO);
-  const style = { width, gap: 8 };
-  const content = (
-    <>
-      <SavedWorkImage
-        contain
-        path={work.cropPath}
-        syncing={cropSyncing(work)}
-        title={work.title}
-        style={{ width: height * aspect, height }}
-        onLoad={(size) => {
-          if (work.cropPath) setPhoto({ path: work.cropPath, aspect: size.width / size.height });
-        }}
-      />
-      <View style={{ gap: 2 }}>
-        <Text variant="secondary" style={{ fontWeight: "600" }}>
-          {work.title}
-        </Text>
-        <Text variant="metadata" themeColor="textSecondary">
-          {work.artist || "Artist unknown"}
-        </Text>
-        {hung && (
-          <Text variant="metadata" themeColor="textSecondary">
-            On your wall
-          </Text>
-        )}
-      </View>
-    </>
-  );
+  const photo = useArtworkPhoto(work.cropPath, width);
+  const style = { width, gap: Spacing.two };
+  const content = <ArtworkGridContent work={work} photo={photo} status={hung ? "On your wall" : undefined} />;
   return menu ? (
     // Link lays out its native menu beside its trigger; keep both inside one grid cell.
     <View style={{ width }}>
-      <WorkMenuLink work={work} aspect={aspect} style={style}>
+      <WorkMenuLink work={work} aspect={photo.aspect} style={style}>
         {content}
       </WorkMenuLink>
     </View>

@@ -51,7 +51,7 @@ export function PhotoGallery<T extends Photo>({
       ? fitWallFrame(current.frame, aspectRatio, { width: imageWidth, height: maxHeight }).height
       : Math.min(imageWidth / aspectRatio, maxHeight);
   const filmstripOffset = Math.max(0, selected * 48 - (imageWidth - 44) / 2);
-  const pageHeight = wrapPhoto ? Math.max(imageHeight, 60) : imageHeight;
+  const pageHeight = wrapPhoto ? Math.max(imageHeight, 44) : imageHeight;
 
   useEffect(() => {
     gallery.current?.scrollTo({ x: selected * width, animated: !reduceMotion });

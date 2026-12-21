@@ -24,7 +24,7 @@ export function SearchField({
   label: string;
   placeholder?: string;
   showLabel?: boolean;
-  variant?: "default" | "capsule";
+  variant?: "default" | "capsule" | "grouped";
   onChange: (value: string) => void;
   onClear: () => void;
   editable?: boolean;
@@ -35,7 +35,14 @@ export function SearchField({
   return (
     <View style={[{ gap: Spacing.two }, style]}>
       {showLabel && <ThemedText variant="metadata">{label}</ThemedText>}
-      <View style={[styles.field, variant === "capsule" && styles.capsule, focused && styles.focused]}>
+      <View
+        style={[
+          styles.field,
+          variant !== "default" && styles.capsule,
+          variant === "grouped" && styles.grouped,
+          focused && styles.focused,
+        ]}
+      >
         <Image
           source="sf:magnifyingglass"
           tintColor={Gallery.muted}
@@ -96,6 +103,7 @@ const styles = StyleSheet.create({
     backgroundColor: Gallery.surface,
   },
   capsule: { backgroundColor: Gallery.fill, borderColor: "transparent", borderRadius: Radius.full },
+  grouped: { backgroundColor: Gallery.surface, paddingLeft: Spacing.three },
   focused: { borderColor: Gallery.accent },
   input: {
     flex: 1,

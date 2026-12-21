@@ -5,10 +5,16 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { readPhotoDraft, updatePhotoSession } from "@/lib/capture/photo-draft";
 import type { SaveResultInput } from "@/lib/result/save";
-import { canSave } from "@/lib/result/snapshot";
+import { draftFromCandidate, type SnapshotDraft } from "@/lib/result/snapshot";
 
-export function CapturePhotosButton({ input, disabled }: { input: SaveResultInput; disabled?: boolean }) {
-  const { photoCount, open, unavailable } = useCapturePhotos(input, disabled);
+type CapturePhotosProps = {
+  input?: Omit<SaveResultInput, "draft">;
+  disabled: boolean;
+  readDraft: () => SnapshotDraft | null;
+};
+
+export function CapturePhotosButton(props: CapturePhotosProps) {
+  const { photoCount, open, unavailable } = useCapturePhotos(props);
   return (
     <GalleryButton
       label={photoCount > 1 ? `${photoCount} photos · Add or review` : "Add photos"}
@@ -19,7 +25,7 @@ export function CapturePhotosButton({ input, disabled }: { input: SaveResultInpu
   );
 }
 
-export function useCapturePhotos(input?: SaveResultInput, disabled = false) {
+export function useCapturePhotos({ input, disabled, readDraft }: CapturePhotosProps) {
   const owner = useLocalOwner();
   const path = input?.capture.photoPath;
   const [added, setAdded] = useState(0);
@@ -30,17 +36,19 @@ export function useCapturePhotos(input?: SaveResultInput, disabled = false) {
   );
   return {
     photoCount: added + 1,
-    unavailable: disabled || !input || !canSave(input.draft),
+    unavailable: disabled || !input,
     open: () => {
       if (!input || !path) return;
-      updatePhotoSession(owner, path, { saveInput: input });
+      const draft = readDraft();
+      const saveInput = draft ? { ...input, draft } : { ...input, draft: draftFromCandidate(), view: undefined };
+      updatePhotoSession(owner, path, { saveInput });
       router.push({
         pathname: "/add-photos",
         params: {
           draftId: path,
-          title: input.draft.title,
-          objectId: input.view?.primary?.objectId,
-          visitId: input.capture.visitLocalId ?? undefined,
+          title: saveInput.draft.title,
+          objectId: saveInput.view?.primary?.objectId,
+          visitId: saveInput.capture.visitLocalId ?? undefined,
         },
       });
     },

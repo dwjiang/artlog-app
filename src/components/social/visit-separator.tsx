@@ -1,7 +1,11 @@
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
-import { Spacing } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 
 export function VisitSeparator() {
-  return <View style={{ height: Spacing.compact }} />;
+  return (
+    <View style={{ backgroundColor: Gallery.surface, paddingHorizontal: Spacing.content }}>
+      <View style={{ backgroundColor: Gallery.separator, height: StyleSheet.hairlineWidth }} />
+    </View>
+  );
 }

@@ -9,7 +9,6 @@ import { playToggleHaptic } from "@/lib/ui/haptics";
 
 import { VisitSymbol } from "./visit-ui";
 
-// A border and checkmark distinguish selection without relying on color.
 export function ShareTileImage({
   size,
   selected,
@@ -24,8 +23,8 @@ export function ShareTileImage({
   return (
     <View style={[styles.stage, { width: size, height: size }]}>
       {children}
-      <View pointerEvents="none" style={[styles.edge, selected ? styles.edgeOn : styles.veil]} />
-      <PopInBadge on={selected} style={styles.badge}>
+      <View pointerEvents="none" style={styles.badge} />
+      <PopInBadge on={selected} style={[styles.badge, styles.checked]}>
         {badge}
       </PopInBadge>
     </View>
@@ -92,12 +91,8 @@ export function ShareArtworkTile({
         >
           <SavedWorkImage contain={included} path={path} title={title} style={{ width: size, height: size }} />
         </ShareTileImage>
-        <Text numberOfLines={2} style={[styles.title, !included && styles.dim]}>
-          {title}
-        </Text>
-        <Text numberOfLines={1} style={[styles.artist, !included && styles.dim]}>
-          {artist || "Artist unknown"}
-        </Text>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.artist}>{artist || "Artist unknown"}</Text>
       </Pressable>
       {included && photos.total > 0 && (
         <Pressable
@@ -105,7 +100,6 @@ export function ShareArtworkTile({
           accessibilityLabel={`Choose photos for ${title}, ${photos.chosen} of ${photos.total} selected`}
           accessibilityState={{ disabled }}
           disabled={disabled}
-          hitSlop={{ top: 6, bottom: 12, left: 8, right: 8 }}
           onPress={onChoosePhotos}
           style={styles.photosLink}
         >
@@ -126,29 +120,25 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  edge: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: Radius.thumbnail },
-  edgeOn: { borderWidth: 2, borderColor: Gallery.ink },
-  veil: {
-    backgroundColor: "rgba(252, 252, 249, 0.62)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.controlBorder,
-  },
   badge: {
     position: "absolute",
-    top: 8,
-    left: 8,
-    minWidth: 24,
-    height: 24,
-    paddingHorizontal: 7,
-    borderRadius: 12,
-    backgroundColor: Gallery.highlight,
+    top: 6,
+    right: 6,
+    minWidth: 26,
+    minHeight: 26,
+    paddingHorizontal: 3,
+    borderRadius: Radius.full,
+    borderWidth: 2,
+    borderColor: Gallery.surface,
+    backgroundColor: "rgba(27, 37, 49, 0.35)",
+    boxShadow: "0 1px 3px rgba(0,0,0,0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { fontSize: 12, lineHeight: 16, fontWeight: "600", color: Gallery.ink, fontVariant: ["tabular-nums"] },
+  checked: { backgroundColor: Gallery.accent },
+  badgeText: { fontSize: 13, lineHeight: 17, fontWeight: "600", color: Gallery.surface, fontVariant: ["tabular-nums"] },
   title: { fontSize: 15, lineHeight: 21, fontWeight: "600", color: Gallery.ink, marginTop: 8 },
   artist: { fontSize: 13, lineHeight: 18, color: Gallery.muted, marginTop: 2 },
-  dim: { opacity: 0.5 },
-  photosLink: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 3, minHeight: 20 },
-  photosText: { fontSize: 13, lineHeight: 18, color: Gallery.accent },
+  photosLink: { flexDirection: "row", alignItems: "center", gap: 3, minHeight: 44 },
+  photosText: { flexShrink: 1, fontSize: 13, lineHeight: 18, color: Gallery.accent },
 });

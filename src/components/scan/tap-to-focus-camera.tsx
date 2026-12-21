@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { cubicBezier } from "react-native-reanimated";
-import { Camera, type CameraRef, type CameraViewProps } from "react-native-vision-camera";
+import {
+  Camera,
+  useCameraDevices,
+  type CameraDevice,
+  type CameraRef,
+  type CameraViewProps,
+} from "react-native-vision-camera";
 
 import { Colors, Motion } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -33,11 +39,30 @@ const settle = {
   "12%": { opacity: 1, transform: [{ scale: 1 }] },
 };
 
+// The main lens on recent Pro iPhones cannot focus on subjects as close as a label or a small work. A back device that
+// pairs it with an autofocusing ultra-wide hands those subjects to the ultra-wide, as the Camera app's macro mode does;
+// it opens zoomed to its first lens switch so the view matches the main lens. Fixed-focus ultra-wides gain nothing, so
+// those phones, and phones without one, keep the main lens alone.
+function closeFocusBackCamera(devices: CameraDevice[]) {
+  for (const type of ["dual-wide", "triple"]) {
+    const device = devices.find((candidate) => candidate.position === "back" && candidate.type === type);
+    const mainLensZoom = device?.zoomLensSwitchFactors[0];
+    const ultraWideFocuses = device?.physicalDevices.some(
+      (lens) => lens.type === "ultra-wide-angle" && lens.supportsFocusMetering,
+    );
+    if (device && mainLensZoom && ultraWideFocuses) return { device, zoom: mainLensZoom };
+  }
+  return { device: "back" as const, zoom: undefined };
+}
+
 /**
- * A full-bleed camera preview that focuses and meters where it is tapped, as the Camera app does. Overlays above it
- * must let taps through (`box-none`) wherever they draw nothing.
+ * A full-bleed back camera preview that focuses and meters where it is tapped, as the Camera app does. Overlays above
+ * it must let taps through (`box-none`) wherever they draw nothing.
  */
-export function TapToFocusCamera(props: Omit<CameraViewProps, "ref" | "style" | "onSubjectAreaChanged">) {
+export function TapToFocusCamera(
+  props: Omit<CameraViewProps, "ref" | "style" | "onSubjectAreaChanged" | "device" | "zoom">,
+) {
+  const { device, zoom } = closeFocusBackCamera(useCameraDevices());
   useCameraLifecycle(props.isActive);
   const camera = useRef<CameraRef>(null);
   const currentRequest = useRef<symbol>(undefined);
@@ -57,8 +82,7 @@ export function TapToFocusCamera(props: Omit<CameraViewProps, "ref" | "style" | 
     },
     [],
   );
-  // A stopped session drops its pending request but keeps the tapped point: VisionCamera never resets the device's
-  // focus point on restart, so the next subject-area change still has to return focus to the center.
+  // A stopped session drops its pending request; the restart returns focus to automatic.
   useEffect(
     () => () => {
       currentRequest.current = undefined;
@@ -106,9 +130,14 @@ export function TapToFocusCamera(props: Omit<CameraViewProps, "ref" | "style" | 
     >
       <Camera
         {...props}
+        device={device}
+        zoom={zoom}
         onStarted={() => {
           lastSessionEvent.current = "started";
           startup.current?.();
+          // Every camera screen shares the lens, and VisionCamera never resets its metering on start. A screen that
+          // stopped mid-request can leave one-shot focus and exposure, which hold their first result until a tap.
+          resetFocus();
           props.onStarted?.();
         }}
         onStopped={() => {
@@ -119,7 +148,7 @@ export function TapToFocusCamera(props: Omit<CameraViewProps, "ref" | "style" | 
           props.onError
             ? (error) => {
                 startup.current?.();
-                recordCameraFailure(props, lastSessionEvent.current);
+                recordCameraFailure({ device, isActive: props.isActive }, lastSessionEvent.current);
                 props.onError?.(error);
               }
             : undefined

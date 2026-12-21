@@ -173,14 +173,16 @@ export function SearchEmptyState({
   title = "No results found.",
   detail,
   onClear,
+  clearLabel = "Clear search",
 }: {
   title?: string;
   detail: string;
+  clearLabel?: string;
   onClear?: () => void;
 }) {
   return (
     <EmptyState title={title} detail={detail} visual={<EmptySymbol name="magnifyingglass" size={132} />}>
-      {onClear && <GalleryButton label="Clear search" variant="filled" fullWidth onPress={onClear} />}
+      {onClear && <GalleryButton label={clearLabel} variant="filled" fullWidth onPress={onClear} />}
     </EmptyState>
   );
 }

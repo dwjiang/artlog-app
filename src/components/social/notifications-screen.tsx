@@ -7,7 +7,7 @@ import { AppState, StyleSheet, View } from "react-native";
 import { DisplayMedia } from "@/components/artwork/display-media";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ImagePlaceholder } from "@/components/image-placeholder";
-import { ListSkeleton } from "@/components/loading-skeleton";
+import { Ghost, ListSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaSectionList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
@@ -84,7 +84,11 @@ export function NotificationsScreen() {
   return (
     <SafeAreaSectionList
       style={socialStyles.root}
-      contentContainerStyle={[socialStyles.content, empty && { paddingBottom: 0 }]}
+      contentContainerStyle={[
+        socialStyles.content,
+        empty && { paddingBottom: 0 },
+        !ready && { paddingTop: Spacing.six },
+      ]}
       contentInsetAdjustmentBehavior="automatic"
       bounces={!empty}
       sections={ready ? sections : []}
@@ -108,6 +112,7 @@ export function NotificationsScreen() {
       ListEmptyComponent={
         !ready ? (
           <SocialGate
+            card
             session={session}
             context="account"
             signedOut={{
@@ -127,7 +132,12 @@ export function NotificationsScreen() {
       ListFooterComponent={
         ready && !list.done ? (
           items.length === 0 && !list.error ? (
-            <ListSkeleton label="Loading notifications…" avatar />
+            <View style={{ paddingHorizontal: Spacing.three, gap: Spacing.compact, paddingTop: Spacing.two }}>
+              <Ghost width={60} height={20} />
+              <ListSkeleton label="Loading notifications…" rows={2} avatar card />
+              <Ghost width={78} height={20} />
+              <ListSkeleton label="Loading earlier notifications…" rows={3} avatar card />
+            </View>
           ) : (
             <PageFooter {...list} count={items.length} noun="notifications" />
           )
@@ -177,6 +187,7 @@ function NotificationRow({
   const router = useRouter();
   const [first] = row;
   const age = notificationAge(first.createdAt, now);
+  const pending = first.kind === "friendRequest" && first.relationship.state === "pending";
   const segments = sentence(row);
   const quote =
     first.kind === "visitComment" || first.kind === "visitMention" || first.kind === "commentMention"
@@ -199,7 +210,7 @@ function NotificationRow({
     }
   };
   const time = (
-    <Text style={styles.time} accessible={false}>
+    <Text style={styles.muted} accessible={false}>
       {age.short}
     </Text>
   );
@@ -243,22 +254,20 @@ function NotificationRow({
                 text
               ),
             )}
-            {!quote && <> {time}</>}
+            {!quote && !pending && <> {time}</>}
           </Text>
           {quote && (
-            <>
-              <Text style={styles.text} numberOfLines={2}>
-                {quote}
-              </Text>
-              {time}
-            </>
+            <Text style={styles.muted} numberOfLines={2}>
+              {quote}
+            </Text>
           )}
+          {(quote || pending) && time}
         </View>
         {"venue" in first && (
           <VisitThumbnail media={first.media} label={first.artworkTitle ?? first.venue} token={session.token} />
         )}
       </MotionPressable>
-      {first.kind === "friendRequest" && first.relationship.state === "pending" && (
+      {pending && (
         <View style={styles.controls}>
           <CompactFriendshipControls
             declinable
@@ -307,18 +316,16 @@ const styles = StyleSheet.create({
   panel: { marginHorizontal: Spacing.three, backgroundColor: Gallery.surface },
   ...PanelCorners,
   row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.compact,
+    gap: Spacing.two,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.compact,
   },
-  main: { flex: 1, flexDirection: "row", alignItems: "flex-start", gap: Spacing.compact },
+  main: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.compact },
   body: { flex: 1, gap: Spacing.half },
   text: { ...Typography.secondary, color: Gallery.ink },
   bold: { fontWeight: "600" },
-  time: { ...Typography.secondary, color: Gallery.muted },
-  controls: { marginRight: -Spacing.two },
+  muted: { ...Typography.secondary, color: Gallery.muted },
+  controls: { marginLeft: LEAD + Spacing.compact, alignItems: "flex-start" },
   pair: { width: LEAD, height: LEAD },
   pairNext: {
     position: "absolute",

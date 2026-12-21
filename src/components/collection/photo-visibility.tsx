@@ -1,6 +1,9 @@
+import { Image } from "expo-image";
+import { View } from "react-native";
+
 import { TextSkeleton } from "@/components/loading-skeleton";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { useLocalOwner, useServerScope } from "@/lib/account/owner-store";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
@@ -12,7 +15,7 @@ export function PhotoVisibility({ savedId, photoId }: { savedId: string; photoId
   return owner.startsWith("account:") ? (
     <PublishedPhotoVisibility key={`${owner}:${savedId}`} savedId={savedId} photoId={photoId} />
   ) : (
-    <VisibilityLabel>This photo is private.</VisibilityLabel>
+    <PrivatePhotoLabel />
   );
 }
 
@@ -25,7 +28,7 @@ function PublishedPhotoVisibility({ savedId, photoId }: { savedId: string; photo
     session.key,
   );
   if (session.status === "profile-required") {
-    return <VisibilityLabel>This photo is private.</VisibilityLabel>;
+    return <PrivatePhotoLabel />;
   }
   if (session.offline || session.error || visibility.error) {
     return <VisibilityLabel>Photo visibility unavailable. Connect to check where it is shared.</VisibilityLabel>;
@@ -40,18 +43,25 @@ function PublishedPhotoVisibility({ savedId, photoId }: { savedId: string; photo
     wall ? `${wall} public wall ${wall === 1 ? "placement" : "placements"}` : "",
     visits ? `${visits} shared ${visits === 1 ? "visit" : "visits"}` : "",
   ].filter(Boolean);
+  return parts.length > 0 ? (
+    <VisibilityLabel>{parts.join(" · ")}. Other photos have their own sharing choices.</VisibilityLabel>
+  ) : (
+    <PrivatePhotoLabel />
+  );
+}
+
+function PrivatePhotoLabel() {
   return (
-    <VisibilityLabel>
-      {parts.length > 0
-        ? `${parts.join(" · ")}. Other photos have their own sharing choices.`
-        : "This photo is private."}
-    </VisibilityLabel>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: Spacing.two }}>
+      <Image source="sf:lock" accessibilityElementsHidden tintColor={Gallery.muted} style={{ width: 15, height: 15 }} />
+      <VisibilityLabel>This photo is private.</VisibilityLabel>
+    </View>
   );
 }
 
 function VisibilityLabel({ children }: { children: React.ReactNode }) {
   return (
-    <Text selectable style={{ color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
+    <Text selectable style={{ flexShrink: 1, color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
       {children}
     </Text>
   );

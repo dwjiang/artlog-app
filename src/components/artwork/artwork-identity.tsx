@@ -13,6 +13,7 @@ export function ArtworkIdentity({
   medium,
   institution,
   onOpenArtist,
+  beforeTitle,
   headingRef,
   onHeadingLayout,
   selectable,
@@ -25,6 +26,7 @@ export function ArtworkIdentity({
   institution?: string;
   /** Makes the artist's name a link. */
   onOpenArtist?: () => void;
+  beforeTitle?: ReactNode;
   headingRef?: Ref<ComponentRef<typeof ThemedText>>;
   onHeadingLayout?: () => void;
   selectable?: boolean;
@@ -33,6 +35,7 @@ export function ArtworkIdentity({
   const [pressed, setPressed] = useState(false);
   return (
     <View style={styles.identity}>
+      {beforeTitle}
       <ThemedText
         variant="display"
         style={title.length > 25 ? styles.longTitle : styles.title}

@@ -1,18 +1,17 @@
-import { Host } from "@expo/ui";
-import { Button, Menu } from "@expo/ui/swift-ui";
-import { accessibilityLabel, buttonStyle, disabled } from "@expo/ui/swift-ui/modifiers";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
 
-import { ActionStack } from "@/components/action-stack";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { CapturePhotosButton } from "@/components/scan/capture-photos-button";
-import { FieldsForm } from "@/components/scan/result/fields-form";
+import { FieldsForm, useFieldsForm } from "@/components/scan/result/fields-form";
 import { SaveBar } from "@/components/scan/result/save-bar";
+import { GroupedPanel, Spacing } from "@/constants/theme";
 import type { SaveResultInput } from "@/lib/result/save";
 import { canSave, draftChanged, draftFromCandidate, type SnapshotDraft } from "@/lib/result/snapshot";
 
-export type SaveAnywayFormProps = {
-  compact?: boolean;
+type SaveAnywayFormProps = {
+  status?: ReactNode;
+  secondary?: boolean;
   disabled?: boolean;
   /** Opens the detail fields at once, for a card the person reached by asking to enter details. */
   initiallyEditing?: boolean;
@@ -27,7 +26,8 @@ export type SaveAnywayFormProps = {
 
 /** Blank fields for a card that names no work yet; the title the user types is what gets saved. */
 export function SaveAnywayForm({
-  compact = false,
+  status,
+  secondary,
   disabled: blocked = false,
   initiallyEditing = false,
   captureInput,
@@ -39,68 +39,64 @@ export function SaveAnywayForm({
   onDraftChange,
 }: SaveAnywayFormProps) {
   const [blank] = useState(() => draftFromCandidate());
-  const [draft, setDraft] = useState(blank);
+  const { draft, formProps, readDraft } = useFieldsForm(blank, (next) => onDraftChange?.(draftChanged(next, blank)));
   const [editing, setEditing] = useState(initiallyEditing);
   const editable = !blocked && !saving && !savedId;
+  const changed = draftChanged(draft, blank);
   const saveBar = (
     <SaveBar
-      saveLabel={draftChanged(draft, blank) ? "Save to collection" : "Save photo for later"}
+      saveLabel={changed ? "Save to collection" : "Save photo for later"}
+      secondary={secondary && !editing && !changed}
       canSave={!blocked && canSave(draft)}
       saving={saving}
       savedId={savedId}
       error={saveError}
-      onSave={() => onSave(draft)}
+      onSave={() => onSave(readDraft())}
       onViewSaved={onViewSaved}
     />
   );
-  const detailsButton = editable && !compact && (
+  const detailsButton = editable && (
     <GalleryButton
       label={editing ? "Hide details" : "Add details (optional)"}
-      onPress={() => setEditing((value) => !value)}
+      onPress={() => {
+        if (editing) readDraft();
+        setEditing(!editing);
+      }}
     />
   );
-  const photosButton = captureInput && editable && !compact && (
-    <CapturePhotosButton input={{ ...captureInput, draft }} disabled={saving} />
+  const photosButton = captureInput && editable && (
+    <CapturePhotosButton input={captureInput} disabled={saving || !canSave(draft)} readDraft={readDraft} />
   );
   return (
     <>
-      {!editing && (
-        <ActionStack
-          textActions={
-            <>
-              {detailsButton}
-              {photosButton}
-            </>
-          }
-        >
-          {saveBar}
-        </ActionStack>
-      )}
-      {editable && compact && (
-        <Host matchContents colorScheme="light">
-          <Menu label="More options" modifiers={[accessibilityLabel("More scan options"), buttonStyle("plain")]}>
-            <Button
-              label={editing ? "Hide Details" : "Add Details (Optional)"}
-              modifiers={[disabled(!editable)]}
-              onPress={() => setEditing((value) => !value)}
-            />
-          </Menu>
-        </Host>
+      {status ? (
+        <View style={styles.card}>
+          {status}
+          {!editing && saveBar}
+        </View>
+      ) : !editing ? (
+        saveBar
+      ) : null}
+      {!editing && editable && (
+        <View style={styles.links}>
+          {detailsButton}
+          {photosButton}
+        </View>
       )}
       {editing && detailsButton}
-      {editing && (
-        <FieldsForm
-          draft={draft}
-          editable={editable}
-          onChange={(field, value) => {
-            const next = { ...draft, [field]: value };
-            setDraft(next);
-            onDraftChange?.(draftChanged(next, blank));
-          }}
-        />
-      )}
+      {editing && <FieldsForm {...formProps} editable={editable} />}
       {editing && photosButton}
       {editing && saveBar}
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  card: { ...GroupedPanel, gap: Spacing.compact },
+  links: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    paddingHorizontal: Spacing.two,
+  },
+});

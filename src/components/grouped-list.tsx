@@ -70,7 +70,7 @@ export function GroupedCard({ children, compact = false }: { children: ReactNode
       modifiers={[
         listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
         listRowSeparator("hidden"),
-        background(Gallery.surface, shapes.roundedRectangle({ cornerRadius: compact ? Radius.sheet : Radius.panel })),
+        background(Gallery.surface, shapes.roundedRectangle({ cornerRadius: Radius.panel })),
       ]}
     >
       {Children.toArray(children)

@@ -1,30 +1,43 @@
 import { Image } from "expo-image";
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Keyboard, KeyboardAvoidingView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ChoiceMenu } from "@/components/choice-menu";
+import { EmptyState, SearchEmptyState } from "@/components/empty-state";
 import { LoadingRing } from "@/components/loading-ring";
 import { Modal } from "@/components/modal";
 import { MotionPressable } from "@/components/motion-pressable";
 import { PopOnTurnOn } from "@/components/pop-on-turn-on";
-import { SearchField } from "@/components/search-field";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
-import { cropSyncing } from "@/lib/account/photo-sync";
-import { formatVisitDate } from "@/lib/journal/history";
-import { gridColumns } from "@/lib/ui/grid-columns";
 import { playToggleHaptic } from "@/lib/ui/haptics";
-import { useHorizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
+import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { useLandscape } from "@/lib/ui/use-landscape";
-import { canHangArtwork, libraryArtworks, type ArtworkSort, type LibraryVisit } from "@/lib/wall/artwork-library";
+import {
+  canHangArtwork,
+  libraryArtworks,
+  matchingLibraryArtworks,
+  type LibraryVisit,
+} from "@/lib/wall/artwork-library";
 import type { WallPiece } from "@/lib/wall/wall-layout";
 import { LIMITS } from "@/shared/journal/limits";
 
+import {
+  ArtworkGridContent,
+  ArtworkSearch,
+  ArtworkTotal,
+  artworkCount,
+  artworkGridGap,
+  useArtworkGrid,
+  useArtworkPhoto,
+} from "./artwork-grid";
 import { GalleryButton } from "./gallery-button";
+import { GalleryIconButton } from "./gallery-icon-button";
 import { SavedWorkImage } from "./saved-work-image";
+import { artworkFilterSummary, defaultFilters, WallArtworkFilters, type ArtworkFilters } from "./wall-artwork-filters";
 
 type WallArtworkPickerProps = {
   works: SavedWork[];
@@ -46,6 +59,7 @@ export function WallArtworkPicker(props: WallArtworkPickerProps) {
   const reduced = useReducedMotion();
   return (
     <Modal animationType={reduced ? "fade" : "slide"} presentationStyle="fullScreen" onRequestClose={props.onDismiss}>
+      <StatusBar style="dark" />
       <SafeAreaProvider>
         <PickerContent {...props} />
       </SafeAreaProvider>
@@ -71,93 +85,86 @@ function PickerContent({
   const { fontScale } = useWindowDimensions();
   // In landscape the filters scroll with the artworks; the footer shares a row when text size leaves room.
   const landscape = useLandscape();
-  const inlineFooter = landscape && fontScale <= 1.4;
-  const width = useSafeAreaWidth();
+  const { columns, tileWidth } = useArtworkGrid();
+  const compact = landscape || fontScale >= 1.5;
   const insets = useSafeAreaInsets();
-  const headerPadding = useHorizontalSafeAreaPadding(styles.header);
-  const filtersPadding = useHorizontalSafeAreaPadding(styles.gutter);
-  const gridPadding = useHorizontalSafeAreaPadding(styles.grid);
-  const footerPadding = useHorizontalSafeAreaPadding(styles.footer);
+  const gutter = useHorizontalSafeAreaPadding(styles.gutter);
   const [search, setSearch] = useState("");
-  const [visitId, setVisitId] = useState("");
-  const [sort, setSort] = useState<ArtworkSort>("recent");
-  const [notOnWall, setNotOnWall] = useState(true);
+  const [filters, setFilters] = useState(defaultFilters);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [review, setReview] = useState(false);
   const list = useRef<FlatList<SavedWork>>(null);
-  const columns = gridColumns(2, width, fontScale);
-  const cardWidth = (width - Spacing.content * 2 - (columns - 1) * Spacing.compact) / columns;
   const hungIds = useMemo(() => new Set(pieces.map((piece) => piece.saveLocalId ?? piece.localId)), [pieces]);
   const chosen = new Set(selectedIds);
   const selected = works.filter(
     (work) => chosen.has(work.localId) && !hungIds.has(work.localId) && canHangArtwork(work, signedIn),
   );
+  const atLimit = count + selected.length >= LIMITS.wallItems;
+  const showSelection = selected.length > 0 || atLimit;
+  const inlineFooter = landscape && fontScale <= 1.4 && showSelection;
   const validIds = selected.map((work) => work.localId);
   useEffect(() => {
     if (selectedIds.some((id) => !validIds.includes(id))) onChange(validIds);
   });
-  const visit = visits.find((item) => item.localId === visitId);
-  // The collection is the complete owner-scoped SQLite snapshot. FlatList virtualizes images, not search results.
-  const results = libraryArtworks(works, { search, sort, visit, notOnWall, hungIds });
-  const data = review ? selected : results;
+  function libraryFilter({ visitId, notOnWall }: ArtworkFilters) {
+    const visit = visits.find((item) => item.localId === visitId);
+    return { search, visit, notOnWall, hungIds };
+  }
+  const applied = libraryFilter(filters);
+  const filtered = !filters.notOnWall || !!applied.visit || filters.sort !== "recent";
+  const data = review ? selected : libraryArtworks(works, { ...applied, sort: filters.sort });
   useEffect(() => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [search, visitId, sort, notOnWall, review]);
-  const visitOptions = [
-    { value: "", label: "All Visits" },
-    ...visits.map((item) => ({
-      value: item.localId,
-      label: `${item.venueName} · ${formatVisitDate(item.visitedOn)}`,
-    })),
-  ];
-  const filters = (
-    <View style={styles.filters}>
-      <SearchField
-        value={search}
-        label="Search artworks"
-        placeholder="Search title or artist"
-        showLabel={false}
-        onChange={setSearch}
-        onClear={() => setSearch("")}
-        editable={!disabled}
-        maxLength={LIMITS.searchMax}
+  }, [search, filters, review]);
+  const title = review ? "Selected Artworks" : "Add Artworks";
+  const searchRow = !review && (
+    <ArtworkSearch
+      search={search}
+      placeholder="Search title or artist"
+      onChange={setSearch}
+      disabled={disabled}
+      maxLength={LIMITS.searchMax}
+      active={filtered}
+    >
+      <GalleryIconButton
+        label="Filter & Sort"
+        value={artworkFilterSummary(filters, applied.visit)}
+        icon="slider.horizontal.3"
+        tone={filtered ? "surface" : "accent"}
+        disabled={disabled}
+        onPress={() => {
+          Keyboard.dismiss();
+          setFilterOpen(true);
+        }}
       />
-      <View style={styles.filterRow}>
-        <ChoiceMenu
-          label="Show artworks"
-          value={notOnWall ? "available" : "all"}
-          options={[
-            { value: "available", label: "Not on Wall" },
-            { value: "all", label: "All Artworks" },
-          ]}
-          onChange={(value) => setNotOnWall(value === "available")}
-          disabled={disabled}
-        />
-        <View style={{ flexShrink: 1 }}>
-          <ChoiceMenu
-            label="Visit"
-            value={visit?.localId ?? ""}
-            options={visitOptions}
-            onChange={setVisitId}
-            disabled={disabled}
-          />
-        </View>
-      </View>
-    </View>
+    </ArtworkSearch>
   );
   return (
     <KeyboardAvoidingView behavior="padding" style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={[styles.header, headerPadding]}>
-        <GalleryButton
-          label={review ? "Library" : "Wall"}
-          icon="chevron.left"
-          disabled={disabled}
-          onPress={() => (review ? setReview(false) : onDismiss())}
-        />
-        <Text variant="section" accessibilityRole="header" style={{ flexShrink: 1 }}>
-          {review ? "Selected artworks" : "Add artworks"}
-        </Text>
+      <View style={[styles.header, gutter, compact && { paddingVertical: Spacing.two }]}>
+        <View style={styles.back}>
+          <GalleryButton
+            label={review ? "Library" : "Wall"}
+            icon="chevron.left"
+            fullWidth={false}
+            disabled={disabled}
+            onPress={() => (review ? setReview(false) : onDismiss())}
+          />
+        </View>
+        {compact && (
+          <Text variant="section" accessibilityRole="header" style={{ flexShrink: 1 }}>
+            {title}
+          </Text>
+        )}
       </View>
-      {!review && !landscape && <View style={filtersPadding}>{filters}</View>}
+      {!compact && (
+        <View style={gutter}>
+          <Text variant="pageTitle" accessibilityRole="header" style={styles.title}>
+            {title}
+          </Text>
+          {searchRow}
+        </View>
+      )}
       <FlatList
         ref={list}
         key={columns}
@@ -171,106 +178,57 @@ function PickerContent({
         windowSize={5}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.grid, gridPadding]}
-        columnWrapperStyle={columns > 1 ? { gap: Spacing.compact } : undefined}
-        ListHeaderComponent={
-          <>
-            {!review && landscape && filters}
-            <View style={styles.resultsHeading}>
-              <Text variant="metadata" themeColor="textSecondary">
-                {data.length} {data.length === 1 ? "artwork" : "artworks"}
-                {review ? " selected" : ""}
-              </Text>
-              {!review && (
-                <ChoiceMenu
-                  label="Sort by"
-                  value={sort}
-                  onChange={setSort}
-                  disabled={disabled}
-                  options={[
-                    { value: "recent", label: "Recently Saved" },
-                    { value: "title", label: "Title" },
-                    { value: "artist", label: "Artist" },
-                  ]}
-                />
-              )}
-            </View>
-          </>
-        }
+        contentContainerStyle={[gutter, { paddingBottom: Spacing.content }]}
+        columnWrapperStyle={columns > 1 ? { gap: artworkGridGap } : undefined}
+        ListHeaderComponent={compact && searchRow ? searchRow : undefined}
         renderItem={({ item }) => {
           const hung = hungIds.has(item.localId);
           const checked = hung || chosen.has(item.localId);
           const syncing = !canHangArtwork(item, signedIn);
-          const unavailable = hung || syncing || disabled || (!checked && count + selected.length >= LIMITS.wallItems);
           return (
-            <MotionPressable
-              accessibilityRole="checkbox"
-              accessibilityLabel={item.title}
-              accessibilityHint={hung ? "Already on your wall" : syncing ? "Available after syncing" : item.artist}
-              accessibilityState={{ checked, disabled: unavailable }}
-              disabled={unavailable}
+            <ArtworkOption
+              work={item}
+              width={tileWidth}
+              hung={hung}
+              checked={checked}
+              syncing={syncing}
+              disabled={disabled || (!checked && atLimit)}
               onPress={() => {
                 playToggleHaptic(!checked);
                 onChange(checked ? selectedIds.filter((id) => id !== item.localId) : [...selectedIds, item.localId]);
               }}
-              style={[styles.card, { width: cardWidth }]}
-            >
-              <View style={[styles.mat, checked && styles.checked]}>
-                <SavedWorkImage
-                  path={item.cropPath}
-                  syncing={cropSyncing(item)}
-                  title={item.title}
-                  contain
-                  style={styles.image}
-                />
-                <PopOnTurnOn on={checked} dipOnTurnOff style={[styles.check, checked && styles.checkSelected]}>
-                  {checked && (
-                    <Image source="sf:checkmark" style={{ width: 12, height: 12 }} tintColor={Gallery.paper} />
-                  )}
-                </PopOnTurnOn>
-              </View>
-              <Text variant="secondary" numberOfLines={2} style={{ fontWeight: "600" }}>
-                {item.title}
-              </Text>
-              <Text variant="metadata" themeColor="textSecondary" numberOfLines={2}>
-                {item.artist || "Artist unknown"}
-              </Text>
-              {(hung || syncing) && (
-                <Text variant="metadata" themeColor="textSecondary">
-                  {hung ? "On your wall" : "Syncing artwork…"}
-                </Text>
-              )}
-            </MotionPressable>
+            />
           );
         }}
         ListEmptyComponent={
-          !loading && !error ? (
-            <View style={styles.empty}>
-              <Text variant="section">
-                {review ? "No artworks selected" : works.length > 0 ? "No matching artworks" : "No saved artworks yet"}
-              </Text>
-              <Text themeColor="textSecondary" style={{ textAlign: "center" }}>
-                {review
-                  ? "Go back to the library to choose artworks."
-                  : works.length > 0
-                    ? "Try another search or change your filters."
-                    : "Save an artwork to add it to your wall."}
-              </Text>
-              {!review && works.length > 0 && (
-                <GalleryButton
-                  label="Reset filters"
-                  onPress={() => {
-                    setSearch("");
-                    setVisitId("");
-                    setNotOnWall(false);
-                  }}
-                />
-              )}
-            </View>
-          ) : undefined
+          loading || error ? undefined : review ? (
+            <EmptyState title="No artworks selected." detail="Go back to the library to choose artworks." />
+          ) : works.length === 0 ? (
+            <EmptyState title="No saved artworks yet." detail="Save an artwork to add it to your wall." />
+          ) : !search && !filtered ? (
+            <EmptyState title="Everything’s on your wall." detail="Your saved artworks are already on display.">
+              <GalleryButton
+                label="Show all artworks"
+                fullWidth
+                variant="filled"
+                onPress={() => setFilters({ ...filters, notOnWall: false })}
+              />
+            </EmptyState>
+          ) : (
+            <SearchEmptyState
+              title="No artworks found."
+              detail="Try another search or a different filter."
+              clearLabel="Reset search and filters"
+              onClear={() => {
+                setSearch("");
+                setFilters(defaultFilters);
+              }}
+            />
+          )
         }
         ListFooterComponent={
           <>
+            {!review && !loading && !error && <ArtworkTotal count={data.length} />}
             {loading && <LoadingRing accessibilityLabel="Loading artworks" />}
             {error && (
               <View>
@@ -287,30 +245,42 @@ function PickerContent({
         style={[
           styles.footer,
           inlineFooter && styles.footerRow,
-          footerPadding,
+          gutter,
           { paddingBottom: Math.max(insets.bottom, Spacing.three) },
         ]}
       >
-        <View style={[styles.selection, inlineFooter && { flex: 1 }]}>
-          <View style={styles.selectionRow}>
-            <Text variant="secondary" style={{ fontWeight: "600" }}>
-              {selected.length > 0 ? `${selected.length} selected` : "Select artworks"}
-            </Text>
-            <View style={styles.selectionActions}>
-              {!review && selected.length > 0 && (
-                <GalleryButton
-                  label="Review"
-                  accessibilityLabel="Review selected artworks"
-                  size="compact"
-                  fullWidth={false}
-                  disabled={disabled}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    setReview(true);
-                  }}
-                />
-              )}
-              {selected.length > 0 && (
+        {showSelection && (
+          <View style={[styles.selection, inlineFooter && { flex: 1 }]}>
+            {selected.length > 0 && (
+              <View style={styles.selectionRow}>
+                {review ? (
+                  <Text variant="secondary" style={{ fontWeight: "600" }}>
+                    {selected.length} selected
+                  </Text>
+                ) : (
+                  <MotionPressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Review selected artworks"
+                    disabled={disabled}
+                    style={styles.review}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setReview(true);
+                    }}
+                  >
+                    <View style={{ flexDirection: "row" }}>
+                      {selected.slice(0, 3).map((work, index) => (
+                        <View key={work.localId} style={[styles.thumbnail, index > 0 && { marginLeft: -9 }]}>
+                          <SavedWorkImage path={work.cropPath} title={work.title} style={{ width: 26, height: 30 }} />
+                        </View>
+                      ))}
+                    </View>
+                    <Text variant="secondary" style={{ color: Gallery.accent, fontWeight: "600" }}>
+                      Review
+                    </Text>
+                    <Image source="sf:chevron.right" tintColor={Gallery.accent} style={{ width: 12, height: 12 }} />
+                  </MotionPressable>
+                )}
                 <GalleryButton
                   label="Clear"
                   accessibilityLabel="Clear selection"
@@ -320,27 +290,26 @@ function PickerContent({
                   disabled={disabled}
                   onPress={() => onChange([])}
                 />
-              )}
-            </View>
+              </View>
+            )}
+            {atLimit && (
+              <Text variant="metadata" themeColor="textSecondary">
+                Your wall holds up to {LIMITS.wallItems} artworks.
+              </Text>
+            )}
+            {signedIn && selected.length > 0 && (
+              <Text variant="metadata" themeColor="textSecondary">
+                Selected photos will appear on your public wall.
+              </Text>
+            )}
           </View>
-          {count + selected.length >= LIMITS.wallItems && (
-            <Text variant="metadata" themeColor="textSecondary">
-              Your wall holds up to {LIMITS.wallItems} artworks.
-            </Text>
-          )}
-          {signedIn && selected.length > 0 && (
-            <Text variant="metadata" themeColor="textSecondary">
-              Selected photos will appear on your public wall.
-            </Text>
-          )}
-        </View>
+        )}
         {/* The SwiftUI host's sizing mode is fixed on mount. */}
         <GalleryButton
           key={inlineFooter ? "beside" : "below"}
-          label={
-            selected.length > 0
-              ? `Add ${selected.length} ${selected.length === 1 ? "artwork" : "artworks"} to wall`
-              : "Add artworks to wall"
+          label={selected.length > 0 ? `Add ${selected.length} to Wall` : "Add to Wall"}
+          accessibilityLabel={
+            selected.length > 0 ? `Add ${artworkCount(selected.length)} to wall` : "Add artworks to wall"
           }
           fullWidth={!inlineFooter}
           variant="filled"
@@ -353,43 +322,77 @@ function PickerContent({
           }}
         />
       </View>
+      {filterOpen && (
+        <WallArtworkFilters
+          visits={visits}
+          filters={filters}
+          countMatches={(draft) => matchingLibraryArtworks(works, libraryFilter(draft)).length}
+          onDismiss={() => setFilterOpen(false)}
+          onApply={(draft) => {
+            setFilters(draft);
+            setFilterOpen(false);
+          }}
+        />
+      )}
     </KeyboardAvoidingView>
+  );
+}
+
+function ArtworkOption({
+  work,
+  width,
+  hung,
+  checked,
+  syncing,
+  disabled,
+  onPress,
+}: {
+  work: SavedWork;
+  width: number;
+  hung: boolean;
+  checked: boolean;
+  syncing: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const photo = useArtworkPhoto(work.cropPath, width);
+  const unavailable = hung || syncing || disabled;
+  return (
+    <MotionPressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={work.title}
+      accessibilityHint={hung ? "Already on your wall" : syncing ? "Available after syncing" : work.artist}
+      accessibilityState={{ checked, disabled: unavailable }}
+      disabled={unavailable}
+      onPress={onPress}
+      style={[styles.card, { width }]}
+    >
+      <ArtworkGridContent
+        work={work}
+        photo={photo}
+        status={hung ? "On your wall" : syncing ? "Syncing artwork…" : undefined}
+      >
+        {checked && !hung && <View style={styles.outline} />}
+        <PopOnTurnOn
+          on={checked}
+          dipOnTurnOff
+          style={[styles.check, checked && styles.checkSelected, hung && { backgroundColor: Gallery.muted }]}
+        >
+          {checked && <Image source="sf:checkmark" style={{ width: 12, height: 12 }} tintColor={Gallery.paper} />}
+        </PopOnTurnOn>
+      </ArtworkGridContent>
+    </MotionPressable>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.content,
-    paddingHorizontal: Spacing.content,
-    minHeight: 56,
-  },
-  gutter: { paddingHorizontal: Spacing.content },
-  filters: { gap: Spacing.two, paddingTop: Spacing.two },
-  filterRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, flexWrap: "wrap" },
-  grid: { paddingHorizontal: Spacing.content, paddingBottom: Spacing.content },
-  resultsHeading: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: Spacing.two,
-    gap: Spacing.two,
-  },
-  card: { gap: Spacing.one, marginBottom: Spacing.content },
-  mat: {
-    aspectRatio: 1,
-    padding: Spacing.two,
-    backgroundColor: Gallery.paper,
-    borderRadius: Radius.input,
-    borderWidth: 2,
-    borderColor: "transparent",
-    marginBottom: Spacing.two,
-  },
-  checked: { borderColor: Gallery.accent, backgroundColor: Gallery.highlight },
-  image: { width: "100%", height: "100%" },
+  header: { flexDirection: "row", alignItems: "center", gap: Spacing.three, minHeight: 56 },
+  back: { backgroundColor: Gallery.surface, borderRadius: Radius.full, paddingHorizontal: Spacing.compact },
+  title: { marginTop: Spacing.one, marginBottom: Spacing.two },
+  gutter: { paddingHorizontal: Spacing.three },
+  card: { gap: Spacing.two, marginBottom: 22 },
+  outline: { position: "absolute", inset: -4, borderWidth: 2, borderColor: Gallery.accent },
   check: {
     position: "absolute",
     top: Spacing.two,
@@ -398,15 +401,14 @@ const styles = StyleSheet.create({
     height: 24,
     borderRadius: Radius.full,
     borderWidth: 1,
-    borderColor: Gallery.controlBorder,
+    borderColor: Gallery.surface,
     backgroundColor: Gallery.paper,
     alignItems: "center",
     justifyContent: "center",
   },
-  checkSelected: { backgroundColor: Gallery.accent, borderColor: Gallery.accent },
-  empty: { paddingVertical: Spacing.five, gap: Spacing.two, alignItems: "center" },
+  checkSelected: { backgroundColor: Gallery.accent, borderColor: Gallery.surface },
   footer: {
-    paddingHorizontal: Spacing.content,
+    backgroundColor: Gallery.surface,
     paddingTop: Spacing.two,
     gap: Spacing.two,
     ...PinnedFooterBorder,
@@ -420,5 +422,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     minHeight: 44,
   },
-  selectionActions: { flexDirection: "row", flexWrap: "wrap", maxWidth: "100%", gap: Spacing.content },
+  review: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: Spacing.two },
+  thumbnail: { borderWidth: 2, borderColor: Gallery.surface },
 });

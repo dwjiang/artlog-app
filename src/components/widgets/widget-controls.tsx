@@ -11,9 +11,9 @@ import {
 import * as Sentry from "@sentry/react-native";
 import { Image } from "expo-image";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelCorners, Spacing } from "@/constants/theme";
 
 export function WidgetSettingRow({
   title,
@@ -21,6 +21,7 @@ export function WidgetSettingRow({
   detail,
   swatch,
   selected,
+  group,
   onPress,
   children,
 }: {
@@ -29,13 +30,12 @@ export function WidgetSettingRow({
   detail?: string;
   swatch?: string;
   selected?: boolean;
+  group?: { first: boolean; last: boolean };
   onPress: () => void;
   children?: ReactNode;
 }) {
   return (
-    <Sentry.Mask
-      style={selected === undefined ? undefined : { borderBottomWidth: 0.5, borderBottomColor: Gallery.softBorder }}
-    >
+    <Sentry.Mask style={group && [styles.row, group.first && PanelCorners.first, group.last && PanelCorners.last]}>
       <Host matchContents={{ vertical: true }} colorScheme="light" ignoreSafeArea="all" style={{ width: "100%" }}>
         <Button
           variant="text"
@@ -120,9 +120,15 @@ export function WidgetSettingRow({
           </Row>
         </Button>
       </Host>
+      {group && !group.last && <View style={styles.separator} />}
     </Sentry.Mask>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { backgroundColor: Gallery.surface, paddingHorizontal: Spacing.three },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: Gallery.separator },
+});
 
 export function WidgetTile({
   label,

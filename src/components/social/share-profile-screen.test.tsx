@@ -37,9 +37,10 @@ jest.mock("expo-media-library", () => ({
   Asset: { create: (...args: unknown[]) => mockSavePhoto(...args) },
 }));
 let mockResult: { data: unknown; loading: boolean; error?: Error };
+let mockProfileId: string | undefined;
 jest.mock("expo-router", () => ({
   useRouter: () => ({ back: mockBack }),
-  useLocalSearchParams: () => ({ profileId: "public-profile" }),
+  useLocalSearchParams: () => ({ profileId: mockProfileId }),
 }));
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => ({ key: "guest", status: "signed-out" }),
@@ -50,6 +51,7 @@ jest.mock("@/lib/social/use-social-query", () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockProfileId = "public-profile";
   dismissToast();
   mockResult = { data: undefined, loading: true };
   mockShare.mockResolvedValue(undefined);
@@ -61,6 +63,12 @@ beforeEach(() => {
 afterEach(() => dismissToast());
 
 const person = { profileId: "public-profile", name: "Jamie Lee", username: "jamielee" };
+
+it("asks guests to sign in to share their own profile", async () => {
+  mockProfileId = undefined;
+  await render(<ShareProfileScreen />);
+  expect(screen.getByRole("header", { name: "Sign in to share your profile." })).toBeOnTheScreen();
+});
 
 async function displayQr() {
   await fireEvent(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile"), "display");

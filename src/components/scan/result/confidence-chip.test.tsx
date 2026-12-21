@@ -6,7 +6,7 @@ it.each([
   ["confident", "Match"],
   ["soft", "Maybe"],
   ["unidentified", "Unidentified"],
-  ["unsupported", "Update required"],
+  ["unsupported", "Identification unavailable"],
   ["failed", "Identification failed"],
 ] as const)("describes %s confidence in words", async (kind, label) => {
   await render(<ConfidenceChip kind={kind} />);

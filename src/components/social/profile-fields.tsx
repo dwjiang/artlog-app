@@ -2,8 +2,9 @@ import { Image } from "expo-image";
 import type { ComponentProps } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 
+import { SettingsGroup } from "@/components/settings/settings-group";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Spacing, Typography } from "@/constants/theme";
+import { Gallery, Spacing, Typography } from "@/constants/theme";
 import { isUsernameProblem, usernameMessages, type UsernameCheck } from "@/lib/social/use-username-check";
 import { LIMITS } from "@/shared/journal/limits";
 
@@ -22,7 +23,7 @@ export function ProfileField({ label, ...input }: InputProps & { label: string }
         placeholderTextColor={Gallery.muted}
         returnKeyType={input.multiline ? "default" : "next"}
         {...input}
-        style={[styles.input, styles.inputText, input.multiline && styles.multiline]}
+        style={[styles.input, input.multiline && styles.multiline]}
       />
     </View>
   );
@@ -48,10 +49,12 @@ export function BioField({
     docked: true,
   });
   return (
-    <View style={styles.field}>
-      <ProfileField label={label} accessibilityLabel="Bio" multiline {...tagging.inputProps} />
+    <>
+      <SettingsGroup>
+        <ProfileField label={label} accessibilityLabel="Bio" multiline {...tagging.inputProps} />
+      </SettingsGroup>
       {tagging.suggestions}
-    </View>
+    </>
   );
 }
 
@@ -72,8 +75,11 @@ export function UsernameField({
   const available = hint === undefined && check === "available";
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>Username</Text>
-      <View style={[styles.input, styles.usernameInput, problem && { borderColor: Gallery.destructive }]}>
+      <View style={styles.status} accessibilityLiveRegion="polite">
+        <Text style={styles.label}>Username</Text>
+        {available && <Text style={[styles.statusText, { color: Gallery.success }]}>{usernameMessages.available}</Text>}
+      </View>
+      <View style={styles.usernameInput}>
         <Text style={styles.at}>@</Text>
         <TextInput
           accessibilityLabel="Username"
@@ -89,41 +95,34 @@ export function UsernameField({
           selectionColor={Gallery.accent}
           returnKeyType="next"
           {...input}
-          style={styles.usernameText}
+          style={[styles.input, styles.usernameText]}
         />
+        {available && <Image source="sf:checkmark" tintColor={Gallery.success} style={styles.statusIcon} />}
       </View>
-      <View style={styles.status} accessibilityLiveRegion="polite">
-        {available && <Image source="sf:checkmark.circle.fill" tintColor={Gallery.success} style={styles.statusIcon} />}
-        <Text
-          style={[
-            styles.statusText,
-            problem && { color: Gallery.destructive },
-            available && { color: Gallery.success },
-          ]}
-        >
+      {!available && (
+        <Text accessibilityLiveRegion="polite" style={[styles.statusText, problem && { color: Gallery.destructive }]}>
           {hint ?? usernameMessages[check]}
         </Text>
-      </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  field: { gap: Spacing.two },
-  label: { ...Typography.secondary, color: Gallery.ink },
-  input: {
-    minHeight: 48,
-    borderRadius: Radius.input,
-    borderWidth: 1,
-    borderColor: Gallery.controlBorder,
-    backgroundColor: Gallery.surface,
+  field: { paddingTop: Spacing.compact, paddingBottom: Spacing.two },
+  label: { ...Typography.metadata, fontWeight: "500", color: Gallery.muted },
+  input: { minHeight: 44, paddingVertical: Spacing.two, paddingHorizontal: 0, color: Gallery.ink, fontSize: 17 },
+  multiline: { minHeight: 88, textAlignVertical: "top" },
+  usernameInput: { flexDirection: "row", alignItems: "center" },
+  at: { fontSize: 17, color: Gallery.ink },
+  usernameText: { flex: 1, paddingRight: Spacing.two },
+  status: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Spacing.one,
   },
-  inputText: { padding: 14, color: Gallery.ink, fontSize: 17 },
-  multiline: { minHeight: 100, textAlignVertical: "top" },
-  usernameInput: { flexDirection: "row", alignItems: "center", paddingLeft: 14 },
-  at: { fontSize: 17, color: Gallery.muted },
-  usernameText: { flex: 1, paddingVertical: 14, paddingLeft: 2, paddingRight: 14, color: Gallery.ink, fontSize: 17 },
-  status: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
-  statusIcon: { width: 16, height: 16 },
+  statusIcon: { width: 18, height: 18 },
   statusText: { flexShrink: 1, fontSize: 13, lineHeight: 18, color: Gallery.muted },
 });

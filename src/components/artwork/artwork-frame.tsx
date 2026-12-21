@@ -23,7 +23,7 @@ export function PhotoButton(
 
 /**
  * An artwork's picture at the top of its page, as tall as the picture up to about a third of the screen, so the
- * title follows right under it. `children` are laid over the frame (the match preview's picture labels).
+ * title follows right under it. `children` are laid over the frame.
  */
 export function ArtworkFrame({
   uri,
@@ -37,6 +37,7 @@ export function ArtworkFrame({
   frame,
   wrapPhoto,
   onError,
+  caption,
   children,
 }: {
   uri?: string;
@@ -54,6 +55,7 @@ export function ArtworkFrame({
   frame?: Frame;
   wrapPhoto?: WrapPhoto;
   onError?: (message?: string) => void;
+  caption?: ReactNode;
   children?: ReactNode;
 }) {
   const frameHeight = useArtworkFrameHeight();
@@ -84,10 +86,13 @@ export function ArtworkFrame({
   );
   if (picture && frame && aspectRatio) {
     return (
-      <FramedPicture frame={frame} aspectRatio={aspectRatio} maxHeight={maxHeight} wrapPhoto={wrapPhoto}>
-        {picture}
-        {children}
-      </FramedPicture>
+      <>
+        {caption}
+        <FramedPicture frame={frame} aspectRatio={aspectRatio} maxHeight={maxHeight} wrapPhoto={wrapPhoto}>
+          {picture}
+          {children}
+        </FramedPicture>
+      </>
     );
   }
   const print = (
@@ -115,7 +120,12 @@ export function ArtworkFrame({
       {available && children}
     </View>
   );
-  return available && wrapPhoto ? wrapPhoto(print) : print;
+  return (
+    <>
+      {available && caption}
+      {available && wrapPhoto ? wrapPhoto(print) : print}
+    </>
+  );
 }
 
 function FramedPicture({

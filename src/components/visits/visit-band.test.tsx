@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { AccessibilityInfo } from "react-native";
 
+import { Gallery } from "@/constants/theme";
 import { showToast } from "@/lib/ui/toast";
 import type { VenueView } from "@/lib/venue/use-venue";
 
@@ -16,6 +17,12 @@ let mockWorks: { localId: string; cropPath: string | null; title: string }[] = [
 let mockLoading = false;
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
 jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+jest.mock("expo-status-bar", () => ({
+  StatusBar: ({ style }: { style: string }) => {
+    const { Text } = jest.requireActual("react-native");
+    return <Text>{style} status bar</Text>;
+  },
+}));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
@@ -88,6 +95,21 @@ it("drops its Scan button on the camera", async () => {
   expect(screen.getByRole("button", { name: "End visit" })).toBeOnTheScreen();
 });
 
+it("uses dark ink until the photo loads and restores it if the photo goes away", async () => {
+  const view = await render(<VisitBand />);
+  expect(screen.getByText("Art Institute of Chicago")).toHaveStyle({ color: Gallery.ink });
+  expect(screen.getByText("dark status bar")).toBeOnTheScreen();
+  await fireEvent(screen.getByLabelText("Your photo of Water Lilies", { includeHiddenElements: true }), "load", {
+    nativeEvent: { source: { width: 200, height: 200 } },
+  });
+  expect(screen.getByText("Art Institute of Chicago")).toHaveStyle({ color: Gallery.paper });
+  expect(screen.getByText("light status bar")).toBeOnTheScreen();
+  mockWorks = [];
+  await view.rerender(<VisitBand />);
+  expect(screen.getByText("Art Institute of Chicago")).toHaveStyle({ color: Gallery.ink });
+  expect(screen.getByText("dark status bar")).toBeOnTheScreen();
+});
+
 it("draws the newest saved photo, hidden from VoiceOver, and an opaque band under Reduce Transparency", async () => {
   const view = await render(<VisitBand />);
   expect(screen.queryByLabelText("Your photo of Water Lilies")).toBeNull();
@@ -97,6 +119,8 @@ it("draws the newest saved photo, hidden from VoiceOver, and an opaque band unde
   await render(<VisitBand />);
   expect(screen.queryByLabelText("Your photo of Water Lilies", { includeHiddenElements: true })).toBeNull();
   expect(screen.getByRole("button", { name: "Visiting Art Institute of Chicago" })).toBeOnTheScreen();
+  expect(screen.getByText("dark status bar")).toBeOnTheScreen();
+  expect(screen.getByText("End")).toHaveStyle({ color: Gallery.ink });
 });
 
 it("shows nothing while the tab bar is hidden, or without an open visit", async () => {

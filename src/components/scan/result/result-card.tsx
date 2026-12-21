@@ -28,7 +28,7 @@ import { useLiftToasts } from "@/lib/ui/toast";
 import { useLandscape } from "@/lib/ui/use-landscape";
 
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { FieldsForm } from "./fields-form";
+import { FieldsForm, useFieldsForm } from "./fields-form";
 import { RunnerUps } from "./runner-ups";
 import { LABEL_BUTTON, SaveBar } from "./save-bar";
 import { ScanOptionsToolbar } from "./scan-options-toolbar";
@@ -43,6 +43,7 @@ type ResultCardProps = {
   savedId?: string;
   saveError?: string;
   header: ReactNode;
+  status: ReactNode;
   context?: ReactNode;
   visit?: ReactNode;
   onLabel: () => void;
@@ -56,7 +57,7 @@ type ResultCardProps = {
   onAdjustCrop?: () => void;
   onSave: (draft: SnapshotDraft) => void;
   onSavePhoto: () => void;
-  savePhotoOnly: boolean;
+  photoOnlyIfUnedited: boolean;
   saveNotice?: string;
   onViewSaved: () => void;
 };
@@ -71,6 +72,7 @@ export function ResultCard({
   savedId,
   saveError,
   header,
+  status,
   context,
   visit,
   onLabel,
@@ -81,14 +83,16 @@ export function ResultCard({
   onAdjustCrop,
   onSave,
   onSavePhoto,
-  savePhotoOnly,
+  photoOnlyIfUnedited,
   saveNotice,
   onViewSaved,
 }: ResultCardProps) {
   const [baseline] = useState(() =>
     view.confirmed ? draftFromConfirmed(view.confirmed.fields) : draftFromCandidate(view.primary),
   );
-  const [draft, setDraft] = useState(baseline);
+  const { draft, formProps, readDraft } = useFieldsForm(baseline, (next) =>
+    onDraftChange(draftChanged(next, baseline)),
+  );
   const [editingDetails, setEditingDetails] = useState(manual);
   const { bottom } = useSafeAreaInsets();
   // In landscape the photo sits beside the details, so the title opens above the save bar instead of under it.
@@ -108,19 +112,22 @@ export function ResultCard({
   // from a label or their details goes back to where they named it.
   const enterDetails =
     view.kind === "unidentified" || view.kind === "confirmed" || view.linked ? onEnterDetails : undefined;
-  const photos = useCapturePhotos(
-    captureInput
-      ? {
-          ...captureInput,
-          view: savePhotoOnly ? undefined : captureInput.view,
-          draft: savePhotoOnly ? draftFromCandidate() : draft,
-        }
-      : undefined,
-    !editable,
-  );
+  const photoOnly = (details: SnapshotDraft) => photoOnlyIfUnedited && !draftChanged(details, baseline);
+  const savePhotoOnly = photoOnly(draft);
+  const canSaveDetails = savePhotoOnly || canSave(draft);
+  function readSaveDraft() {
+    const latest = readDraft();
+    return photoOnly(latest) ? null : latest;
+  }
+  const photos = useCapturePhotos({
+    input: captureInput,
+    disabled: !editable || !canSaveDetails,
+    readDraft: readSaveDraft,
+  });
   const details = (
     <>
       <ArtworkIdentity
+        beforeTitle={status}
         title={
           view.kind === "soft" && !view.picked ? `Could this be ${draft.title}?` : draft.title || "Unidentified artwork"
         }
@@ -142,41 +149,32 @@ export function ResultCard({
             }
           />
         )}
-      </ArtworkIdentity>
-      {!settled && !manual && (
-        <View style={styles.section}>
-          <ThemedText themeColor="textSecondary">
-            {view.primary
-              ? "This match needs a closer look. Scan the museum label to check the details, or keep your photo for later."
-              : "No match yet. Scan the museum label, or save the photo and add details later."}
-          </ThemedText>
-          {view.kind === "soft" && (
-            <ThemedText variant="secondary" themeColor="textSecondary">
-              Possible artist · {draft.artist || "Unknown"}
+        {!settled && !manual && (
+          <>
+            {view.kind === "soft" && (
+              <ThemedText variant="secondary" themeColor="textSecondary">
+                Possible artist · {draft.artist || "Unknown"}
+              </ThemedText>
+            )}
+            <ThemedText themeColor="textSecondary">
+              {view.primary
+                ? "This match needs a closer look. Scan the museum label to check the details, or keep your photo for later."
+                : "No match yet. Scan the museum label, or save the photo and add details later."}
             </ThemedText>
-          )}
-          <GalleryButton
-            label={LABEL_BUTTON}
-            icon="text.viewfinder"
-            fullWidth
-            variant="outlined"
-            disabled={!editable}
-            onPress={onLabel}
-          />
-        </View>
-      )}
+            <GalleryButton
+              label={LABEL_BUTTON}
+              icon="text.viewfinder"
+              fullWidth
+              variant="filled"
+              tone="highlight"
+              disabled={!editable}
+              onPress={onLabel}
+            />
+          </>
+        )}
+      </ArtworkIdentity>
       {view.primary?.identityStatus === "tentative" && <TentativeOriginNotice />}
-      {editingDetails && (
-        <FieldsForm
-          draft={draft}
-          editable={editable}
-          onChange={(field, value) => {
-            const next = { ...draft, [field]: value };
-            setDraft(next);
-            onDraftChange(draftChanged(next, baseline));
-          }}
-        />
-      )}
+      {editingDetails && <FieldsForm {...formProps} editable={editable} />}
       {named && (
         <ArtworkStory
           artworkId={view.primary?.artworkId}
@@ -212,7 +210,10 @@ export function ResultCard({
               variant="done"
               tintColor={Gallery.accent}
               disabled={!editable}
-              onPress={() => setEditingDetails(false)}
+              onPress={() => {
+                readDraft();
+                setEditingDetails(false);
+              }}
             >
               Done
             </Stack.Toolbar.Button>
@@ -260,7 +261,7 @@ export function ResultCard({
         ]}
       >
         <SaveBar
-          canSave={savePhotoOnly || canSave(draft)}
+          canSave={canSaveDetails}
           saving={saving}
           savedId={savedId}
           error={saveError}
@@ -273,7 +274,10 @@ export function ResultCard({
                   ? "Save to collection"
                   : "Save with these details"
           }
-          onSave={() => (savePhotoOnly ? onSavePhoto() : onSave(draft))}
+          onSave={() => {
+            const latest = readSaveDraft();
+            return latest ? onSave(latest) : onSavePhoto();
+          }}
           onViewSaved={onViewSaved}
           visit={visit}
           notice={saveNotice}
@@ -301,7 +305,7 @@ const styles = StyleSheet.create({
   details: { gap: PanelLayout.gap },
   section: { ...GroupedPanel, gap: Spacing.compact },
   save: {
-    paddingHorizontal: 20,
+    paddingHorizontal: Spacing.three,
     ...PinnedFooterBorder,
     backgroundColor: Gallery.paper,
   },

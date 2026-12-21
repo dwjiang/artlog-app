@@ -18,7 +18,7 @@ import { WantToSeeMuseumButton } from "./want-to-see-button";
 export function MuseumListScreen() {
   const explore = useExplore();
   const { data } = explore;
-  if (!data) return <ExploreState view={explore} />;
+  if (!data) return <ExploreState view={explore} subject="museums" />;
   const museums = nearbyMuseums(data);
   return (
     <SafeAreaFlatList

@@ -7,7 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { usePaneSwitch, type PaneRoom } from "@/components/pane-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { CollectionVisits } from "@/components/visits/collection-visits";
-import { Gallery } from "@/constants/theme";
+import { Gallery, GroupedPanel } from "@/constants/theme";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useCollectionData } from "@/lib/collection/use-collection-data";
 import { isOffline } from "@/lib/network-state";
@@ -112,9 +112,7 @@ function OwnedCollection({
           style={{
             marginHorizontal: 16,
             marginBottom: 12,
-            padding: 12,
-            borderRadius: 8,
-            backgroundColor: Gallery.paper,
+            ...GroupedPanel,
           }}
         >
           <Text style={{ color: Gallery.muted, fontSize: 13 }}>

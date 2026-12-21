@@ -15,7 +15,7 @@ import type { OfflineResult } from "@/shared/offline/types";
 import type { WallFrame } from "@/shared/wall/frames";
 
 import { CaptureContextButton } from "./capture-context-button";
-import { CardHeader } from "./result/card-header";
+import { CardHeader, CardStatus } from "./result/card-header";
 import { NotRightSheet } from "./result/not-right-sheet";
 import { ResultCard } from "./result/result-card";
 import { ScanCropEditor } from "./scan-crop-editor";
@@ -97,11 +97,9 @@ export function OfflineResultScreen({
         savedId={saved.savedId}
         saveError={saved.error}
         captureInput={{ capture, view }}
-        header={
-          <CardHeader
-            cropUri={cropUri}
-            artworkTitle={view.primary?.title}
-            frame={frame}
+        header={<CardHeader frame={frame} cropUri={cropUri} artworkTitle={view.primary?.title} />}
+        status={
+          <CardStatus
             kind={view.kind}
             probability={view.primary?.probability}
             picked={view.picked}
@@ -123,7 +121,7 @@ export function OfflineResultScreen({
         onOpenMatch={openMatch}
         onDraftChange={edits.onDraftChange}
         onAdjustCrop={!saved.saving && !saved.savedId ? adjustCrop : undefined}
-        savePhotoOnly={manual && !hasEdits}
+        photoOnlyIfUnedited={manual}
         onSave={(draft) => {
           void saved.save({ capture, view, draft });
         }}

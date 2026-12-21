@@ -3,12 +3,13 @@ import { Image } from "expo-image";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { createContext, use, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Sortable from "react-native-sortables";
 
+import { artworkGridGap, useArtworkGrid } from "@/components/collection/artwork-grid";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { WallpaperEditor } from "@/components/collection/wallpaper-editor";
@@ -21,6 +22,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import {
   Gallery,
   NavigationTheme,
+  PanelLayout,
   PinnedFooterBorder,
   Spacing,
   TransparentHeader,
@@ -40,9 +42,8 @@ import { offerNotifications } from "@/lib/notifications/offer";
 import { reportError } from "@/lib/observability";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
-import { gridColumns } from "@/lib/ui/grid-columns";
 import { playErrorHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
-import { horizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
+import { horizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { showToast } from "@/lib/ui/toast";
 import { arrangeShareGrid, sharedOrder } from "@/lib/visits/share-order";
 import { useVisitSharing } from "@/lib/visits/use-visit-sharing";
@@ -97,9 +98,12 @@ export function VisitShareLayout() {
       </VisitPage>
     );
   }
-  return <ShareProvider key={`${owner}:${visitId}`} visit={visit} />;
+  if (!visit.owner.startsWith("account:")) {
+    return <GuestVisitSignIn visitId={visit.localId} />;
+  }
+  return <ShareProvider key={`${owner}:${visitId}`} visit={visit} loading={loading} />;
 }
-function ShareProvider({ visit }: { visit: VisitSummary }) {
+function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boolean }) {
   const reduced = useReducedMotion();
   const { audience } = useLocalSearchParams<{ audience?: string }>();
   const sharing = useVisitSharing(
@@ -109,9 +113,11 @@ function ShareProvider({ visit }: { visit: VisitSummary }) {
   );
   const generation = useOwnerGeneration();
   const { controller, token } = sharing;
+  // A visit can arrive before its works. The initial draft needs the complete list for its photo selections.
+  const waitingForWorks = !sharing.draft && loading;
   useEffect(() => {
-    if (visit.owner.startsWith("account:") && token) void controller.load();
-  }, [controller, token, generation, visit.owner]);
+    if (!waitingForWorks) void controller.load();
+  }, [controller, token, generation, waitingForWorks]);
   const [edited, setEdited] = useState(false);
   const edit: Sharing["controller"]["edit"] = (patch) => {
     const applied = controller.edit(patch);
@@ -134,6 +140,48 @@ function ShareError({ sharing }: { sharing: Sharing }) {
       {sharing.error}
     </Text>
   ) : null;
+}
+function ShareDraftStatus({ showCancel = false }: { showCancel?: boolean }) {
+  const { sharing, visit } = useShareFlow();
+  const { audience } = useLocalSearchParams<{ audience?: string }>();
+  // A direct link to a picker may have no Share Visit screen to go back to.
+  useEffect(() => {
+    if (sharing.profileRequired) {
+      router.dismissTo({
+        pathname: "/visit-share/[visitId]",
+        params: { visitId: visit.localId, ...(audience === "friends" && { audience }) },
+      });
+    }
+  }, [sharing.profileRequired, visit.localId, audience]);
+  if (sharing.profileRequired) {
+    return (
+      <VisitPage>
+        <VisitMessage loading>Opening profile setup…</VisitMessage>
+      </VisitPage>
+    );
+  }
+  const failed = !sharing.busy && !!sharing.error;
+  return (
+    <VisitPage>
+      {showCancel && <CancelToolbar onPress={() => router.dismiss()} />}
+      {sharing.acknowledged?.removed ? (
+        <VisitMessage action="Back" onAction={() => router.back()}>
+          Sharing is no longer open for this visit.
+        </VisitMessage>
+      ) : (
+        <>
+          <VisitMessage
+            loading={!failed}
+            action={failed ? "Try again" : undefined}
+            onAction={() => void sharing.controller.load()}
+          >
+            {failed ? "Sharing could not load." : "Preparing sharing…"}
+          </VisitMessage>
+          {failed && <ShareError sharing={sharing} />}
+        </>
+      )}
+    </VisitPage>
+  );
 }
 function GuestVisitSignIn({ visitId }: { visitId: string }) {
   const { audience } = useLocalSearchParams<{ audience?: string }>();
@@ -163,8 +211,7 @@ export function VisitShareScreen() {
   const [postError, setPostError] = useState<string>();
   const submitting = useRef(false);
   const notes = useRef<VisitNotesHandle>(null);
-  const { fontScale } = useWindowDimensions();
-  const width = useSafeAreaWidth();
+  const { columns, tileWidth } = useArtworkGrid();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const keyboardOffset = useKeyboardOffsetProps(scrollInsets, (y) =>
     scrollRef.current?.scrollTo({ y, animated: true }),
@@ -205,9 +252,6 @@ export function VisitShareScreen() {
   const companions = usePickedCompanions(session, draft?.companionIds ?? [], acknowledged?.companions ?? []);
   const { noteEdited, onDraftChange } = useNoteEdited(visit.reflection);
   const leave = useDiscardEditsGuard({ edited: edited || noteEdited, busy: posting });
-  if (!visit.owner.startsWith("account:")) {
-    return <GuestVisitSignIn visitId={visit.localId} />;
-  }
   // The form stays until it reports the profile created: a background reload that settles first must not unmount it,
   // which would drop the typed fields or skip the photo upload.
   if (sharing.profileRequired || creatingProfile) {
@@ -227,23 +271,7 @@ export function VisitShareScreen() {
       </VisitPage>
     );
   }
-  if (!draft) {
-    return (
-      <VisitPage>
-        <CancelToolbar onPress={() => router.dismiss()} />
-        <VisitMessage
-          loading={sharing.busy || !sharing.error}
-          action="Try again"
-          onAction={() => {
-            void controller.load();
-          }}
-        >
-          {sharing.error ? "Sharing could not load." : "Preparing sharing…"}
-        </VisitMessage>
-        <ShareError sharing={sharing} />
-      </VisitPage>
-    );
-  }
+  if (!draft) return <ShareDraftStatus showCancel />;
   const selected = new Set(draft.saveLocalIds);
   const grid = arrangeShareGrid(
     layout,
@@ -355,8 +383,6 @@ export function VisitShareScreen() {
     setStyling(true);
     scrollRef.current?.scrollTo({ y: bandTop.current - headerHeight, animated: !reduced });
   }
-  const columns = gridColumns(2, width, fontScale);
-  const tileSize = (width - 2 * GUTTER - (columns - 1) * TILE_GAP) / columns;
   const postLabel = acknowledged?.status === "active" ? "Update" : "Post";
   const tile = (work: VisitSummary["works"][number]) => {
     const position = ranks.get(work.localId);
@@ -368,7 +394,7 @@ export function VisitShareScreen() {
         title={work.title}
         artist={work.artist}
         path={preview?.path ?? null}
-        size={tileSize}
+        size={tileWidth}
         position={position}
         selectable={position !== undefined || selected.size < LIMITS.selectedSaves}
         photos={{ chosen: chosen.length, total: available.length }}
@@ -425,40 +451,42 @@ export function VisitShareScreen() {
               }}
             />
           )}
-          <VisitVisibilityPicker
-            value={draft.audience}
-            disabled={sharing.busy}
-            onChange={(audience) => edit({ audience })}
-            note={
-              !acknowledged?.removed && cropSaveLocalIds.length > 0
-                ? "Your post includes the full photos. Tap a framed artwork below to see the original."
-                : undefined
-            }
-          />
-          <ShareCompanionsRow
-            people={companions}
-            disabled={sharing.busy}
-            onPress={() =>
-              router.push({ pathname: "/visit-share/[visitId]/companions", params: { visitId: visit.localId } })
-            }
-          />
-          <VisitNotes
-            ref={notes}
-            visit={{ ...visit, visibility: draft.audience, reflection: draft.reflection }}
-            autoSave={false}
-            editable={!posting && !sharing.busy}
-            sharing={{
-              included: !draft.withoutReflection,
-              onChange: (included) => edit({ withoutReflection: !included }),
-            }}
-            companionIds={draft?.companionIds}
-            onDraftChange={onDraftChange}
-          />
+          <View style={styles.card}>
+            <VisitVisibilityPicker
+              value={draft.audience}
+              disabled={sharing.busy}
+              onChange={(audience) => edit({ audience })}
+              note={
+                !acknowledged?.removed && cropSaveLocalIds.length > 0
+                  ? "Your post includes the full photos. Tap a framed artwork below to see the original."
+                  : undefined
+              }
+            />
+            <ShareCompanionsRow
+              people={companions}
+              disabled={sharing.busy || !!acknowledged?.removed}
+              onPress={() =>
+                router.push({ pathname: "/visit-share/[visitId]/companions", params: { visitId: visit.localId } })
+              }
+            />
+            <VisitNotes
+              ref={notes}
+              visit={{ ...visit, visibility: draft.audience, reflection: draft.reflection }}
+              autoSave={false}
+              editable={!posting && !sharing.busy}
+              sharing={{
+                included: !draft.withoutReflection,
+                onChange: (included) => edit({ withoutReflection: !included }),
+              }}
+              companionIds={draft?.companionIds}
+              onDraftChange={onDraftChange}
+            />
+          </View>
           {acknowledged?.removed ? (
             <Text style={styles.error}>This share is no longer available.</Text>
           ) : (
             <View style={share.artworksLabel}>
-              <Text accessibilityRole="header" style={styles.eyebrow}>
+              <Text accessibilityRole="header" style={styles.heading}>
                 Artworks
               </Text>
               <Text style={styles.fine}>
@@ -472,6 +500,7 @@ export function VisitShareScreen() {
         {!acknowledged?.removed && band.length > 0 && (
           <View style={share.band} onLayout={(event) => (bandTop.current = event.nativeEvent.layout.y)}>
             <ArtBand
+              inset={GUTTER}
               wallpaper={draft}
               artworks={band}
               accessory={
@@ -498,7 +527,7 @@ export function VisitShareScreen() {
             keyExtractor={(work) => work.localId}
             columns={columns}
             rowGap={ROW_GAP}
-            columnGap={TILE_GAP}
+            columnGap={artworkGridGap}
             scrollableRef={scrollRef}
             sortEnabled={!sharing.busy}
             hapticsEnabled
@@ -534,15 +563,15 @@ export function VisitShareScreen() {
   );
 }
 const scrollInsets = { contentInsetAdjustmentBehavior: "automatic", automaticallyAdjustKeyboardInsets: true } as const;
-const GUTTER = 20;
-const TILE_GAP = 12;
+const GUTTER = PanelLayout.paddingHorizontal;
 const ROW_GAP = 22;
 export function VisitSharePhotosScreen() {
   const { sharing, visit, edit } = useShareFlow();
   const { saveId } = useLocalSearchParams<{ saveId: string }>();
   const { draft } = sharing;
+  if (!draft || sharing.profileRequired || sharing.acknowledged?.removed) return <ShareDraftStatus />;
   const work = visit.works.find((row) => row.localId === saveId);
-  if (!work || !draft) {
+  if (!work) {
     return (
       <VisitPage>
         <VisitMessage action="Back" onAction={() => router.back()}>
@@ -555,6 +584,7 @@ export function VisitSharePhotosScreen() {
     <SharePhotoPicker
       work={work}
       visitId={visit.localId}
+      disabled={sharing.busy}
       selected={draft.photoSelections?.find((row) => row.saveLocalId === work.localId)?.photoLocalIds ?? []}
       onChange={(ids) => {
         edit({
@@ -571,15 +601,7 @@ export function VisitSharePhotosScreen() {
 export function VisitShareCompanionsScreen() {
   const { sharing, edit } = useShareFlow();
   const { draft } = sharing;
-  if (!draft) {
-    return (
-      <VisitPage>
-        <VisitMessage action="Back" onAction={() => router.back()}>
-          Sharing is no longer open for this visit.
-        </VisitMessage>
-      </VisitPage>
-    );
-  }
+  if (!draft || sharing.profileRequired || sharing.acknowledged?.removed) return <ShareDraftStatus />;
   return (
     <CompanionPicker
       selected={draft.companionIds}
@@ -592,7 +614,7 @@ export function VisitShareCompanionsScreen() {
 const share = StyleSheet.create({
   page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingHorizontal: GUTTER, paddingTop: 12, paddingBottom: 40 },
-  header: { gap: 24, paddingBottom: 12 },
+  header: { gap: PanelLayout.gap, paddingBottom: Spacing.compact },
   venue: { ...Typography.display, color: Gallery.ink },
   artworksLabel: {
     flexDirection: "row",
@@ -601,7 +623,7 @@ const share = StyleSheet.create({
     alignItems: "baseline",
     gap: 8,
   },
-  band: { marginHorizontal: -GUTTER, marginBottom: 20 },
+  band: { marginBottom: Spacing.compact, overflow: "hidden" },
   style: {
     position: "absolute",
     top: Spacing.compact,
@@ -616,5 +638,5 @@ const share = StyleSheet.create({
     boxShadow: "0 3px 12px rgba(0,0,0,0.14)",
   },
   styleLabel: { fontSize: 14, lineHeight: 18, fontWeight: "600", color: Gallery.ink },
-  tray: { backgroundColor: Gallery.paper, ...PinnedFooterBorder },
+  tray: { backgroundColor: Gallery.groupedBackground, ...PinnedFooterBorder },
 });

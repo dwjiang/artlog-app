@@ -6,14 +6,14 @@ import { View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { NativeSegmentedPicker } from "@/components/collection/native-segmented-picker";
-import { EmptyState } from "@/components/empty-state";
+import { CollectionTabs, WallBackdrop } from "@/components/collection/collection-tabs";
+import { EmptyState, EmptySymbol } from "@/components/empty-state";
 import { FeedSkeleton, WallSkeleton } from "@/components/loading-skeleton";
 import { usePaneRoom, usePaneSwitch } from "@/components/pane-scroll";
 import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { VisitAudienceFilter, type VisitAudienceFilterValue } from "@/components/visits/visit-visibility-picker";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { isIOS26OrLater } from "@/lib/ios-version";
 import { pageStatus } from "@/lib/social/cursor-pages";
@@ -52,7 +52,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const session = useSocialSession();
   const router = useRouter();
   const headerHeight = useHeaderHeight();
-  const { left, right } = useSafeAreaInsets();
+  const { left, right, bottom } = useSafeAreaInsets();
   const [tab, setTab] = useState<"wall" | "visits">("wall");
   const [chosenAudience, setAudience] = useState<VisitAudienceFilterValue>("all");
   const [visitCount, setVisitCount] = useState<number>();
@@ -73,7 +73,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const blocking = useBlock(session);
   const wall = useSocialQuery(api.walls.getPublic, profile.data && !blocked ? args : "skip", session.key);
   const behindBar = useWallBehindBar();
-  const shownWall = tab === "wall" && !blocked && wall.data?.items.length ? wall.data : undefined;
+  const shownWall = tab === "wall" && !blocked && !wall.error && profile.data ? wall.data : undefined;
+  const wallpaper = shownWall ?? { color: Gallery.paper };
   // iOS 26 bars are clear over the content, so over a dark wall their title and status bar take its light ink; older
   // bars blur to a light material and keep ink.
   const darkWall = !!shownWall && isIOS26OrLater() && !isLightWall(shownWall.color);
@@ -156,6 +157,9 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   }
   // The wallpaper reaches the screen edges, as on Collection; the wall hangs its artworks inside the safe area.
   const fullBleed = { marginLeft: -left, marginRight: -right };
+  const emptyVisits = !blocked && tab === "visits" && room.empty;
+  // UIKit adds the bar and home indicator insets. Extend only the white surface under the indicator.
+  const minHeight = emptyVisits ? Math.max(0, room.viewport - headerHeight - bottom) : room.minHeight;
   // Until the profile arrives, the same layout draws ghosts in place of the header, actions, and the open section.
   const person = profile.data;
   const unblock = (blockRevision: number) => {
@@ -219,7 +223,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
           onTitleScroll(event);
           behindBar.onScroll(event);
         }}
-        contentContainerStyle={{ paddingBottom: room.empty ? 0 : 30, minHeight: room.minHeight }}
+        contentContainerStyle={{ minHeight }}
       >
         <View>
           <ProfileHeader
@@ -256,37 +260,21 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
             spacer tappable. */}
         {!blocked && (
           <View
-            style={{ pointerEvents: "box-none", marginTop: -headerHeight, paddingTop: headerHeight }}
+            style={{ pointerEvents: "box-none", marginTop: -headerHeight, paddingTop: headerHeight, zIndex: 1 }}
             onLayout={room.onPinnedLayout}
           >
-            <View
-              style={{
-                backgroundColor: Gallery.groupedBackground,
-                paddingHorizontal: 20,
-                paddingBottom: 12,
-                paddingTop: 4,
-              }}
-            >
-              <NativeSegmentedPicker
-                grouped
-                label="Profile section"
-                value={tab}
-                onChange={setTab}
-                options={[
-                  { value: "wall", label: "Wall" },
-                  { value: "visits", label: "Visits" },
-                ]}
-              />
-            </View>
+            <CollectionTabs
+              surface={tab === "wall" ? wallpaper : "visits"}
+              onSwitch={() => setTab(tab === "wall" ? "visits" : "wall")}
+            />
           </View>
         )}
         {blocked ? null : tab === "wall" ? (
-          wall.error ? (
-            <SocialState title="Couldn’t load this wall." action="Try again" onAction={wall.refresh} />
-          ) : wall.data && person ? (
-            <View style={fullBleed} onLayout={behindBar.onWallLayout}>
+          <View style={fullBleed} onLayout={behindBar.onWallLayout}>
+            {shownWall && person ? (
               <PublicWallView
-                wall={wall.data}
+                wall={shownWall}
+                viewport={room.viewport}
                 arrangedBy={person.name.split(" ")[0]}
                 onSelect={(item) =>
                   router.push({
@@ -295,52 +283,81 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
                   })
                 }
               />
-            </View>
-          ) : (
-            <View style={fullBleed}>
-              <WallSkeleton />
-            </View>
-          )
-        ) : !person ? (
-          <FeedSkeleton />
-        ) : !canReadVisits ? (
-          <SocialState
-            title="Visits aren’t available here."
-            detail="Shared visits aren’t available for this profile."
-            icon="lock"
-          />
-        ) : (
-          <VisitFeed key={session.key} session={session}>
-            {audiences.length > 0 && !(audience === "all" && visits.done && visits.items.length === 0) && (
-              <View
-                style={{ paddingHorizontal: 20, paddingVertical: 6, flexDirection: "row", justifyContent: "flex-end" }}
-              >
-                <VisitAudienceFilter value={audience} choices={audiences} onChange={setAudience} />
-              </View>
+            ) : (
+              <>
+                <WallBackdrop wallpaper={wallpaper} joined />
+                {wall.error ? (
+                  <SocialState title="Couldn’t load this wall." action="Try again" onAction={wall.refresh} />
+                ) : (
+                  <WallSkeleton />
+                )}
+              </>
             )}
-            {visits.items.map((visit, index) => (
-              <Fragment key={visit.postId}>
-                {index > 0 && <VisitSeparator />}
-                <VisitCard
-                  visit={visit}
-                  token={session.token}
-                  viewerProfileId={session.profileId}
-                  onBlock={session.status === "ready" ? blocking.block : undefined}
-                />
-              </Fragment>
-            ))}
-            {pageStatus(visits) === "done"
-              && visits.items.length === 0
-              && (audience === "all" ? (
-                <EmptyState
-                  title="No shared visits yet."
-                  detail={`When ${person.name.split(" ")[0]} shares a museum visit, it will appear here.`}
-                />
-              ) : (
-                <EmptyState title={FILTERED_EMPTY[audience]} />
-              ))}
-            <PageFooter {...visits} count={visits.items.length} skeleton="feed" />
-          </VisitFeed>
+          </View>
+        ) : (
+          <View
+            style={[
+              fullBleed,
+              {
+                paddingLeft: left,
+                paddingRight: right,
+                paddingBottom: emptyVisits ? Spacing.five + bottom : 30,
+                marginBottom: emptyVisits ? -bottom : 0,
+                backgroundColor: Gallery.surface,
+                flexGrow: 1,
+              },
+            ]}
+          >
+            {!person ? (
+              <FeedSkeleton profile />
+            ) : !canReadVisits ? (
+              <SocialState
+                title="Visits aren’t available here."
+                detail="Shared visits aren’t available for this profile."
+                icon="lock"
+              />
+            ) : (
+              <VisitFeed key={session.key} session={session}>
+                {audiences.length > 0 && !(audience === "all" && visits.done && visits.items.length === 0) && (
+                  <View
+                    style={{
+                      paddingHorizontal: 20,
+                      paddingVertical: 6,
+                      flexDirection: "row",
+                      justifyContent: "flex-end",
+                    }}
+                  >
+                    <VisitAudienceFilter value={audience} choices={audiences} onChange={setAudience} />
+                  </View>
+                )}
+                {visits.items.map((visit, index) => (
+                  <Fragment key={visit.postId}>
+                    {index > 0 && <VisitSeparator />}
+                    <VisitCard
+                      profileOwnerId={person.profileId}
+                      visit={visit}
+                      token={session.token}
+                      viewerProfileId={session.profileId}
+                      onBlock={session.status === "ready" ? blocking.block : undefined}
+                    />
+                  </Fragment>
+                ))}
+                {pageStatus(visits) === "done"
+                  && visits.items.length === 0
+                  && (audience === "all" ? (
+                    <EmptyState
+                      visual={<EmptySymbol name="calendar" tone="accent" size={80} />}
+                      compactTitle
+                      title="No shared visits yet."
+                      detail={`When ${person.name.split(" ")[0]} shares a museum visit, it will appear here.`}
+                    />
+                  ) : (
+                    <EmptyState title={FILTERED_EMPTY[audience]} />
+                  ))}
+                <PageFooter {...visits} count={visits.items.length} skeleton="profile" />
+              </VisitFeed>
+            )}
+          </View>
         )}
       </SafeAreaScrollView>
     </GestureHandlerRootView>

@@ -19,7 +19,12 @@ let mockPhotos = initialPhotos;
 let mockPhotosUpdatedAt: Date | undefined;
 let mockPhotosError: Error | undefined;
 let mockKnownSizes: Record<string, { width: number; height: number }> = {};
-jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
+jest.mock("expo-router", () => ({
+  router: { push: jest.fn() },
+  useRouter: () => ({ back: jest.fn() }),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
+jest.mock("@/lib/collection/pending-removals", () => ({ scheduleRemoval: jest.fn() }));
 jest.mock("@/lib/ui/image-sizes", () => ({
   knownImageSize: (uri: string) => mockKnownSizes[uri],
   rememberImageSize: jest.fn(),
@@ -288,7 +293,8 @@ it("adds from the thumbnail strip and crops the selected photo after swiping", a
     pathname: "/add-photos",
     params: { draftId: "saved:work", savedId: "work", title: "Water Lilies", visitId: undefined },
   });
-  await fireEvent.press(screen.getByRole("button", { name: "Adjust crop for full photo 1" }));
+  const menu = within(screen.getByLabelText("More options"));
+  await fireEvent.press(menu.getByRole("button", { name: "Adjust Artwork Crop" }));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "work", photoId: "photo-0" },
@@ -296,8 +302,12 @@ it("adds from the thumbnail strip and crops the selected photo after swiping", a
   await fireEvent(screen.getByLabelText("Artwork photos"), "momentumScrollEnd", {
     nativeEvent: { contentOffset: { x: Dimensions.get("window").width * 2 } },
   });
-  expect(screen.queryByRole("button", { name: "Adjust crop for full photo 1" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Adjust crop for full photo 3" }));
+  await fireEvent.press(menu.getByRole("button", { name: "Photo Details" }));
+  expect(router.push).toHaveBeenLastCalledWith({
+    pathname: "/photo-details",
+    params: { savedId: "work", photoId: "photo-2" },
+  });
+  await fireEvent.press(menu.getByRole("button", { name: "Adjust Artwork Crop" }));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "work", photoId: "photo-2" },
@@ -324,11 +334,11 @@ it("does not offer crop editing for unavailable photos or wall labels", async ()
     { ...initialPhotos[2], kind: "detail" },
   ];
   await render(<ArtworkAlbum frame="oak" work={work} />);
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show label photo 2" }));
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show detail photo 3" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Adjust crop for detail photo 3" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Adjust Artwork Crop" }));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "work", photoId: "photo-2" },
@@ -336,7 +346,7 @@ it("does not offer crop editing for unavailable photos or wall labels", async ()
   await fireEvent(screen.getByLabelText("detail photo 3 of Water Lilies"), "error", {
     nativeEvent: { error: "Missing image" },
   });
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
 });
 
 it("adds from the thumbnail strip within the selected visit scope", async () => {
@@ -415,7 +425,7 @@ describe("the cropped painting", () => {
       nativeEvent: { error: "Missing image" },
     });
     expect(picture("full photo 1")).toEqual([{ uri: "file:///crop.jpg" }]);
-    expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Edit full photo 1" }));
     expect(router.push).toHaveBeenCalledWith({
       pathname: "/photo-details",

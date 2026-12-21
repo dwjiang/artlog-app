@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import type { ReactNode } from "react";
-import { type AccessibilityRole, Pressable, StyleSheet, View } from "react-native";
+import { type AccessibilityRole, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
@@ -54,6 +54,8 @@ export function ListRow({
   accessibilityHint?: string;
   accessibilityRole?: AccessibilityRole;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const stacked = !!trailing && fontScale >= 1.5;
   const chosen = selected && (accessory === "check" || accessory === "toggle");
   // A whole-row Pressable would make VoiceOver read the row as one element and hide the buttons in `trailing`,
   // so with both, the tap target sits behind the content and only `trailing` takes touches and focus.
@@ -68,12 +70,12 @@ export function ListRow({
   const content = (
     <>
       {leading && (
-        <View {...passive} style={[styles.leading, passive?.style]}>
+        <View {...passive} style={[styles.leading, stacked && styles.stackedLeading, passive?.style]}>
           {leading}
         </View>
       )}
-      <View style={[styles.content, !last && styles.separator, behind && styles.boxNone]}>
-        <View {...passive} style={[styles.text, passive?.style]}>
+      <View style={[styles.content, stacked && styles.stacked, !last && styles.separator, behind && styles.boxNone]}>
+        <View {...passive} style={[styles.text, !stacked && styles.inlineText, passive?.style]}>
           <Text style={[styles.title, chosen && accessory === "check" && styles.chosen]}>
             {query
               ? highlightMatch(title, query).map((part, index) =>
@@ -95,9 +97,11 @@ export function ListRow({
           </Text>
         )}
         {trailing}
-        <View {...passive}>
-          {busy ? <LoadingRing size={18} /> : <RowAccessory kind={accessory} selected={selected} />}
-        </View>
+        {(!stacked || busy || accessory) && (
+          <View {...passive}>
+            {busy ? <LoadingRing size={18} /> : <RowAccessory kind={accessory} selected={selected} />}
+          </View>
+        )}
       </View>
     </>
   );
@@ -239,6 +243,7 @@ const styles = StyleSheet.create({
   passive: { pointerEvents: "none" },
   boxNone: { pointerEvents: "box-none" },
   leading: { justifyContent: "center", paddingVertical: Spacing.two },
+  stackedLeading: { justifyContent: "flex-start", paddingTop: Spacing.compact },
   content: {
     flex: 1,
     flexDirection: "row",
@@ -248,9 +253,11 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.three,
   },
   separator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Gallery.separator },
-  text: { flex: 1, gap: Spacing.half },
+  stacked: { flexDirection: "column", alignItems: "stretch" },
+  text: { gap: Spacing.half },
+  inlineText: { flex: 1 },
   title: { ...Typography.body, color: Gallery.ink },
-  chosen: { fontWeight: "600" },
+  chosen: { fontWeight: "600", color: Gallery.accent },
   match: { color: Gallery.accent, backgroundColor: Gallery.highlight },
   subtitle: { ...Typography.secondary, color: Gallery.muted },
   detail: { ...Typography.secondary, color: Gallery.muted, fontVariant: ["tabular-nums"] },

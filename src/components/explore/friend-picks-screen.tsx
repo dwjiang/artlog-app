@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/empty-state";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { friendPicks } from "@/lib/explore/lists";
 import { museumById, useExplore } from "@/lib/explore/use-explore";
@@ -17,6 +18,14 @@ export function FriendPicksScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={listStyles.content}
       data={picks}
+      bounces={picks.length > 0}
+      ListEmptyComponent={
+        <EmptyState
+          compact
+          title="No picks from friends yet."
+          detail="Exhibitions your friends save in this area will appear here."
+        />
+      }
       keyExtractor={(exhibition) => exhibition.id}
       renderItem={({ item, index }) => (
         <ExhibitionRow

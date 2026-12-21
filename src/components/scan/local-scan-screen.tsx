@@ -145,6 +145,12 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
     );
   }
 
+  const status =
+    stage?.kind === "failed" ? (
+      <FailedCard error={row?.lastError} onRetry={retry} retrying={retrying} />
+    ) : stage?.kind === "waiting" ? (
+      <WaitingForSignalCard status={stage.status} onLabel={openLabel} />
+    ) : null;
   return (
     <ThemedView style={styles.container}>
       {row && !saving && !savedId && <ScanOptionsToolbar onAdjustCrop={adjustCrop} />}
@@ -154,13 +160,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
         keyboardDismissMode="interactive"
         contentContainerStyle={styles.content}
       >
-        {row && (
-          <CardHeader
-            cropUri={captureFileUri(scanDisplayPath(row.cropPath))}
-            frame={frame}
-            kind={row.status === "failed" ? "failed" : "loading"}
-          />
-        )}
+        {row && <CardHeader frame={frame} cropUri={captureFileUri(scanDisplayPath(row.cropPath))} />}
         {row && !savedId && <CaptureContextButton capture={row} disabled={saving} />}
         {loadError ? (
           <ThemedText themeColor="error" accessibilityRole="alert">
@@ -185,18 +185,19 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
           </View>
         ) : stage.kind === "answered" ? (
           keepForm && <ResultReady edited={hasDraft && !savedId} saving={saving} onOpen={openResult} />
-        ) : stage.kind === "failed" ? (
-          <FailedCard error={row.lastError} onRetry={retry} retrying={retrying} />
-        ) : (
-          <WaitingForSignalCard status={stage.status} onLabel={openLabel} />
+        ) : null}
+        {row && (status || keepForm) && (
+          <SaveAnywayForm
+            {...saveProps}
+            initiallyEditing={manual}
+            secondary={stage?.kind === "failed"}
+            status={!loadError && updatedAt ? status : null}
+          />
         )}
         {retryError && (
           <ThemedText themeColor="error" accessibilityRole="alert">
             {retryError}
           </ThemedText>
-        )}
-        {row && (stage?.kind === "waiting" || stage?.kind === "failed" || keepForm) && (
-          <SaveAnywayForm {...saveProps} initiallyEditing={manual} />
         )}
       </SafeAreaScrollView>
     </ThemedView>

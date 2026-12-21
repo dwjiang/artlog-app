@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { FlatList, StyleSheet } from "react-native";
 
@@ -154,17 +154,15 @@ it("joins the selected tab to its surface and gives feedback only when switching
   await render(<CollectionScreen />);
   jest.mocked(playSelectionHaptic).mockClear();
   const wall = screen.getByRole("button", { name: "Wall", selected: true });
-  expect(wall).toHaveStyle({ backgroundColor: "#45524B" });
+  expect(within(wall).getByText("Wall")).toHaveStyle({ color: Gallery.paper });
   await fireEvent.press(wall);
   expect(playSelectionHaptic).not.toHaveBeenCalled();
 
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  expect(screen.getByRole("button", { name: "Visits", selected: true })).toHaveStyle({
-    backgroundColor: Gallery.paper,
-  });
-  expect(screen.getByRole("button", { name: "Wall", selected: false })).not.toHaveStyle({ backgroundColor: "#45524B" });
+  expect(screen.getByRole("button", { name: "Visits" })).toBeSelected();
+  expect(screen.getByRole("button", { name: "Wall" })).not.toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Wall" }));
-  expect(screen.getByRole("button", { name: "Wall", selected: true })).toHaveStyle({ backgroundColor: "#45524B" });
+  expect(screen.getByRole("button", { name: "Wall", selected: true })).toBeVisible();
   expect(playSelectionHaptic).toHaveBeenCalledTimes(2);
 });
 
@@ -369,7 +367,7 @@ describe("with saved works", () => {
 
   it("shows every work in artist order, each linking to its detail", async () => {
     await renderArchive();
-    await fireEvent.press(screen.getByRole("button", { name: "Artist" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
     expect(await screen.findByRole("button", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
     expect(screen.getAllByRole("button", { name: /, / }).map((cell) => cell.props.accessibilityLabel)).toEqual([
       "100% Cotton, Anon",
@@ -456,7 +454,7 @@ it("shows the A–Z collection in artist order", async () => {
   switchOwner(anonymousOwner(), "scope-anonymous");
   await renderArchive();
   await screen.findByText("Water Lilies");
-  await fireEvent.press(screen.getByRole("button", { name: "Artist" }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
   expect(screen.getAllByRole("button", { name: /, / }).map((row) => row.props.accessibilityLabel)).toEqual([
     "100% Cotton, Anon",
     "Water Lilies, Claude Monet",

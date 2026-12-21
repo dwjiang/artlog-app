@@ -6,10 +6,11 @@ import type { SocialSession } from "@/lib/social/use-social-session";
 import { BlockedPeopleScreen } from "./blocked-people-screen";
 
 const mockUnblock = jest.fn();
+const mockPush = jest.fn();
 const mockPageArgs = jest.fn();
 let mockSession: Partial<SocialSession>;
 let mockBlocked: (PublicProfile & { blockRevision: number })[];
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/lib/social/use-social-session", () => ({ useSocialSession: () => mockSession }));
 jest.mock("@/lib/social/use-block", () => ({
   useBlock: () => ({ unblock: mockUnblock, pending: undefined }),
@@ -62,4 +63,12 @@ it("waits for a profile before reading the list", async () => {
   await render(<BlockedPeopleScreen />);
   expect(mockPageArgs).toHaveBeenCalledWith("skip");
   expect(screen.queryByText("No blocked people.")).toBeNull();
+});
+
+it("asks guests to sign in to manage blocks without offering to add friends", async () => {
+  mockSession = { key: "guest", status: "signed-out", offline: false };
+  await render(<BlockedPeopleScreen />);
+  expect(screen.getByRole("header", { name: "Sign in to manage blocks." })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: "/sign-in", params: { context: "account" } });
 });

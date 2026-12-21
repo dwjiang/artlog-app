@@ -61,7 +61,7 @@ export function ExploreMapScreen() {
   const [location] = useLocationPermission();
   const { resolve } = useVenue();
   const { data } = explore;
-  if (!data) return <ExploreState view={explore} />;
+  if (!data) return <ExploreState view={explore} subject="museums" />;
   const cityId = data.city.id;
   const forCity = (state: CityMap | undefined): CityMap =>
     state?.cityId === cityId ? state : { cityId, loaded: PAGE, camera: { owner: "framing" } };

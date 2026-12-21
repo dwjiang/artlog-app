@@ -1,10 +1,15 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Dimensions } from "react-native";
 
-import { CardHeader } from "./card-header";
+import { CardHeader, CardStatus } from "./card-header";
 
 it("keeps the artwork identity visible when its local image cannot load", async () => {
-  await render(<CardHeader cropUri="file:///missing.jpg" artworkTitle="Water Lilies" kind="soft" />);
+  await render(
+    <>
+      <CardHeader cropUri="file:///missing.jpg" artworkTitle="Water Lilies" />
+      <CardStatus kind="soft" />
+    </>,
+  );
   await fireEvent(screen.getByLabelText("Your photo of this painting"), "error", {
     nativeEvent: { error: "Missing file" },
   });
@@ -14,17 +19,17 @@ it("keeps the artwork identity visible when its local image cannot load", async 
 });
 
 it("recovers the image when a different capture replaces a missing image", async () => {
-  const view = await render(<CardHeader cropUri="file:///missing.jpg" kind="confident" />);
+  const view = await render(<CardHeader cropUri="file:///missing.jpg" />);
   await fireEvent(screen.getByLabelText("Your photo of this painting"), "error", {
     nativeEvent: { error: "Missing file" },
   });
-  await view.rerender(<CardHeader cropUri="file:///new.jpg" kind="confident" />);
+  await view.rerender(<CardHeader cropUri="file:///new.jpg" />);
   expect(screen.queryByText("Photo unavailable")).toBeNull();
   expect(screen.getByLabelText("Your photo of this painting")).toBeOnTheScreen();
 });
 
 it("opens the photo full screen from the card and closes it again", async () => {
-  await render(<CardHeader cropUri="file:///crop.jpg" kind="confident" />);
+  await render(<CardHeader cropUri="file:///crop.jpg" />);
   expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "View photo" }));
   expect(screen.getByRole("image", { name: "Your photo of this painting" })).toBeOnTheScreen();
@@ -37,7 +42,7 @@ it("keeps a full tap target for a narrow scan in landscape", async () => {
   const window = Dimensions.get("window");
   Dimensions.set({ window: { ...window, width: 844, height: 390, fontScale: 1 } });
   try {
-    const view = await render(<CardHeader cropUri="file:///narrow.jpg" frame="oak" kind="confident" />);
+    const view = await render(<CardHeader cropUri="file:///narrow.jpg" frame="oak" />);
     await fireEvent(screen.getByLabelText("Your photo of this painting"), "load", {
       nativeEvent: { source: { width: 300, height: 1000 } },
     });
@@ -52,7 +57,7 @@ it("keeps a full tap target for a narrow scan in landscape", async () => {
 });
 
 it("offers no viewer for a photo that couldn't load", async () => {
-  await render(<CardHeader cropUri="file:///missing.jpg" kind="confident" />);
+  await render(<CardHeader cropUri="file:///missing.jpg" />);
   await fireEvent(screen.getByLabelText("Your photo of this painting"), "error", {
     nativeEvent: { error: "Missing file" },
   });

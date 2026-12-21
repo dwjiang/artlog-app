@@ -46,12 +46,17 @@ jest.mock("expo-router", () => ({
 }));
 
 const caption = () => selectArtworkPhotos("lilies").get()?.caption;
-const open = async () => {
+const open = async (id = "lilies") => {
   const view = await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Water Lilies</Text>, "photo-details": PhotoEditorScreen },
+    {
+      _layout: () => <Stack />,
+      index: () => <Text>Water Lilies</Text>,
+      "photo-details": PhotoEditorScreen,
+      "adjust-crop": () => <Text>Crop editor</Text>,
+    },
     { initialUrl: "/" },
   );
-  await act(() => router.push({ pathname: "/photo-details", params: { savedId: "lilies", photoId: "lilies" } }));
+  await act(() => router.push({ pathname: "/photo-details", params: { savedId: id, photoId: id } }));
   await screen.findByLabelText("Photo caption");
   return view;
 };
@@ -70,6 +75,39 @@ beforeEach(() => {
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
+
+it("opens the crop editor from photo options without losing an unsaved caption", async () => {
+  const view = await open();
+  await fireEvent.changeText(screen.getByLabelText("Photo caption"), "In the garden");
+  const menu = within(screen.getByLabelText("More options"));
+  expect(menu.getByRole("button", { name: "Move to Another Artwork" })).toBeOnTheScreen();
+  expect(menu.getByRole("button", { name: "Delete Photo…" })).toBeOnTheScreen();
+  await fireEvent.press(menu.getByRole("button", { name: "Adjust Artwork Crop" }));
+  expect(view.getPathname()).toBe("/adjust-crop");
+  expect(view.getSearchParams()).toMatchObject({ savedId: "lilies", photoId: "lilies" });
+  await act(() => router.back());
+  expect(screen.getByDisplayValue("In the garden")).toBeOnTheScreen();
+});
+
+it("offers other artworks and moves the photo with its edited caption", async () => {
+  await insertSavedWork({
+    localId: "bridge",
+    savedAt: 2,
+    title: "The Japanese Footbridge",
+    artist: "Claude Monet",
+    photoPath: "photos/bridge.jpg",
+  });
+  const view = await open("bridge");
+  await fireEvent.changeText(screen.getByLabelText("Photo caption"), "A detail");
+  await fireEvent.press(screen.getByRole("button", { name: "Move to Another Artwork" }));
+  const destination = await screen.findByRole("button", { name: "Move photo to Water Lilies" });
+  expect(screen.queryByRole("button", { name: "Move photo to The Japanese Footbridge" })).toBeNull();
+  await fireEvent.press(destination);
+  expect(view.getPathname()).toBe("/");
+  expect(selectArtworkPhotos("lilies").all()).toContainEqual(
+    expect.objectContaining({ localId: "bridge", caption: "A detail" }),
+  );
+});
 
 it("goes back without asking while the details are unchanged", async () => {
   const view = await open();
@@ -162,7 +200,7 @@ it.each(["save", "delete"] as const)(
       await fireEvent.changeText(screen.getByLabelText("Photo caption"), "Private caption");
       await fireEvent.press(screen.getByRole("button", { name: "Save" }));
     } else {
-      await fireEvent.press(screen.getByRole("button", { name: "Delete photo" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Delete Photo…" }));
       const confirm = (alert.mock.calls[0][2] as AlertButton[]).find((button) => button.text === "Delete Photo");
       await act(() => confirm?.onPress?.());
     }

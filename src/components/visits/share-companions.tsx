@@ -4,7 +4,7 @@ import { View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { EmptyState, SearchEmptyState } from "@/components/empty-state";
-import { ListIcon, ListRow, ListSection } from "@/components/list-row";
+import { ListIcon, ListRow } from "@/components/list-row";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { SearchField } from "@/components/search-field";
@@ -13,7 +13,7 @@ import { ProfileAvatar } from "@/components/social/profile-avatar";
 import { SocialState } from "@/components/social/social-state";
 import { joinNames } from "@/components/social/went-with-line";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Spacing, Typography } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing, Typography } from "@/constants/theme";
 import type { PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
 import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
@@ -46,7 +46,7 @@ export function ShareCompanionsRow({
 }) {
   const names = joinNames(people.map((person) => person.name));
   return (
-    <ListSection outlined>
+    <View style={{ marginHorizontal: -Spacing.three }}>
       <ListRow
         title="Went with"
         subtitle={
@@ -66,7 +66,7 @@ export function ShareCompanionsRow({
         disabled={disabled}
         onPress={onPress}
       />
-    </ListSection>
+    </View>
   );
 }
 
@@ -96,15 +96,19 @@ export function CompanionPicker({
       bounces={rows.length > 0}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: Spacing.content, paddingBottom: rows.length > 0 ? 32 : 0 }}
+      contentContainerStyle={{
+        paddingHorizontal: PanelLayout.paddingHorizontal,
+        paddingBottom: rows.length > 0 ? 32 : 0,
+      }}
       data={rows}
       keyExtractor={(person) => person.profileId}
       ListHeaderComponent={
         people.length > 0 ? (
-          <View style={{ gap: 10, paddingVertical: 14 }}>
+          <View style={{ gap: PanelLayout.gap, paddingTop: Spacing.two, paddingBottom: PanelLayout.gap }}>
             <SearchField
               value={search}
               label="Search friends"
+              variant="grouped"
               showLabel={false}
               onChange={setSearch}
               onClear={() => setSearch("")}

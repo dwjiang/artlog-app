@@ -9,7 +9,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, Gallery, PanelLayout, Spacing } from "@/constants/theme";
+import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { markFailed, selectCaptureForScan } from "@/db/repos/pending-scans";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { useScreenActive } from "@/hooks/use-screen-active";
@@ -44,7 +44,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { CaptureContextButton } from "./capture-context-button";
 import { LocalScanScreen } from "./local-scan-screen";
-import { CardHeader } from "./result/card-header";
+import { CardHeader, CardStatus } from "./result/card-header";
 import { NotRightSheet } from "./result/not-right-sheet";
 import { ResultCard } from "./result/result-card";
 import { ScanOptionsToolbar } from "./result/scan-options-toolbar";
@@ -52,7 +52,6 @@ import { ScanCropEditor } from "./scan-crop-editor";
 import { FailedCard } from "./states/failed-card";
 import { ResultReady } from "./states/result-ready";
 import { SaveAnywayForm } from "./states/save-anyway-form";
-import { UnsupportedCard } from "./states/unsupported-card";
 import { useAdjustCrop } from "./use-adjust-crop";
 import { useCardEdits } from "./use-card-edits";
 
@@ -111,7 +110,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const liveView = toResultViewState(scan, selection, identifyStalled);
   const fallback = useCardEdits(capture && !labelCapture ? scanId : undefined);
   // Keep a manual entry separate from a late match until the user opts into that match.
-  const keepForm = fallback.hasEdits && liveView.kind !== "failed";
+  const keepForm = fallback.hasEdits && liveView.kind !== "failed" && liveView.kind !== "unsupported";
   const view: ResultViewState = keepForm ? { kind: "loading", editable: false, runnerUps: [] } : liveView;
   const { confirmed } = view;
   const cardKey = `${view.kind}:${view.primary?.objectId ?? "none"}:${confirmed?.confirmedAt ?? ""}`;
@@ -245,11 +244,11 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
     reopenSheet: () => setSheet((current) => ({ ...current, open: true })),
   });
 
+  const captureInput = capture ? { scanId, capture, view, contribution } : undefined;
   const saveProps = {
     saving,
     savedId,
     saveError,
-    captureInput: capture ? { scanId, capture, view, contribution } : undefined,
     onSave: (draft: SnapshotDraft) => {
       void save({ scanId, capture, view, draft, contribution: disclosed });
     },
@@ -273,18 +272,22 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const cropAction = capture && !saving && !savedId ? adjustCrop : undefined;
   const header = (
     <CardHeader
+      frame={capture && scanFrame(capture.capturedAt, labelOnly)}
       cropUri={cropUri}
       artworkTitle={view.primary?.title}
-      frame={capture && scanFrame(capture.capturedAt, labelOnly)}
       loading={!captureUpdatedAt && !captureError}
-      kind={view.kind}
-      probability={view.primary?.probability}
-      source={namedBy}
-      picked={view.picked}
-      onNotRight={view.editable && view.primary && !saving && !savedId ? notRight : undefined}
-      onEditDetails={namedBy && !saving && !savedId ? editConfirmed : undefined}
     />
   );
+  const visit = capture && !savedId && <CaptureContextButton capture={capture} disabled={saving} />;
+  // An earlier scan can outlive the model that made it. Only the launch check can require an update.
+  const status =
+    view.kind === "unsupported" ? (
+      <ThemedText variant="section" accessibilityRole="header">
+        Identification unavailable.
+      </ThemedText>
+    ) : view.kind === "failed" ? (
+      <FailedCard error={view.error} retrying={retrying} onRetry={capture ? retryIdentification : undefined} />
+    ) : null;
   const photoError = captureError && (
     <ThemedText themeColor="error" accessibilityRole="alert">
       Couldn’t load the photo saved on this phone.
@@ -299,6 +302,16 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           scanId={scanId}
           view={view}
           header={header}
+          status={
+            <CardStatus
+              kind={view.kind}
+              probability={view.primary?.probability}
+              source={namedBy}
+              picked={view.picked}
+              onNotRight={view.editable && view.primary && !saving && !savedId ? notRight : undefined}
+              onEditDetails={namedBy && !saving && !savedId ? editConfirmed : undefined}
+            />
+          }
           context={photoError}
           visit={capture && !savedId && <CaptureContextButton capture={capture} disabled={saving} variant="row" />}
           onRetryDocent={() => client.mutation(api.docent.retry, { scanId })}
@@ -307,13 +320,12 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           onAdjustCrop={cropAction}
           onLabel={openLabel}
           onEnterDetails={namedBy ? editConfirmed : enterDetails}
-          savePhotoOnly={
-            (view.kind === "unidentified" || view.kind === "soft") && !edits.hasEdits && !selection.chosenObjectId
-          }
+          photoOnlyIfUnedited={(view.kind === "unidentified" || view.kind === "soft") && !selection.chosenObjectId}
           saveNotice={disclosed && SHARING_NOTICE}
           onSavePhoto={() => {
             void save({ scanId, capture, draft: draftFromCandidate() });
           }}
+          captureInput={captureInput}
           {...saveProps}
         />
       ) : (
@@ -324,7 +336,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           contentContainerStyle={styles.content}
         >
           {header}
-          {capture && !savedId && <CaptureContextButton capture={capture} disabled={saving} />}
+          {visit}
           {photoError}
           {keepForm && liveView.kind !== "loading" && (
             <ResultReady edited={!savedId} saving={saving || retrying} onOpen={fallback.discardEdits} />
@@ -334,19 +346,22 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
               <LoadingRing color={Colors.light.accent} accessibilityLabel="Identifying…" />
             </View>
           )}
-          {view.kind === "unsupported" && <UnsupportedCard {...saveProps} />}
-          {view.kind === "failed" && (
-            <>
-              <FailedCard error={view.error} retrying={retrying} onRetry={capture ? retryIdentification : undefined} />
-              {retryError && (
-                <ThemedText themeColor="error" accessibilityRole="alert">
-                  {retryError}
-                </ThemedText>
-              )}
-            </>
-          )}
-          {capture && (view.kind === "failed" || keepForm) && (
-            <SaveAnywayForm {...saveProps} compact disabled={retrying} onDraftChange={fallback.onDraftChange} />
+          {capture && (status || keepForm) ? (
+            <SaveAnywayForm
+              {...saveProps}
+              captureInput={view.kind === "unsupported" ? undefined : captureInput}
+              disabled={retrying}
+              secondary={view.kind === "failed"}
+              status={status}
+              onDraftChange={fallback.onDraftChange}
+            />
+          ) : status ? (
+            <View style={styles.failure}>{status}</View>
+          ) : null}
+          {view.kind === "failed" && retryError && (
+            <ThemedText themeColor="error" accessibilityRole="alert">
+              {retryError}
+            </ThemedText>
           )}
           {view.kind === "failed" && (
             <GalleryButton
@@ -395,4 +410,5 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   loading: { gap: Spacing.two },
+  failure: { ...GroupedPanel, gap: Spacing.compact },
 });

@@ -98,7 +98,6 @@ export function VisitReactionRow({
   const router = useRouter();
   const liked = summary?.liked ?? false;
   const count = summary?.likeCount ?? 0;
-  const others = count - 1;
   const latest = summary?.latestComment;
   const viewAll = summary && summary.commentCount > 1 ? `View all ${summary.commentCount} comments` : undefined;
   return (
@@ -117,11 +116,25 @@ export function VisitReactionRow({
           }}
           disabled={disabled || busy}
           onPress={onLike}
-          style={styles.reaction}
+          style={styles.heart}
         >
           <LikeHeart liked={summary?.liked} />
-          <Text style={[styles.count, liked && { color: Gallery.accent }]}>{summary ? count : "–"}</Text>
         </MotionPressable>
+        {count > 0 ? (
+          <MotionPressable
+            accessibilityRole="button"
+            accessibilityLabel="See who liked this visit"
+            accessibilityValue={{ text: String(count) }}
+            onPress={onLikes}
+            style={styles.likes}
+          >
+            <Text style={[styles.count, liked && { color: Gallery.accent }]}>{count}</Text>
+          </MotionPressable>
+        ) : (
+          <View style={styles.likes}>
+            <Text style={styles.count}>{summary ? count : "–"}</Text>
+          </View>
+        )}
         <MotionPressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -138,38 +151,6 @@ export function VisitReactionRow({
           <Text style={[styles.count, { fontWeight: "500" }]}>{summary?.commentCount ?? "–"}</Text>
         </MotionPressable>
       </View>
-      {!!summary && count > 0 && (
-        <MotionPressable
-          accessibilityRole="button"
-          accessibilityLabel="See who liked this visit"
-          onPress={onLikes}
-          style={styles.summary}
-          hitSlop={{ bottom: 22 }}
-        >
-          <Text style={styles.summaryText}>
-            {liked ? (
-              <>
-                Liked by <Text style={styles.strong}>you</Text>
-                {others > 0 ? (
-                  <>
-                    {" "}
-                    and{" "}
-                    <Text style={styles.strong}>
-                      {others} {others === 1 ? "other" : "others"}
-                    </Text>
-                  </>
-                ) : (
-                  ""
-                )}
-              </>
-            ) : (
-              <>
-                <Text style={styles.strong}>{count}</Text> {count === 1 ? "person likes" : "people like"} this
-              </>
-            )}
-          </Text>
-        </MotionPressable>
-      )}
       {latest && (
         <MotionPressable
           accessibilityRole="button"
@@ -180,7 +161,6 @@ export function VisitReactionRow({
           disabled={disabled}
           onPress={onComments}
           style={styles.latest}
-          hitSlop={{ bottom: 16 }}
         >
           <Text numberOfLines={2} style={styles.latestText}>
             <TextLink href={profileHref(latest.author.profileId)} style={styles.strong}>
@@ -188,7 +168,6 @@ export function VisitReactionRow({
             </TextLink>{" "}
             <TaggedText mentions={latest.mentions}>{latest.body}</TaggedText>
           </Text>
-          {viewAll && <Text style={styles.viewAll}>{viewAll}</Text>}
         </MotionPressable>
       )}
     </View>
@@ -196,36 +175,14 @@ export function VisitReactionRow({
 }
 
 const styles = StyleSheet.create({
-  // The 44-point targets overlap the content above and the like summary below so the icons sit close to both.
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    minHeight: 44,
-    marginTop: -3,
-    marginBottom: -6,
-    zIndex: 1,
-    flexWrap: "wrap",
-  },
-  reaction: {
-    minWidth: 44,
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-  count: {
-    color: Gallery.ink,
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "600",
-  },
-  summary: { alignSelf: "flex-start", minHeight: 22, paddingTop: 2 },
-  summaryText: { color: Gallery.ink, fontSize: 12, lineHeight: 18 },
+  row: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", marginLeft: -11 },
+  heart: { width: 44, minHeight: 44, justifyContent: "center", alignItems: "center" },
+  likes: { minWidth: 44, minHeight: 44, justifyContent: "center", paddingRight: 8 },
+  reaction: { minHeight: 44, minWidth: 44, flexDirection: "row", alignItems: "center", gap: 7 },
+  count: { fontSize: 15, lineHeight: 20, fontWeight: "500", color: Gallery.ink },
   strong: { fontWeight: "600" },
-  latest: { paddingVertical: 4, gap: 2 },
-  latestText: { color: Gallery.ink, fontSize: 13, lineHeight: 18 },
-  viewAll: { color: Gallery.muted, fontSize: 12, lineHeight: 18 },
+  latest: { minHeight: 44, paddingVertical: 3 },
+  latestText: { fontSize: 14, lineHeight: 20, color: Gallery.ink },
   retry: { minHeight: 44, justifyContent: "center" },
-  error: { color: Gallery.destructive, fontSize: 13, lineHeight: 18 },
+  error: { fontSize: 13, lineHeight: 18, color: Gallery.destructive },
 });

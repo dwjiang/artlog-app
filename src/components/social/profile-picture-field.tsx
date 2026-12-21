@@ -22,8 +22,8 @@ export function ProfilePictureField({
   const [picking, setPicking] = useState(false);
   return (
     <>
-      <View style={{ alignItems: "center", gap: 8 }}>
-        <ProfileAvatar name={name} photoUrl={shown.photoUrl} avatar={shown.avatar} size={80} />
+      <View style={{ alignItems: "center", gap: 4 }}>
+        <ProfileAvatar name={name} photoUrl={shown.photoUrl} avatar={shown.avatar} size={90} />
         <GalleryButton label="Change picture" disabled={disabled} onPress={() => setPicking(true)} />
       </View>
       <ProfilePicturePicker

@@ -75,5 +75,5 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.backgroundElement,
   },
   subtitle: { ...Typography.secondary, color: Gallery.muted },
-  confidence: { fontVariant: ["tabular-nums"] },
+  confidence: { color: Gallery.accent, fontVariant: ["tabular-nums"] },
 });

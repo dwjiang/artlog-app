@@ -12,7 +12,7 @@ import { addBreadcrumb, reportError } from "@/lib/observability";
 export function AppErrorBoundary(props: ErrorBoundaryProps) {
   // A build below a newly raised minimum can fail here before its own update check answers.
   return (
-    <AppUpdateGate waitForCheck>
+    <AppUpdateGate>
       <ErrorPage {...props} />
     </AppUpdateGate>
   );

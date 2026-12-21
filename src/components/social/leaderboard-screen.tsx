@@ -126,11 +126,9 @@ export function LeaderboardScreen() {
                 accessibilityLabel={`${tied ? "Tied rank" : "Rank"} ${item.rank}, ${item.profile.name}${own ? ", you" : ""}, ${item.score} ${unit}${item.score === 1 ? "" : "s"}. Open public profile.`}
                 onPress={() => router.push(profileHref(item.profile.profileId))}
                 style={[
-                  styles.row,
-                  index === 0 && styles.first,
-                  index === rows.length - 1 && styles.last,
+                  rankingRowStyle(index, rows.length),
                   own && styles.ownRow,
-                  (aboveOwn || index === rows.length - 1) && { borderBottomWidth: 0 },
+                  aboveOwn && styles.noSeparator,
                   largeText && { flexWrap: "wrap" },
                 ]}
               >
@@ -250,12 +248,17 @@ export function LeaderboardScreen() {
   );
 }
 
+function rankingRowStyle(index: number, count: number) {
+  return [styles.row, index === 0 && styles.first, index === count - 1 && styles.last];
+}
+
 function LeaderboardSkeleton() {
   const { fontScale } = useWindowDimensions();
+  const count = 6;
   return (
     <LoadingSkeleton label="Opening leaderboard…">
-      {Array.from({ length: 6 }, (_, index) => (
-        <View key={index} style={styles.row}>
+      {Array.from({ length: count }, (_, index) => (
+        <View key={index} style={rankingRowStyle(index, count)}>
           <View style={{ minWidth: 25 * fontScale }}>
             <Ghost width={12} />
           </View>
@@ -277,7 +280,7 @@ function LeaderboardSignIn() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Gallery.groupedBackground },
-  filters: { paddingHorizontal: 20, paddingTop: Spacing.two },
+  filters: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
   filterRow: {
     marginBottom: Spacing.two,
     flexDirection: "row",
@@ -298,7 +301,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5,
     borderBottomColor: Gallery.separator,
   },
-  ...PanelCorners,
+  first: PanelCorners.first,
+  last: { ...PanelCorners.last, borderBottomWidth: 0 },
+  noSeparator: { borderBottomWidth: 0 },
   ownRow: { backgroundColor: Gallery.highlight, borderBottomWidth: 0 },
   rank: {
     minWidth: 25,

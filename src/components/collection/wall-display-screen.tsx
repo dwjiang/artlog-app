@@ -1,7 +1,10 @@
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
+import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { EmptyActions, EmptyState } from "@/components/empty-state";
+import { EmptyFrames } from "@/components/empty-state-art";
 import { LoadingRing } from "@/components/loading-ring";
 import { FormSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
@@ -55,10 +58,12 @@ function WallDisplayQuery({ owner, savedId, onRetry }: { owner: string; savedId:
 
 /** Everything about how one hung artwork appears on the wall: its frame and the photo shown. */
 function WallDisplay({ work }: { work: SavedWork }) {
+  const router = useRouter();
   const width = useSafeAreaWidth();
   const { onHeadingLayout, onScroll } = useScrollTitle(work.title);
   const wall = useCollectionWall([work]);
   const hung = wall.draft?.items.find((item) => item.saveLocalId === work.localId);
+  const opening = !hung && wall.loading;
   const piece = wall.pieces.find((item) => item.localId === hung?.placementId);
   async function saveLayout() {
     wall.setError(undefined);
@@ -95,23 +100,33 @@ function WallDisplay({ work }: { work: SavedWork }) {
       style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.content}
-      scrollEnabled={!!wall.draft || !wall.loading}
+      scrollEnabled={!opening}
+      bounces={!!hung}
       onScroll={onScroll}
     >
-      {!wall.draft ? (
-        <>
-          {wall.loading ? (
-            <FormSkeleton label="Opening your wall…" />
-          ) : (
-            <Text style={styles.caption}>Your wall is unavailable right now.</Text>
-          )}
-        </>
+      {opening ? (
+        <FormSkeleton label="Opening your wall…" />
+      ) : !wall.draft ? (
+        <Text style={styles.caption}>Your wall is unavailable right now.</Text>
       ) : !hung ? (
         <>
           <Text variant="pageTitle" accessibilityRole="header" onLayout={onHeadingLayout}>
             {work.title}
           </Text>
-          <Text style={styles.caption}>This artwork is not on your wall.</Text>
+          <EmptyState
+            inset={false}
+            compactTitle
+            visual={<EmptyFrames />}
+            title="Not on your wall."
+            detail="Add this artwork to your wall to choose a frame and photo."
+          >
+            <EmptyActions
+              action={{
+                label: "View wall",
+                onPress: () => router.dismissTo({ pathname: "/collection", params: { view: "wall" } }),
+              }}
+            />
+          </EmptyState>
         </>
       ) : (
         <>

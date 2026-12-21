@@ -1,11 +1,9 @@
 import { router } from "expo-router";
 import { useState } from "react";
-import { StyleSheet } from "react-native";
 
 import { ListIcon, ListRow, ListSection } from "@/components/list-row";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { reportError } from "@/lib/observability";
 import { deviceMeasurementUnits } from "@/lib/settings/measurement-units";
@@ -15,6 +13,8 @@ import { formatDistance } from "@/lib/venue/resolve";
 import { confirmVisitStarted } from "@/lib/venue/use-start-visit";
 import { useVenue } from "@/lib/venue/use-venue";
 
+import { visitStyles } from "./visit-ui";
+
 /**
  * "Add visit" asks which kind: a visit starting now at the museum the phone is at, which later saves there join, or
  * one logged for an earlier day. The first option only appears while a museum is resolved and no visit is open.
@@ -22,7 +22,7 @@ import { useVenue } from "@/lib/venue/use-venue";
 export function VisitAddSheet() {
   const { venue, visit, startVisit } = useVenue();
   const { units } = useMeasurementUnits();
-  const sheetStyle = [styles.container, useFittedFormSheetStyle()];
+  const sheetStyle = [visitStyles.sheet, useFittedFormSheetStyle()];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const here = !visit && venue ? venue : undefined;
@@ -55,7 +55,7 @@ export function VisitAddSheet() {
     <SafeAreaScrollView
       style={sheetStyle}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}
+      contentContainerStyle={visitStyles.sheetContent}
       bounces={false}
     >
       <ThemedText type="subtitle" accessibilityRole="header">
@@ -100,8 +100,3 @@ export function VisitAddSheet() {
     </SafeAreaScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { backgroundColor: Gallery.groupedBackground },
-  content: { padding: Spacing.content, paddingTop: Spacing.four, gap: Spacing.three },
-});

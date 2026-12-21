@@ -270,6 +270,7 @@ export function SuggestionStrip({
 const styles = StyleSheet.create({
   heading: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: Spacing.two,
@@ -278,16 +279,16 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.four,
     minHeight: 44,
   },
-  list: { paddingHorizontal: Spacing.content },
+  list: { paddingHorizontal: Spacing.three },
   listTop: { paddingTop: Spacing.four },
   // No gap, matching the request rows, whose Ignore button sits flush against Accept.
-  rowActions: { flexDirection: "row", alignItems: "center" },
+  rowActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
   reason: { flexDirection: "row", alignItems: "center", gap: 6 },
   reasonCentered: { alignItems: "center", gap: 6 },
   reasonText: { ...Typography.metadata, color: Gallery.muted, flexShrink: 1 },
   thumb: { borderRadius: Radius.thumbnail, overflow: "hidden" },
   strip: { paddingBottom: Spacing.three },
-  cards: { gap: 10, paddingHorizontal: Spacing.content, paddingTop: Spacing.two },
+  cards: { gap: 10, paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
   card: {
     borderRadius: Radius.panel,
     padding: Spacing.compact,

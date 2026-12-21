@@ -11,7 +11,7 @@ import { ScrollView, View } from "react-native";
 
 import { EditBar } from "@/components/sheet-controls";
 import { ToastLayer } from "@/components/toast";
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { useFittedSheetHeight } from "@/hooks/use-fitted-sheet";
 
@@ -54,7 +54,7 @@ export function LeaderboardSheet({
             frame({ maxWidth: Infinity, alignment: "topLeading" }),
             presentationDetents([fitted.height ? { height: fitted.height } : "medium"]),
             presentationDragIndicator("visible"),
-            presentationBackground(Gallery.paper),
+            presentationBackground(Gallery.groupedBackground),
             interactiveDismissDisabled(edited || busy),
           ]}
         >
@@ -71,7 +71,7 @@ export function LeaderboardSheet({
               <ScrollView
                 alwaysBounceVertical={false}
                 onContentSizeChange={fitted.onContentSizeChange}
-                contentContainerStyle={{ padding: 20, gap: 22 }}
+                contentContainerStyle={{ ...PanelLayout, paddingVertical: Spacing.content }}
               >
                 {children}
               </ScrollView>

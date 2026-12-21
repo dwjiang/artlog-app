@@ -53,6 +53,7 @@ jest.mock("@/lib/files/photos", () => ({
 }));
 let mockFocus: (() => void) | undefined;
 jest.mock("expo-router", () => ({
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
   useFocusEffect: (effect: () => void) => {
     mockFocus = effect;
   },
@@ -661,7 +662,7 @@ it("keeps encounter photos specific to the selected visit and opens other encoun
 
 it("opens crop adjustment from the saved artwork while keeping its album photo available", async () => {
   await render(detail("lilies"));
-  await fireEvent.press(await screen.findByRole("button", { name: "Adjust crop for full photo 1" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Adjust Artwork Crop" }));
   expect(mockPush).toHaveBeenCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "lilies", photoId: selectArtworkPhotos("lilies").all()[0].localId },

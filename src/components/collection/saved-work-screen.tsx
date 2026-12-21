@@ -33,6 +33,7 @@ import { ArtworkEncounterList, useArtworkEncounters } from "./artwork-encounters
 import { ArtworkEnrichment, ScanEnrichment } from "./artwork-enrichment";
 import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
+import { SavedWorkToolbar } from "./saved-work-toolbar";
 
 export type SavedWorkScreenProps = {
   savedId: string;
@@ -73,7 +74,10 @@ function SavedWorkQuery({
       photoId={photoId}
     />
   ) : (
-    <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
+    <>
+      <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
+      <SavedWorkToolbar />
+    </>
   );
 }
 function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: string; photoId?: string }) {

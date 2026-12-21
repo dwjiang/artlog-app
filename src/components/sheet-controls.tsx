@@ -1,7 +1,7 @@
 import { Host, ProgressView } from "@expo/ui/swift-ui";
 import { tint } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { AccessibilityInfo, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
@@ -46,9 +46,11 @@ export function CommitToolbar({
   disabled = false,
   onPress,
   onDone,
-}: Commit & { onDone?: () => void }) {
+  children,
+}: Commit & { onDone?: () => void; children?: ReactNode }) {
   return (
     <Stack.Toolbar placement="right">
+      {children}
       {onDone && (
         <Stack.Toolbar.Button tintColor={Gallery.accent} onPress={onDone}>
           Done

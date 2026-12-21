@@ -13,7 +13,7 @@ import { LoadingImage } from "@/components/loading-image";
 import { ImageSkeleton } from "@/components/loading-skeleton";
 import { PhotoViewer, PhotoViewerButton } from "@/components/photo-viewer";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, GroupedPanel, PanelLayout, Radius } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { captureFileUri } from "@/lib/files/photos";
@@ -24,6 +24,8 @@ import type { WallFrame } from "@/shared/wall/frames";
 
 import { GalleryButton } from "./gallery-button";
 import { NativeSegmentedPicker } from "./native-segmented-picker";
+import { openPhotoDetails } from "./photo-actions";
+import { SavedWorkToolbar } from "./saved-work-toolbar";
 
 export function ArtworkAlbum({
   work,
@@ -75,8 +77,7 @@ export function ArtworkAlbum({
   const loading = rows.length === 0 && !photos.updatedAt && !photos.error;
   const viewed = rows.find((row) => row.localId === viewer?.photoId);
   const museum = work.institution || work.venueName;
-  const openDetails = (photoId: string) =>
-    router.push({ pathname: "/photo-details", params: { savedId: work.localId, photoId } });
+  const selectedPhoto = rows[page];
   // The gallery takes a photo's shape from its size, so a size known before the photo loads keeps the title in place.
   const sizeOf = (path: string | null, selected: boolean) =>
     path ? (photoSizes[path] ?? (selected ? knownImageSize(captureFileUri(path)) : undefined)) : undefined;
@@ -189,36 +190,14 @@ export function ArtworkAlbum({
             // A photo that can't be shown still opens its details, where it can be moved or deleted.
             const viewable = !!photo.path && !failedPhotos[photo.path];
             return (
-              <View style={styles.photoControls}>
-                <PhotoButton
-                  accessibilityLabel={`${viewable ? "View" : "Edit"} ${photo.kind} photo ${index + 1}`}
-                  accessibilityActions={viewable ? [{ name: "details", label: "Photo details" }] : undefined}
-                  onAccessibilityAction={() => openDetails(photo.localId)}
-                  onPress={() =>
-                    viewable ? setViewer({ photoId: photo.localId, open: true }) : openDetails(photo.localId)
-                  }
-                >
-                  {picture}
-                </PhotoButton>
-                {index === page && photo.kind !== "label" && viewable && (
-                  <View style={styles.cropAction}>
-                    <GalleryButton
-                      label={`Adjust crop for ${photo.kind} photo ${index + 1}`}
-                      icon="crop"
-                      iconOnly
-                      tone="ink"
-                      fullWidth={false}
-                      cornerRadius={Radius.full}
-                      onPress={() =>
-                        router.push({
-                          pathname: "/adjust-crop",
-                          params: { savedId: work.localId, photoId: photo.localId },
-                        })
-                      }
-                    />
-                  </View>
-                )}
-              </View>
+              <PhotoButton
+                accessibilityLabel={`${viewable ? "View" : "Edit"} ${photo.kind} photo ${index + 1}`}
+                accessibilityActions={viewable ? [{ name: "details", label: "Photo details" }] : undefined}
+                onAccessibilityAction={() => openPhotoDetails(photo)}
+                onPress={() => (viewable ? setViewer({ photoId: photo.localId, open: true }) : openPhotoDetails(photo))}
+              >
+                {picture}
+              </PhotoButton>
             );
           }}
           renderThumbnail={({ path, kind }, index) =>
@@ -250,7 +229,7 @@ export function ArtworkAlbum({
               label="Photo details"
               onPress={() => {
                 setViewer((current) => current && { ...current, open: false });
-                openDetails(viewed.localId);
+                openPhotoDetails(viewed);
               }}
             />
           }
@@ -298,21 +277,16 @@ export function ArtworkAlbum({
           </EmptyState>
         </View>
       )}
+      <SavedWorkToolbar
+        work={work}
+        visitId={scope === "visit" ? visitId : undefined}
+        photo={selectedPhoto}
+        imageFailed={!!selectedPhoto?.path && !!failedPhotos[selectedPhoto.path]}
+      />
     </View>
   );
 }
 const styles = StyleSheet.create({
-  // Leave the center tappable even when the crop button is wider than the picture.
-  photoControls: { minWidth: 44 + 2 * (44 + 10), minHeight: 60, justifyContent: "center", alignItems: "center" },
-  cropAction: {
-    position: "absolute",
-    bottom: 8,
-    right: 8,
-    borderRadius: Radius.full,
-    backgroundColor: Gallery.paper,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.separator,
-  },
   unavailable: { backgroundColor: Gallery.fill, alignItems: "center", justifyContent: "center", padding: 8 },
   thumbnailPlaceholder: { flex: 1, backgroundColor: Gallery.fill },
   secondary: { color: Gallery.muted, fontSize: 13, lineHeight: 18 },

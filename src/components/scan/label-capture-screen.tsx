@@ -16,7 +16,7 @@ import { FormSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, Spacing } from "@/constants/theme";
+import { Colors, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { MAX_LABEL_ATTEMPTS, setLabelPhoto, setQrUrl } from "@/db/repos/pending-scans";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useQrScanner } from "@/lib/capture/use-qr-scanner";
@@ -36,6 +36,7 @@ import { localScanStage } from "@/lib/result/local-scan-stage";
 import { useScan } from "@/lib/result/use-scan";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
+import model from "@/shared/model/model-version.json";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { ConfirmedFields, LabelFieldName, LabelFlowDisplay } from "../../../convex/lib/validators";
@@ -44,7 +45,6 @@ import { CaptureControls, ShutterButton } from "./capture-controls";
 import { ConfirmDetailsReview } from "./label/confirm-details-review";
 import { ProgressSteps } from "./label/progress-steps";
 import { OverlayCaption } from "./overlay-caption";
-import { UpdateRequired } from "./states/unsupported-card";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
 import { useCameraSession } from "./use-camera-session";
 
@@ -317,16 +317,9 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
 
   if (phase.kind === "running") {
     return (
-      <ThemedView style={styles.container}>
-        <SafeAreaScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.content}
-          accessibilityState={{ busy: true }}
-        >
-          <ThemedText type="subtitle">{phase.qr ? QR_FOUND : "Reading the label"}</ThemedText>
-          <ProgressSteps stage={phase.stage} qr={phase.qr} />
-        </SafeAreaScrollView>
-      </ThemedView>
+      <StateCard title={phase.qr ? QR_FOUND : "Reading the label"} busy>
+        <ProgressSteps stage={phase.stage} qr={phase.qr} />
+      </StateCard>
     );
   }
 
@@ -364,15 +357,16 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       );
     }
     const identifyFailed = pendingLabel && capture?.status === "failed";
+    // The queue only retries a failed identification automatically after the model changes.
     if (
       identifyFailed
+      && capture.attemptModelVersion !== model.modelVersion
       && localScanStage(capture, { labelCapture: false }).kind === "answered"
       && (!scan || scan instanceof Error || scan.status === "unsupported_version")
     ) {
       return (
-        <StateCard>
-          <UpdateRequired />
-          <GalleryButton label="Back to the scan" fullWidth onPress={() => router.back()} />
+        <StateCard title="Waiting for identification" detail="Your label is saved on this iPhone.">
+          <GalleryButton label="Back to the scan" variant="filled" fullWidth onPress={() => router.back()} />
         </StateCard>
       );
     }
@@ -410,7 +404,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     return (
       <StateCard
         title={offline ? QUEUED_MESSAGE : QUEUED_ONLINE_MESSAGE}
-        detail="Your scan and this label are queued together; we’ll identify and read them in order."
+        detail="We’ll identify the artwork first, then read the label."
       >
         <GalleryButton label="Back to the scan" variant="filled" fullWidth onPress={() => router.back()} />
       </StateCard>
@@ -500,6 +494,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   return (
     <View style={styles.camera}>
       <CameraPermission
+        subject="label"
         onImport={importPhoto}
         importBusy={busy}
         importBusyLabel="Reading the label"
@@ -507,7 +502,6 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       >
         <Sentry.Mask style={StyleSheet.absoluteFill}>
           <TapToFocusCamera
-            device="back"
             orientationSource="interface"
             resizeMode="cover"
             isActive={active}
@@ -581,29 +575,36 @@ function StateCard({
   detail,
   children,
   illustrated = false,
+  busy = false,
 }: {
   title?: string;
   detail?: string;
   children?: React.ReactNode;
   illustrated?: boolean;
+  busy?: boolean;
 }) {
   return (
     <ThemedView style={styles.container}>
       <SafeAreaScrollView
         contentInsetAdjustmentBehavior="automatic"
+        accessibilityState={{ busy }}
         bounces={false}
         contentContainerStyle={styles.content}
       >
-        {illustrated && title ? (
-          <EmptyState inset={false} visual={<EmptyPaper />} title={title} detail={detail ?? ""}>
+        {!title ? (
+          children
+        ) : illustrated ? (
+          <EmptyState compact visual={<EmptyPaper />} title={title} detail={detail}>
             {children}
           </EmptyState>
         ) : (
-          <>
-            {title && <ThemedText type="title">{title}</ThemedText>}
+          <View style={styles.panel}>
+            <ThemedText variant="section" accessibilityRole="header">
+              {title}
+            </ThemedText>
             {detail && <ThemedText themeColor="textSecondary">{detail}</ThemedText>}
             {children}
-          </>
+          </View>
         )}
       </SafeAreaScrollView>
     </ThemedView>
@@ -612,7 +613,8 @@ function StateCard({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: 20, gap: Spacing.three },
+  content: { ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five },
+  panel: { ...GroupedPanel, gap: Spacing.compact },
   camera: { flex: 1, backgroundColor: Colors.light.background },
   cameraOverlay: {
     pointerEvents: "box-none",

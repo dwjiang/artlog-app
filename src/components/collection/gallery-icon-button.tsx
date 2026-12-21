@@ -7,6 +7,7 @@ import { Gallery } from "@/constants/theme";
 
 export function GalleryIconButton({
   label,
+  value = "",
   icon,
   onPress,
   disabled = false,
@@ -16,6 +17,7 @@ export function GalleryIconButton({
   iconModifiers = [],
 }: {
   label: string;
+  value?: string;
   icon: ComponentProps<typeof Icon>["name"];
   onPress: () => void;
   disabled?: boolean;
@@ -35,7 +37,7 @@ export function GalleryIconButton({
         disabled={disabled || busy}
         modifiers={[
           accessibilityLabel(label),
-          accessibilityValue(busy ? "In progress" : ""),
+          accessibilityValue(busy ? "In progress" : value),
           frame({ width: 44, height: 44 }),
           tint(color),
         ]}

@@ -4,18 +4,18 @@ import * as ImagePicker from "expo-image-picker";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useEffect, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { AppState, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { usePhotoOutput } from "react-native-vision-camera";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
-import { NativeSegmentedPicker } from "@/components/collection/native-segmented-picker";
+import { PhotoCaption, PhotoTypePicker } from "@/components/collection/photo-fields";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { LoadingImage } from "@/components/loading-image";
 import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { saveArtworkSession } from "@/db/repos/artwork-album";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
@@ -364,51 +364,46 @@ function PhotoSession({
       keyboardShouldPersistTaps="handled"
     >
       <Stack.Screen options={{ title: "Add Photos" }} />
-      <View style={[styles.target, { flexDirection: "row", alignItems: "center", gap: 12 }]}>
-        <SavedWorkImage
-          path={target?.cropPath ?? input?.capture.cropPath ?? null}
-          title={target?.title ?? title ?? "Artwork"}
-          contain
-          style={{ width: 48, height: 56 }}
-        />
-        <View style={{ flex: 1, gap: 3 }}>
-          <ThemedText style={{ fontSize: 16, fontWeight: "600" }}>
-            {target?.title || title || "Unidentified artwork"}
-          </ThemedText>
-          {artist && (
-            <ThemedText type="small" style={styles.hint}>
-              {artist}
+      <View style={styles.target}>
+        <View style={styles.identity}>
+          <SavedWorkImage
+            path={target?.cropPath ?? input?.capture.cropPath ?? null}
+            title={target?.title ?? title ?? "Artwork"}
+            contain
+            style={{ width: 48, height: 56 }}
+          />
+          <View style={{ flex: 1, gap: 3 }}>
+            <ThemedText style={{ fontSize: 16, fontWeight: "600" }}>
+              {target?.title || title || "Unidentified artwork"}
             </ThemedText>
-          )}
+            {artist && (
+              <ThemedText type="small" style={styles.hint}>
+                {artist}
+              </ThemedText>
+            )}
+          </View>
         </View>
+        <CaptureContextButton
+          variant="row"
+          capture={{
+            photoPath: draftId,
+            visitLocalId: visitId,
+            venueId: saveCapture?.venueId,
+            capturedAt: contextCapturedAt,
+          }}
+          disabled={busy}
+        />
       </View>
-      <CaptureContextButton
-        capture={{
-          photoPath: draftId,
-          visitLocalId: visitId,
-          venueId: saveCapture?.venueId,
-          capturedAt: contextCapturedAt,
-        }}
-        disabled={busy}
-      />
-      <NativeSegmentedPicker
-        grouped
+      <PhotoTypePicker
         label={currentPhoto ? "Photo type" : "Next photo type"}
         value={currentPhoto?.kind ?? kind}
         disabled={busy}
-        options={[
-          { value: "full", label: "Full view" },
-          { value: "detail", label: "Detail" },
-          { value: "label", label: "Label" },
-        ]}
         onChange={(value) =>
           currentPhoto
             ? update(
-                photos.map((photo) =>
-                  photo.localId === currentPhoto.localId ? withPhotoKind(photo, value as PhotoKind) : photo,
-                ),
+                photos.map((photo) => (photo.localId === currentPhoto.localId ? withPhotoKind(photo, value) : photo)),
               )
-            : setKind(value as PhotoKind)
+            : setKind(value)
         }
       />
       {currentPhoto ? (
@@ -419,10 +414,16 @@ function PhotoSession({
           contentFit="contain"
         />
       ) : (
-        <CameraPermission compact loading={active && !camera.ready && !camera.error && !busy}>
+        <CameraPermission
+          compact
+          onImport={() => void acquire("library")}
+          importBusy={operation === "library"}
+          importBusyLabel={addingLabel}
+          importDisabled={busy || photos.length >= 99}
+          loading={active && !camera.ready && !camera.error && !busy}
+        >
           <Sentry.Mask style={styles.camera}>
             <TapToFocusCamera
-              device="back"
               outputs={[output]}
               isActive={active}
               resizeMode="cover"
@@ -437,10 +438,22 @@ function PhotoSession({
               }}
             />
           </Sentry.Mask>
+          <GalleryButton
+            label="Take photo"
+            icon="camera"
+            variant="filled"
+            fullWidth
+            busy={operation === "camera"}
+            busyLabel={addingLabel}
+            disabled={!camera.ready || busy || photos.length >= 99}
+            onPress={() => {
+              void acquire("camera");
+            }}
+          />
         </CameraPermission>
       )}
       {currentPhoto ? (
-        <View style={{ gap: 4 }}>
+        <View style={{ ...GroupedPanel, gap: Spacing.two }}>
           {!!currentPhoto.review && (
             <View
               style={{
@@ -478,18 +491,10 @@ function PhotoSession({
               />
             </View>
           )}
-          <ThemedText type="smallBold">Private caption</ThemedText>
-          <TextInput
-            accessibilityLabel="Photo caption"
-            keyboardAppearance="light"
-            selectionColor={Gallery.accent}
-            placeholderTextColor={Gallery.muted}
-            multiline
-            placeholder="Add a private caption"
+          <PhotoCaption
+            compact
             editable={!busy}
             value={currentPhoto.caption ?? ""}
-            maxLength={2000}
-            style={styles.caption}
             onChangeText={(caption) =>
               update(photos.map((photo) => (photo.localId === currentPhoto.localId ? { ...photo, caption } : photo)))
             }
@@ -509,71 +514,46 @@ function PhotoSession({
             />
           </View>
         </View>
-      ) : (
-        <View style={{ gap: 8 }}>
-          <GalleryButton
-            label="Take photo"
-            icon="camera"
-            variant="filled"
-            fullWidth
-            busy={operation === "camera"}
-            busyLabel={addingLabel}
-            disabled={!camera.ready || busy || photos.length >= 99}
-            onPress={() => {
-              void acquire("camera");
-            }}
-          />
-          <GalleryButton
-            label="Import a photo"
-            icon="photo"
-            variant="outlined"
-            fullWidth
-            busy={operation === "library"}
-            busyLabel={addingLabel}
-            disabled={busy || photos.length >= 99}
-            onPress={() => {
-              void acquire("library");
-            }}
-          />
-          {photos.length > 0 && (
-            <ThemedText type="small" style={styles.hint}>
-              {photos.length} new {photos.length === 1 ? "photo" : "photos"}
-            </ThemedText>
-          )}
+      ) : null}
+      {photos.length > 0 && (
+        <View style={styles.filmstrip}>
+          <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
+            {photos.map((photo, i) => (
+              <MotionPressable
+                key={photo.localId}
+                accessibilityRole="button"
+                accessibilityLabel={`Review ${photo.kind} photo ${i + 1}`}
+                accessibilityState={{
+                  selected: selected === photo.localId,
+                  disabled: busy,
+                }}
+                disabled={busy}
+                onPress={() => setSelected(photo.localId)}
+                style={[
+                  styles.thumb,
+                  selected === photo.localId && {
+                    borderColor: Gallery.accent,
+                    backgroundColor: Gallery.surface,
+                  },
+                ]}
+              >
+                <LoadingImage
+                  uri={captureFileUri(photo.path)}
+                  label={`${photo.kind} photo`}
+                  style={{ width: 58, height: 58 }}
+                  contentFit="cover"
+                />
+                <ThemedText type="small" style={styles.thumbLabel}>
+                  {photo.kind}
+                </ThemedText>
+              </MotionPressable>
+            ))}
+          </ScrollView>
+          <ThemedText type="small" style={styles.hint}>
+            {photos.length} new {photos.length === 1 ? "photo" : "photos"}
+          </ThemedText>
         </View>
       )}
-      <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
-        {photos.map((photo, i) => (
-          <MotionPressable
-            key={photo.localId}
-            accessibilityRole="button"
-            accessibilityLabel={`Review ${photo.kind} photo ${i + 1}`}
-            accessibilityState={{
-              selected: selected === photo.localId,
-              disabled: busy,
-            }}
-            disabled={busy}
-            onPress={() => setSelected(photo.localId)}
-            style={[
-              styles.thumb,
-              selected === photo.localId && {
-                borderColor: Gallery.ink,
-                backgroundColor: Gallery.highlight,
-              },
-            ]}
-          >
-            <LoadingImage
-              uri={captureFileUri(photo.path)}
-              label={`${photo.kind} photo`}
-              style={{ width: 58, height: 58 }}
-              contentFit="cover"
-            />
-            <ThemedText type="small" style={styles.thumbLabel}>
-              {photo.kind}
-            </ThemedText>
-          </MotionPressable>
-        ))}
-      </ScrollView>
       {photos.length >= 99 && (
         <ThemedText themeColor="warning">Photo limit reached. Remove a photo to add another.</ThemedText>
       )}
@@ -613,15 +593,19 @@ function PhotoSession({
 }
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
-  page: { flexGrow: 1, padding: 20, paddingBottom: 30, gap: 12 },
-  target: {
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  page: { ...PanelLayout, flexGrow: 1, paddingTop: Spacing.two, paddingBottom: Spacing.five },
+  target: { ...GroupedPanel, paddingBottom: Spacing.one },
+  identity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.compact,
+    paddingBottom: Spacing.compact,
     borderBottomColor: Gallery.separator,
-    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  filmstrip: { flexDirection: "row", alignItems: "center", gap: Spacing.two, flexWrap: "wrap" },
   hint: { color: Gallery.muted },
-  preview: { width: "100%", aspectRatio: 1 },
+  preview: { width: "100%", height: 200 },
   camera: {
     width: "100%",
     aspectRatio: 1,
@@ -642,15 +626,4 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   thumbLabel: { textAlign: "center", color: Gallery.ink, paddingVertical: 4 },
-  caption: {
-    minHeight: 44,
-    fontSize: 17,
-    lineHeight: 25,
-    backgroundColor: Gallery.surface,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: Gallery.controlBorder,
-    padding: 12,
-    color: Gallery.ink,
-  },
 });

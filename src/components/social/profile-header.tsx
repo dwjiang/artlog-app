@@ -23,7 +23,7 @@ type ProfileIdentity = {
 /** A count left undefined is still loading. */
 type ProfileStat = { noun: string; count?: number; onPress?: () => void };
 
-const AVATAR_SIZE = 84;
+const AVATAR_SIZE = 76;
 
 export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[]; compact?: boolean }) {
   const { fontScale } = useWindowDimensions();
@@ -41,7 +41,7 @@ export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[];
         minHeight: 44,
         minWidth: 44,
       }
-    : { alignItems: "center", maxWidth: "100%" };
+    : { alignItems: "center", flexGrow: 1, flexBasis: 80 * fontScale, maxWidth: "100%" };
   const statRow = (
     <View
       style={{
@@ -49,7 +49,7 @@ export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[];
         flexDirection: stack ? "column" : "row",
         flexWrap: "wrap",
         justifyContent: "center",
-        columnGap: compact ? 0 : 36,
+        columnGap: compact ? 0 : 12,
         rowGap: compact ? 0 : 12,
       }}
     >
@@ -63,14 +63,11 @@ export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[];
               />
             )}
             {count === undefined ? (
-              <Ghost width={compact ? 22 : 32} height={compact ? 20 : 39} />
+              <Ghost width={compact ? 22 : 32} height={compact ? 20 : 26} />
             ) : (
-              <Text variant={compact ? "section" : "display"}>{count}</Text>
+              <Text variant="section">{count}</Text>
             )}
-            <Text
-              variant={compact ? "secondary" : undefined}
-              style={compact ? { color: Gallery.muted } : socialStyles.caption}
-            >
+            <Text variant="secondary" style={{ color: Gallery.muted }}>
               {label}
             </Text>
           </>

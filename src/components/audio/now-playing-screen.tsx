@@ -9,8 +9,10 @@ import { ScrollView, type ScrollViewInstance, StyleSheet, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
+import { EmptyState, EmptySymbol } from "@/components/empty-state";
 import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ReportableHeading } from "@/components/reportable-heading";
+import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
 import { Gallery, PaperShadow, PinnedFooterBorder, Spacing } from "@/constants/theme";
@@ -44,9 +46,21 @@ export function NowPlayingScreen() {
   };
   if (!audio.current) {
     return (
-      <View style={styles.empty}>
-        <Text>No artwork is playing.</Text>
-        <AudioIconButton name="chevron.down" label="Close player" onPress={() => router.back()} />
+      <View style={[styles.screen, { paddingLeft: left, paddingRight: right, paddingBottom: bottom }]}>
+        <View style={styles.header}>
+          <Text variant="section" accessibilityRole="header" style={styles.fill}>
+            Now Playing
+          </Text>
+          <CloseButton label="Close player" onPress={() => router.back()} />
+        </View>
+        <ScrollView bounces={false} contentContainerStyle={styles.empty}>
+          <EmptyState
+            compact
+            visual={<EmptySymbol name="headphones" tone="accent" />}
+            title="No artwork is playing."
+            detail="Open an artwork and tap Play audio guide to start listening."
+          />
+        </ScrollView>
       </View>
     );
   }
@@ -278,10 +292,5 @@ const styles = StyleSheet.create({
     backgroundColor: Gallery.paper,
     ...PinnedFooterBorder,
   },
-  empty: {
-    flex: 1,
-    backgroundColor: Gallery.groupedBackground,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  empty: { padding: Spacing.three },
 });

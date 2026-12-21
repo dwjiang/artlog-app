@@ -3,9 +3,10 @@ import { router } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
+import { SettingsGroup } from "@/components/settings/settings-group";
 import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
@@ -114,14 +115,16 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
       onSave={() => void submit()}
     >
       <ProfilePictureField name={name} shown={shown} disabled={busy} onChoose={choose} />
-      <ProfileField label="Name" value={name} onChangeText={setName} maxLength={LIMITS.name} editable={!busy} />
-      <UsernameField
-        value={username}
-        onChangeText={setUsername}
-        check={check}
-        hint={usernameChanged ? undefined : "Friends and your profile QR code keep working if you change it."}
-        editable={!busy}
-      />
+      <SettingsGroup>
+        <ProfileField label="Name" value={name} onChangeText={setName} maxLength={LIMITS.name} editable={!busy} />
+        <UsernameField
+          value={username}
+          onChangeText={setUsername}
+          check={check}
+          hint={usernameChanged ? undefined : "Friends and your profile QR code keep working if you change it."}
+          editable={!busy}
+        />
+      </SettingsGroup>
       <BioField label="Bio" value={bio} onChangeText={setBio} editable={!busy} />
       <Text style={{ color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
         Your picture, name and bio appear on your public profile.
@@ -165,18 +168,20 @@ function GuestProfileForm() {
         disabled={busy || localProfile.loading}
         onChoose={choose}
       />
-      <ProfileField
-        label="Name"
-        value={name}
-        onChangeText={setDraft}
-        placeholder="Name or nickname"
-        maxLength={LIMITS.name}
-        textContentType="nickname"
-        autoCapitalize="words"
-        returnKeyType="done"
-        editable={!busy && !localProfile.loading}
-        onSubmitEditing={() => void submit()}
-      />
+      <SettingsGroup>
+        <ProfileField
+          label="Name"
+          value={name}
+          onChangeText={setDraft}
+          placeholder="Name or nickname"
+          maxLength={LIMITS.name}
+          textContentType="nickname"
+          autoCapitalize="words"
+          returnKeyType="done"
+          editable={!busy && !localProfile.loading}
+          onSubmitEditing={() => void submit()}
+        />
+      </SettingsGroup>
     </ProfileFormSheet>
   );
 }
@@ -204,7 +209,7 @@ function ProfileFormSheet({
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 20, gap: 20 }}
+        contentContainerStyle={{ ...PanelLayout, paddingVertical: Spacing.content }}
       >
         {children}
         {error && (

@@ -1,15 +1,16 @@
 import { randomUUID } from "expo-crypto";
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, TextInput, View } from "react-native";
+import { Keyboard, StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
+import { ListIcon } from "@/components/list-row";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { useRichTextInput } from "@/components/social/rich-text-input";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { upsertVisit } from "@/db/repos/visits";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
@@ -27,7 +28,7 @@ import { socialErrorMessage } from "@/shared/social/errors";
 
 import { MuseumSearch } from "./museum-search";
 import { VisitDatePicker } from "./visit-date-picker";
-import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
+import { VisitMessage, VisitNoteInput, VisitPage, VisitSymbol, visitStyles as styles } from "./visit-ui";
 
 function VisitFormPage({ children, scrollEnabled }: { children: ReactNode; scrollEnabled?: boolean }) {
   return (
@@ -170,58 +171,60 @@ function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenu
             ? "This visit will be linked to your artwork when you save."
             : "You can save a visit without adding artworks."}
         </Text>
-        <Text accessibilityRole="header" style={styles.heading}>
-          Museum
-        </Text>
         {venue ? (
           <View style={styles.card}>
-            <Text style={styles.body}>{venue.name}</Text>
-            <Text style={styles.caption}>{venueLocation(venue).location}</Text>
-            <GalleryButton
-              label="Change museum"
-              disabled={busy}
-              onPress={() => setDraft((current) => ({ ...current, museum: { status: "searching" } }))}
-            />
+            <View style={styles.row}>
+              <ListIcon name="building.columns" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: "600" }}>{venue.name}</Text>
+                <Text style={styles.caption}>{venueLocation(venue).location}</Text>
+              </View>
+            </View>
+            <View style={form.changeMuseum}>
+              <GalleryButton
+                label="Change museum"
+                icon="chevron.right"
+                iconPosition="trailing"
+                contentAlignment="leading"
+                fullWidth
+                disabled={busy}
+                onPress={() => setDraft((current) => ({ ...current, museum: { status: "searching" } }))}
+              />
+            </View>
           </View>
         ) : (
           <MuseumSearch onChoose={chooseVenue} disabled={busy} />
         )}
-        <View
-          style={{
-            padding: 14,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: Gallery.controlBorder,
-            backgroundColor: Gallery.surface,
-          }}
-        >
-          <VisitDatePicker
-            value={date}
-            latest={today}
-            onChange={(value) => {
-              setPicked(true);
-              setDraft((current) => ({ ...current, date: value }));
-            }}
-          />
+        <View style={[styles.card, styles.row, form.date]}>
+          <VisitSymbol name="calendar" size={20} />
+          <View style={{ flex: 1 }}>
+            <VisitDatePicker
+              value={date}
+              latest={today}
+              disabled={busy}
+              onChange={(value) => {
+                setPicked(true);
+                setDraft((current) => ({ ...current, date: value }));
+              }}
+            />
+          </View>
         </View>
         {!validDate && (
           <Text accessibilityRole="alert" style={styles.error}>
             Choose today or an earlier date at this museum.
           </Text>
         )}
-        <Text accessibilityRole="header" style={styles.heading}>
-          Notes
-        </Text>
-        <TextInput
-          keyboardAppearance="light"
-          selectionColor={Gallery.accent}
-          accessibilityLabel="Notes"
-          {...tagging.inputProps}
-          multiline
-          style={[styles.input, styles.reflection]}
-        />
-        {tagging.suggestions}
-        <Text style={styles.caption}>Your visit stays private until you share it.</Text>
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.heading}>
+            Notes
+          </Text>
+          <VisitNoteInput {...tagging.inputProps} />
+          {tagging.suggestions}
+        </View>
+        <View style={styles.row}>
+          <VisitSymbol name="lock" />
+          <Text style={[styles.caption, { flex: 1 }]}>Your visit stays private until you share it.</Text>
+        </View>
         {error && (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
@@ -231,6 +234,15 @@ function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenu
     </>
   );
 }
+
+const form = StyleSheet.create({
+  changeMuseum: {
+    borderTopColor: Gallery.separator,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginBottom: -Spacing.two,
+  },
+  date: { paddingVertical: Spacing.compact },
+});
 
 /** Picks the museum for saves that missed a visit, then files them under its visit for their day. */
 export function AddToVisitScreen() {

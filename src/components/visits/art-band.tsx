@@ -12,7 +12,8 @@ import { safeAreaBleed, useSafeAreaWidth } from "@/lib/ui/safe-area";
 import type { Wallpaper } from "@/lib/wall/wall-layout";
 import { fitWallFrame, wallFrameInset, type WallFrame as Frame } from "@/shared/wall/frames";
 
-const ART_HEIGHT = 200;
+const ART_HEIGHT = 164;
+const PREVIEW_HEIGHT = 130;
 const MIN_PIECE_WIDTH = 120;
 
 export type BandArtwork = {
@@ -22,7 +23,6 @@ export type BandArtwork = {
   /** Width over height; a local photo's is unknown until it loads. */
   aspect?: number;
   photoCount?: number;
-  /** Hangs the picture, which then holds only the artwork, in this frame. */
   frame?: Frame;
   onPress?: () => void;
   renderImage: (size: { width: number; height: number }) => ReactNode;
@@ -40,7 +40,7 @@ export function ArtBand({
   onOffsetChange,
 }: {
   wallpaper: Wallpaper;
-  /** Inset from the safe edges when the band sits inside a feed card. */
+  /** Horizontal gutter of the compact sharing preview. The published band runs to the screen edges. */
   inset?: number;
   artworks: BandArtwork[];
   accessory?: ReactNode;
@@ -53,10 +53,12 @@ export function ArtBand({
   const restoring = useRef(initialOffset ?? 0);
   const width = useSafeAreaWidth();
   const insets = useSafeAreaInsets();
-  const band = inset ? { style: undefined, contentContainerStyle: styles.track } : safeAreaBleed(styles.track, insets);
+  const band = inset
+    ? { style: undefined, contentContainerStyle: styles.preview }
+    : safeAreaBleed(styles.track, insets);
   const labelColor = wallpaperInk(wallpaper.color);
   // A wide artwork stops short of the screen edge so the next one still peeks in.
-  const maxWidth = width - 2 * (Spacing.content + inset) - 48;
+  const maxWidth = Math.max(MIN_PIECE_WIDTH, width - 2 * (Spacing.content + inset) - 48);
   return (
     <View style={[wallpaperStyle(wallpaper), band.style]}>
       <FlatList
@@ -83,7 +85,9 @@ export function ArtBand({
         onEndReachedThreshold={0.5}
         ListFooterComponent={footer}
         ListFooterComponentStyle={styles.footer}
-        renderItem={({ item }) => <BandPiece artwork={item} maxWidth={maxWidth} labelColor={labelColor} />}
+        renderItem={({ item }) => (
+          <BandPiece artwork={item} maxWidth={maxWidth} labelColor={inset ? undefined : labelColor} />
+        )}
       />
       {accessory && (
         // The wallpaper runs to the screen edges; controls laid over it stay inside the safe area.
@@ -98,22 +102,23 @@ export function ArtBand({
   );
 }
 
-function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; maxWidth: number; labelColor: string }) {
+function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; maxWidth: number; labelColor?: string }) {
   const { title, onPress, photoCount = 1 } = artwork;
   const artist = artwork.artist || "Artist unknown";
   const photos = photoCount > 1 ? `, ${photoCount} photos` : "";
   const ratio = artwork.aspect && Number.isFinite(artwork.aspect) && artwork.aspect > 0 ? artwork.aspect : 1;
+  const height = labelColor ? ART_HEIGHT : PREVIEW_HEIGHT;
   const { frame } = artwork;
-  const framed = frame && fitWallFrame(frame, ratio, { width: maxWidth, height: ART_HEIGHT });
+  const framed = frame && fitWallFrame(frame, ratio, { width: maxWidth, height });
   const inset = framed ? wallFrameInset(frame, framed.width) * 2 : 0;
-  const width = framed?.width ?? Math.min(ART_HEIGHT * ratio, maxWidth);
+  const width = framed?.width ?? Math.min(height * ratio, maxWidth);
   const size = framed
     ? { width: framed.width - inset, height: framed.height - inset }
     : { width, height: width / ratio };
   const style = { width: Math.max(width, MIN_PIECE_WIDTH) };
   const content = (
     <>
-      <View style={styles.hanging}>
+      <View style={{ height, justifyContent: "center" }}>
         <View style={framed ?? [styles.print, size]}>
           {framed ? (
             <WallFrame frame={frame} {...framed}>
@@ -123,7 +128,7 @@ function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; ma
             artwork.renderImage(size)
           )}
           {photoCount > 1 && (
-            <View style={styles.stack}>
+            <View style={[styles.stack, { top: inset / 2 + 6, right: inset / 2 + 6 }]}>
               <Image
                 source="sf:square.fill.on.square.fill"
                 tintColor={Colors.light.overlayText}
@@ -134,10 +139,12 @@ function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; ma
           )}
         </View>
       </View>
-      <View style={styles.label}>
-        <Text style={[styles.artist, { color: labelColor }]}>{artist}</Text>
-        <Text style={[styles.title, { color: labelColor }]}>{title}</Text>
-      </View>
+      {labelColor && (
+        <View style={styles.label}>
+          <Text style={[styles.artist, { color: labelColor }]}>{artist}</Text>
+          <Text style={[styles.title, { color: labelColor }]}>{title}</Text>
+        </View>
+      )}
     </>
   );
   return onPress ? (
@@ -158,9 +165,9 @@ function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; ma
 }
 
 const styles = StyleSheet.create({
-  track: { gap: 28, paddingHorizontal: Spacing.content, paddingTop: 28, paddingBottom: 20 },
+  track: { gap: 22, paddingHorizontal: Spacing.content, paddingTop: 22, paddingBottom: 17 },
+  preview: { gap: Spacing.content, padding: Spacing.content },
   footer: { height: ART_HEIGHT, justifyContent: "center" },
-  hanging: { height: ART_HEIGHT, justifyContent: "center" },
   print: {
     boxShadow: [
       { offsetX: 1, offsetY: 2, blurRadius: 2, color: "rgba(27,20,12,0.22)" },
@@ -169,8 +176,6 @@ const styles = StyleSheet.create({
   },
   stack: {
     position: "absolute",
-    top: 6,
-    right: 6,
     width: 22,
     height: 22,
     borderRadius: 11,
@@ -180,6 +185,6 @@ const styles = StyleSheet.create({
   },
   stackSymbol: { width: 12, height: 12 },
   label: { marginTop: 12, gap: 2 },
-  artist: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
-  title: { fontSize: 12, lineHeight: 16 },
+  artist: { fontSize: 13, lineHeight: 17, fontWeight: "600" },
+  title: { fontSize: 13, lineHeight: 17 },
 });

@@ -29,8 +29,9 @@ import {
   type Wallpaper,
 } from "@/lib/wall/wall-layout";
 
+import { WallBackdrop } from "./collection-tabs";
 import { WallArtwork } from "./wall-artwork";
-import { wallpaperInk, wallpaperStyle } from "./wallpaper";
+import { wallpaperInk } from "./wallpaper";
 
 const corners: WallCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 // A drag resting this long, within this many points, previews where every artwork will hang on release.
@@ -87,6 +88,7 @@ export function WallGallery({
   locked = false,
   bottomInset = 0,
   backgroundBottomInset = 0,
+  joined = false,
   onSelect,
   onArrange,
   selectedId,
@@ -107,6 +109,7 @@ export function WallGallery({
   minHeight?: number;
   bottomInset?: number;
   backgroundBottomInset?: number;
+  joined?: boolean;
   onSelect: (piece: WallPiece) => void;
   // Returns whether the wall saved the arrangement; artworks in an unsaved one glide back.
   onArrange?: (arrangement: WallArrangement) => boolean;
@@ -162,10 +165,7 @@ export function WallGallery({
   const canvasMinHeight = minHeight - (header ? headerHeight : 0);
   return (
     <View style={{ width: left + width + right }}>
-      <View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, wallpaperStyle(wallpaper), { bottom: -backgroundBottomInset }]}
-      />
+      <WallBackdrop wallpaper={wallpaper} joined={joined} bottomInset={backgroundBottomInset} />
       {header && <View onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}>{header}</View>}
       <View
         style={{

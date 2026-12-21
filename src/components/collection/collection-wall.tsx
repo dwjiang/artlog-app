@@ -40,6 +40,7 @@ import { LIMITS } from "@/shared/journal/limits";
 import { DEFAULT_WALL_COLOR } from "@/shared/wall/defaults";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
+import { WallBackdrop } from "./collection-tabs";
 import { CollectionWallEmpty } from "./collection-wall-empty";
 import { GalleryButton } from "./gallery-button";
 import { WallArtworkPicker } from "./wall-artwork-picker";
@@ -49,7 +50,7 @@ import { WallProfileSheet } from "./wall-profile-sheet";
 import { WallTopEdge, useWallScrollEdge } from "./wall-scroll-edge";
 import { WallArtworkSheet } from "./wall-sheets";
 import { WallToolbar } from "./wall-toolbar";
-import { wallpaperInk, wallpaperStyle } from "./wallpaper";
+import { wallpaperInk } from "./wallpaper";
 import { WallpaperEditor } from "./wallpaper-editor";
 
 // Each return to the tab re-reads the wall; a re-read that settles within this delay shows no spinner, so the toolbar
@@ -137,6 +138,7 @@ export function CollectionWallContent({
   const blank = !wall.draft?.items.length && !editing && !opening && !wall.error;
   const room = usePaneRoom(scroll, { handle: paneRef, empty: blank });
   const wallInk = wallpaperInk(color);
+  const joined = !!controls && !editing;
   const loadRequired = !wall.draft && !wall.profileRequired;
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
@@ -376,11 +378,6 @@ export function CollectionWallContent({
           refreshControl={pull.refreshControl}
         >
           {!editing && header && <View style={sides}>{header}</View>}
-          {!editing && (
-            <View style={sides} onLayout={room.onPinnedLayout}>
-              {controls?.(wallpaper)}
-            </View>
-          )}
           {collectionError && (
             <View style={[styles.error, errorPadding]}>
               <Text accessibilityRole="alert" style={styles.caption}>
@@ -415,16 +412,19 @@ export function CollectionWallContent({
               )}
             </View>
           )}
+          {joined && (
+            <View style={[sides, { zIndex: 1 }]} onLayout={room.onPinnedLayout}>
+              {controls(wallpaper)}
+            </View>
+          )}
           {opening || blank ? (
             <View style={{ flexGrow: 1 }} onLayout={onWallLayout}>
               {/* Cover the screen below short content without growing the scrollable area. */}
-              <View
-                pointerEvents="none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  wallpaperStyle(wallpaper),
-                  { minHeight: room.viewport, bottom: -insets.bottom },
-                ]}
+              <WallBackdrop
+                wallpaper={wallpaper}
+                minHeight={room.viewport}
+                bottomInset={insets.bottom}
+                joined={joined}
               />
               {toolbar}
               {opening ? (
@@ -450,8 +450,12 @@ export function CollectionWallContent({
             </View>
           ) : (
             <View accessibilityLabel="Collection wall" style={{ flexGrow: 1 }} onLayout={onWallLayout}>
-              {/* Until the wall is measured, its toolbar shows without the wallpaper. */}
-              {width === 0 && !editing && toolbar}
+              {width === 0 && (
+                <>
+                  <WallBackdrop wallpaper={wallpaper} joined={joined} />
+                  {!editing && toolbar}
+                </>
+              )}
               {width > 0 && (
                 <WallGallery
                   pieces={pieces}
@@ -460,6 +464,7 @@ export function CollectionWallContent({
                   minHeight={Math.max(280, room.viewport + (editing ? 0 : room.pinned) - canvasTop)}
                   bottomInset={editing && !wallpaperPreview ? paletteHeight + insets.bottom : 0}
                   backgroundBottomInset={insets.bottom}
+                  joined={joined}
                   editing={editing && !wallpaperPreview}
                   locked={blocked}
                   scrollGesture={scrollGesture}
@@ -621,7 +626,7 @@ const styles = StyleSheet.create({
   },
   palette: { position: "absolute" },
   tray: {
-    backgroundColor: Gallery.paper,
+    backgroundColor: Gallery.groupedBackground,
     ...PinnedFooterBorder,
   },
   trayHeading: {

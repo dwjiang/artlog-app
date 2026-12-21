@@ -31,7 +31,7 @@ export function MuseumScreen({ museumId }: { museumId: string }) {
   const museum = data && museumById(data, museumId);
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(museum?.name ?? "");
   const { image, loading } = useMuseumImage(data, museum, "page");
-  if (!data) return <ExploreState view={explore} />;
+  if (!data) return <ExploreState view={explore} subject="this museum" />;
   if (!museum) {
     return (
       <StateScreen>

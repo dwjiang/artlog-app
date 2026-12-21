@@ -140,7 +140,7 @@ it("lists the waiting scans with their status, closes itself and opens the tappe
   await renderSheet();
   expect(screen.getByText("Recent Scans")).toBeOnTheScreen();
   expect(screen.getByText("Waiting for signal")).toBeOnTheScreen();
-  expect(screen.getByLabelText("Identifying…")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Identifying artwork…")).toBeOnTheScreen();
   expect(screen.getByText(RETRY_ROW)).toBeOnTheScreen();
   expect(screen.getByText(new RegExp(QUEUE_FOOTER.replace(".", "\\.")))).toBeOnTheScreen();
   expect(screen.queryByText("No recent scans.")).toBeNull();

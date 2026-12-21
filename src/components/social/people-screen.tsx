@@ -152,17 +152,18 @@ export function PeopleScreen() {
               first={index === 0}
               last={index === rows.length - 1}
               trailing={
-                <CompactFriendshipControls
-                  onChanged={changed}
-                  profileId={item.profileId}
-                  session={session}
-                  relationship={relationship(item, people.refresh)}
-                  friend={
-                    mode === "friends"
-                    || item.relationship?.state === "accepted"
-                    || friends.data?.some((friend) => friend.profileId === item.profileId)
-                  }
-                />
+                mode !== "friends" && (
+                  <CompactFriendshipControls
+                    onChanged={changed}
+                    profileId={item.profileId}
+                    session={session}
+                    relationship={relationship(item, people.refresh)}
+                    friend={
+                      item.relationship?.state === "accepted"
+                      || friends.data?.some((friend) => friend.profileId === item.profileId)
+                    }
+                  />
+                )
               }
             />
           </View>
@@ -171,6 +172,7 @@ export function PeopleScreen() {
           <>
             <View style={styles.header}>
               <SearchField
+                variant="grouped"
                 label="Name or username"
                 value={text}
                 onChange={setText}
@@ -317,9 +319,9 @@ export function PeopleScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: Gallery.groupedBackground },
-  header: { paddingHorizontal: Spacing.content, paddingTop: Spacing.two, gap: Spacing.compact },
-  section: { paddingHorizontal: Spacing.content, paddingTop: Spacing.four },
-  inset: { paddingHorizontal: Spacing.content },
+  header: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, gap: Spacing.compact },
+  section: { paddingHorizontal: Spacing.three, paddingTop: Spacing.four },
+  inset: { paddingHorizontal: Spacing.three },
   // A disabled GalleryButton's dimming.
   unavailable: { opacity: 0.5 },
 });

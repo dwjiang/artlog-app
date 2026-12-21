@@ -84,6 +84,13 @@ async function reachPhoto() {
   await continueTo("Your picture");
 }
 
+it("asks guests to sign in before choosing a username", async () => {
+  mockSession = { ...mockSession, status: "signed-out" };
+  await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
+  expect(screen.getByRole("header", { name: "Sign in to create your profile." })).toBeOnTheScreen();
+  expect(screen.queryByLabelText("Username")).toBeNull();
+});
+
 it("claims the suggested username on the first step, then keeps Apple’s name and adds a photo", async () => {
   await render(<ProfileSetupScreen suggestedName="Alex Morgan" />);
   expect(screen.getByText("Step 1 of 3")).toBeOnTheScreen();

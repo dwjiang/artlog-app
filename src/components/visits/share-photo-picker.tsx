@@ -6,9 +6,8 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingImage } from "@/components/loading-image";
 import { PhotoStripSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
-import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
@@ -19,7 +18,7 @@ import { playToggleHaptic } from "@/lib/ui/haptics";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 
 import { ShareTileImage } from "./share-artwork-tile";
-import { VisitSymbol, visitStyles } from "./visit-ui";
+import { VisitPage, VisitSymbol, visitStyles } from "./visit-ui";
 
 const KIND_LABELS = { full: "full artwork", detail: "detail", label: "museum label" } as const;
 
@@ -35,6 +34,7 @@ function SelectAllButton({
   return (
     <GalleryButton
       label={allSelected ? "Deselect all" : "Select all"}
+      fullWidth={false}
       disabled={disabled}
       onPress={() => onChange(!allSelected)}
     />
@@ -45,11 +45,13 @@ export function SharePhotoPicker({
   work,
   visitId,
   selected: selectedIds,
+  disabled,
   onChange,
 }: {
   work: SavedWork;
   visitId: string;
   selected: string[];
+  disabled: boolean;
   onChange: (ids: string[]) => void;
 }) {
   const { fontScale } = useWindowDimensions();
@@ -67,25 +69,18 @@ export function SharePhotoPicker({
     [data, work.owner, work.cropStorageId],
   );
   const selected = selectedIds.filter((id) => photos.some((photo) => photo.localId === id));
-  const columns = gridColumns(2, width, fontScale);
-  const size = (width - 2 * GUTTER - (columns - 1) * GAP) / columns;
+  const columns = gridColumns(fontScale > 1.15 || width < 350 ? 2 : 3, width, fontScale);
+  const gap = Spacing.two;
+  const size = (width - 2 * PanelLayout.paddingHorizontal - (columns - 1) * gap) / columns;
   return (
-    <SafeAreaScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      style={{ backgroundColor: Gallery.groupedBackground }}
-      contentContainerStyle={styles.content}
-    >
-      <View style={visitStyles.sectionLabel}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text accessibilityRole="header" variant="section">
-            {work.title}
-          </Text>
-          <Text style={visitStyles.fine}>
-            {`${selected.length} of ${photos.length} ${photos.length === 1 ? "photo" : "photos"} selected`}
-          </Text>
-        </View>
+    <VisitPage>
+      <View style={styles.selection}>
+        <Text style={visitStyles.fine}>
+          {`${selected.length} of ${photos.length} ${photos.length === 1 ? "photo" : "photos"} selected`}
+        </Text>
         {photos.length > 0 && (
           <SelectAllButton
+            disabled={disabled}
             allSelected={photos.every((photo) => selected.includes(photo.localId))}
             onChange={(all) => onChange(all ? photos.map((photo) => photo.localId) : [])}
           />
@@ -98,7 +93,7 @@ export function SharePhotoPicker({
       ) : !updatedAt && data.length === 0 ? (
         <PhotoStripSkeleton />
       ) : null}
-      <View style={styles.grid}>
+      <View style={[styles.grid, { gap }]}>
         {photos.map((photo) => {
           const on = selected.includes(photo.localId);
           return (
@@ -106,7 +101,9 @@ export function SharePhotoPicker({
               key={photo.localId}
               accessibilityRole="checkbox"
               accessibilityLabel={`Share ${KIND_LABELS[photo.kind]} photo`}
-              accessibilityState={{ checked: on }}
+              accessibilityHint={photo.path ? undefined : "Photo unavailable on this iPhone."}
+              accessibilityState={{ checked: on, disabled }}
+              disabled={disabled}
               onPress={() => {
                 playToggleHaptic(!on);
                 onChange(on ? selected.filter((id) => id !== photo.localId) : [...selected, photo.localId]);
@@ -115,18 +112,21 @@ export function SharePhotoPicker({
               <ShareTileImage
                 size={size}
                 selected={on}
-                badge={<VisitSymbol name="checkmark" size={12} color={Gallery.ink} />}
+                badge={<VisitSymbol name="checkmark" size={15} color={Gallery.surface} />}
               >
                 {photo.path ? (
                   <LoadingImage
                     uri={captureFileUri(photo.path)}
                     label={`${KIND_LABELS[photo.kind]} photo`}
-                    style={{ width: size, height: size, backgroundColor: Gallery.fill }}
+                    style={{ width: size, height: size }}
                     contentFit="contain"
                   />
                 ) : (
                   <View style={[styles.unavailable, { width: size, height: size }]}>
-                    <Text style={[visitStyles.fine, { textAlign: "center" }]}>Photo unavailable on this iPhone.</Text>
+                    <VisitSymbol name="photo" size={24} />
+                    <Text variant="metadata" themeColor="textSecondary">
+                      Unavailable
+                    </Text>
                   </View>
                 )}
               </ShareTileImage>
@@ -134,14 +134,24 @@ export function SharePhotoPicker({
           );
         })}
       </View>
-    </SafeAreaScrollView>
+    </VisitPage>
   );
 }
 
-const GUTTER = 20;
-const GAP = 12;
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: GUTTER, paddingTop: 12, paddingBottom: 32, gap: 18 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
-  unavailable: { alignItems: "center", justifyContent: "center", padding: 12, backgroundColor: Gallery.fill },
+  selection: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    columnGap: Spacing.two,
+  },
+  grid: { flexDirection: "row", flexWrap: "wrap" },
+  unavailable: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Spacing.one,
+    paddingTop: Spacing.three,
+    backgroundColor: Gallery.surface,
+  },
 });

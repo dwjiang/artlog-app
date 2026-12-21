@@ -12,7 +12,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { ArtBand } from "@/components/visits/art-band";
 import { VisitSymbol } from "@/components/visits/visit-ui";
 import { VISIT_VISIBILITY } from "@/components/visits/visit-visibility-picker";
-import { Gallery, GroupedPanel, Spacing } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { formatVisitDate } from "@/lib/journal/history";
 import { reportHref } from "@/lib/social/report";
 import type { SharedVisit } from "@/lib/social/types";
@@ -74,7 +74,6 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
   return (
     <>
       <ArtBand
-        inset={Spacing.three}
         wallpaper={visit}
         initialOffset={resume?.offset}
         onOffsetChange={(offset) => progress?.set(postId, { revision, pages, offset })}
@@ -128,12 +127,14 @@ export function VisitCard({
   token,
   viewerProfileId,
   openComments = false,
+  profileOwnerId,
   onBlock,
 }: {
   visit: SharedVisit;
   token?: string | null;
   viewerProfileId?: string;
   openComments?: boolean;
+  profileOwnerId?: string;
   /** Offers Block in the card's menu; signed-in viewers with a profile only. */
   onBlock?: (author: SharedVisit["author"]) => void;
 }) {
@@ -165,70 +166,58 @@ export function VisitCard({
       },
       (index) => actions[index]?.run(),
     );
-  const date = (
-    <Text accessibilityLabel={formatVisitDate(visitedOn)} style={styles.feedDate}>
-      {formatVisitDate(visitedOn, { year: false })}
-    </Text>
-  );
-  // Public is the default reach, so only a narrower audience is named.
-  const reach = audience !== "public" && (
-    <View style={styles.reach}>
-      <VisitSymbol name={VISIT_VISIBILITY[audience].icon} size={11} />
-      <Text style={styles.feedDate}>{audience === "private" ? "Only you" : "Friends"}</Text>
+  const metadata = (
+    <View style={styles.metadata}>
+      <Text style={styles.feedDate}>
+        <Text accessibilityLabel={formatVisitDate(visitedOn)}>
+          {formatVisitDate(visitedOn, { year: !!profileOwnerId })}
+        </Text>
+        {venue.city && ` · ${venue.city}`}
+      </Text>
+      {audience !== "public" && (
+        <View style={styles.reach}>
+          <VisitSymbol name={VISIT_VISIBILITY[audience].icon} size={11} />
+          <Text style={styles.feedDate}>{audience === "private" ? "Only you" : "Friends"}</Text>
+        </View>
+      )}
     </View>
   );
   return (
     <View style={styles.card}>
-      <View style={[styles.feedHeading, fontScale > 1.4 && { flexDirection: "column" }]}>
-        <View style={styles.feedIdentity}>
-          {/* VoiceOver reaches the profile through the name row; the avatar is only a larger touch target. */}
+      <View style={styles.feedHeading}>
+        {profileOwnerId === author.profileId ? (
+          <View style={styles.identity}>{metadata}</View>
+        ) : (
           <MotionPressable
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
+            accessibilityRole="button"
+            accessibilityLabel={`View ${author.name}’s profile`}
+            accessibilityHint={`Visit to ${venue.name} on ${formatVisitDate(visitedOn)}`}
             onPress={openProfile}
+            style={styles.byline}
           >
-            <ProfileAvatar name={author.name} photoUrl={author.photoUrl} avatar={author.avatar} size={40} />
-          </MotionPressable>
-          <View style={{ flex: 1, gap: 1 }}>
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityLabel={`View ${author.name}’s profile`}
-              accessibilityHint={`Visit to ${venue.name} on ${formatVisitDate(visitedOn)}`}
-              onPress={openProfile}
-              hitSlop={{ top: 8 }}
-              style={styles.nameRow}
-            >
+            <ProfileAvatar name={author.name} photoUrl={author.photoUrl} avatar={author.avatar} size={42} />
+            <View style={styles.identity}>
               <Text style={styles.feedName}>{author.name}</Text>
-              <Text accessible={false} style={styles.feedDate}>
-                ·
-              </Text>
-              {date}
-              {reach}
-            </MotionPressable>
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityLabel={venue.city ? `${venue.name}, ${venue.city}` : venue.name}
-              accessibilityHint="Opens the museum"
-              onPress={() => openMuseum(venue.venueId)}
-              // Stops short of the went-with line tucked under the heading.
-              hitSlop={{ bottom: 5 }}
-              style={styles.location}
-            >
-              <VisitSymbol name="mappin.and.ellipse" size={12} />
-              <Text numberOfLines={1} style={styles.locationText}>
-                {venue.name}
-                {venue.city ? ` · ${venue.city}` : ""}
-              </Text>
-            </MotionPressable>
-          </View>
-        </View>
+              {metadata}
+            </View>
+          </MotionPressable>
+        )}
         <GalleryIconButton icon="ellipsis" label="More options" onPress={openMenu} />
       </View>
-      {companions.length > 0 && (
-        <WentWithLine people={companions} style={[styles.wentWith, fontScale > 1.4 && { marginLeft: 0 }]} />
-      )}
+      <MotionPressable
+        accessibilityRole="button"
+        accessibilityLabel={venue.city ? `${venue.name}, ${venue.city}` : venue.name}
+        accessibilityHint="Opens the museum"
+        onPress={() => openMuseum(venue.venueId)}
+        style={profileOwnerId ? styles.profileMuseum : styles.museum}
+      >
+        <Text variant="section" style={fontScale <= 1.4 && styles.museumName}>
+          {venue.name}
+        </Text>
+      </MotionPressable>
+      {companions.length > 0 && <WentWithLine people={companions} style={styles.wentWith} />}
       {!!visit.reflection && (
-        <TaggedText selectable mentions={visit.mentions} style={[styles.notes, hasArtworks && { marginBottom: 8 }]}>
+        <TaggedText selectable mentions={visit.mentions} style={styles.notes}>
           {visit.reflection}
         </TaggedText>
       )}
@@ -244,51 +233,22 @@ export function VisitCard({
 
 const styles = StyleSheet.create({
   card: {
-    ...GroupedPanel,
-    marginHorizontal: Spacing.three,
-    overflow: "hidden",
+    paddingHorizontal: Spacing.content,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.compact,
+    backgroundColor: Gallery.surface,
   },
-  feedHeading: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 12,
-  },
-  feedIdentity: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    minHeight: 44,
-  },
-  // Hangs under the name: avatar 40 plus the identity gap 11, tucked into the heading's bottom margin.
-  wentWith: { marginLeft: 51, marginTop: -6, marginBottom: 12 },
-  feedName: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: "600",
-    color: Gallery.ink,
-  },
-  nameRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "baseline",
-    columnGap: 6,
-  },
+  feedHeading: { flexDirection: "row", alignItems: "center", gap: 8, marginRight: -10 },
+  byline: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
+  identity: { flex: 1, gap: 2 },
+  feedName: { fontSize: 16, lineHeight: 22, fontWeight: "600", color: Gallery.ink },
+  metadata: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 },
+  feedDate: { fontSize: 14, lineHeight: 19, color: Gallery.muted },
   reach: { flexDirection: "row", alignItems: "center", gap: 3 },
-  location: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    flexShrink: 1,
-  },
-  locationText: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: Gallery.muted,
-    flexShrink: 1,
-  },
-  feedDate: { fontSize: 12, lineHeight: 18, color: Gallery.muted },
-  notes: { fontSize: 14, lineHeight: 21, color: Gallery.ink },
-  art: { marginHorizontal: -GroupedPanel.padding },
+  museum: { minHeight: 44, justifyContent: "center", marginTop: 4 },
+  profileMuseum: { minHeight: 44, justifyContent: "flex-start" },
+  museumName: { fontSize: 23, lineHeight: 28, letterSpacing: -0.65 },
+  wentWith: { marginBottom: Spacing.two },
+  notes: { marginVertical: Spacing.one, fontSize: 16, lineHeight: 22, color: Gallery.ink },
+  art: { marginHorizontal: -Spacing.content, marginTop: Spacing.two },
 });

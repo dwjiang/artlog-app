@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 import type { ReactNode } from "react";
-import { ActionSheetIOS } from "react-native";
+import { ActionSheetIOS, StyleSheet } from "react-native";
 
 import { Gallery } from "@/constants/theme";
 import type { SharedVisit } from "@/lib/social/types";
@@ -133,7 +133,8 @@ beforeEach(() => {
 
 it("shows the shared visit as its feed card, opening each artwork and the author’s profile", async () => {
   await render(<VisitScreen postId="post-a" />);
-  expect(screen.getByText("Musée d’Orsay · Paris")).toBeOnTheScreen();
+  expect(screen.getByText("Musée d’Orsay")).toBeOnTheScreen();
+  expect(screen.getByText(/Sep 12 · Paris/)).toBeOnTheScreen();
   expect(screen.getByText("The small details always win.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View visit" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "View Still Life" }));
@@ -228,7 +229,8 @@ it("shows the shared original without a frame on crop failure and tries the next
   expect(original.searchParams.get("variant")).toBeNull();
   expect(original.searchParams.get("photoLocalId")).toBe("photo-a");
   expect(original.searchParams.get("size")).toBe("feed");
-  expect(image()).toHaveStyle({ width: 150, height: 200 });
+  const { width, height } = StyleSheet.flatten(image().props.style);
+  expect(width / height).toBeCloseTo(300 / 400);
   mockVisit = { data: framedVisit(8) };
   await view.rerender(<VisitScreen postId="post-a" />);
   expect(screen.getByTestId("frame-gilt")).toBeOnTheScreen();

@@ -11,9 +11,8 @@ import { ListIcon, ListRow, ListSection } from "@/components/list-row";
 import { LoadingRing } from "@/components/loading-ring";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
-import { SearchField } from "@/components/search-field";
 import { ThemedText } from "@/components/themed-text";
-import { Gallery, PinnedFooterBorder, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { museumDay } from "@/lib/journal/visit-date";
 import { reportError } from "@/lib/observability";
@@ -25,10 +24,10 @@ import { confirmVisitStarted } from "@/lib/venue/use-start-visit";
 import { useVenue, type VenueView } from "@/lib/venue/use-venue";
 import { shownVenueSearch, useVenueSearch, type VenueSearchAnswer } from "@/lib/venue/use-venue-search";
 import { venueOptionKey, type VenueOption } from "@/lib/venue/venue-reducer";
-import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { MuseumMap, useOptionCoordinates } from "./museum-map";
+import { MuseumSearchField } from "./museum-search-field";
 import { MuseumSearchResults, museumSearchEmptyDetail, museumSearchFailure } from "./museum-search-results";
 
 function optionDistance(option: VenueOption, units: MeasurementUnits | undefined): string | undefined {
@@ -173,18 +172,7 @@ function ChooserSheet({
     router.back();
   }
 
-  const searchField = (
-    <SearchField
-      inputRef={searchInput}
-      value={query}
-      label="Search museums"
-      placeholder="Museum or city"
-      showLabel={false}
-      maxLength={LIMITS.searchMax}
-      onChange={setQuery}
-      onClear={() => setQuery("")}
-    />
-  );
+  const searchField = <MuseumSearchField inputRef={searchInput} value={query} onChange={setQuery} />;
   // An earlier query's empty answer or failure gives way to the searching skeleton until the new query answers.
   const searching = !results && search?.status === "pending" && !!search.previous;
   const matches = results ? (
@@ -445,12 +433,13 @@ function SearchMatches({
 
 const styles = StyleSheet.create({
   groupedContainer: { backgroundColor: Gallery.groupedBackground },
-  content: { padding: Spacing.content, paddingTop: Spacing.four, gap: Spacing.three },
+  content: { ...PanelLayout, paddingBottom: Spacing.content, paddingTop: Spacing.four },
   pickerScroll: { flexGrow: 0 },
   failure: { gap: Spacing.two },
   pinnedContent: { paddingBottom: 0 },
   pickerFooter: {
-    padding: Spacing.content,
+    paddingHorizontal: PanelLayout.paddingHorizontal,
+    paddingBottom: Spacing.content,
     paddingTop: Spacing.three,
     gap: Spacing.three,
     ...PinnedFooterBorder,

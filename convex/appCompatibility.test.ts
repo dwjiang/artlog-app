@@ -1,7 +1,34 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
+import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { harness } from "./test.helpers";
+
+afterEach(() => vi.unstubAllEnvs());
+
+it("checks recognition before sign-in even when no build minimum is set", async () => {
+  vi.stubEnv("SUPPORTED_MODEL_VERSIONS", undefined);
+  const t = harness();
+  expect(await t.query(api.appCompatibility.check, { modelVersion: model.modelVersion })).toEqual({
+    minimum: null,
+    modelSupported: true,
+  });
+  expect(await t.query(api.appCompatibility.check, { modelVersion: "retired" })).toEqual({
+    minimum: null,
+    modelSupported: false,
+  });
+});
+
+it("uses the same version list as identification and preserves the build-only lookup", async () => {
+  vi.stubEnv("SUPPORTED_MODEL_VERSIONS", "model-a, model-b");
+  const t = harness();
+  await t.mutation(internal.appCompatibility.raiseMinimum, { build: "31" });
+  expect(await t.query(api.appCompatibility.check, { modelVersion: "model-b" })).toEqual({
+    minimum: "31",
+    modelSupported: true,
+  });
+  expect(await t.query(api.appCompatibility.get, {})).toBe("31");
+});
 
 it("allows unauthenticated startup checks and defaults to no minimum", async () => {
   const t = harness();

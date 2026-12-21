@@ -51,7 +51,14 @@ export function ShareProfileScreen() {
     return (
       <StateScreen>
         {gated ? (
-          <SocialGate session={session} />
+          <SocialGate
+            session={session}
+            context="account"
+            signedOut={{
+              title: "Sign in to share your profile.",
+              detail: "Send a link or show your QR code so friends can find you.",
+            }}
+          />
         ) : profile.data === null ? (
           <SocialState
             title="Profile unavailable."
