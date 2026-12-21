@@ -19,7 +19,7 @@ import { useStartVisit } from "@/lib/venue/use-start-visit";
 import { useVenue } from "@/lib/venue/use-venue";
 
 import { DontMiss } from "./dont-miss";
-import { newestPhoto, VisitBackdrop } from "./visit-backdrop";
+import { useVisitBackdrop } from "./visit-backdrop";
 
 // Starting or ending a visit fades the card's new face in; a fade, so it stays with Reduce Motion on.
 const SWAP = FadeIn.duration(Motion.state)
@@ -56,113 +56,74 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
   const { starting, start, choose } = useStartVisit({ openCamera: true });
   const museumPhoto = useCurrentMuseumPhoto();
   const stacked = useWindowDimensions().fontScale >= 1.5;
+  const name = visit?.venueName ?? (ready?.kind === "here" ? ready.venue.name : undefined);
+  const { backdrop, onPhoto, shownMuseumPhoto } = useVisitBackdrop({
+    works,
+    museumPhoto,
+    name,
+    scrim: styles.scrim,
+    watermark: styles.watermark,
+  });
   if (!visit && !ready) return null;
   const here = !!visit && visit.venueId === venue?.venueId;
-  // A saved artwork's photo takes over from the museum's.
-  const shownMuseumPhoto = newestPhoto(works) ? undefined : museumPhoto;
   const count = loading || error || works.length === 0 ? undefined : works.length;
-  let card: ReactNode;
+  const caption = visit
+    ? [
+        `Since ${formatVisitStart(visit.startedAt, visit.timeZone)}`,
+        count && `${count} ${count === 1 ? "artwork" : "artworks"}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
+  let top: string | undefined;
+  let actions: ReactNode;
   if (visit) {
-    const caption = [
-      `Since ${formatVisitStart(visit.startedAt, visit.timeZone)}`,
-      count && `${count} ${count === 1 ? "artwork" : "artworks"}`,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    card = (
-      <>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={here ? `Visiting ${visit.venueName}` : `Visit open at ${visit.venueName}`}
-          accessibilityValue={{ text: caption }}
-          accessibilityHint="Opens the visit"
-          onPress={() => router.push({ pathname: "/journal/[visitId]", params: { visitId: visit.localId } })}
-          style={({ pressed }) => [StyleSheet.absoluteFill, pressed && styles.pressed]}
-        >
-          <VisitBackdrop
-            works={works}
-            museumPhoto={museumPhoto}
-            scrim={shownMuseumPhoto ? styles.museumScrim : styles.scrim}
-            watermark={styles.watermark}
-          />
-        </Pressable>
-        {/* Taps on the text fall through to the card behind it; only the buttons take their own. */}
-        <View style={styles.content}>
-          <TopLine photo={shownMuseumPhoto}>{here ? undefined : "Visit open"}</TopLine>
-          <View style={styles.boxNone}>
-            <Name>{visit.venueName}</Name>
-            <Text style={[styles.caption, styles.passThrough]}>{caption}</Text>
-            {/* Scan takes Start visit's place; End visit, used once per visit, stays quieter on glass. */}
-            <View style={[styles.action, styles.actions, stacked && styles.stacked]}>
-              <View style={!stacked && styles.scan}>
-                <GalleryButton
-                  label="Scan artwork"
-                  icon="camera.viewfinder"
-                  variant="filled"
-                  inverse
-                  fullWidth
-                  size="compact"
-                  cornerRadius={Radius.full}
-                  onPress={() => router.navigate("/scan")}
-                />
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityHint="Opens a review before saving and ending the visit"
-                onPress={() =>
-                  router.push({ pathname: "/journal/[visitId]", params: { visitId: visit.localId, endVisit: "true" } })
-                }
-                style={({ pressed }) => pressed && styles.pressed}
-              >
-                <GlassSurface isInteractive style={styles.end}>
-                  <Text style={styles.endLabel}>End visit</Text>
-                </GlassSurface>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </>
-    );
-  } else if (ready?.kind === "here") {
-    card = (
-      <ReadyCard
-        top="Are you here?"
-        name={ready.venue.name}
-        photo={museumPhoto}
-        action={
+    top = here ? undefined : "Visit open";
+    actions = (
+      <View style={[styles.actions, stacked && styles.stacked]}>
+        <View style={!stacked && styles.scan}>
           <GalleryButton
-            label="Start visit"
+            label="Scan artwork"
             icon="camera.viewfinder"
             variant="filled"
-            inverse
+            inverse={onPhoto}
             fullWidth
             size="compact"
-            cornerRadius={Radius.full}
-            busy={starting}
-            busyLabel="Starting…"
-            onPress={() => start(ready.venue.venueId)}
+            onPress={() => router.navigate("/scan")}
           />
-        }
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Opens a review before saving and ending the visit"
+          onPress={() =>
+            router.push({ pathname: "/journal/[visitId]", params: { visitId: visit.localId, endVisit: "true" } })
+          }
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          <GlassSurface isInteractive tone={onPhoto ? "dark" : "light"} style={styles.end}>
+            <Text style={[styles.endLabel, onPhoto && styles.onPhoto]}>End visit</Text>
+          </GlassSurface>
+        </Pressable>
+      </View>
+    );
+  } else if (ready?.kind === "here") {
+    top = "Are you here?";
+    actions = (
+      <GalleryButton
+        label="Start visit"
+        icon="camera.viewfinder"
+        variant="filled"
+        inverse={onPhoto}
+        fullWidth
+        size="compact"
+        busy={starting}
+        busyLabel="Starting…"
+        onPress={() => start(ready.venue.venueId)}
       />
     );
   } else {
-    card = (
-      <ReadyCard
-        top={`${options.length} ${options.length === 1 ? "museum" : "museums"} nearby`}
-        name="Which museum are you in?"
-        action={
-          <GalleryButton
-            label="Choose museum"
-            variant="filled"
-            inverse
-            fullWidth
-            size="compact"
-            cornerRadius={Radius.full}
-            onPress={choose}
-          />
-        }
-      />
-    );
+    top = `${options.length} ${options.length === 1 ? "museum" : "museums"} nearby`;
+    actions = <GalleryButton label="Choose museum" variant="filled" fullWidth size="compact" onPress={choose} />;
   }
   return (
     <>
@@ -175,7 +136,35 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
             {/* Home opening on either face shows it at once. */}
             <LayoutAnimationConfig skipEntering>
               <Animated.View key={visit?.localId ?? "ready"} entering={SWAP}>
-                {card}
+                {visit ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={here ? `Visiting ${visit.venueName}` : `Visit open at ${visit.venueName}`}
+                    accessibilityValue={{ text: caption }}
+                    accessibilityHint="Opens the visit"
+                    onPress={() => router.push({ pathname: "/journal/[visitId]", params: { visitId: visit.localId } })}
+                    style={({ pressed }) => [StyleSheet.absoluteFill, pressed && styles.pressed]}
+                  >
+                    {backdrop}
+                  </Pressable>
+                ) : (
+                  backdrop
+                )}
+                {/* Taps on the text fall through to the card behind it; only the buttons take their own. */}
+                <View style={styles.content}>
+                  <TopLine photo={shownMuseumPhoto} onPhoto={onPhoto}>
+                    {top}
+                  </TopLine>
+                  <View style={styles.boxNone}>
+                    <Text variant="section" style={[styles.name, styles.passThrough, onPhoto && styles.onPhoto]}>
+                      {name ?? "Which museum are you in?"}
+                    </Text>
+                    {caption && (
+                      <Text style={[styles.caption, styles.passThrough, onPhoto && styles.onPhoto]}>{caption}</Text>
+                    )}
+                    <View style={[styles.action, styles.boxNone]}>{actions}</View>
+                  </View>
+                </View>
               </Animated.View>
             </LayoutAnimationConfig>
           </View>
@@ -187,42 +176,11 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
   );
 }
 
-function ReadyCard({
-  top,
-  name,
-  photo,
-  action,
-}: {
-  top: string;
-  name: string;
-  photo?: MuseumPhoto;
-  action: ReactNode;
-}) {
-  return (
-    <>
-      <VisitBackdrop
-        works={[]}
-        museumPhoto={photo}
-        scrim={photo ? styles.museumScrim : styles.scrim}
-        watermark={styles.watermark}
-      />
-      <View style={styles.content}>
-        <TopLine photo={photo}>{top}</TopLine>
-        <View style={styles.boxNone}>
-          <Name>{name}</Name>
-          <View style={styles.action}>{action}</View>
-        </View>
-      </View>
-    </>
-  );
-}
-
-/** A plain line of status over the card, in place of a chip, and the credit for the museum's photo across from it. */
-function TopLine({ photo, children }: { photo?: MuseumPhoto; children?: string }) {
+function TopLine({ photo, onPhoto, children }: { photo?: MuseumPhoto; onPhoto: boolean; children?: string }) {
   const credit = photo ? photoCredit(photo) : "";
   return (
     <View style={styles.topLine}>
-      {children && <Text style={[styles.top, styles.passThrough]}>{children}</Text>}
+      {children && <Text style={[styles.top, styles.passThrough, onPhoto && styles.onPhoto]}>{children}</Text>}
       {photo && credit !== "" && <PhotoCredit credit={credit} pageUrl={photo.pageUrl} />}
     </View>
   );
@@ -253,14 +211,6 @@ function PhotoCredit({ credit, pageUrl }: { credit: string; pageUrl: string }) {
   );
 }
 
-function Name({ children }: { children: string }) {
-  return (
-    <Text variant="section" style={[styles.name, styles.passThrough]}>
-      {children}
-    </Text>
-  );
-}
-
 // Grows the 11-point credit's touch target to 44 points tall.
 const CREDIT_HIT_SLOP = { top: 14, bottom: 14, left: 8, right: 8 };
 
@@ -269,18 +219,17 @@ const styles = StyleSheet.create({
   heading: { paddingBottom: Spacing.two },
   // The shadow sits outside the clipping card, which would otherwise cut it off on iOS.
   shadow: {
-    borderRadius: Radius.card,
+    borderRadius: Radius.panel,
     shadowColor: Gallery.ink,
     shadowOpacity: 0.18,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 10 },
   },
-  card: { borderRadius: Radius.card, overflow: "hidden", backgroundColor: Gallery.ink },
-  scrim: OnPhoto.scrim,
-  // Building photos often have a bright sky, so the status line and credit get a fade of their own along the top.
-  museumScrim: {
+  card: { borderRadius: Radius.panel, overflow: "hidden", backgroundColor: Gallery.ink },
+  // Both the top line and name can sit on a bright patch of the photo.
+  scrim: {
     experimental_backgroundImage:
-      "linear-gradient(180deg, rgba(10, 14, 20, 0.45) 0%, rgba(10, 14, 20, 0) 30%, rgba(10, 14, 20, 0.78) 100%)",
+      "linear-gradient(180deg, rgba(10, 14, 20, 0.62) 0%, rgba(10, 14, 20, 0.54) 30%, rgba(10, 14, 20, 0.78) 100%)",
   },
   watermark: { right: -18, top: Spacing.compact, width: 170, height: 170 },
   pressed: { opacity: 0.85 },
@@ -295,24 +244,16 @@ const styles = StyleSheet.create({
     pointerEvents: "box-none",
   },
   topLine: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two, pointerEvents: "box-none" },
-  top: {
-    flexShrink: 0,
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: "600",
-    color: "rgba(255, 255, 255, 0.86)",
-    ...OnPhoto.textShadow,
-  },
+  top: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: "600" },
+  onPhoto: { color: Colors.light.overlayText, ...OnPhoto.textShadow },
   credit: { flexShrink: 1, marginLeft: "auto", paddingTop: 2 },
   creditText: { fontSize: 11, lineHeight: 16, color: "rgba(255, 255, 255, 0.8)", ...OnPhoto.textShadow },
-  name: { color: Gallery.paper, fontSize: 24, lineHeight: 30, ...OnPhoto.textShadow },
+  name: { fontSize: 24, lineHeight: 30 },
   action: { marginTop: Spacing.compact },
   caption: {
     marginTop: Spacing.half,
     fontSize: 14,
     lineHeight: 21,
-    color: "rgba(255, 255, 255, 0.85)",
-    ...OnPhoto.textShadow,
   },
   actions: { flexDirection: "row", gap: Spacing.two, pointerEvents: "box-none" },
   stacked: { flexDirection: "column" },
@@ -325,5 +266,5 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     overflow: "hidden",
   },
-  endLabel: { fontSize: 16, lineHeight: 21, fontWeight: "600", color: Colors.light.overlayText, textAlign: "center" },
+  endLabel: { fontSize: 16, lineHeight: 21, fontWeight: "600", textAlign: "center" },
 });

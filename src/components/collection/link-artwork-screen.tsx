@@ -53,7 +53,7 @@ export function LinkArtworkScreen() {
 
 function LinkUnavailable() {
   return (
-    <StateScreen grouped>
+    <StateScreen>
       <SocialState
         title="Link unavailable."
         detail="Open an artwork or visit before linking."
@@ -142,7 +142,10 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
         bounces={filtered.length > 0}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: Spacing.content, paddingBottom: filtered.length > 0 ? 32 : 0 }}
+        contentContainerStyle={{
+          paddingHorizontal: Spacing.three,
+          paddingBottom: filtered.length > 0 ? Spacing.five : 0,
+        }}
         data={filtered}
         keyExtractor={(row) => row.id}
         ListHeaderComponent={
@@ -156,6 +159,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
             )}
             {rows.length > 0 && (
               <SearchField
+                variant="grouped"
                 value={search}
                 label={savedId ? "Search visits" : "Search artworks"}
                 showLabel={false}
@@ -262,7 +266,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
         }
       />
       {rows.length > 0 && (
-        <View style={[styles.footer, footerPadding, { paddingBottom: Math.max(bottom, 20) }]}>
+        <View style={[styles.footer, footerPadding, { paddingBottom: Math.max(bottom, Spacing.three) }]}>
           <GalleryButton
             label={`Link ${chosen.length > 0 ? chosen.length : ""} ${noun}`.replace("  ", " ")}
             variant="filled"
@@ -277,5 +281,5 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
 }
 
 const styles = StyleSheet.create({
-  footer: { padding: 20, backgroundColor: Gallery.groupedBackground, ...PinnedFooterBorder },
+  footer: { padding: Spacing.three, backgroundColor: Gallery.groupedBackground, ...PinnedFooterBorder },
 });

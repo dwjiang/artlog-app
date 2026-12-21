@@ -61,6 +61,7 @@ export function NativeSegmentedPicker<T extends string>({
   const fillWidth = !compact || stacked;
   const selectedIndex = options.findIndex((option) => option.value === value);
   const track = grouped ? Gallery.separator : Gallery.segmentTrack;
+  const inactiveColor = grouped ? Gallery.widgetCaption : Gallery.muted;
   // Segments and the track's padding at their minimum, so Yoga reserves the control before SwiftUI first sizes it.
   const rows = stacked ? options.length : 1;
   const minHeight = rows * SEGMENT_MIN_HEIGHT + (rows - 1) * Spacing.one + 2 * Spacing.one;
@@ -77,7 +78,7 @@ export function NativeSegmentedPicker<T extends string>({
           spacing={Spacing.one}
           style={{
             backgroundColor: track,
-            borderRadius: Radius.input,
+            borderRadius: stacked ? Radius.sheet : Radius.full,
             padding: Spacing.one,
           }}
           modifiers={[
@@ -92,6 +93,7 @@ export function NativeSegmentedPicker<T extends string>({
         >
           {options.map((option) => {
             const selected = option.value === value;
+            const color = selected ? Gallery.accent : inactiveColor;
             return (
               <Button
                 key={option.value}
@@ -124,13 +126,9 @@ export function NativeSegmentedPicker<T extends string>({
                       contentShape(shapes.rectangle()),
                     ]}
                   >
-                    {option.icon && (
-                      <Icon name={option.icon} size={17} color={selected ? Gallery.accent : Gallery.muted} />
-                    )}
+                    {option.icon && <Icon name={option.icon} size={17} color={color} />}
                     <Text
-                      textStyle={{
-                        color: selected ? Gallery.accent : Gallery.muted,
-                      }}
+                      textStyle={{ color }}
                       modifiers={[
                         font({
                           textStyle: "subheadline",
@@ -144,7 +142,7 @@ export function NativeSegmentedPicker<T extends string>({
                   <Background.Content>
                     {selected ? (
                       <RoundedRectangle
-                        cornerRadius={Radius.input - Spacing.half}
+                        cornerRadius={stacked ? Radius.card : Radius.full}
                         modifiers={[
                           foregroundStyle(Gallery.segmentSelection),
                           matchedGeometryEffect("selection", namespace),
@@ -152,7 +150,7 @@ export function NativeSegmentedPicker<T extends string>({
                       />
                     ) : (
                       <RoundedRectangle
-                        cornerRadius={Radius.input - Spacing.half}
+                        cornerRadius={stacked ? Radius.card : Radius.full}
                         modifiers={[foregroundStyle(track)]}
                       />
                     )}

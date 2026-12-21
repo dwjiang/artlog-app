@@ -1,8 +1,10 @@
 import { ConvexHttpClient } from "convex/browser";
+import type { FunctionReturnType } from "convex/server";
 import { Paths } from "expo-file-system";
 import { getInfoAsync, readAsStringAsync, writeAsStringAsync } from "expo-file-system/legacy";
 
 import { parseIosBuild } from "@/shared/app-compatibility";
+import model from "@/shared/model/model-version.json";
 
 import { api } from "../../convex/_generated/api";
 import { getInstallationId, installationStorage } from "./installation-storage";
@@ -12,12 +14,14 @@ const storageKey = "appCompatibility";
 const cacheUri = () => `${Paths.document.uri.replace(/\/$/, "")}/app-compatibility.json`;
 const deployment = process.env.EXPO_PUBLIC_CONVEX_URL!;
 
+export type AppPolicy = FunctionReturnType<typeof api.appCompatibility.check>;
+export const checkArgs = { modelVersion: model.modelVersion };
+
 function validMinimum(value: unknown): value is string | null {
   return value === null || (typeof value === "string" && parseIosBuild(value) !== null);
 }
 
-// `undefined` means this deployment has no usable saved answer, so startup has to wait for the server.
-export async function readCachedMinimum(): Promise<string | null | undefined> {
+export async function readCachedPolicy(): Promise<AppPolicy | undefined> {
   try {
     const uri = cacheUri();
     const { exists } = await getInfoAsync(uri);
@@ -35,28 +39,38 @@ export async function readCachedMinimum(): Promise<string | null | undefined> {
       return undefined;
     }
     if (!("minimum" in cached) || !validMinimum(cached.minimum)) throw new Error("Invalid cached app compatibility");
-    return cached.minimum;
+    // A build minimum survives upgrades. A recognition block belongs only to the model we checked.
+    const sameModel = "modelVersion" in cached && cached.modelVersion === model.modelVersion;
+    return {
+      minimum: cached.minimum,
+      modelSupported: !sameModel || !("modelSupported" in cached) || cached.modelSupported !== false,
+    };
   } catch (cause) {
     reportError(cause, "app-update.read-cache");
     return undefined;
   }
 }
 
-export async function cacheMinimum(minimum: string | null): Promise<void> {
+export async function cachePolicy(policy: AppPolicy): Promise<void> {
   try {
     // The policy is public, and the iOS file API atomically replaces the previous offline answer.
-    await writeAsStringAsync(cacheUri(), JSON.stringify({ installation: getInstallationId(), deployment, minimum }));
+    await writeAsStringAsync(
+      cacheUri(),
+      JSON.stringify({ installation: getInstallationId(), deployment, ...checkArgs, ...policy }),
+    );
   } catch (cause) {
     reportError(cause, "app-update.write-cache");
   }
 }
 
-export async function fetchMinimum(signal: AbortSignal): Promise<string | null> {
+export async function fetchPolicy(signal: AbortSignal): Promise<AppPolicy> {
   const client = new ConvexHttpClient(deployment, {
     logger: false,
     fetch: (input, init) => fetch(input, { ...init, signal }),
   });
-  const minimum = await client.query(api.appCompatibility.get, {});
-  if (!validMinimum(minimum)) throw new Error("Invalid app compatibility response");
-  return minimum;
+  const policy = await client.query(api.appCompatibility.check, checkArgs);
+  if (!validMinimum(policy?.minimum) || typeof policy.modelSupported !== "boolean") {
+    throw new Error("Invalid app compatibility response");
+  }
+  return policy;
 }

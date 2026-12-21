@@ -43,7 +43,7 @@ export function AppUpdateScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { flexGrow: 1, paddingHorizontal: Spacing.content },
   header: {
     paddingBottom: Spacing.four,

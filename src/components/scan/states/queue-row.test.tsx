@@ -108,8 +108,8 @@ beforeEach(() => {
 
 it.each([
   ["queued", "Waiting for signal"],
-  ["identifying", "Identifying…"],
-  ["failed", "Couldn’t identify"],
+  ["identifying", "Identifying artwork…"],
+  ["failed", "Identification failed"],
 ] as const)("describes a %s row", async (status, text) => {
   expect(queueStatusText(status)).toBe(text);
   await render(<QueueRow item={{ ...row, status }} now={now} {...handlers} />);
@@ -226,7 +226,7 @@ it("opens the card from the row and shows the crop", async () => {
   expect(handlers.onRetry).not.toHaveBeenCalled();
 });
 
-it("opens a failed row and retries only from its menu action", async () => {
+it.each(["Retry", RETRY_ROW])("opens a failed row and retries independently from %s", async (label) => {
   const failed = {
     ...row,
     status: "failed" as const,
@@ -235,13 +235,13 @@ it("opens a failed row and retries only from its menu action", async () => {
   await render(<QueueRow item={failed} now={now} {...handlers} />);
   await fireEvent.press(
     screen.getByRole("button", {
-      name: "Artwork scan, Scan from 5 min ago, Couldn’t identify",
+      name: "Artwork scan, Scan from 5 min ago, Identification failed",
     }),
   );
   expect(handlers.onOpen).toHaveBeenCalledWith(failed);
   expect(handlers.onRetry).not.toHaveBeenCalled();
   handlers.onOpen.mockClear();
-  await fireEvent.press(screen.getByRole("button", { name: RETRY_ROW }));
+  await fireEvent.press(screen.getByRole("button", { name: label }));
   expect(handlers.onRetry).toHaveBeenCalledWith(failed);
   expect(handlers.onOpen).not.toHaveBeenCalled();
 });
@@ -271,6 +271,7 @@ describe("long-press menu", () => {
   it("offers retrying only for a failed scan", async () => {
     await render(<QueueRow item={row} now={now} {...handlers} />);
     expect(menuItems()).toEqual(["Resume", "Discard Scan"]);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it.each([
@@ -279,5 +280,6 @@ describe("long-press menu", () => {
   ])("disables its actions while %s, as the options menu is", async (_state, busy) => {
     await render(<QueueRow item={{ ...row, status: "failed" }} now={now} {...handlers} {...busy} />);
     for (const item of screen.getAllByRole("menuitem")) expect(item).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
   });
 });

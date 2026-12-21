@@ -27,11 +27,11 @@ export function ExhibitionListScreen() {
       style={listStyles.root}
       contentInsetAdjustmentBehavior="automatic"
       bounces={shows.length > 0}
-      contentContainerStyle={[listStyles.content, shows.length === 0 && { paddingBottom: 0 }]}
+      contentContainerStyle={[listStyles.content, shows.length === 0 && { paddingHorizontal: 0, paddingBottom: 0 }]}
       data={shows}
       keyExtractor={(exhibition) => exhibition.id}
       ListHeaderComponent={
-        <View style={styles.filter}>
+        <View style={[styles.filter, shows.length === 0 && { paddingHorizontal: Spacing.three }]}>
           <ChoiceMenu label="Exhibitions" value={timing} options={TIMING_OPTIONS} onChange={setTiming} />
         </View>
       }
@@ -41,7 +41,8 @@ export function ExhibitionListScreen() {
           museum={museumById(data, item.museumId)}
           today={data.today}
           thumbnail={88}
-          separator={index < shows.length - 1}
+          first={index === 0}
+          last={index === shows.length - 1}
         />
       )}
       ListEmptyComponent={<NoExhibitions data={data} timing={timing} onChange={setTiming} />}
@@ -50,5 +51,5 @@ export function ExhibitionListScreen() {
 }
 
 const styles = StyleSheet.create({
-  filter: { paddingHorizontal: Spacing.content, paddingTop: Spacing.two, flexDirection: "row" },
+  filter: { flexDirection: "row", paddingBottom: Spacing.two },
 });

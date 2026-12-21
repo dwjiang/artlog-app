@@ -3,14 +3,25 @@ import { v } from "convex/values";
 import { isIosBuildSupported, parseIosBuild } from "../shared/app-compatibility";
 import { query, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
+import { isSupported } from "./lib/modelVersion";
 
 const latestRaise = (ctx: QueryCtx) => ctx.db.query("minimumIosBuilds").order("desc").first();
 
-// Keep this startup contract available independently of authentication and app data schemas.
+// Older releases and the deploy check read only the build minimum.
 export const get = query({
   args: {},
   returns: v.union(v.string(), v.null()),
   handler: async (ctx) => (await latestRaise(ctx))?.build ?? null,
+});
+
+// This has to work before sign-in and before any scan or journal data loads.
+export const check = query({
+  args: { modelVersion: v.string() },
+  returns: v.object({ minimum: v.union(v.string(), v.null()), modelSupported: v.boolean() }),
+  handler: async (ctx, { modelVersion }) => ({
+    minimum: (await latestRaise(ctx))?.build ?? null,
+    modelSupported: isSupported(modelVersion),
+  }),
 });
 
 // The deploy check reads this without credentials to learn when each build stopped being supported.

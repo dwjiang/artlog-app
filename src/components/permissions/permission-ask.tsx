@@ -146,7 +146,12 @@ const styles = StyleSheet.create({
   symbol: { width: 28, height: 28 },
   link: { flexDirection: "row", gap: Spacing.one },
   dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: Gallery.controlBorder },
-  reasons: { gap: Spacing.compact, padding: Spacing.three, borderRadius: Radius.card, backgroundColor: Gallery.fill },
+  reasons: {
+    gap: Spacing.compact,
+    padding: Spacing.three,
+    borderRadius: Radius.panel,
+    backgroundColor: Gallery.surface,
+  },
   reason: { flexDirection: "row", gap: Spacing.compact, alignItems: "flex-start" },
   reasonSymbol: { width: 20, height: 20, marginTop: 2 },
   reasonText: { flex: 1 },

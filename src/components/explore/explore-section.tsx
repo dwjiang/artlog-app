@@ -3,7 +3,7 @@ import { FlatList, StyleSheet, View, useWindowDimensions, type FlatListProps } f
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { PanelLayout, Spacing } from "@/constants/theme";
 import { useSafeAreaBleed } from "@/lib/ui/safe-area";
 
 const SHELF_GAP = Spacing.compact;
@@ -68,5 +68,5 @@ const styles = StyleSheet.create({
   },
   stacked: { flexDirection: "column", alignItems: "flex-start", gap: 0 },
   title: { flexShrink: 1, maxWidth: "100%" },
-  shelf: { gap: SHELF_GAP, paddingHorizontal: Spacing.content },
+  shelf: { gap: SHELF_GAP, paddingHorizontal: PanelLayout.paddingHorizontal },
 });

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { router } from "expo-router";
 import { ScrollView, StyleSheet } from "react-native";
 
 import { DisplayMaxFontSize } from "@/constants/theme";
@@ -36,8 +37,9 @@ const mockAudio = {
   availableDuration: 0,
   controller: {},
 };
+let mockIdle = false;
 jest.mock("@/lib/audio/use-listening", () => ({
-  useListening: () => mockAudio,
+  useListening: () => (mockIdle ? { ...mockAudio, current: null } : mockAudio),
 }));
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({
@@ -80,6 +82,18 @@ jest.mock("./player-transport", () => ({
     );
   },
 }));
+
+it("lets the listener close an idle player", async () => {
+  mockIdle = true;
+  try {
+    await render(<NowPlayingScreen />);
+    expect(screen.getByRole("header", { name: "No artwork is playing." })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Close player" }));
+    expect(router.back).toHaveBeenCalled();
+  } finally {
+    mockIdle = false;
+  }
+});
 
 it("shows the exact spoken script with its sources rather than the artwork card text", async () => {
   await render(<NowPlayingScreen />);

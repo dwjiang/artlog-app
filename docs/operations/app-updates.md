@@ -1,12 +1,24 @@
 # Required app updates
 
-The startup gate compares the installed iOS build number with the selected
-Convex deployment's minimum, the newest row of `minimumIosBuilds`. No row means
-no minimum. Use increasing build numbers across releases; this is the native
-build, not the marketing version. Numeric dotted builds are also supported.
+At launch, `appCompatibility:check` checks the iOS build minimum and support
+for the app's bundled recognition model before navigation and sync start.
+Either requirement blocks the whole app, including the saved collection and
+deep links. Deploy this query before distributing a build that calls it.
+Older clients and the deploy check still use `appCompatibility:get` for the
+build minimum.
 
-Before raising the minimum, verify the replacement is downloadable for affected
-users. Binaries without the gate cannot display the required-update screen. Describe the required-update behavior in App Review notes.
+The newest row of `minimumIosBuilds` sets the minimum. No row means no minimum.
+Use increasing native build numbers across releases. Numeric dotted builds
+are also supported.
+
+Recognition uses the same `SUPPORTED_MODEL_VERSIONS` list as identification.
+An unset variable accepts the server's bundled model. An explicitly empty
+list blocks every model. Keep supported releases' model versions in the
+comma-separated list when changing the server model.
+
+Before raising the minimum or removing a model, verify that affected users
+can download a compatible replacement. Describe the required update in App
+Review notes.
 
 The deploy workflow raises the production minimum when a change needs it; see
 below. Check the selected deployment before raising it by hand. These commands
@@ -22,27 +34,22 @@ dashboard. Production changes require explicit authorization and the production
 deployment selector. Do not raise the production minimum while the replacement
 is still in review or otherwise unavailable.
 
-The app checks at launch, on foreground, on reconnect, and once per minute while
-active. A launch with a cached answer for the deployment opens with that answer
-while the check runs; a launch without one waits for the check before mounting
-navigation and sync. An outdated build shows the update screen and unmounts the
-app content, so a newly raised minimum can let a launch run briefly first. Each
-successful response replaces the cached minimum, including removal of the
-requirement. The cache is scoped to the deployment and survives an app upgrade.
-Builds after 30 also subscribe to the minimum, so a raise reaches open apps at
-once, and their root error page waits for a check and shows the update screen
-instead when the build is outdated.
+The app subscribes to changes and checks again on foreground, on reconnect,
+and once per minute while active. A new requirement replaces the open app
+with the update screen. The root error page uses the same check.
 
-A failed or four-second timed-out check uses the cached minimum. With no known
-requirement, the app remains usable offline; a previously blocked build stays
-blocked. A new binary meeting the cached minimum can open offline. A missing or
-invalid native build is reported and does not lock out the app.
+Every launch waits for a fresh answer. A failed check or a four-second timeout
+falls back to the last successful answer for this installation and deployment.
+A known block still applies offline. A new build can satisfy the cached build
+minimum, and a replacement model does not inherit the old model's block.
+With no known requirement, the app remains usable offline. A missing or
+invalid native build is reported and does not suppress the model check.
 
 This is an app compatibility gate, not an API authorization boundary. Requests
 already in flight and clients without the gate are not rejected by it. Breaking
 backend changes still need server-side validation for the affected operations.
 
-Both update prompts use Artlog's App Store listing by default. Set
+The update button opens Artlog's App Store listing by default. Set
 `EXPO_PUBLIC_APP_STORE_URL` at build time to override the destination, for example
 `itms-beta://` for TestFlight. A failed link leaves the update action available
 for retry.

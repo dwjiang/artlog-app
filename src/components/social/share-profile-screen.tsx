@@ -49,9 +49,16 @@ export function ShareProfileScreen() {
   const gated = !profileId && session.status !== "ready";
   if (gated || !profile.data) {
     return (
-      <StateScreen grouped>
+      <StateScreen>
         {gated ? (
-          <SocialGate session={session} />
+          <SocialGate
+            session={session}
+            context="account"
+            signedOut={{
+              title: "Sign in to share your profile.",
+              detail: "Send a link or show your QR code so friends can find you.",
+            }}
+          />
         ) : profile.data === null ? (
           <SocialState
             title="Profile unavailable."
@@ -332,7 +339,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     padding: Spacing.compact,
     backgroundColor: Gallery.surface,
-    borderRadius: Radius.card,
+    borderRadius: Radius.panel,
     borderCurve: "continuous",
   },
   pressed: { opacity: 0.6 },

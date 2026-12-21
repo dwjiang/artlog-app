@@ -6,7 +6,7 @@ import { FlatList, Platform, StyleSheet, useWindowDimensions, View } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { nearbyMuseums } from "@/lib/explore/lists";
 import { museumMapCamera } from "@/lib/explore/map-camera";
 import type { ExploreMuseum } from "@/lib/explore/types";
@@ -61,7 +61,7 @@ export function ExploreMapScreen() {
   const [location] = useLocationPermission();
   const { resolve } = useVenue();
   const { data } = explore;
-  if (!data) return <ExploreState view={explore} />;
+  if (!data) return <ExploreState view={explore} subject="museums" />;
   const cityId = data.city.id;
   const forCity = (state: CityMap | undefined): CityMap =>
     state?.cityId === cityId ? state : { cityId, loaded: PAGE, camera: { owner: "framing" } };
@@ -143,6 +143,7 @@ export function ExploreMapScreen() {
         <FlatList
           ref={list}
           testID="museum-list"
+          contentContainerStyle={styles.rows}
           data={museums}
           onEndReached={() => {
             if (shown.loaded < all.length) {
@@ -155,7 +156,8 @@ export function ExploreMapScreen() {
               data={data}
               museum={item}
               selected={item.id === selected}
-              separator={index < museums.length - 1}
+              first={index === 0}
+              last={index === museums.length - 1}
             />
           )}
         />
@@ -165,12 +167,13 @@ export function ExploreMapScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   map: { flex: 1 },
+  rows: { paddingHorizontal: PanelLayout.paddingHorizontal },
   backSwipeEdge: { position: "absolute", top: 0, bottom: 0, left: 0, width: BACK_SWIPE_EDGE },
   sheet: {
     maxHeight: `${PANEL * 100}%`,
-    backgroundColor: Gallery.paper,
+    backgroundColor: Gallery.groupedBackground,
     paddingTop: Spacing.three,
     shadowColor: Gallery.ink,
     shadowOpacity: 0.12,

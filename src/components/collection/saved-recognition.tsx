@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, GroupedPanel, Radius, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { artistLine } from "@/lib/catalog/artist-line";
 import {
@@ -67,20 +67,27 @@ export function SavedRecognition({
 
   return (
     <View style={{ gap: Spacing.two }}>
-      <GalleryButton
-        label="Try identifying again"
-        icon="viewfinder"
-        variant="outlined"
-        fullWidth
-        disabled={disabled || !!busy}
-        busy={busy === "search"}
-        busyLabel="Looking for a match…"
-        onPress={() => {
-          void run("search");
+      <View
+        style={{
+          alignSelf: "center",
+          backgroundColor: Gallery.surface,
+          borderRadius: Radius.full,
+          paddingHorizontal: Spacing.three,
         }}
-      />
+      >
+        <GalleryButton
+          label="Try identifying again"
+          icon="viewfinder"
+          disabled={disabled || !!busy}
+          busy={busy === "search"}
+          busyLabel="Looking for a match…"
+          onPress={() => {
+            void run("search");
+          }}
+        />
+      </View>
       {result && (
-        <View style={{ gap: Spacing.two }}>
+        <View style={{ ...GroupedPanel, gap: Spacing.two }}>
           <Text accessibilityRole="header" variant="section">
             {result.candidates.length > 0 ? "Possible matches" : "No match found yet"}
           </Text>

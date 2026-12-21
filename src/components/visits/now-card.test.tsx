@@ -3,6 +3,7 @@ import { openBrowserAsync } from "expo-web-browser";
 import type { PropsWithChildren } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 
+import { Gallery } from "@/constants/theme";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import type { MuseumPhoto } from "@/lib/venue/use-museum-photo";
 import type { VenueView } from "@/lib/venue/use-venue";
@@ -157,6 +158,8 @@ it("keeps a visit paused elsewhere on the card as open rather than in progress",
 });
 
 describe("the museum's photo", () => {
+  const displayPhoto = () =>
+    fireEvent(screen.getByLabelText(`Photo of ${met.name}`, { includeHiddenElements: true }), "display");
   const photo = {
     imageUrl: "https://commons.wikimedia.org/wiki/Special:FilePath/The_Met.jpg?width=1280",
     pageUrl: "https://commons.wikimedia.org/wiki/File:The_Met.jpg",
@@ -169,6 +172,10 @@ describe("the museum's photo", () => {
 
   it("credits its author and license before the visit, and the credit opens its Commons page", async () => {
     await render(<NowCard />);
+    expect(screen.getByText(met.name)).toHaveStyle({ color: Gallery.ink });
+    expect(screen.queryByRole("link", { name: /^Photo:/ })).toBeNull();
+    await displayPhoto();
+    expect(screen.getByText(met.name)).toHaveStyle({ color: Gallery.paper });
     await fireEvent.press(screen.getByRole("link", { name: "Photo: Hugo Schneider · CC BY-SA 2.0" }));
     expect(openBrowserAsync).toHaveBeenCalledWith(photo.pageUrl);
   });
@@ -178,15 +185,31 @@ describe("the museum's photo", () => {
     mockReady = undefined;
     mockWorks = [];
     const view = await render(<NowCard />);
+    await displayPhoto();
     expect(screen.getByRole("link", { name: "Photo: Hugo Schneider · CC BY-SA 2.0" })).toBeOnTheScreen();
     mockWorks = [{ localId: "a", cropPath: "a.jpg", title: "Water Lilies" }];
     await view.rerender(<NowCard />);
+    expect(screen.queryByRole("link", { name: /^Photo:/ })).toBeNull();
+    expect(screen.getByText(met.name)).toHaveStyle({ color: Gallery.ink });
+  });
+
+  it("keeps dark labels and removes the old credit when a replacement image fails", async () => {
+    const view = await render(<NowCard />);
+    await displayPhoto();
+    mockMuseumPhoto = { ...photo, imageUrl: "https://example.com/unavailable.jpg" };
+    await view.rerender(<NowCard />);
+    await fireEvent(screen.getByLabelText(`Photo of ${met.name}`, { includeHiddenElements: true }), "error", {
+      nativeEvent: { error: "Unavailable" },
+    });
+    expect(screen.getByText(met.name)).toHaveStyle({ color: Gallery.ink });
+    expect(screen.getByText("Are you here?")).toHaveStyle({ color: Gallery.ink });
     expect(screen.queryByRole("link", { name: /^Photo:/ })).toBeNull();
   });
 
   it("shows no credit for a photo whose license asks for none", async () => {
     mockMuseumPhoto = { ...photo, author: undefined, license: undefined };
     await render(<NowCard />);
+    await displayPhoto();
     expect(screen.getByText("Are you here?")).toBeOnTheScreen();
     expect(screen.queryByRole("link", { name: /^Photo:/ })).toBeNull();
   });

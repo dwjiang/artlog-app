@@ -2,11 +2,11 @@ import { StyleSheet, View } from "react-native";
 
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Spacing } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { exhibitionStatus, friendNames } from "@/lib/explore/exhibition-timing";
 import type { Exhibition, ExploreMuseum } from "@/lib/explore/types";
 
-import { CardBookmark, cardText } from "./card-bookmark";
+import { CardBookmark, cardText, CardTitle } from "./card-bookmark";
 import { ExhibitionStatusLine } from "./exhibition-status";
 import { ExploreImage } from "./explore-image";
 import { openExhibition } from "./explore-routes";
@@ -28,12 +28,12 @@ export function ExhibitionCard({
   const status = exhibitionStatus(exhibition, today);
   const friends = exhibition.friends.length > 0 ? `, ${friendNames(exhibition.friends)} want to see it` : "";
   return (
-    <View style={styles.card}>
+    <View style={[cardText.card, styles.card]}>
       <MotionPressable
         accessibilityRole="button"
         accessibilityLabel={`${exhibition.title}, ${museum?.name ?? ""}, ${status.label}${friends}`}
         onPress={() => openExhibition(exhibition.id)}
-        style={styles.content}
+        style={[cardText.content, styles.card]}
       >
         <ExploreImage
           image={exhibition.image}
@@ -42,9 +42,7 @@ export function ExhibitionCard({
           style={styles.image}
         />
         <View style={[cardText.text, styles.text]}>
-          <Text style={cardText.title} numberOfLines={2}>
-            {exhibition.title}
-          </Text>
+          <CardTitle>{exhibition.title}</CardTitle>
           {museum && (
             <Text style={styles.museum} numberOfLines={1}>
               {museum.name}
@@ -52,7 +50,11 @@ export function ExhibitionCard({
           )}
           <ExhibitionStatusLine status={status} />
         </View>
-        <FriendStack friends={exhibition.friends} size={20} avatars={2} />
+        {exhibition.friends.length > 0 && (
+          <View style={styles.friends}>
+            <FriendStack friends={exhibition.friends} size={20} avatars={2} />
+          </View>
+        )}
       </MotionPressable>
       <CardBookmark imageHeight={EXHIBITION_CARD_WIDTH}>
         <WantToSeeButton exhibition={exhibition} />
@@ -63,8 +65,8 @@ export function ExhibitionCard({
 
 const styles = StyleSheet.create({
   card: { width: EXHIBITION_CARD_WIDTH },
-  content: { gap: Spacing.two },
-  image: { width: EXHIBITION_CARD_WIDTH, height: EXHIBITION_CARD_WIDTH, borderRadius: Radius.card },
+  friends: { paddingHorizontal: Spacing.three },
+  image: { width: EXHIBITION_CARD_WIDTH, height: EXHIBITION_CARD_WIDTH },
   text: { gap: 2 },
   museum: { fontSize: 14, lineHeight: 21, color: Gallery.muted },
 });

@@ -2,18 +2,20 @@ import { act, renderHook } from "@testing-library/react-native";
 import Constants from "expo-constants";
 import { AppState, type AppStateStatus } from "react-native";
 
-import { cacheMinimum, fetchMinimum, readCachedMinimum } from "./app-compatibility";
+import { type AppPolicy, cachePolicy, fetchPolicy, readCachedPolicy } from "./app-compatibility";
 import { reportError } from "./observability";
 import { useAppCompatibility } from "./use-app-compatibility";
 
 jest.mock("expo-constants", () => ({ __esModule: true, default: { platform: { ios: { buildNumber: "10" } } } }));
 jest.mock("./app-compatibility", () => ({
-  readCachedMinimum: jest.fn(),
-  fetchMinimum: jest.fn(),
-  cacheMinimum: jest.fn(),
+  readCachedPolicy: jest.fn(),
+  fetchPolicy: jest.fn(),
+  cachePolicy: jest.fn(),
 }));
 jest.mock("./observability", () => ({ reportError: jest.fn() }));
-let mockWatched: string | null | undefined;
+const supported = (minimum: string | null = null): AppPolicy => ({ minimum, modelSupported: true });
+const retiredModel = { minimum: null, modelSupported: false };
+let mockWatched: AppPolicy | undefined;
 let mockWatchError: Error | undefined;
 let mockPushed: () => void;
 const mockUnwatch = jest.fn();
@@ -40,15 +42,15 @@ jest.mock("expo-network", () => ({
   },
 }));
 
-const fetchMinimumMock = jest.mocked(fetchMinimum);
-const readCacheMock = jest.mocked(readCachedMinimum);
+const fetchPolicyMock = jest.mocked(fetchPolicy);
+const readCacheMock = jest.mocked(readCachedPolicy);
 let changeAppState: (state: AppStateStatus) => void;
 const appStateRemove = jest.fn();
 
 function pendingRequest() {
   return jest.fn(
     (signal: AbortSignal) =>
-      new Promise<string | null>((_resolve, reject) => {
+      new Promise<AppPolicy>((_resolve, reject) => {
         signal.addEventListener("abort", () => reject(new Error("aborted")));
       }),
   );
@@ -56,7 +58,7 @@ function pendingRequest() {
 
 async function push(minimum: string | null) {
   await act(() => {
-    mockWatched = minimum;
+    mockWatched = supported(minimum);
     mockPushed();
   });
 }
@@ -80,8 +82,8 @@ beforeEach(() => {
   readCacheMock.mockResolvedValue(undefined);
   mockWatched = undefined;
   mockWatchError = undefined;
-  fetchMinimumMock.mockReset().mockResolvedValue(null);
-  jest.mocked(cacheMinimum).mockResolvedValue();
+  fetchPolicyMock.mockReset().mockResolvedValue(supported());
+  jest.mocked(cachePolicy).mockResolvedValue();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
     changeAppState = callback;
     return { remove: appStateRemove };
@@ -93,8 +95,8 @@ afterEach(() => {
 });
 
 it("holds a launch with no saved answer until checked, then blocks an older build and caches the requirement", async () => {
-  let finish!: (minimum: string) => void;
-  fetchMinimumMock.mockImplementation(
+  let finish!: (policy: AppPolicy) => void;
+  fetchPolicyMock.mockImplementation(
     () =>
       new Promise((resolve) => {
         finish = resolve;
@@ -102,20 +104,20 @@ it("holds a launch with no saved answer until checked, then blocks an older buil
   );
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: true, updateRequired: false });
-  await act(() => finish("11"));
+  await act(() => finish(supported("11")));
   expect(result.current).toEqual({ loading: false, updateRequired: true });
-  expect(cacheMinimum).toHaveBeenCalledWith("11");
+  expect(cachePolicy).toHaveBeenCalledWith(supported("11"));
 });
 
 it("opens once the first answer arrives, without waiting to save it", async () => {
-  jest.mocked(cacheMinimum).mockReturnValue(new Promise(() => {}));
+  jest.mocked(cachePolicy).mockReturnValue(new Promise(() => {}));
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: false, updateRequired: false });
 });
 
 it("keeps a first launch's check running through a brief interruption", async () => {
-  let finish!: (minimum: string) => void;
-  fetchMinimumMock.mockImplementation(
+  let finish!: (policy: AppPolicy) => void;
+  fetchPolicyMock.mockImplementation(
     (signal) =>
       new Promise((resolve, reject) => {
         finish = resolve;
@@ -123,7 +125,7 @@ it("keeps a first launch's check running through a brief interruption", async ()
       }),
   );
   const { result } = await renderHook(useAppCompatibility);
-  const [signal] = fetchMinimumMock.mock.calls[0];
+  const [signal] = fetchPolicyMock.mock.calls[0];
   await act(() => {
     AppState.currentState = "inactive";
     changeAppState("inactive");
@@ -133,19 +135,19 @@ it("keeps a first launch's check running through a brief interruption", async ()
     changeAppState("active");
   });
   expect(signal.aborted).toBe(false);
-  expect(fetchMinimumMock).toHaveBeenCalledTimes(1);
-  await act(() => finish("11"));
+  expect(fetchPolicyMock).toHaveBeenCalledTimes(1);
+  await act(() => finish(supported("11")));
   expect(result.current).toEqual({ loading: false, updateRequired: true });
 });
 
 it("keeps a first launch waiting when it leaves before an answer, then checks again on return", async () => {
-  fetchMinimumMock.mockImplementationOnce(pendingRequest()).mockResolvedValue("11");
+  fetchPolicyMock.mockImplementationOnce(pendingRequest()).mockResolvedValue(supported("11"));
   const { result } = await renderHook(useAppCompatibility);
   await act(() => {
     AppState.currentState = "background";
     changeAppState("background");
   });
-  expect(fetchMinimumMock.mock.calls[0][0].aborted).toBe(true);
+  expect(fetchPolicyMock.mock.calls[0][0].aborted).toBe(true);
   expect(result.current).toEqual({ loading: true, updateRequired: false });
   await act(() => {
     AppState.currentState = "active";
@@ -155,40 +157,62 @@ it("keeps a first launch waiting when it leaves before an answer, then checks ag
 });
 
 it("allows supported builds", async () => {
-  fetchMinimumMock.mockResolvedValue("10");
+  fetchPolicyMock.mockResolvedValue(supported("10"));
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: false, updateRequired: false });
 });
 
-it("opens at once with a saved answer, then blocks when the check finds a raised minimum", async () => {
-  readCacheMock.mockResolvedValue(null);
-  let finish!: (minimum: string) => void;
-  fetchMinimumMock.mockImplementation(
+it("waits for recognition support before opening even with a cached pass and no build minimum", async () => {
+  readCacheMock.mockResolvedValue(supported());
+  mockWatched = supported();
+  let finish!: (policy: AppPolicy) => void;
+  fetchPolicyMock.mockImplementation(
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
   const { result } = await renderHook(useAppCompatibility);
-  expect(result.current).toEqual({ loading: false, updateRequired: false });
-  await act(() => finish("11"));
+  expect(result.current).toEqual({ loading: true, updateRequired: false });
+  await act(() => finish(retiredModel));
   expect(result.current).toEqual({ loading: false, updateRequired: true });
-  expect(cacheMinimum).toHaveBeenCalledWith("11");
+  expect(cachePolicy).toHaveBeenCalledWith(retiredModel);
+});
+
+it("keeps an unsupported model blocked through an offline launch, then accepts a rollback", async () => {
+  readCacheMock.mockResolvedValue(retiredModel);
+  fetchPolicyMock.mockImplementationOnce(pendingRequest()).mockResolvedValue(supported());
+  const { result } = await renderHook(useAppCompatibility);
+  await act(() => jest.advanceTimersByTimeAsync(4_000));
+  expect(result.current).toEqual({ loading: false, updateRequired: true });
+  await backgroundThenReturn();
+  expect(result.current).toEqual({ loading: false, updateRequired: false });
+});
+
+it("blocks an open app immediately when the server retires its recognition model", async () => {
+  const { result } = await renderHook(useAppCompatibility);
+  expect(result.current.updateRequired).toBe(false);
+  await act(() => {
+    mockWatched = retiredModel;
+    mockPushed();
+  });
+  expect(result.current.updateRequired).toBe(true);
+  expect(cachePolicy).toHaveBeenLastCalledWith(retiredModel);
 });
 
 it.each([null, "11"])("keeps saved minimum %s when the startup check times out", async (cached) => {
-  readCacheMock.mockResolvedValue(cached);
-  fetchMinimumMock.mockImplementation(pendingRequest());
+  readCacheMock.mockResolvedValue(supported(cached));
+  fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
-  expect(result.current).toEqual({ loading: false, updateRequired: cached !== null });
+  expect(result.current.loading || result.current.updateRequired).toBe(true);
   await act(() => jest.advanceTimersByTimeAsync(4_000));
   expect(result.current).toEqual({ loading: false, updateRequired: cached !== null });
   expect(reportError).not.toHaveBeenCalled();
-  expect(cacheMinimum).not.toHaveBeenCalled();
+  expect(cachePolicy).not.toHaveBeenCalled();
 });
 
 it("opens a first launch without a connection once the check times out", async () => {
-  fetchMinimumMock.mockImplementation(pendingRequest());
+  fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current.loading).toBe(true);
   await act(() => jest.advanceTimersByTimeAsync(4_000));
@@ -197,62 +221,62 @@ it("opens a first launch without a connection once the check times out", async (
 
 it("lets an upgraded build pass a cached requirement while offline", async () => {
   Constants.platform!.ios!.buildNumber = "11";
-  readCacheMock.mockResolvedValue("11");
-  fetchMinimumMock.mockImplementation(pendingRequest());
+  readCacheMock.mockResolvedValue(supported("11"));
+  fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
   await act(() => jest.advanceTimersByTimeAsync(4_000));
   expect(result.current.updateRequired).toBe(false);
 });
 
 it("rechecks on foreground and clears a rolled-back requirement", async () => {
-  fetchMinimumMock.mockResolvedValueOnce("11").mockResolvedValue(null);
+  fetchPolicyMock.mockResolvedValueOnce(supported("11")).mockResolvedValue(supported());
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current.updateRequired).toBe(true);
   await backgroundThenReturn();
   expect(result.current).toEqual({ loading: false, updateRequired: false });
-  expect(cacheMinimum).toHaveBeenLastCalledWith(null);
+  expect(cachePolicy).toHaveBeenLastCalledWith(supported());
 });
 
 it("checks after reconnecting and periodically while active", async () => {
   const { result } = await renderHook(useAppCompatibility);
-  fetchMinimumMock.mockResolvedValue("11");
+  fetchPolicyMock.mockResolvedValue(supported("11"));
   await act(() => mockNetworkChanged({ isConnected: true }));
   expect(result.current.updateRequired).toBe(true);
-  fetchMinimumMock.mockResolvedValue(null);
+  fetchPolicyMock.mockResolvedValue(supported());
   await act(() => jest.advanceTimersByTimeAsync(60_000));
   expect(result.current.updateRequired).toBe(false);
 });
 
 it("discards a stale response after backgrounding and a newer check", async () => {
-  let finishOld!: (minimum: null) => void;
-  fetchMinimumMock.mockImplementationOnce(
+  let finishOld!: (policy: AppPolicy) => void;
+  fetchPolicyMock.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finishOld = resolve;
       }),
   );
-  fetchMinimumMock.mockResolvedValue("11");
+  fetchPolicyMock.mockResolvedValue(supported("11"));
   const { result } = await renderHook(useAppCompatibility);
   await backgroundThenReturn();
   expect(result.current.updateRequired).toBe(true);
-  await act(() => finishOld(null));
+  await act(() => finishOld(supported()));
   expect(result.current.updateRequired).toBe(true);
-  expect(cacheMinimum).not.toHaveBeenCalledWith(null);
+  expect(cachePolicy).not.toHaveBeenCalledWith(supported());
 });
 
-it.each([true, false])("uses the cached requirement on server failure with waitForCheck=%s", async (waitForCheck) => {
+it("uses the cached requirement on server failure", async () => {
   const error = new Error("Invalid server configuration");
-  readCacheMock.mockResolvedValue("11");
-  fetchMinimumMock.mockRejectedValue(error);
-  const { result } = await renderHook(() => useAppCompatibility({ waitForCheck }));
+  readCacheMock.mockResolvedValue(supported("11"));
+  fetchPolicyMock.mockRejectedValue(error);
+  const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: false, updateRequired: true });
   expect(reportError).toHaveBeenCalledWith(error, "app-update.check");
 });
 
 it("cancels its request and removes listeners on unmount", async () => {
-  fetchMinimumMock.mockImplementation(pendingRequest());
+  fetchPolicyMock.mockImplementation(pendingRequest());
   const { unmount } = await renderHook(useAppCompatibility);
-  const signal = fetchMinimumMock.mock.calls[0][0];
+  const signal = fetchPolicyMock.mock.calls[0][0];
   await unmount();
   expect(signal.aborted).toBe(true);
   expect(mockUnwatch).toHaveBeenCalled();
@@ -265,52 +289,37 @@ it("blocks an open app as soon as a raised minimum is pushed, before the next ch
   expect(result.current.updateRequired).toBe(false);
   await push("11");
   expect(result.current).toEqual({ loading: false, updateRequired: true });
-  expect(cacheMinimum).toHaveBeenLastCalledWith("11");
-  expect(fetchMinimumMock).toHaveBeenCalledTimes(1);
+  expect(cachePolicy).toHaveBeenLastCalledWith(supported("11"));
+  expect(fetchPolicyMock).toHaveBeenCalledTimes(1);
 });
 
 it("lets a pushed answer replace a check still in flight", async () => {
-  fetchMinimumMock.mockImplementation(pendingRequest());
+  fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current.loading).toBe(true);
   await push("11");
   expect(result.current).toEqual({ loading: false, updateRequired: true });
-  expect(fetchMinimumMock.mock.calls[0][0].aborted).toBe(true);
+  expect(fetchPolicyMock.mock.calls[0][0].aborted).toBe(true);
   expect(reportError).not.toHaveBeenCalled();
 });
 
 it("keeps a pushed answer over a saved one that loads later", async () => {
-  let loadCache!: (minimum: null) => void;
+  let loadCache!: (policy: AppPolicy) => void;
   readCacheMock.mockImplementation(
     () =>
       new Promise((resolve) => {
         loadCache = resolve;
       }),
   );
-  fetchMinimumMock.mockImplementation(pendingRequest());
+  fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
   await push("11");
-  await act(() => loadCache(null));
+  await act(() => loadCache(supported()));
   expect(result.current.updateRequired).toBe(true);
 });
 
-it("can wait for the server even with a saved answer", async () => {
-  readCacheMock.mockResolvedValue(null);
-  let finish!: (minimum: string) => void;
-  fetchMinimumMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const { result } = await renderHook(() => useAppCompatibility({ waitForCheck: true }));
-  expect(result.current).toEqual({ loading: true, updateRequired: false });
-  await act(() => finish("11"));
-  expect(result.current).toEqual({ loading: false, updateRequired: true });
-});
-
 it("reports a failed subscription and keeps the last answer", async () => {
-  fetchMinimumMock.mockResolvedValue("11");
+  fetchPolicyMock.mockResolvedValue(supported("11"));
   const { result } = await renderHook(useAppCompatibility);
   mockWatchError = new Error("Server error");
   await act(() => mockPushed());

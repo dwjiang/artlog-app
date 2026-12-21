@@ -9,7 +9,7 @@ import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText } from "@/components/themed-text";
-import { Colors, Spacing } from "@/constants/theme";
+import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import type { PendingScan } from "@/db/schema";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { useLocalOwner } from "@/lib/account/owner-store";
@@ -96,7 +96,7 @@ function QueueContent() {
       contentContainerStyle={styles.content}
     >
       <View style={styles.header}>
-        <ThemedText type="title" style={styles.title}>
+        <ThemedText variant="section" accessibilityRole="header" style={styles.title}>
           Recent Scans
         </ThemedText>
         <CloseButton onPress={() => router.dismiss()} />
@@ -128,17 +128,18 @@ function QueueContent() {
         </EmptyState>
       )}
       {items.length > 0 && (
-        <View>
-          {items.map((item) => (
-            <QueueRow
-              key={item.localId}
-              item={item}
-              onOpen={open}
-              onRetry={retry}
-              onDiscard={discard}
-              retrying={rowOperations.get(item.localId) === "retrying"}
-              discarding={rowOperations.get(item.localId) === "discarding"}
-            />
+        <View style={styles.group}>
+          {items.map((item, index) => (
+            <View key={item.localId} style={index > 0 && styles.divider}>
+              <QueueRow
+                item={item}
+                onOpen={open}
+                onRetry={retry}
+                onDiscard={discard}
+                retrying={rowOperations.get(item.localId) === "retrying"}
+                discarding={rowOperations.get(item.localId) === "discarding"}
+              />
+            </View>
           ))}
         </View>
       )}
@@ -174,7 +175,9 @@ function QueueContent() {
 
 const styles = StyleSheet.create({
   container: { backgroundColor: Colors.light.background },
-  content: { padding: Spacing.content, paddingTop: Spacing.four, gap: Spacing.three },
+  content: { ...PanelLayout, paddingBottom: Spacing.content, paddingTop: Spacing.four },
+  group: { ...GroupedPanel, paddingVertical: Spacing.one, paddingRight: Spacing.two },
+  divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Gallery.separator },
   header: {
     flexDirection: "row",
     alignItems: "center",

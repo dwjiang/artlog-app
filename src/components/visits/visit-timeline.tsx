@@ -7,7 +7,7 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { usePaneRoom, type PaneRoom } from "@/components/pane-scroll";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Radius, Spacing, Typography } from "@/constants/theme";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import {
   countryName,
@@ -23,39 +23,45 @@ import { useSocialSession } from "@/lib/social/use-social-session";
 import { useVenue } from "@/lib/venue/use-venue";
 
 import { api } from "../../../convex/_generated/api";
-import { VisitSymbol, visitStyles } from "./visit-ui";
+import { VisitSymbol } from "./visit-ui";
 
 export function VisitRow({
   visit,
   shared = false,
   isNew = false,
   isOpen = false,
+  showYear = true,
+  divider = false,
 }: {
   visit: VisitSummary;
   shared?: boolean;
   isNew?: boolean;
   isOpen?: boolean;
+  showYear?: boolean;
+  divider?: boolean;
 }) {
   const place = visit.city || visit.regionName || countryName(visit.country) || "Location unavailable";
   const artworks = `${visit.works.length} ${visit.works.length === 1 ? "artwork" : "artworks"}`;
   const when =
     isOpen && visit.startedAt !== null
       ? `Since ${formatVisitStart(visit.startedAt, visit.timeZone)}`
-      : formatVisitDate(visit.visitedOn);
+      : formatVisitDate(visit.visitedOn, { year: showYear });
   const meta = `${when} · ${place} · ${artworks}${shared ? " · Shared ✓" : ""}`;
   return (
-    <View style={styles.row}>
-      <GalleryIconButton
-        label={`View visits to ${visit.venueName}`}
-        icon="building.columns"
-        tone="accent"
-        onPress={() =>
-          router.push({
-            pathname: "/visit-place",
-            params: { placeKey: placeIdentity(visit).key, name: visit.venueName, venueId: visit.venueId },
-          })
-        }
-      />
+    <View style={[styles.row, divider && styles.divider]}>
+      <View style={styles.museum}>
+        <GalleryIconButton
+          label={`View visits to ${visit.venueName}`}
+          icon="building.columns"
+          tone="accent"
+          onPress={() =>
+            router.push({
+              pathname: "/visit-place",
+              params: { placeKey: placeIdentity(visit).key, name: visit.venueName, venueId: visit.venueId },
+            })
+          }
+        />
+      </View>
       <Link
         href={{
           pathname: "/journal/[visitId]",
@@ -68,12 +74,11 @@ export function VisitRow({
           accessibilityLabel={`${visit.venueName}, ${formatVisitDate(visit.visitedOn)}, ${artworks}${isOpen ? ", visiting now" : isNew ? ", new" : ""}`}
           style={styles.visit}
         >
-          <View style={styles.titleRow}>
+          <View style={styles.copy}>
             <Text style={styles.name}>{visit.venueName}</Text>
-            <View style={styles.spacer} />
-            <VisitSymbol name="chevron.right" size={13} color={Gallery.muted} />
+            <Text style={styles.meta}>{meta}</Text>
           </View>
-          <Text style={styles.meta}>{meta}</Text>
+          <VisitSymbol name="chevron.right" size={13} color={Gallery.muted} />
         </MotionPressable>
       </Link>
     </View>
@@ -132,6 +137,7 @@ export function VisitTimeline({
   return (
     <SafeAreaFlatList
       ref={list}
+      style={styles.list}
       data={rows}
       keyExtractor={(row) => row.key}
       contentInsetAdjustmentBehavior="automatic"
@@ -145,16 +151,18 @@ export function VisitTimeline({
       stickyHeaderIndices={controls && fontScale < 1.5 ? [header ? 1 : 0] : undefined}
       contentContainerStyle={{ paddingBottom: empty ? 0 : 30, minHeight: room.minHeight }}
       ListFooterComponent={footer}
-      renderItem={({ item }) =>
+      renderItem={({ item, index }) =>
         item.kind === "element" ? (
           item.element
         ) : item.kind === "month" ? (
-          <Text accessibilityRole="header" style={[visitStyles.eyebrow, styles.section]}>
+          <Text accessibilityRole="header" variant="section" style={styles.section}>
             {item.title}
           </Text>
         ) : (
           <VisitRow
             visit={item.visit}
+            showYear={groupByMuseum}
+            divider={rows[index - 1]?.kind === "visit"}
             shared={shared.has(item.visit.localId)}
             isNew={isVisitNew(item.visit, seen)}
             isOpen={item.visit.localId === open}
@@ -165,28 +173,24 @@ export function VisitTimeline({
   );
 }
 const styles = StyleSheet.create({
+  list: { backgroundColor: Gallery.paper },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    paddingLeft: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.separator,
+    marginHorizontal: 18,
   },
-  visit: { flex: 1, paddingVertical: 16, paddingRight: 20, paddingLeft: 4 },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  name: {
-    flexShrink: 1,
-    fontSize: 17,
-    lineHeight: 25,
-    fontWeight: "600",
-    color: Gallery.ink,
+  divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Gallery.separator },
+  museum: { borderRadius: Radius.full, backgroundColor: Gallery.highlight },
+  visit: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: Spacing.three,
+    paddingLeft: Spacing.compact,
+    gap: Spacing.two,
   },
-  spacer: { flex: 1 },
-  meta: { fontSize: 13, lineHeight: 18, color: Gallery.muted, marginTop: 2 },
-  section: {
-    color: Gallery.muted,
-    paddingTop: 15,
-    paddingBottom: 8,
-    paddingHorizontal: 20,
-  },
+  copy: { flex: 1, gap: Spacing.one },
+  name: Typography.button,
+  meta: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
+  section: { paddingTop: 18, paddingBottom: Spacing.half, paddingHorizontal: 18 },
 });

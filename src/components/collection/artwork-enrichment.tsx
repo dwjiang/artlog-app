@@ -1,16 +1,12 @@
 import { useMutation } from "convex/react";
-import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 
-import { TRANSCRIPT_TITLE, TRANSCRIPT_WRITING } from "@/components/audio/guide-transcript";
-import { ParagraphSkeleton } from "@/components/loading-skeleton";
-import { ReportableHeading } from "@/components/reportable-heading";
+import { TranscriptSection } from "@/components/audio/guide-transcript";
 import { DocentSection } from "@/components/scan/result/docent-section";
 import { ThemedText } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { GroupedPanel, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { useScan } from "@/lib/result/use-scan";
-import type { ContentReportTarget } from "@/lib/social/report";
 import { useArtworkEnrichment } from "@/lib/use-artwork-enrichment";
 import { useArtworkResearch } from "@/lib/use-artwork-research";
 
@@ -23,36 +19,30 @@ export function ArtworkEnrichment({ artworkId }: { artworkId: Id<"artworks"> }) 
   if (!enrichment) return null;
   if (enrichment instanceof Error) {
     return (
-      <Section title="About this work">
+      <View style={{ ...GroupedPanel, gap: Spacing.compact }}>
+        <ThemedText accessibilityRole="header" variant="section">
+          About this work
+        </ThemedText>
         <ThemedText themeColor="textSecondary">Details about this work are unavailable right now.</ThemedText>
-      </Section>
+      </View>
     );
   }
 
-  const { docent, factSheet, narration, narrationFacts, narrationWriting } = enrichment;
+  const { docent, factSheet } = enrichment;
   return (
     <>
       {(!!docent?.length || research.status) && (
-        <Section title="About this work" report={docent?.length ? { kind: "docent", artworkId } : undefined}>
-          <DocentSection
-            docent={docent}
-            factSheet={factSheet}
-            status={research.status}
-            onRetry={research.retry}
-            waitWhileWriting
-          />
-        </Section>
+        <DocentSection
+          title="About this work"
+          report={{ kind: "docent", artworkId }}
+          docent={docent}
+          factSheet={factSheet}
+          status={research.status}
+          onRetry={research.retry}
+          waitWhileWriting
+        />
       )}
-      {!!narration?.length && (
-        <Section title={TRANSCRIPT_TITLE} report={{ kind: "transcript", artworkId }}>
-          <DocentSection docent={narration} factSheet={narrationFacts} />
-        </Section>
-      )}
-      {narrationWriting && (
-        <Section title={TRANSCRIPT_TITLE}>
-          <ParagraphSkeleton label={TRANSCRIPT_WRITING} />
-        </Section>
-      )}
+      <TranscriptSection artworkId={artworkId} enrichment={enrichment} />
     </>
   );
 }
@@ -79,29 +69,14 @@ export function ScanEnrichment({
   const status = scan.docentStatus === "writing" || scan.docentStatus === "failed" ? scan.docentStatus : undefined;
   if (!scan.docent?.length && !status) return null;
   return (
-    <Section title="About this work" report={scan.docent?.length ? { kind: "scanDocent", scanId } : undefined}>
-      <DocentSection
-        docent={scan.docent}
-        factSheet={scan.factSheet}
-        status={status}
-        onRetry={() => retry({ scanId })}
-        waitWhileWriting
-      />
-    </Section>
+    <DocentSection
+      title="About this work"
+      report={{ kind: "scanDocent", scanId }}
+      docent={scan.docent}
+      factSheet={scan.factSheet}
+      status={status}
+      onRetry={() => retry({ scanId })}
+      waitWhileWriting
+    />
   );
 }
-
-function Section({ title, report, children }: { title: string; report?: ContentReportTarget; children: ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <ReportableHeading report={report}>
-        <ThemedText variant="section">{title}</ThemedText>
-      </ReportableHeading>
-      {children}
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  section: { gap: Spacing.two },
-});

@@ -1,21 +1,27 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { Stack, useRouter } from "expo-router";
 
 import { Gallery } from "@/constants/theme";
-import { selectSavedWork } from "@/db/repos/saved-works";
-import { useLocalOwner } from "@/lib/account/owner-store";
+import type { ArtworkPhoto, SavedWork } from "@/db/schema";
 
+import { adjustCropMenuItem, openPhotoDetails } from "./photo-actions";
 import { savedWorkActions } from "./saved-work-actions";
 
 /**
  * Header actions for an owned artwork: share the photo, and the overflow menu with editing and removal. They show,
  * disabled, before the artwork has loaded, so the header is complete from the push's first frame.
  */
-export function SavedWorkToolbar({ savedId, visitId }: { savedId: string; visitId?: string }) {
-  const owner = useLocalOwner();
+export function SavedWorkToolbar({
+  work,
+  visitId,
+  photo,
+  imageFailed = false,
+}: {
+  work?: SavedWork;
+  visitId?: string;
+  photo?: ArtworkPhoto;
+  imageFailed?: boolean;
+}) {
   const router = useRouter();
-  const { data } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
-  const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
   const actions = work && savedWorkActions(work, { visitId, onRemoved: () => router.back() });
   return (
     <Stack.Toolbar placement="right">
@@ -29,6 +35,12 @@ export function SavedWorkToolbar({ savedId, visitId }: { savedId: string; visitI
         Share
       </Stack.Toolbar.Button>
       <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More options" tintColor={Gallery.ink} disabled={!actions}>
+        {photo && adjustCropMenuItem(photo, imageFailed)}
+        {photo && (
+          <Stack.Toolbar.MenuAction icon="photo" onPress={() => openPhotoDetails(photo)}>
+            Photo Details
+          </Stack.Toolbar.MenuAction>
+        )}
         {actions?.edits.map((action) => (
           <Stack.Toolbar.MenuAction key={action.name} icon={action.icon} onPress={action.run}>
             {action.label}

@@ -27,7 +27,7 @@ jest.mock("@/lib/result/use-corpus-matches", () => ({ useCorpusMatches: () => ({
 jest.mock("@/lib/result/use-scan", () => ({ useScan: () => mockScan }));
 
 beforeEach(() => {
-  jest.resetAllMocks();
+  jest.clearAllMocks();
   mockMutation.mockResolvedValue(null);
 });
 
@@ -69,13 +69,16 @@ it("starts from details already confirmed, else from the suggested work", async 
   expect(screen.getByLabelText("Artist")).toHaveProp("defaultValue", "Claude Monet");
 });
 
-it("waits for the scan and offers a way back when it can't be loaded", async () => {
+it.each([
+  { reason: "missing", scan: null },
+  { reason: "unavailable", scan: new Error("Server unavailable") },
+])("waits for the scan and offers a way back when it’s $reason", async ({ scan }) => {
   mockScan = undefined;
   const view = await render(<EnterDetailsScreen scanId={SCAN_ID} />);
   expect(screen.getByLabelText("Loading the details…")).toBeOnTheScreen();
-  mockScan = new Error("Server unavailable");
+  mockScan = scan;
   await view.rerender(<EnterDetailsScreen scanId={SCAN_ID} />);
-  expect(screen.getByText("This scan isn’t available")).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "This scan isn’t available" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Back" }));
   expect(mockBack).toHaveBeenCalledTimes(1);
 });

@@ -4,7 +4,7 @@ import Animated, { cubicBezier } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { VisitSeparator } from "@/components/social/visit-separator";
-import { Gallery, Motion, Radius } from "@/constants/theme";
+import { Gallery, GroupedPanel, Motion, PanelLayout, Radius, Spacing } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 
@@ -33,7 +33,7 @@ export function Ghost({
           width,
           height,
           borderRadius: round ? height / 2 : 2,
-          backgroundColor: Gallery.fill,
+          backgroundColor: Gallery.separator,
         },
         style,
       ]}
@@ -43,7 +43,7 @@ export function Ghost({
 
 /** A placeholder in the footprint of a 44-point button. */
 export function ButtonGhost() {
-  return <Ghost height={44} style={{ borderRadius: Radius.button }} />;
+  return <Ghost height={44} style={{ borderRadius: Radius.full }} />;
 }
 
 /**
@@ -202,26 +202,39 @@ export function ListSkeleton({
   );
 }
 
-export function FeedSkeleton({ label = "Loading visits…" }: { label?: string }) {
+export function FeedSkeleton({ label = "Loading visits…", profile = false }: { label?: string; profile?: boolean }) {
   return (
     <LoadingSkeleton label={label}>
       {[0, 1].map((index) => (
         <Fragment key={index}>
           {index > 0 && <VisitSeparator />}
-          <View style={styles.card}>
-            <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-              <Ghost width={40} height={40} round />
-              <View style={{ flex: 1, gap: 8 }}>
-                <Ghost width="52%" height={17} />
-                <Ghost width="40%" height={13} />
+          <View style={styles.feedPost}>
+            {profile ? (
+              <Ghost width="52%" height={15} />
+            ) : (
+              <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+                <Ghost width={42} height={42} round />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <Ghost width="52%" height={17} />
+                  <Ghost width="40%" height={13} />
+                </View>
               </View>
+            )}
+            <Ghost width="78%" height={22} />
+            {!profile && (
+              <View style={{ gap: 8 }}>
+                <Ghost width="95%" height={15} />
+                <Ghost width="65%" height={15} />
+              </View>
+            )}
+            <View style={{ marginHorizontal: -Spacing.content }}>
+              <Ghost height={249} style={{ borderRadius: 0 }} />
             </View>
-            <Ghost height={230} />
-            <View style={{ gap: 9 }}>
-              <Ghost width="88%" height={28} />
-              <Ghost width="65%" height={15} />
-              <Ghost width="35%" height={13} />
+            <View style={{ flexDirection: "row", gap: 22 }}>
+              <Ghost width={48} height={24} />
+              <Ghost width={48} height={24} />
             </View>
+            <Ghost width="87%" />
           </View>
         </Fragment>
       ))}
@@ -231,15 +244,16 @@ export function FeedSkeleton({ label = "Loading visits…" }: { label?: string }
 
 export function ArtworkSkeleton({ label = "Opening artwork…" }: { label?: string }) {
   return (
-    <LoadingSkeleton label={label} style={{ padding: 20 }}>
-      <View style={{ gap: 24 }}>
-        <Ghost style={{ height: undefined, aspectRatio: 1 }} />
-        <View style={{ gap: 12 }}>
+    <LoadingSkeleton label={label} style={{ paddingTop: 8 }}>
+      <View style={PanelLayout}>
+        <Ghost width="95%" style={{ alignSelf: "center", height: undefined, aspectRatio: 1.25, maxHeight: 360 }} />
+        <View style={{ ...GroupedPanel, gap: 12 }}>
           <Ghost width="65%" height={32} />
           <Ghost width="80%" height={18} />
           <Ghost width="38%" />
+          <Ghost height={62} style={{ borderRadius: 19 }} />
         </View>
-        <View style={{ gap: 11, paddingTop: 20 }}>
+        <View style={{ ...GroupedPanel, gap: 11 }}>
           <Ghost width="50%" height={24} />
           <Ghost />
           <Ghost />
@@ -252,16 +266,28 @@ export function ArtworkSkeleton({ label = "Opening artwork…" }: { label?: stri
 
 export function VisitSkeleton({ label = "Loading visit…", heading = true }: { label?: string; heading?: boolean }) {
   return (
-    <LoadingSkeleton label={label} style={{ padding: 20 }}>
-      <View style={{ gap: 24 }}>
+    <LoadingSkeleton label={label} style={!heading && { padding: Spacing.content }}>
+      <View style={{ gap: PanelLayout.gap }}>
         {heading && (
-          <View style={{ gap: 14 }}>
-            <Ghost width={44} height={44} round />
-            <Ghost width="80%" height={32} />
-            <Ghost width="54%" />
-          </View>
+          <>
+            <View style={styles.listCard}>
+              {[0, 1, 2].map((index) => (
+                <View key={index} style={[styles.cardRow, { minHeight: 56 }, index < 2 && styles.cardSeparator]}>
+                  <Ghost width={20} height={20} />
+                  <Ghost width={index === 0 ? "68%" : "26%"} height={16} />
+                  {index > 0 && <Ghost width="32%" style={{ marginLeft: "auto" }} />}
+                </View>
+              ))}
+            </View>
+            <View style={{ ...GroupedPanel, gap: Spacing.three, minHeight: 146 }}>
+              <Ghost width="26%" height={22} />
+              <Ghost width="91%" />
+              <Ghost width="60%" />
+            </View>
+            <Ghost width="38%" height={22} style={{ marginVertical: Spacing.compact }} />
+          </>
         )}
-        <View style={{ flexDirection: "row", gap: 13 }}>
+        <View style={{ flexDirection: "row", gap: Spacing.compact }}>
           {[0, 1].map((index) => (
             <View key={index} style={{ flex: 1, gap: 10 }}>
               <Ghost style={{ height: undefined, aspectRatio: 0.85 }} />
@@ -311,7 +337,7 @@ export function WallSkeleton({ label = "Opening wall…" }: { label?: string }) 
 }
 
 const styles = StyleSheet.create({
-  listCard: { paddingHorizontal: 16, borderRadius: Radius.card, backgroundColor: Gallery.surface },
+  listCard: { paddingHorizontal: 16, borderRadius: Radius.panel, backgroundColor: Gallery.surface },
   cardRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14 },
   cardSeparator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Gallery.separator },
   row: {
@@ -322,10 +348,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Gallery.separator,
   },
-  card: {
-    gap: 16,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 24,
+  feedPost: {
+    backgroundColor: Gallery.surface,
+    gap: Spacing.compact,
+    paddingHorizontal: Spacing.content,
+    paddingVertical: Spacing.three,
   },
 });

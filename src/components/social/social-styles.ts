@@ -3,7 +3,7 @@ import { StyleSheet } from "react-native";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
 
 export const socialStyles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingBottom: Spacing.four },
   section: {
     paddingHorizontal: Spacing.content,

@@ -21,6 +21,7 @@ import { playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { ResultScreen } from "./result-screen";
+import { withholdTextChanges } from "./result/__fixtures__/pending-input";
 import {
   bridge,
   confidentScan,
@@ -48,14 +49,6 @@ jest.mock("@/hooks/use-reduced-motion", () => ({
 }));
 jest.mock("./capture-context-button", () => ({
   CaptureContextButton: () => null,
-}));
-jest.mock("./capture-photos-button", () => ({
-  CapturePhotosButton: () => null,
-  useCapturePhotos: () => ({
-    photoCount: 1,
-    open: jest.fn(),
-    unavailable: false,
-  }),
 }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
@@ -129,6 +122,7 @@ jest.mock("expo-router", () => {
     </Pressable>
   );
   return {
+    router: { push: (...args: unknown[]) => mockPush(...args) },
     useRouter: () => ({
       push: mockPush,
       navigate: mockPush,
@@ -492,7 +486,7 @@ it("keeps optional details hidden on an unidentified card and offers every candi
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/enter-details/[scanId]", params: { scanId: SCAN_ID } });
 });
 
-it.each([softScan, missScan, failedScan])(
+it.each([softScan, missScan, failedScan, unsupportedScan])(
   "saves a $outcome scan as a photo without adopting an unconfirmed identity",
   async (scan) => {
     results.set("scans:get", scan);
@@ -515,6 +509,30 @@ it.each([softScan, missScan, failedScan])(
     );
   },
 );
+
+it("keeps an unconfirmed suggestion out of Add Photos until the details change", async () => {
+  results.set("scans:get", softScan);
+  await render(result());
+  await screen.findByRole("button", { name: "Save photo for later" });
+  await fireEvent.press(screen.getByRole("button", { name: "Add Photos" }));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: "/add-photos",
+    params: expect.objectContaining({ title: "", objectId: undefined }),
+  });
+});
+
+it("saves a focused correction to a possible match even when the native change event is pending", async () => {
+  withholdTextChanges();
+  results.set("scans:get", softScan);
+  await render(result());
+  await screen.findByRole("button", { name: "Save photo for later" });
+  await openDetails();
+  await fireEvent(screen.getByLabelText("Title"), "focus");
+  await fireEvent.changeText(screen.getByLabelText("Title"), "The Bridge at Giverny");
+  await fireEvent.press(screen.getByRole("button", { name: "Save photo for later" }));
+  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({ title: "The Bridge at Giverny" });
+});
 
 it("offers the photo-only save again once edits to a soft match are undone", async () => {
   results.set("scans:get", softScan);
@@ -932,17 +950,19 @@ it("waits for the device before querying and shows the unsupported, failed and q
   mockAuth.isAuthenticated = true;
   results.set("scans:get", unsupportedScan);
   await view.rerender(result());
-  expect(await screen.findByText("Update required.")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Update the app" })).toBeOnTheScreen();
-  expect(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  ).toBeEnabled();
+  expect(await screen.findByRole("header", { name: "Identification unavailable." })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Save photo for later" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
   expect(screen.queryByText(LABEL_BUTTON)).toBeNull();
   await publish(failedScan);
   expect(await screen.findByText("Identification failed.")).toBeOnTheScreen();
   expect(screen.getByText("The photo couldn’t be read. Try scanning the painting again.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Add photos" }));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: "/add-photos",
+    params: expect.objectContaining({ draftId: "photos/c1.jpg" }),
+  });
   expect(screen.queryByText("bad_features")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   await view.rerender(result("local-capture-9"));
@@ -954,16 +974,48 @@ it("waits for the device before querying and shows the unsupported, failed and q
   );
 });
 
+it("does not promise a saved photo or offer to save when an unsupported scan has no local capture", async () => {
+  results.set("scans:get", unsupportedScan);
+  await render(result("missing-capture"));
+  expect(await screen.findByRole("header", { name: "Identification unavailable." })).toBeOnTheScreen();
+  expect(screen.queryByText(/photo is saved/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save photo for later" })).toBeNull();
+});
+
+it("protects the details of an unsupported scan before adjusting its crop", async () => {
+  results.set("scans:get", unsupportedScan);
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await render(result());
+  await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Blue room");
+  await fireEvent.press(screen.getByRole("button", { name: "Adjust Crop" }));
+  expect(alert.mock.calls[0][0]).toBe("Adjust this crop?");
+  expect(screen.getByDisplayValue("Blue room")).toBeOnTheScreen();
+});
+
+it("carries a pending title into Add Photos on a failed scan", async () => {
+  withholdTextChanges();
+  results.set("scans:get", failedScan);
+  await render(result());
+  await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Blue room");
+  await fireEvent.press(screen.getByRole("button", { name: "Add photos" }));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: "/add-photos",
+    params: expect.objectContaining({ title: "Blue room" }),
+  });
+});
+
 it("saves an unsupported scan anyway with a typed title and keeps its scan id", async () => {
+  withholdTextChanges();
   results.set("scans:get", unsupportedScan);
   await render(result());
-  await fireEvent.press(await screen.findByRole("button", { name: "Add Details (Optional)" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(await screen.findByLabelText("Title"), "Blue room");
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
+  await fireEvent.press(screen.getByRole("button", { name: "Hide details" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add details (optional)" }));
+  expect(screen.getByDisplayValue("Blue room")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   await screen.findByText(/^(View artwork|Saved · View in collection)$/);
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "Blue room",
@@ -1036,7 +1088,7 @@ async function editStalledScan() {
   const view = await render(result());
   await screen.findByLabelText("Identifying…");
   await act(() => jest.advanceTimersByTime(IDENTIFY_STALL_MS));
-  await fireEvent.press(await screen.findByRole("button", { name: "Add Details (Optional)" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(await screen.findByLabelText("Title"), "Blue room");
   return view;
 }

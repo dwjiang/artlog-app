@@ -34,7 +34,6 @@ function visitSummary(visit: Pick<Visit, "venueName" | "visitedOn" | "timeZone">
   };
 }
 
-// The row leads with the day so a long museum name truncates before the date does.
 function formatVisit(summary: VisitSummary, variant: "chip" | "row"): string {
   if (summary === "none") return variant === "chip" ? "No visit" : "None";
   if (summary === "unavailable") {
@@ -137,7 +136,7 @@ export function CaptureContextButton({
           </ThemedText>
         )}
         {label ? (
-          <ThemedText type="smallBold" numberOfLines={row ? undefined : 1} style={styles.label}>
+          <ThemedText type="smallBold" style={[styles.label, !row && styles.chipLabel]}>
             {label}
           </ThemedText>
         ) : (
@@ -151,18 +150,16 @@ export function CaptureContextButton({
 
 const styles = StyleSheet.create({
   chip: {
-    alignSelf: "flex-start",
+    alignSelf: "center",
     maxWidth: "100%",
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    paddingVertical: Spacing.one,
+    paddingVertical: Spacing.two,
     paddingLeft: Spacing.compact,
     paddingRight: Spacing.compact,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    borderColor: Gallery.ink,
+    borderRadius: Radius.panel,
     backgroundColor: Gallery.surface,
   },
   row: {
@@ -174,6 +171,7 @@ const styles = StyleSheet.create({
   },
   rowText: { flex: 1, gap: Spacing.half },
   chipText: { flexShrink: 1 },
+  chipLabel: { textAlign: "center" },
   disabled: { opacity: 0.5 },
   icon: { width: 16, height: 16 },
   chevron: { width: 10, height: 10 },

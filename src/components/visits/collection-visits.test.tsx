@@ -41,9 +41,10 @@ const props = {
 it("offers one first-visit action before there are visits", async () => {
   await render(<CollectionVisits {...props} visits={[]} search="" />);
   expect(screen.getByRole("header", { name: "No visits yet." })).toBeOnTheScreen();
-  expect(screen.getAllByRole("button", { name: "Add visit" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Add Visit" })).toHaveLength(1);
+  expect(screen.getByText("Your visits stay private until you share them.")).toBeOnTheScreen();
   expect(screen.queryByLabelText("Search your visits")).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Add visit" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add Visit" }));
   expect(router.push).toHaveBeenCalledWith("/visit-add");
 });
 
@@ -54,6 +55,16 @@ it("lists visits with search and Add Visit, without a globe", async () => {
   expect(screen.queryByRole("button", { name: "Globe" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Add Visit" }));
   expect(router.push).toHaveBeenCalledWith("/visit-add");
+});
+
+it("lets the user refine and clear a search while browsing visits", async () => {
+  const onSearchChange = jest.fn();
+  const clearSearch = jest.fn();
+  await render(<CollectionVisits {...props} search="Mu" onSearchChange={onSearchChange} clearSearch={clearSearch} />);
+  await fireEvent.changeText(screen.getByLabelText("Search your visits"), "Muse");
+  expect(onSearchChange).toHaveBeenCalledWith("Muse");
+  await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+  expect(clearSearch).toHaveBeenCalledTimes(1);
 });
 
 it.each([

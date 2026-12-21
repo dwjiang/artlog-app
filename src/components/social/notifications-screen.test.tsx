@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
 import { placeholderTone } from "@/components/image-placeholder";
+import { Gallery } from "@/constants/theme";
 import type { SocialSession } from "@/lib/social/use-social-session";
 
 import { NotificationsScreen } from "./notifications-screen";
@@ -169,6 +170,12 @@ it.each(["inactive", "background"] as const)("does not acknowledge arrivals whil
   expect(mockMarkSeen).not.toHaveBeenCalled();
   await act(() => changeAppState("active"));
   expect(mockMarkSeen).toHaveBeenCalledWith({ through: 4_000 });
+});
+
+it("keeps the activity prominent and gives quoted comments secondary emphasis", async () => {
+  await render(<NotificationsScreen />);
+  expect(screen.getByText(/commented on your visit to AIC/)).toHaveStyle({ color: Gallery.ink });
+  expect(screen.getByText("“The Seurat is huge.”")).toHaveStyle({ color: Gallery.muted });
 });
 
 it("opens the visit for likes, its comments for a comment, and the profile for a friend", async () => {

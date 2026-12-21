@@ -2,8 +2,8 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { StyleSheet } from "react-native";
 
-import { GalleryButton } from "@/components/collection/gallery-button";
-import { EmptyState } from "@/components/empty-state";
+import { EmptyActions, EmptyState } from "@/components/empty-state";
+import { EmptyScans } from "@/components/empty-state-art";
 import { FormSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedView } from "@/components/themed-view";
@@ -41,25 +41,30 @@ function EnterDetails({ scanId }: { scanId: Id<"scans"> }) {
   const loaded = scan && !(scan instanceof Error) ? scan : undefined;
   if (!form && loaded) setForm(initialForm(loaded));
 
-  if (scan === undefined || (loaded && !form)) {
+  if (scan === undefined || !form) {
+    const opening = scan === undefined || !!loaded;
     return (
       <ThemedView style={styles.container}>
         <SafeAreaScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.content}
-          scrollEnabled={false}
+          scrollEnabled={!opening}
+          bounces={false}
         >
-          <FormSkeleton label="Loading the details…" />
+          {opening ? (
+            <FormSkeleton label="Loading the details…" />
+          ) : (
+            <EmptyState
+              inset={false}
+              compactTitle
+              visual={<EmptyScans />}
+              title="This scan isn’t available"
+              detail="Go back to the scan and try again."
+            >
+              <EmptyActions action={{ label: "Back", onPress: () => router.back() }} />
+            </EmptyState>
+          )}
         </SafeAreaScrollView>
-      </ThemedView>
-    );
-  }
-  if (!form) {
-    return (
-      <ThemedView style={styles.container}>
-        <EmptyState title="This scan isn’t available" detail="Go back to the scan and try again.">
-          <GalleryButton label="Back" variant="filled" fullWidth onPress={() => router.back()} />
-        </EmptyState>
       </ThemedView>
     );
   }

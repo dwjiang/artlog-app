@@ -18,7 +18,12 @@ let mockPhotos = initialPhotos;
 let mockPhotosUpdatedAt: Date | undefined;
 let mockPhotosError: Error | undefined;
 let mockKnownSizes: Record<string, { width: number; height: number }> = {};
-jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
+jest.mock("expo-router", () => ({
+  router: { push: jest.fn() },
+  useRouter: () => ({ back: jest.fn() }),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
+jest.mock("@/lib/collection/pending-removals", () => ({ scheduleRemoval: jest.fn() }));
 jest.mock("@/lib/ui/image-sizes", () => ({
   knownImageSize: (uri: string) => mockKnownSizes[uri],
   rememberImageSize: jest.fn(),
@@ -90,15 +95,15 @@ it("still opens the details of a photo that can't be shown", async () => {
 
 it("holds the saved photo's shape while the album loads, so the title stays put", async () => {
   const { width } = Dimensions.get("window");
-  mockKnownSizes = { "file:///photo-0.jpg": { width: 1500, height: 1000 } };
+  mockKnownSizes = { "file:///photo-0.jpg": { width: 3000, height: 1000 } };
   mockPhotos = [];
   const view = await render(<ArtworkAlbum work={{ ...work, photoPath: "photo-0.jpg" }} />);
   expect(screen.getByLabelText("Loading photos…")).toBeOnTheScreen();
-  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 1.5 });
+  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 3 });
   mockPhotos = initialPhotos;
   await view.rerender(<ArtworkAlbum work={{ ...work, photoPath: "photo-0.jpg" }} />);
   expect(screen.getByLabelText("full photo 1 of Water Lilies")).toBeOnTheScreen();
-  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 1.5 });
+  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 3 });
 });
 
 it("keeps captions out of the gallery while photo editing stays available", async () => {
@@ -250,21 +255,24 @@ it("swipes full photos and keeps the filmstrip on the same page", async () => {
 
 it("fits the photo area to the loaded image and updates its height when switching photos", async () => {
   await render(<ArtworkAlbum work={work} />);
-  const { width, height } = Dimensions.get("window");
+  const { width, height, fontScale } = Dimensions.get("window");
   await fireEvent(screen.getByLabelText("full photo 1 of Water Lilies"), "load", {
-    nativeEvent: { source: { width: 1500, height: 1000 } },
+    nativeEvent: { source: { width: 3000, height: 1000 } },
   });
-  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 1.5 });
+  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 3 });
   await fireEvent(screen.getByLabelText("full photo 2 of Water Lilies"), "load", {
     nativeEvent: { source: { width: 800, height: 1200 } },
   });
-  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 1.5 });
+  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 3 });
   await fireEvent.press(screen.getByRole("button", { name: "Show full photo 2" }));
-  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({
-    height: Math.min((width - 40) * 1.5, width * 1.2, height * 0.52),
+  const portraitHeight = Math.min((width - 40) * 1.5, 360, height * (fontScale > 1.4 ? 0.25 : 0.325));
+  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: portraitHeight });
+  expect(screen.getByRole("button", { name: "View full photo 2" })).toHaveStyle({
+    width: portraitHeight * (800 / 1200),
+    height: portraitHeight,
   });
   await fireEvent.press(screen.getByRole("button", { name: "Show full photo 1" }));
-  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 1.5 });
+  expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 3 });
 });
 
 it("adds from the thumbnail strip and crops the selected photo after swiping", async () => {
@@ -274,7 +282,8 @@ it("adds from the thumbnail strip and crops the selected photo after swiping", a
     pathname: "/add-photos",
     params: { draftId: "saved:work", savedId: "work", title: "Water Lilies", visitId: undefined },
   });
-  await fireEvent.press(screen.getByRole("button", { name: "Adjust crop for full photo 1" }));
+  const menu = within(screen.getByLabelText("More options"));
+  await fireEvent.press(menu.getByRole("button", { name: "Adjust Artwork Crop" }));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "work", photoId: "photo-0" },
@@ -282,8 +291,12 @@ it("adds from the thumbnail strip and crops the selected photo after swiping", a
   await fireEvent(screen.getByLabelText("Artwork photos"), "momentumScrollEnd", {
     nativeEvent: { contentOffset: { x: Dimensions.get("window").width * 2 } },
   });
-  expect(screen.queryByRole("button", { name: "Adjust crop for full photo 1" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Adjust crop for full photo 3" }));
+  await fireEvent.press(menu.getByRole("button", { name: "Photo Details" }));
+  expect(router.push).toHaveBeenLastCalledWith({
+    pathname: "/photo-details",
+    params: { savedId: "work", photoId: "photo-2" },
+  });
+  await fireEvent.press(menu.getByRole("button", { name: "Adjust Artwork Crop" }));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "work", photoId: "photo-2" },
@@ -310,11 +323,11 @@ it("does not offer crop editing for unavailable photos or wall labels", async ()
     { ...initialPhotos[2], kind: "detail" },
   ];
   await render(<ArtworkAlbum work={work} />);
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show label photo 2" }));
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show detail photo 3" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Adjust crop for detail photo 3" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Adjust Artwork Crop" }));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: "/adjust-crop",
     params: { savedId: "work", photoId: "photo-2" },
@@ -322,7 +335,7 @@ it("does not offer crop editing for unavailable photos or wall labels", async ()
   await fireEvent(screen.getByLabelText("detail photo 3 of Water Lilies"), "error", {
     nativeEvent: { error: "Missing image" },
   });
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Adjust Artwork Crop" })).toBeNull();
 });
 
 it("adds from the thumbnail strip within the selected visit scope", async () => {

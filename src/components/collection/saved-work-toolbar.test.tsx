@@ -1,5 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import type { ReactElement } from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { Alert } from "react-native";
 
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
@@ -73,15 +72,8 @@ beforeAll(async () => {
 });
 beforeEach(() => jest.clearAllMocks());
 
-/** Renders once the artwork has loaded, which enables its photo's Share button. */
-async function renderLoaded(toolbar: ReactElement) {
-  const view = await render(toolbar);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Share artwork" })).toBeEnabled());
-  return view;
-}
-
 it("shows the header actions, disabled, before the artwork loads", async () => {
-  await render(<SavedWorkToolbar savedId="missing" />);
+  await render(<SavedWorkToolbar />);
   expect(screen.getByRole("button", { name: "Share artwork" })).toBeDisabled();
   expect(screen.getByLabelText("More options")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Add Photos" })).toBeNull();
@@ -89,7 +81,7 @@ it("shows the header actions, disabled, before the artwork loads", async () => {
 
 it("offers an undo window before deletion and returns to the collection", async () => {
   const alert = jest.spyOn(Alert, "alert");
-  await renderLoaded(<SavedWorkToolbar savedId="plain" />);
+  await render(<SavedWorkToolbar work={await getSavedWork("plain")} />);
   await fireEvent.press(screen.getByRole("button", { name: "Remove from Collection…" }));
   expect(scheduleRemoval).not.toHaveBeenCalled();
   const confirm = alert.mock.calls.at(-1)?.[2]?.find((button) => button.style === "destructive");
@@ -101,17 +93,17 @@ it("offers an undo window before deletion and returns to the collection", async 
 });
 
 it("shares the artwork photo and keeps sharing unavailable without one", async () => {
-  const view = await renderLoaded(<SavedWorkToolbar savedId="plain" />);
+  const view = await render(<SavedWorkToolbar work={await getSavedWork("plain")} />);
   await fireEvent.press(screen.getByRole("button", { name: "Share artwork" }));
   expect(mockShare).toHaveBeenCalledWith("file:///documents/crops/plain.jpg", {
     dialogTitle: "Untitled",
   });
-  await view.rerender(<SavedWorkToolbar savedId="no-photo" />);
+  await view.rerender(<SavedWorkToolbar work={await getSavedWork("no-photo")} />);
   expect(await screen.findByRole("button", { name: "Share artwork" })).toBeDisabled();
 });
 
 it("routes editing actions from the overflow menu", async () => {
-  await renderLoaded(<SavedWorkToolbar savedId="plain" visitId="visit-1" />);
+  await render(<SavedWorkToolbar work={await getSavedWork("plain")} visitId="visit-1" />);
   await fireEvent.press(screen.getByRole("button", { name: "Add Photos" }));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: "/add-photos",
@@ -135,7 +127,7 @@ it("routes editing actions from the overflow menu", async () => {
 });
 
 it("sets removal apart from the editing actions in the overflow menu", async () => {
-  await render(<SavedWorkToolbar savedId="plain" />);
+  await render(<SavedWorkToolbar work={await getSavedWork("plain")} />);
   const removal = within(await screen.findByLabelText("Menu section"));
   expect(removal.getByRole("button", { name: "Remove from Collection…" })).toBeOnTheScreen();
   for (const name of ["Edit Artwork Details", "Add Photos", "Link Visit"]) {

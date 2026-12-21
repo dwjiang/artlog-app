@@ -7,7 +7,7 @@ import { Spacing } from "@/constants/theme";
 import { APP_STORE_URL } from "@/lib/app-update";
 import { reportError } from "@/lib/observability";
 
-export function AppUpdateButton({ label = "Update Artlog" }: { label?: string }) {
+export function AppUpdateButton() {
   // The ref stops a second tap before React commits "opening".
   const opening = useRef(false);
   const [status, setStatus] = useState<"idle" | "opening" | "failed">("idle");
@@ -30,7 +30,7 @@ export function AppUpdateButton({ label = "Update Artlog" }: { label?: string })
   return (
     <View style={{ gap: Spacing.two }}>
       <GalleryButton
-        label={label}
+        label="Update Artlog"
         icon="arrow.up.right"
         iconPosition="trailing"
         variant="filled"

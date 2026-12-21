@@ -185,6 +185,20 @@ beforeEach(() => {
   switchOwner(mockVisit.owner);
 });
 
+it("offers a way to the collection when a visit link opens without history and the visit is unavailable", async () => {
+  const navigation = await renderRouter(
+    {
+      _layout: () => <Stack />,
+      "journal/[visitId]": VisitDetailScreen,
+      collection: () => <Text>My collection</Text>,
+    },
+    { initialUrl: "/journal/missing" },
+  );
+  expect(screen.getByRole("header", { name: "Visit unavailable." })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "View collection" }));
+  await waitFor(() => expect(navigation.getPathname()).toBe("/collection"));
+});
+
 it("opens sign-in directly above a guest visit and preserves the visit when dismissed", async () => {
   const navigation = await renderRouter(
     {

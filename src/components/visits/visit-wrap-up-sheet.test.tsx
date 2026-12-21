@@ -54,6 +54,7 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock("./visit-ui", () => ({
+  ...jest.requireActual("./visit-ui"),
   ArtworkPreviews: ({ works }: { works: unknown[] }) => {
     const { Text } = jest.requireActual("react-native");
     return <Text>{`${works.length} previews`}</Text>;

@@ -2,17 +2,21 @@ import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { WallBackdrop } from "@/components/collection/collection-tabs";
 import { WallGallery } from "@/components/collection/wall-gallery";
 import { EmptyState } from "@/components/empty-state";
 import { EmptyFrames } from "@/components/empty-state-art";
+import { Spacing } from "@/constants/theme";
 import type { PublicWall } from "@/lib/social/types";
 
 export function PublicWallView({
   wall,
+  viewport,
   arrangedBy,
   onSelect,
 }: {
   wall: PublicWall;
+  viewport: number;
   arrangedBy?: string;
   onSelect: (item: PublicWall["items"][number]) => void;
 }) {
@@ -20,17 +24,28 @@ export function PublicWallView({
   const { left, right } = useSafeAreaInsets();
   if (wall.items.length === 0) {
     return (
-      <EmptyState
-        title="No artworks on this wall yet."
-        detail={`${arrangedBy ?? "This person"} hasn’t added any artworks yet.`}
-        visual={<EmptyFrames />}
-      />
+      <View
+        style={{
+          paddingLeft: left + Spacing.three,
+          paddingRight: right + Spacing.three,
+          paddingVertical: Spacing.four,
+        }}
+      >
+        <WallBackdrop wallpaper={wall} joined minHeight={viewport} />
+        <EmptyState
+          compact
+          title="No artworks on this wall yet."
+          detail={`${arrangedBy ?? "This person"} hasn’t added any artworks yet.`}
+          visual={<EmptyFrames />}
+        />
+      </View>
     );
   }
   return (
     <View accessibilityLabel="Public collection wall" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      {width > 0 && (
+      {width > 0 ? (
         <WallGallery
+          joined
           width={width - left - right}
           wallpaper={wall}
           pieces={wall.items.map((item) => ({
@@ -42,7 +57,9 @@ export function PublicWallView({
             const item = wall.items.find((row) => row.itemId === piece.localId);
             if (item) onSelect(item);
           }}
-        ></WallGallery>
+        />
+      ) : (
+        <WallBackdrop wallpaper={wall} joined />
       )}
     </View>
   );

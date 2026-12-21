@@ -30,8 +30,11 @@ export function VisitVisibilityPicker({
 }) {
   return (
     <View style={{ gap: 8 }}>
-      <Text style={visitStyles.eyebrow}>Visibility</Text>
+      <Text accessibilityRole="header" style={visitStyles.heading}>
+        Visibility
+      </Text>
       <NativeSegmentedPicker
+        grouped
         label={LABEL}
         value={value}
         onChange={onChange}
@@ -39,7 +42,6 @@ export function VisitVisibilityPicker({
         options={CHOICES.map((choice) => ({
           value: choice,
           label: VISIT_VISIBILITY[choice].label,
-          icon: VISIT_VISIBILITY[choice].icon,
         }))}
       />
       {note && <Text style={visitStyles.fine}>{note}</Text>}

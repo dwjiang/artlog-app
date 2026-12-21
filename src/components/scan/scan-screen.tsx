@@ -235,6 +235,27 @@ export function ScanScreen() {
     </View>
   );
 
+  // The venue and queue controls remain accessible even when camera permission is off.
+  const renderTopControls = (light: boolean) => (
+    <View pointerEvents="box-none" style={[styles.topLayer, topLayerPadding, { paddingTop: top + Spacing.three }]}>
+      <View
+        pointerEvents="box-none"
+        style={styles.top}
+        onLayout={({ nativeEvent: { layout } }) => setControls((value) => ({ ...value, top: layout.height }))}
+      >
+        <View pointerEvents="box-none" style={styles.topRow}>
+          {visitId ? <CaptureVisitPill visitId={visitId} light={light} /> : <VenuePill light={light} />}
+          <QueueBadge light={light} />
+        </View>
+        {viewfinderError && !message && !busy && (
+          <View accessible accessibilityRole="alert">
+            <OverlayCaption>{viewfinderError}</OverlayCaption>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+
   return (
     <View
       style={styles.container}
@@ -261,9 +282,12 @@ export function ScanScreen() {
           <DemoPhotoSheet ref={demoPhotos} />
           {detecting && <CaptureOutline controller={capture.controller} preview={preview} />}
           {renderOverlay(true)}
+          {renderTopControls(false)}
         </>
       ) : (
         <CameraPermission
+          topControls={renderTopControls}
+          topInset={Spacing.three + controls.top}
           bottomInset={audioInset}
           onImport={importPhoto}
           fallback={source === "library" ? renderOverlay(false) : undefined}
@@ -289,24 +313,6 @@ export function ScanScreen() {
           {renderOverlay(true)}
         </CameraPermission>
       )}
-      {/* The venue and queue entry points have no other home, so they stay above the permission invitation as well. */}
-      <View pointerEvents="box-none" style={[styles.topLayer, topLayerPadding, { paddingTop: top + Spacing.three }]}>
-        <View
-          pointerEvents="box-none"
-          style={styles.top}
-          onLayout={({ nativeEvent: { layout } }) => setControls((value) => ({ ...value, top: layout.height }))}
-        >
-          <View pointerEvents="box-none" style={styles.topRow}>
-            {visitId ? <CaptureVisitPill visitId={visitId} /> : <VenuePill />}
-            <QueueBadge />
-          </View>
-          {viewfinderError && !message && !busy && (
-            <View accessible accessibilityRole="alert">
-              <OverlayCaption>{viewfinderError}</OverlayCaption>
-            </View>
-          )}
-        </View>
-      </View>
       {capture.presentation && (
         <CaptureReveal
           key={capture.presentation.attempt.id}
@@ -340,7 +346,7 @@ function ControlsFrame({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Gallery.paper },
+  container: { flex: 1, backgroundColor: Gallery.groupedBackground },
   overlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 1,

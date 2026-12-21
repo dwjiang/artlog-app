@@ -9,11 +9,13 @@ import { ScrollView, type ScrollViewInstance, StyleSheet, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
+import { EmptyState, EmptySymbol } from "@/components/empty-state";
 import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ReportableHeading } from "@/components/reportable-heading";
+import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
-import { Gallery, PinnedFooterBorder, Spacing } from "@/constants/theme";
+import { Gallery, PaperShadow, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import type { ListeningWork } from "@/lib/audio/narration";
 import { useListening } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
@@ -44,9 +46,21 @@ export function NowPlayingScreen() {
   };
   if (!audio.current) {
     return (
-      <View style={styles.empty}>
-        <Text>No artwork is playing.</Text>
-        <AudioIconButton name="chevron.down" label="Close player" onPress={() => router.back()} />
+      <View style={[styles.screen, { paddingLeft: left, paddingRight: right, paddingBottom: bottom }]}>
+        <View style={styles.header}>
+          <Text variant="section" accessibilityRole="header" style={styles.fill}>
+            Now Playing
+          </Text>
+          <CloseButton label="Close player" onPress={() => router.back()} />
+        </View>
+        <ScrollView bounces={false} contentContainerStyle={styles.empty}>
+          <EmptyState
+            compact
+            visual={<EmptySymbol name="headphones" tone="accent" />}
+            title="No artwork is playing."
+            detail="Open an artwork and tap Play audio guide to start listening."
+          />
+        </ScrollView>
       </View>
     );
   }
@@ -244,7 +258,7 @@ function ArtworkPrint({ work, inset = Spacing.four }: { work: ListeningWork; ins
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper, paddingTop: 12 },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground, paddingTop: 12 },
   header: {
     minHeight: 44,
     flexShrink: 0,
@@ -270,12 +284,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginVertical: Spacing.four,
   },
-  paper: {
-    boxShadow: [
-      { offsetX: 0, offsetY: 1, blurRadius: 2, color: "rgba(27,37,49,0.12)" },
-      { offsetX: 0, offsetY: 10, blurRadius: 26, color: "rgba(27,37,49,0.16)" },
-    ],
-  },
+  paper: PaperShadow,
   placed: { position: "absolute" },
   label: { paddingHorizontal: Spacing.content, paddingBottom: Spacing.two, gap: Spacing.one },
   title: { fontSize: 28, lineHeight: 34 },
@@ -283,10 +292,5 @@ const styles = StyleSheet.create({
     backgroundColor: Gallery.paper,
     ...PinnedFooterBorder,
   },
-  empty: {
-    flex: 1,
-    backgroundColor: Gallery.paper,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  empty: { padding: Spacing.three },
 });

@@ -1,14 +1,21 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
+import { ScrollView, StyleSheet, View, type ScrollViewInstance } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelLayout, PaperShadow, Spacing } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 
+import { useArtworkFrameHeight } from "./artwork-frame";
+
 type Photo = { id: string; label: string; width?: number; height?: number };
+
+function aspectOf(photo?: Photo) {
+  const ratio = photo?.width && photo.height ? photo.width / photo.height : 0;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : undefined;
+}
 
 export function PhotoGallery<T extends Photo>({
   photos,
@@ -17,7 +24,6 @@ export function PhotoGallery<T extends Photo>({
   renderPhoto,
   renderThumbnail,
   onAddPhotos,
-  maxImageHeight,
 }: {
   photos: T[];
   page: number;
@@ -25,21 +31,17 @@ export function PhotoGallery<T extends Photo>({
   renderPhoto: (photo: T, index: number, size: { width: number; height: number }) => ReactNode;
   renderThumbnail: (photo: T, index: number) => ReactNode;
   onAddPhotos?: () => void;
-  /** Caps a photo's height; defaults to about half the screen. */
-  maxImageHeight?: number;
 }) {
-  const { height } = useWindowDimensions();
+  const maxHeight = useArtworkFrameHeight();
   const width = useSafeAreaWidth();
   const gallery = useRef<ScrollViewInstance>(null);
   const filmstrip = useRef<ScrollViewInstance>(null);
   const reduceMotion = useReducedMotion();
   const selected = Math.max(0, Math.min(photos.length - 1, page));
-  const photo = photos[selected];
-  const aspectRatio = photo?.width && photo?.height ? photo.width / photo.height : 0;
-  const maxHeight = maxImageHeight ?? Math.min(width * 1.2, height * 0.52);
-  const imageHeight =
-    Number.isFinite(aspectRatio) && aspectRatio > 0 ? Math.min((width - 40) / aspectRatio, maxHeight) : maxHeight;
-  const filmstripOffset = Math.max(0, selected * 48 - (width - 40 - 44) / 2);
+  const aspectRatio = aspectOf(photos[selected]);
+  const imageWidth = width - 2 * Spacing.content;
+  const imageHeight = aspectRatio ? Math.min(imageWidth / aspectRatio, maxHeight) : maxHeight;
+  const filmstripOffset = Math.max(0, selected * 48 - (imageWidth - 44) / 2);
 
   useEffect(() => {
     gallery.current?.scrollTo({ x: selected * width, animated: !reduceMotion });
@@ -47,7 +49,7 @@ export function PhotoGallery<T extends Photo>({
   }, [selected, width, filmstripOffset, reduceMotion]);
 
   return (
-    <View style={{ gap: 8 }}>
+    <View style={styles.gallery}>
       <ScrollView
         ref={gallery}
         horizontal
@@ -59,13 +61,20 @@ export function PhotoGallery<T extends Photo>({
         onMomentumScrollEnd={({ nativeEvent }) =>
           onPageChange(Math.max(0, Math.min(photos.length - 1, Math.round(nativeEvent.contentOffset.x / width))))
         }
-        style={{ height: imageHeight }}
+        style={{ height: imageHeight, overflow: "visible" }}
       >
-        {photos.map((photo, index) => (
-          <View key={photo.id} style={{ width, height: imageHeight, paddingHorizontal: 20 }}>
-            {renderPhoto(photo, index, { width: width - 40, height: imageHeight })}
-          </View>
-        ))}
+        {photos.map((photo, index) => {
+          const ratio = aspectOf(photo);
+          const size = {
+            width: ratio ? Math.min(imageWidth, imageHeight * ratio) : imageWidth,
+            height: ratio ? Math.min(imageHeight, imageWidth / ratio) : imageHeight,
+          };
+          return (
+            <View key={photo.id} style={[styles.page, { width, height: imageHeight }]}>
+              <View style={[size, !!ratio && PaperShadow]}>{renderPhoto(photo, index, size)}</View>
+            </View>
+          );
+        })}
       </ScrollView>
       {(photos.length > 1 || onAddPhotos) && (
         <View style={styles.controls}>
@@ -117,6 +126,16 @@ export function PhotoGallery<T extends Photo>({
 }
 
 const styles = StyleSheet.create({
+  // Leave room for the print shadow above and below, but clip adjacent photos at the landscape safe area.
+  gallery: {
+    marginHorizontal: -PanelLayout.paddingHorizontal,
+    paddingVertical: Spacing.three,
+    marginVertical: -Spacing.three,
+    overflow: "hidden",
+    pointerEvents: "box-none",
+    gap: Spacing.three,
+  },
+  page: { justifyContent: "center", alignItems: "center" },
   controls: { gap: 4, paddingHorizontal: 20 },
   filmstrip: { flexGrow: 1, justifyContent: "center", gap: 4 },
   thumbnail: {
@@ -129,6 +148,6 @@ const styles = StyleSheet.create({
   },
   selectedThumbnail: { borderColor: Gallery.accent },
   thumbnailImage: { flex: 1, overflow: "hidden", borderRadius: 2 },
-  addPhoto: { width: 44, marginLeft: 4, borderRadius: 4, backgroundColor: Gallery.fill },
+  addPhoto: { width: 44, marginLeft: 4, borderRadius: 12, backgroundColor: Gallery.surface },
   counter: { color: Gallery.muted, fontSize: 13, lineHeight: 18, textAlign: "center", fontVariant: ["tabular-nums"] },
 });

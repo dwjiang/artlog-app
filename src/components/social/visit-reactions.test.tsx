@@ -123,7 +123,7 @@ it("shows an unlike at once with a turn-off haptic, and submits only one while i
       }),
   );
   await render(<VisitReactions visit={visit} />);
-  expect(screen.getByText("Liked by you and 12 others")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "See who liked this visit", value: { text: "13" } })).toBeOnTheScreen();
   const unlike = screen.getByRole("button", { name: "Unlike visit", selected: true });
   await fireEvent.press(unlike);
   await fireEvent.press(unlike);
@@ -135,7 +135,7 @@ it("shows an unlike at once with a turn-off haptic, and submits only one while i
   expect(
     screen.getByRole("button", { name: "Like visit", selected: false, busy: true, value: { text: "12 likes" } }),
   ).toBeDisabled();
-  expect(screen.getByText("12 people like this")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "See who liked this visit", value: { text: "12" } })).toBeOnTheScreen();
   expect(playToggleHaptic).toHaveBeenCalledTimes(1);
   expect(playToggleHaptic).toHaveBeenCalledWith(false);
   await act(() => resolve());
@@ -155,7 +155,7 @@ it("fills the heart with one turn-on haptic as soon as a visit is liked", async 
   expect(
     screen.getByRole("button", { name: "Unlike visit", selected: true, value: { text: "13 likes" } }),
   ).toBeDisabled();
-  expect(screen.getByText("Liked by you and 12 others")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "See who liked this visit", value: { text: "13" } })).toBeOnTheScreen();
   expect(playToggleHaptic).toHaveBeenCalledTimes(1);
   expect(playToggleHaptic).toHaveBeenCalledWith(true);
   await act(() => resolve());
@@ -273,7 +273,7 @@ it("confirms a posted comment once the thread shows it", async () => {
   expect(playErrorHaptic).not.toHaveBeenCalled();
 });
 
-it("opens the likes list from the compact summary and dismisses it", async () => {
+it("opens the likes list from the count and dismisses it", async () => {
   mockComments = [{ profileId: "friend", name: "Jules Morgan", username: "jules" }];
   await render(<VisitReactions visit={visit} />);
   await fireEvent.press(screen.getByRole("button", { name: "See who liked this visit" }));
@@ -302,7 +302,7 @@ it("previews the newest comment under the visit and opens the sheet from it", as
     },
   };
   const view = await render(<VisitReactions visit={visit} />);
-  expect(screen.getByText("View all 2 comments")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Open 2 comments" })).toBeOnTheScreen();
   await fireEvent.press(
     screen.getByRole("button", { name: "View all 2 comments. Latest from Jules Morgan: Beautiful light." }),
   );
@@ -643,7 +643,8 @@ it("starts a reply with the person's handle, by the Reply link or the touch-and-
   expect(screen.getAllByText("Reply")).toHaveLength(1);
   await fireEvent.press(screen.getByText("Reply"));
   expect(screen.getByLabelText("Add a comment")).toHaveTextContent("@jules");
-  expect(screen.getByText(/Replying to/)).toHaveTextContent("Replying to Jules Morgan");
+  expect(screen.getByRole("button", { name: "Post comment" })).toBeDisabled();
+  expect(screen.queryByText(/Replying to/)).toBeNull();
 
   await fireEvent.press(screen.getByRole("button", { name: "Cancel reply" }));
   expect(screen.queryByText(/Replying to/)).toBeNull();
@@ -683,7 +684,7 @@ it("allows a reply that exactly fits the comment limit after shortening the draf
   await fireEvent.changeText(screen.getByLabelText("Add a comment"), draft);
   await fireEvent.press(screen.getByText("Reply"));
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText(/Replying to/)).toHaveTextContent(`Replying to ${theirs.name}`);
+  expect(screen.getByLabelText("Add a comment")).toHaveTextContent(prefix + draft);
   await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
   expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", {
     postId: visit.postId,
@@ -704,6 +705,7 @@ it("holds back Reply, Delete and Report while a comment posts, then offers them 
   const sheet = chooseAction("Cancel");
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.press(screen.getByText("Reply"));
+  await fireEvent.changeText(screen.getByLabelText("Add a comment"), "@jules Good point.");
   await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
   expect(screen.getByRole("button", { name: "Cancel reply" })).toBeDisabled();
   await fireEvent(screen.getByLabelText(/My note\.$/), "longPress");
@@ -780,13 +782,63 @@ it("lets the comments sheet close while a post waits on a dropped connection", a
   expect(screen.queryByLabelText("Add a comment")).toBeNull();
 });
 
-it("ends a reply once its handle is edited out of the draft", async () => {
+it("keeps the draft when changing recipients and when tapping the inline handle to cancel", async () => {
+  mockComments = [
+    comment("first", "Found it.", theirs),
+    comment("second", "So did I.", { ...theirs, profileId: "other", username: "lee", name: "Lee" }),
+  ];
+  await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent.press(screen.getAllByText("Reply")[0]);
+  const input = screen.getByLabelText("Add a comment");
+  await fireEvent.changeText(input, "@jules See you\nthere");
+  await fireEvent.press(screen.getAllByText("Reply")[1]);
+  expect(screen.getByLabelText("Add a comment")).not.toHaveTextContent("@jules");
+  expect(input).toHaveTextContent("@lee See you there");
+  const cancel = screen.getByRole("button", { name: "Cancel reply" });
+  expect(cancel).toHaveStyle({ minWidth: 44, minHeight: 44 });
+  await fireEvent.press(cancel);
+  expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+  expect(input).toHaveTextContent("See you there");
+  await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
+  expect(mockMutate).toHaveBeenCalledWith(
+    "visitReactions:addComment",
+    expect.objectContaining({ body: "See you\nthere" }),
+  );
+});
+
+it.each(["", "Where?"])("removes the whole recipient when deleting the space before %j", async (draft) => {
   mockComments = [comment("theirs", "Found it.", theirs)];
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.press(screen.getByText("Reply"));
-  expect(screen.getByText(/Replying to/)).toBeOnTheScreen();
-  await fireEvent.changeText(screen.getByLabelText("Add a comment"), "See you there");
-  expect(screen.queryByText(/Replying to/)).toBeNull();
-  await fireEvent.changeText(screen.getByLabelText("Add a comment"), "@jules See you there");
-  expect(screen.queryByText(/Replying to/)).toBeNull();
+  const input = screen.getByLabelText("Add a comment");
+  await fireEvent.changeText(input, `@jules ${draft}`);
+  await fireEvent.changeText(input, `@jules${draft}`);
+  expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+  expect(input).not.toHaveTextContent("@jules");
+  expect(input).toHaveTextContent(draft);
+});
+
+it("posts the recipient once and preserves line breaks after the handle and within the reply", async () => {
+  mockComments = [comment("theirs", "Found it.", theirs)];
+  await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent.press(screen.getByText("Reply"));
+  const input = screen.getByLabelText("Add a comment");
+  const body = "@jules \nSee you there.\nBring @lee to #paris!";
+  await fireEvent.changeText(input, body);
+  expect(input).toHaveTextContent("@jules See you there. Bring @lee to #paris!");
+  await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
+  expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", expect.objectContaining({ body }));
+});
+
+it("drops the recipient when replacing the entire reply", async () => {
+  mockComments = [comment("theirs", "Found it.", theirs)];
+  await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent.press(screen.getByText("Reply"));
+  await fireEvent.changeText(screen.getByLabelText("Add a comment"), "A new comment");
+  expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
+  expect(mockMutate).toHaveBeenCalledWith(
+    "visitReactions:addComment",
+    expect.objectContaining({ body: "A new comment" }),
+  );
 });

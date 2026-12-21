@@ -71,7 +71,7 @@ export function VisitDetailsFields({
   return (
     <Sentry.Mask>
       <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme="light">
-        <GroupedCard outlined={false}>
+        <GroupedCard compact>
           <Button
             onPress={onMuseum}
             disabled={disabled}

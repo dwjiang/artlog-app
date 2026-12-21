@@ -18,8 +18,12 @@ jest.mock("expo-router", () => {
     useRouter: () => ({ push: jest.fn() }),
   };
 });
+let mockGuest = false;
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ key: "a", status: "ready", profileId: "viewer", offline: false }),
+  useSocialSession: () =>
+    mockGuest
+      ? { key: "guest", status: "signed-out", offline: false }
+      : { key: "a", status: "ready", profileId: "viewer", offline: false },
 }));
 let mockFriends: BrowsedProfile[] | null | undefined;
 jest.mock("@/lib/social/use-social-query", () => ({
@@ -42,6 +46,10 @@ const rows = () =>
   screen
     .getAllByRole("button", { name: /^View .*’s profile$/ })
     .map((row) => row.props.accessibilityLabel.replace(/^View (.*)’s profile$/, "$1"));
+
+beforeEach(() => {
+  mockGuest = false;
+});
 
 it("lists someone’s friends under their name: you, then the ones you share, then the rest", async () => {
   mockFriends = [person("Ana", "none"), person("Ben", "accepted"), person("Viewer"), person("Zoe", "accepted")];
@@ -66,4 +74,10 @@ it("holds a loading list while friends load", async () => {
   mockFriends = undefined;
   await render(<ProfileFriendsScreen profileId="jamie" />);
   expect(screen.getByRole("progressbar", { name: "Opening friends…" })).toBeOnTheScreen();
+});
+
+it("asks guests to sign in to view the profile’s connections", async () => {
+  mockGuest = true;
+  await render(<ProfileFriendsScreen profileId="jamie" />);
+  expect(screen.getByRole("header", { name: "Sign in to see their friends." })).toBeOnTheScreen();
 });

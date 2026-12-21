@@ -12,7 +12,7 @@ import { addBreadcrumb, reportError } from "@/lib/observability";
 export function AppErrorBoundary(props: ErrorBoundaryProps) {
   // A build below a newly raised minimum can fail here before its own update check answers.
   return (
-    <AppUpdateGate waitForCheck>
+    <AppUpdateGate>
       <ErrorPage {...props} />
     </AppUpdateGate>
   );
@@ -45,7 +45,7 @@ function ErrorPage({ error, retry }: ErrorBoundaryProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
     flexGrow: 1,
     justifyContent: "center",

@@ -1,8 +1,6 @@
 import { Image } from "expo-image";
-import { useHeaderHeight } from "expo-router/react-navigation";
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ArtworkTile } from "@/components/collection/collection-artworks";
 import { ImagePlaceholder } from "@/components/image-placeholder";
@@ -11,13 +9,12 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ProfileHeader } from "@/components/social/profile-header";
 import { loadingFirstPage, PageFooter, SocialState, StateScreen } from "@/components/social/social-state";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Spacing } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, Radius, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { catalogPageState } from "@/lib/catalog/catalog-page-state";
 import { useCatalogReady } from "@/lib/catalog/use-catalog-ready";
 import { useSavedCatalogWorks } from "@/lib/catalog/use-saved-catalog-works";
-import { isIOS26OrLater } from "@/lib/ios-version";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -45,13 +42,14 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
     workId,
   );
   const saved = useSavedCatalogWorks();
-  const headerHeight = useHeaderHeight();
-  const { top } = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(artist.data?.name ?? "");
   const columns = gridColumns(2, width, fontScale);
-  const tileWidth = Math.max(1, (width - Spacing.content * 2 - (columns - 1) * GAP) / columns);
+  const tileWidth = Math.max(
+    1,
+    (width - 2 * (PanelLayout.paddingHorizontal + GroupedPanel.padding) - (columns - 1) * GAP) / columns,
+  );
   const page = catalogPageState(artist, catalog);
 
   if (page === "offline") {
@@ -74,8 +72,6 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
   const key = person?.key;
   const yourSaves = key ? [...saved.values()].filter((work) => artistKey(work.artist) === key) : [];
   const opening = !person || (yourSaves.length === 0 && loadingFirstPage(works, works.items.length));
-  // The avatar fits between iOS 26 bar items, as on a profile; older bars blur their full width.
-  const raisedBy = isIOS26OrLater() ? headerHeight - top : 0;
   return (
     <SafeAreaScrollView
       ref={scrollRef}
@@ -86,14 +82,12 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
       onContentSizeChange={measureHeading}
       onScroll={onScroll}
     >
-      <View style={{ marginTop: -raisedBy }}>
-        <ProfileHeader
-          identity={person ? { name: person.name, avatarPhotoUrl: person.coverUrl } : undefined}
-          stats={[{ noun: "work", count: person?.workCount }]}
-          headingRef={headingRef}
-          onHeadingLayout={measureHeading}
-        />
-      </View>
+      <ProfileHeader
+        identity={person ? { name: person.name, avatarPhotoUrl: person.coverUrl } : undefined}
+        stats={[{ noun: "work", count: person?.workCount }]}
+        headingRef={headingRef}
+        onHeadingLayout={measureHeading}
+      />
       {yourSaves.length > 0 && (
         <Section title="Your saves">
           <Grid columns={columns}>
@@ -120,7 +114,7 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={styles.section}>
-      <Text variant="section" accessibilityRole="header" style={styles.heading}>
+      <Text variant="section" accessibilityRole="header">
         {title}
       </Text>
       {children}
@@ -190,11 +184,15 @@ function State(props: Parameters<typeof SocialState>[0]) {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Gallery.paper },
+  page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingBottom: Spacing.five },
-  section: { gap: Spacing.compact, paddingTop: Spacing.four },
-  heading: { paddingHorizontal: Spacing.content },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP, rowGap: 22, paddingHorizontal: Spacing.content },
+  section: {
+    ...GroupedPanel,
+    gap: Spacing.compact,
+    marginHorizontal: PanelLayout.paddingHorizontal,
+    marginBottom: PanelLayout.gap,
+  },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP, rowGap: 22 },
   single: { flexDirection: "column" },
   placeholder: { borderRadius: Radius.thumbnail },
   caption: { gap: 2 },

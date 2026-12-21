@@ -2,11 +2,10 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
-import { HighlightHeading } from "@/components/highlight-heading";
 import { ParagraphSkeleton } from "@/components/loading-skeleton";
 import { ReportableHeading } from "@/components/reportable-heading";
 import { ThemedText } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { GroupedPanel, Spacing } from "@/constants/theme";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
@@ -95,10 +94,12 @@ export function DocentSection({
     });
   if (!docent?.length && !title && !writing && status !== "failed") return null;
   return (
-    <View style={styles.section}>
+    <View style={[styles.section, title && GroupedPanel]}>
       {title ? (
         <ReportableHeading report={docent?.length ? report : undefined}>
-          <HighlightHeading>{title}</HighlightHeading>
+          <ThemedText variant="section" accessibilityRole="header">
+            {title}
+          </ThemedText>
         </ReportableHeading>
       ) : null}
       {docent?.length ? (
@@ -204,7 +205,7 @@ export function SourceMarkers({ markers }: { markers: number[] }) {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: Spacing.two, paddingTop: Spacing.one },
+  section: { gap: Spacing.compact },
   prose: { gap: Spacing.two },
   failed: { gap: Spacing.one, alignItems: "flex-start" },
   marker: { paddingLeft: Spacing.one },

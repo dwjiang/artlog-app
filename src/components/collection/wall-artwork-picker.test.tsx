@@ -94,7 +94,7 @@ it("fits the modal's own frame after rotation while keeping selected artworks", 
       insets: { top: 0, bottom: 0, left: 0, right: 84 },
     },
   });
-  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toHaveStyle({ width: 197.75 });
+  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toHaveStyle({ width: 198.25 });
   await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
 
   await fireEvent(modalProvider, "insetsChange", {
@@ -103,7 +103,7 @@ it("fits the modal's own frame after rotation while keeping selected artworks", 
       insets: { top: 62, bottom: 34, left: 0, right: 0 },
     },
   });
-  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toHaveStyle({ width: 175 });
+  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toHaveStyle({ width: 178 });
   expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
   await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
   expect(onAdd).toHaveBeenLastCalledWith(["a"]);
@@ -118,7 +118,7 @@ it("lets the search and filters scroll with the artworks in landscape, keeping t
   const grid = scrollViewHolding(screen.getByRole("checkbox", { name: "Water Lilies" }));
   expect(scrollViewHolding(screen.getByLabelText("Search artworks"))).toBe(grid);
   expect(screen.getByLabelText("Search artworks")).toHaveProp("value", "monet");
-  expect(scrollViewHolding(screen.getByRole("button", { name: "Not on Wall" }))).toBe(grid);
+  expect(scrollViewHolding(screen.getByRole("button", { name: "Filter & Sort" }))).toBe(grid);
 });
 
 it("keeps review, clear and add working after enlarging landscape text", async () => {
@@ -157,8 +157,13 @@ it("keeps selections across searches, visit filters, sorting, and review", async
   await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
   await fireEvent.changeText(screen.getByLabelText("Search artworks"), "monet");
   expect(screen.queryByRole("checkbox", { name: "Sunflowers" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Filter & Sort" }));
   await fireEvent.press(screen.getByRole("button", { name: "Orsay · Sep 20, 2026" }));
   await fireEvent.press(screen.getByRole("button", { name: "Title" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Show 1 artwork" }));
+  expect(screen.getByRole("button", { name: "Filter & Sort" })).toHaveAccessibilityValue({
+    text: "Not on Wall, Orsay · Sep 20, 2026, Sort by Title",
+  });
   await fireEvent.press(screen.getByRole("checkbox", { name: "Water Lilies" }));
   await fireEvent.press(screen.getByRole("button", { name: "Review selected artworks" }));
   expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
@@ -169,6 +174,29 @@ it("keeps selections across searches, visit filters, sorting, and review", async
   expect(screen.getByRole("checkbox", { name: "Water Lilies" })).toBeChecked();
   await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
   expect(onAdd).toHaveBeenLastCalledWith(["b"]);
+});
+
+it("discards uncommitted filters and applies a reset without losing the selection", async () => {
+  await render(<Picker />);
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
+  await press("Filter & Sort");
+  await press("Orsay · Sep 20, 2026");
+  expect(screen.getByRole("button", { name: "Show 1 artwork" })).toBeEnabled();
+  await press("Close");
+  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
+  await press("Filter & Sort");
+  expect(screen.getByRole("button", { name: "All Visits" })).toBeSelected();
+  await press("Orsay · Sep 20, 2026");
+  await press("Show 1 artwork");
+  expect(screen.queryByRole("checkbox", { name: "Sunflowers" })).toBeNull();
+  await press("Filter & Sort");
+  await press("Reset");
+  await press("Show 2 artworks");
+  expect(screen.getByRole("button", { name: "Filter & Sort" })).toHaveAccessibilityValue({
+    text: "Not on Wall, All Visits, Sort by Recently Saved",
+  });
+  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
 });
 
 it("searches artworks beyond the initially rendered rows", async () => {
@@ -190,10 +218,32 @@ it("hides hung artworks by default and prevents adding hung or unsynced artworks
     />,
   );
   expect(screen.queryByRole("checkbox", { name: "Sunflowers" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Filter & Sort" }));
   await fireEvent.press(screen.getByRole("button", { name: "All Artworks" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Show 3 artworks" }));
   expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "New painting" })).toBeDisabled();
+});
+
+it("resets a search and visit with zero matches to the available library", async () => {
+  await render(<Picker pieces={[{ saveLocalId: "b" } as WallPiece]} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+  await fireEvent.changeText(screen.getByLabelText("Search artworks"), "water");
+  await press("Filter & Sort");
+  await press("Orsay · Sep 20, 2026");
+  await press("Show 0 artworks");
+  await press("Reset search and filters");
+  expect(screen.getByLabelText("Search artworks")).toHaveProp("value", "");
+  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeEnabled();
+  expect(screen.queryByRole("checkbox", { name: "Water Lilies" })).toBeNull();
+});
+
+it("offers the complete library when every work is already hung", async () => {
+  await render(<Picker pieces={works.map((work) => ({ saveLocalId: work.localId }) as WallPiece)} />);
+  await fireEvent.press(screen.getByRole("button", { name: "Show all artworks" }));
+  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Water Lilies" })).toBeDisabled();
 });
 
 it("clears selection from review without changing the library filters", async () => {
@@ -202,7 +252,7 @@ it("clears selection from review without changing the library filters", async ()
   await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
   await fireEvent.press(screen.getByRole("button", { name: "Review selected artworks" }));
   await fireEvent.press(screen.getByRole("button", { name: "Clear selection" }));
-  expect(screen.getByText("No artworks selected")).toBeOnTheScreen();
+  expect(screen.getByText("No artworks selected.")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Add artworks to wall" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Library" }));
   expect(screen.getByLabelText("Search artworks")).toHaveProp("value", "sunflowers");
@@ -226,7 +276,7 @@ it("offers recovery when the artwork library could not load", async () => {
     />,
   );
   expect(screen.getByRole("alert")).toHaveTextContent(/Your collection could not load/);
-  expect(screen.queryByText("No saved artworks yet")).toBeNull();
+  expect(screen.queryByText("No saved artworks yet.")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(retry).toHaveBeenCalledTimes(1);
 });

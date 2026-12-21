@@ -3,14 +3,18 @@ import { useRef, type ReactElement, type ReactNode } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { wallpaperStyle } from "@/components/collection/wallpaper";
+import { WallFrame } from "@/components/collection/wall-frame";
+import { wallpaperInk, wallpaperStyle } from "@/components/collection/wallpaper";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Colors, Gallery, Spacing } from "@/constants/theme";
+import { Colors, Spacing } from "@/constants/theme";
 import { safeAreaBleed, useSafeAreaWidth } from "@/lib/ui/safe-area";
-import { isLightWall, type Wallpaper } from "@/lib/wall/wall-layout";
+import type { Wallpaper } from "@/lib/wall/wall-layout";
+import { FULL_FRAME_WIDTH, wallFrameInset, type WallFrame as Frame } from "@/shared/wall/frames";
 
-const ART_HEIGHT = 200;
+const VISIT_FRAMES = ["oak", "gilt", "walnut", "mat"] as const;
+const ART_HEIGHT = 164;
+const PREVIEW_HEIGHT = 130;
 const MIN_PIECE_WIDTH = 120;
 
 export type BandArtwork = {
@@ -27,6 +31,7 @@ export type BandArtwork = {
 /** A visit's artworks hung in one row on its wallpaper, with wall labels; the row scrolls sideways. */
 export function ArtBand({
   wallpaper,
+  inset = 0,
   artworks,
   accessory,
   footer,
@@ -35,6 +40,8 @@ export function ArtBand({
   onOffsetChange,
 }: {
   wallpaper: Wallpaper;
+  /** Horizontal gutter of the compact sharing preview. The published band runs to the screen edges. */
+  inset?: number;
   artworks: BandArtwork[];
   accessory?: ReactNode;
   footer?: ReactElement;
@@ -46,10 +53,12 @@ export function ArtBand({
   const restoring = useRef(initialOffset ?? 0);
   const width = useSafeAreaWidth();
   const insets = useSafeAreaInsets();
-  const band = safeAreaBleed(styles.track, insets);
-  const labelColor = isLightWall(wallpaper.color) ? Gallery.ink : Gallery.paper;
+  const band = inset
+    ? { style: undefined, contentContainerStyle: styles.preview }
+    : safeAreaBleed(styles.track, insets);
+  const labelColor = wallpaperInk(wallpaper.color);
   // A wide artwork stops short of the screen edge so the next one still peeks in.
-  const maxWidth = width - 2 * Spacing.content - 48;
+  const maxWidth = Math.max(MIN_PIECE_WIDTH, width - 2 * (Spacing.content + inset) - 48);
   return (
     <View style={[wallpaperStyle(wallpaper), band.style]}>
       <FlatList
@@ -76,11 +85,21 @@ export function ArtBand({
         onEndReachedThreshold={0.5}
         ListFooterComponent={footer}
         ListFooterComponentStyle={styles.footer}
-        renderItem={({ item }) => <BandPiece artwork={item} maxWidth={maxWidth} labelColor={labelColor} />}
+        renderItem={({ item, index }) => (
+          <BandPiece
+            artwork={item}
+            frame={VISIT_FRAMES[index % VISIT_FRAMES.length]}
+            maxWidth={maxWidth}
+            labelColor={inset ? undefined : labelColor}
+          />
+        )}
       />
       {accessory && (
         // The wallpaper runs to the screen edges; controls laid over it stay inside the safe area.
-        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left: insets.left, right: insets.right }]}>
+        <View
+          pointerEvents="box-none"
+          style={[StyleSheet.absoluteFill, { left: inset ? 0 : insets.left, right: inset ? 0 : insets.right }]}
+        >
           {accessory}
         </View>
       )}
@@ -88,21 +107,37 @@ export function ArtBand({
   );
 }
 
-function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; maxWidth: number; labelColor: string }) {
+function BandPiece({
+  artwork,
+  frame,
+  maxWidth,
+  labelColor,
+}: {
+  artwork: BandArtwork;
+  frame: Frame;
+  maxWidth: number;
+  labelColor?: string;
+}) {
   const { title, onPress, photoCount = 1 } = artwork;
   const artist = artwork.artist || "Artist unknown";
   const photos = photoCount > 1 ? `, ${photoCount} photos` : "";
   const ratio = artwork.aspect && Number.isFinite(artwork.aspect) && artwork.aspect > 0 ? artwork.aspect : 1;
-  const width = Math.min(ART_HEIGHT * ratio, maxWidth);
-  const size = { width, height: width / ratio };
+  const height = labelColor ? ART_HEIGHT : PREVIEW_HEIGHT;
+  // Below FULL_FRAME_WIDTH the border is proportional to the outside width, not the photo.
+  const border = 2 * wallFrameInset(frame, FULL_FRAME_WIDTH);
+  const full = (height - border) * ratio + border;
+  const scaled = (height * ratio) / (1 + ((ratio - 1) * border) / FULL_FRAME_WIDTH);
+  const width = Math.min(maxWidth, full >= FULL_FRAME_WIDTH ? full : scaled);
+  const inset = wallFrameInset(frame, width);
+  const size = { width: width - 2 * inset, height: (width - 2 * inset) / ratio };
   const style = { width: Math.max(width, MIN_PIECE_WIDTH) };
   const content = (
     <>
-      <View style={styles.hanging}>
-        <View style={[styles.print, size]}>
+      <View style={{ height, justifyContent: "center" }}>
+        <WallFrame frame={frame} width={width} height={size.height + 2 * inset}>
           {artwork.renderImage(size)}
           {photoCount > 1 && (
-            <View style={styles.stack}>
+            <View style={[styles.stack, { top: inset + 6, right: inset + 6 }]}>
               <Image
                 source="sf:square.fill.on.square.fill"
                 tintColor={Colors.light.overlayText}
@@ -111,12 +146,14 @@ function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; ma
               />
             </View>
           )}
+        </WallFrame>
+      </View>
+      {labelColor && (
+        <View style={styles.label}>
+          <Text style={[styles.artist, { color: labelColor }]}>{artist}</Text>
+          <Text style={[styles.title, { color: labelColor }]}>{title}</Text>
         </View>
-      </View>
-      <View style={styles.label}>
-        <Text style={[styles.artist, { color: labelColor }]}>{artist}</Text>
-        <Text style={[styles.title, { color: labelColor }]}>{title}</Text>
-      </View>
+      )}
     </>
   );
   return onPress ? (
@@ -137,19 +174,11 @@ function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; ma
 }
 
 const styles = StyleSheet.create({
-  track: { gap: 28, paddingHorizontal: Spacing.content, paddingTop: 28, paddingBottom: 20 },
+  track: { gap: 22, paddingHorizontal: Spacing.content, paddingTop: 22, paddingBottom: 17 },
+  preview: { gap: Spacing.content, padding: Spacing.content },
   footer: { height: ART_HEIGHT, justifyContent: "center" },
-  hanging: { height: ART_HEIGHT, justifyContent: "center" },
-  print: {
-    boxShadow: [
-      { offsetX: 1, offsetY: 2, blurRadius: 2, color: "rgba(27,20,12,0.22)" },
-      { offsetX: 2, offsetY: 5, blurRadius: 7, color: "rgba(27,20,12,0.18)" },
-    ],
-  },
   stack: {
     position: "absolute",
-    top: 6,
-    right: 6,
     width: 22,
     height: 22,
     borderRadius: 11,
@@ -159,6 +188,6 @@ const styles = StyleSheet.create({
   },
   stackSymbol: { width: 12, height: 12 },
   label: { marginTop: 12, gap: 2 },
-  artist: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
-  title: { fontSize: 12, lineHeight: 16 },
+  artist: { fontSize: 13, lineHeight: 17, fontWeight: "600" },
+  title: { fontSize: 13, lineHeight: 17 },
 });

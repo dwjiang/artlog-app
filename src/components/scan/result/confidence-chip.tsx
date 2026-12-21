@@ -1,7 +1,7 @@
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { formatConfidence } from "@/lib/result/confidence";
 import type { ResultKind } from "@/lib/result/state";
 
@@ -12,7 +12,7 @@ export const CONFIDENCE_LABELS: Partial<Record<ResultKind, string>> = {
   confident: "Match",
   soft: "Maybe",
   unidentified: "Unidentified",
-  unsupported: "Update required",
+  unsupported: "Identification unavailable",
   failed: "Identification failed",
 };
 // A confirmed card names the work from the owner's details, so its chip says where they came from.
@@ -69,17 +69,25 @@ export function StatusChip({
   tone?: Tone;
   style?: StyleProp<ViewStyle>;
 }) {
+  const textStyle =
+    tone === "match"
+      ? styles.matchText
+      : tone === "soft"
+        ? styles.softText
+        : tone === "failed"
+          ? styles.failed
+          : undefined;
   return (
     <View
       accessible
       accessibilityLabel={detail ? `${label}, ${detail}` : label}
       style={[styles.chip, tone === "match" && styles.match, tone === "soft" && styles.soft, style]}
     >
-      <ThemedText type="smallBold" style={tone === "failed" ? styles.failed : undefined}>
+      <ThemedText type="smallBold" style={textStyle}>
         {label}
       </ThemedText>
       {detail && (
-        <ThemedText type="small" style={styles.confidence}>
+        <ThemedText type="small" style={[styles.confidence, textStyle]}>
           {detail}
         </ThemedText>
       )}
@@ -96,11 +104,13 @@ const styles = StyleSheet.create({
     gap: Spacing.one,
     paddingHorizontal: Spacing.compact,
     paddingVertical: Spacing.one,
-    borderRadius: 3,
+    borderRadius: Radius.full,
     backgroundColor: Gallery.fill,
   },
   match: { backgroundColor: Gallery.highlight },
-  soft: { backgroundColor: "#FFF0D5", borderColor: "#C68A24" },
+  matchText: { color: Gallery.accent },
+  soft: { backgroundColor: Gallery.pastels.butter.ground },
+  softText: { color: Gallery.warning },
   failed: { color: Gallery.destructive },
   confidence: { fontVariant: ["tabular-nums"] },
 });

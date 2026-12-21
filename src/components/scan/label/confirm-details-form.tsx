@@ -6,7 +6,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SourceChip } from "@/components/scan/result/source-chip";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, Radius, Spacing } from "@/constants/theme";
 import { toConfirmedFields, type LabelFormState } from "@/lib/label/fields";
 
 import type { LabelFieldName, LabelWarning } from "../../../../convex/lib/validators";
@@ -101,10 +101,13 @@ export function ConfirmDetailsForm({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: Spacing.content, gap: Spacing.three },
+  content: { ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five },
   source: {
     alignSelf: "flex-start",
-    padding: 6,
+    paddingVertical: Spacing.one,
+    paddingHorizontal: Spacing.compact,
+    borderRadius: Radius.full,
+    overflow: "hidden",
     backgroundColor: Gallery.highlight,
     color: Gallery.accent,
   },

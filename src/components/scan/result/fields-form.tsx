@@ -1,8 +1,8 @@
-import { StyleSheet, View } from "react-native";
+import { useRef, useState } from "react";
+import { View } from "react-native";
 
-import { FieldInput } from "@/components/scan/field-input";
-import { ThemedText } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { FieldInput, type FieldInputRef } from "@/components/scan/field-input";
+import { GroupedPanel, Spacing } from "@/constants/theme";
 import { SNAPSHOT_FIELDS, type SnapshotDraft, type SnapshotField } from "@/lib/result/snapshot";
 import { LIMITS } from "@/shared/journal/limits";
 
@@ -15,35 +15,66 @@ export const FIELD_LABELS: Record<SnapshotField, string> = {
 };
 
 export type FieldsFormProps = {
-  draft: SnapshotDraft;
+  inputRef?: (field: SnapshotField, input: FieldInputRef | null) => void;
+  draft: Omit<SnapshotDraft, "institution"> & { institution?: string };
+  maxLength?: number;
   editable: boolean;
   onChange: (field: SnapshotField, value: string) => void;
+  onFocus?: () => void;
 };
 
-/** Every suggested field is editable before saving; the parent owns the draft. */
-export function FieldsForm({ draft, editable, onChange }: FieldsFormProps) {
+export function useFieldsForm<T extends FieldsFormProps["draft"]>(initial: T, onEdit?: (draft: T) => void) {
+  const [draft, setDraft] = useState(initial);
+  const inputs = useRef<Partial<Record<SnapshotField, FieldInputRef | null>>>({});
+  function update(next: T) {
+    setDraft(next);
+    onEdit?.(next);
+  }
+  function inputRef(field: SnapshotField, input: FieldInputRef | null) {
+    inputs.current[field] = input;
+  }
+  function onChange(field: SnapshotField, value: string) {
+    update({ ...draft, [field]: value });
+  }
+  // Toolbar actions can run before SwiftUI delivers the last change or blur.
+  function readDraft() {
+    const latest = { ...draft };
+    for (const field of SNAPSHOT_FIELDS) {
+      const input = inputs.current[field];
+      if (input) latest[field] = input.getText();
+    }
+    if (SNAPSHOT_FIELDS.some((field) => latest[field] !== draft[field])) update(latest);
+    return latest;
+  }
+  return { draft, readDraft, formProps: { draft, inputRef, onChange } };
+}
+
+export function FieldsForm({
+  inputRef,
+  draft,
+  editable,
+  onChange,
+  onFocus,
+  maxLength = LIMITS.typedDetail,
+}: FieldsFormProps) {
+  const fields = SNAPSHOT_FIELDS.filter((field) => draft[field] !== undefined);
   return (
-    <View style={styles.form}>
-      {SNAPSHOT_FIELDS.map((field) => (
-        <View key={field} style={styles.field}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {FIELD_LABELS[field]}
-          </ThemedText>
-          <FieldInput
-            label={FIELD_LABELS[field]}
-            defaultValue={draft[field]}
-            editable={editable}
-            autoCapitalize={field === "date" ? "none" : "words"}
-            maxLength={LIMITS.typedDetail}
-            onChangeText={(value) => onChange(field, value)}
-          />
-        </View>
+    <View style={{ ...GroupedPanel, paddingVertical: Spacing.one }}>
+      {fields.map((field, index) => (
+        <FieldInput
+          key={field}
+          ref={(input) => inputRef?.(field, input)}
+          label={FIELD_LABELS[field]}
+          variant="row"
+          last={index === fields.length - 1}
+          defaultValue={draft[field] ?? ""}
+          editable={editable}
+          autoCapitalize={field === "date" ? "none" : "words"}
+          maxLength={maxLength}
+          onFocus={onFocus}
+          onChangeText={(value) => onChange(field, value)}
+        />
       ))}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  form: { gap: Spacing.three },
-  field: { gap: Spacing.one },
-});

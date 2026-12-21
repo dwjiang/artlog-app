@@ -203,7 +203,7 @@ function PickerSheet({
 }
 
 const styles = StyleSheet.create({
-  sheet: { flex: 1, backgroundColor: Gallery.paper },
+  sheet: { flex: 1, backgroundColor: Gallery.groupedBackground },
   bar: { paddingHorizontal: Spacing.content, paddingTop: Spacing.compact },
   content: { paddingHorizontal: Spacing.content, gap: Spacing.four },
   preview: { alignItems: "center", gap: Spacing.two, paddingTop: Spacing.two },

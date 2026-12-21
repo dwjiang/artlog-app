@@ -12,7 +12,7 @@ import { ScrollView, View } from "react-native";
 import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
-import { Gallery, PinnedFooterBorder } from "@/constants/theme";
+import { Gallery, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import { useFittedSheetHeight } from "@/hooks/use-fitted-sheet";
 
 export function WallSheet({
@@ -24,6 +24,7 @@ export function WallSheet({
   onDismissed,
   presented = true,
   size = "fit",
+  grouped = false,
   scrollAll = false,
   dismissDisabled = false,
 }: {
@@ -35,6 +36,7 @@ export function WallSheet({
   onDismiss: () => void;
   /** `fit` sizes the sheet to its header, children and footer; `large` leaves layout and scrolling to the children. */
   size?: "fit" | "large";
+  grouped?: boolean;
   /** `presented={false}` animates the sheet out while it stays mounted; `onDismissed` fires once the presentation has fully ended. */
   presented?: boolean;
   onDismissed?: () => void;
@@ -47,7 +49,7 @@ export function WallSheet({
   const heading = (
     <View onLayout={fitted.onHeaderLayout}>
       {header ?? (
-        <View style={styles.sheetHeader}>
+        <View style={[styles.sheetHeader, grouped && styles.groupedHeader]}>
           <Text variant="section" accessibilityRole="header" style={styles.sheetTitle}>
             {title}
           </Text>
@@ -75,7 +77,7 @@ export function WallSheet({
             frame({ maxWidth: Infinity, alignment: "topLeading" }),
             presentationDragIndicator("visible"),
             presentationDetents([!fit ? "large" : fitted.height ? { height: fitted.height } : "medium"]),
-            presentationBackground(Gallery.paper),
+            presentationBackground(grouped ? Gallery.groupedBackground : Gallery.paper),
             interactiveDismissDisabled(dismissDisabled),
           ]}
         >
@@ -118,5 +120,6 @@ const styles = {
     borderBottomWidth: 0.5,
     borderColor: Gallery.separator,
   },
+  groupedHeader: { paddingHorizontal: Spacing.three, borderBottomWidth: 0 },
   sheetTitle: { flex: 1, color: Gallery.ink },
 };

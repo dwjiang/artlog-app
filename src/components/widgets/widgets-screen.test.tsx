@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { Dimensions } from "react-native";
 
 import type { WidgetSettings } from "@/lib/widgets/widget-settings";
 
@@ -94,6 +95,39 @@ it("selects the actual visit or artwork and returns to the editor", async () => 
     source: { kind: "artwork", id: "monet" },
   });
   expect(screen.getByRole("button", { name: "Artwork source, One artwork · Water Lilies" })).toBeOnTheScreen();
+});
+
+it("returns from an empty visit or artwork picker without changing the source", async () => {
+  mockEmpty = true;
+  await render(<WidgetsScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: /^Artwork source,/ }));
+  await fireEvent.press(screen.getByRole("button", { name: /^A visit,/ }));
+  expect(screen.getByRole("header", { name: "No visits with saved artwork yet." })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Back to artwork source" }));
+  await fireEvent.press(screen.getByRole("button", { name: /^One artwork,/ }));
+  expect(screen.getByRole("header", { name: "No saved artworks yet." })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Back to artwork source" }));
+  expect(screen.getByRole("header", { name: "Artwork Source" })).toBeOnTheScreen();
+  expect(mockUpdate).not.toHaveBeenCalled();
+});
+
+it("fills the sheet with three swatches across, or two at larger text sizes", async () => {
+  const window = Dimensions.get("window");
+  const phone = { width: 402, height: 874, scale: 3, fontScale: 1 };
+  const swatches = () => screen.getAllByRole("button", { name: / background$/ });
+  try {
+    Dimensions.set({ window: phone });
+    await render(<WidgetsScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: /^Widget color,/ }));
+    await fireEvent(swatches()[0], "layout", { nativeEvent: { layout: { width: 380, height: 600 } } });
+    // 312 points inside the sheet gutters and panel padding, with 12 between swatches.
+    expect(swatches()).toHaveLength(6);
+    for (const swatch of swatches()) expect(swatch.parent).toHaveStyle({ width: 96 });
+    await act(() => Dimensions.set({ window: { ...phone, fontScale: 1.6 } }));
+    for (const swatch of swatches()) expect(swatch.parent).toHaveStyle({ width: 150 });
+  } finally {
+    await act(() => Dimensions.set({ window }));
+  }
 });
 
 it("updates the preset color and frame, disabling width when unframed", async () => {

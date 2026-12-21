@@ -71,39 +71,32 @@ export function sectionWorksByArtist<T extends ArtistWork>(works: T[], columns: 
   return [...sections].map(([title, data]) => ({ key: title, title, data }));
 }
 
-export function libraryArtworks(
-  works: SavedWork[],
-  {
-    search,
-    sort,
-    visit,
-    notOnWall,
-    hungIds,
-  }: {
-    search: string;
-    sort: ArtworkSort;
-    visit?: LibraryVisit;
-    notOnWall: boolean;
-    hungIds: Set<string>;
-  },
-) {
+type LibraryFilter = {
+  search: string;
+  visit?: LibraryVisit;
+  notOnWall: boolean;
+  hungIds: Set<string>;
+};
+
+export function matchingLibraryArtworks(works: SavedWork[], { search, visit, notOnWall, hungIds }: LibraryFilter) {
   const term = normalizeSearch(search);
   const visitIds = visit && new Set(visit.works.map((work) => work.localId));
-  return works
-    .filter(
-      (work) =>
-        work.deletedAt === null
-        && (!notOnWall || !hungIds.has(work.localId))
-        && (!visit || visitIds!.has(work.localId) || work.visitLocalId === visit.localId)
-        && (!term || matchesSearch([work.title, work.artist], term)),
-    )
-    .sort((a, b) =>
-      sort === "artist"
-        ? compareByArtist(a, b)
-        : (sort === "recent"
-            ? b.savedAt - a.savedAt
-            : a.title.localeCompare(b.title, undefined, { sensitivity: "base" })) || a.localId.localeCompare(b.localId),
-    );
+  return works.filter(
+    (work) =>
+      work.deletedAt === null
+      && (!notOnWall || !hungIds.has(work.localId))
+      && (!visit || visitIds!.has(work.localId) || work.visitLocalId === visit.localId)
+      && (!term || matchesSearch([work.title, work.artist], term)),
+  );
+}
+
+export function libraryArtworks(works: SavedWork[], { sort, ...filter }: LibraryFilter & { sort: ArtworkSort }) {
+  return matchingLibraryArtworks(works, filter).sort((a, b) =>
+    sort === "artist"
+      ? compareByArtist(a, b)
+      : (sort === "recent" ? b.savedAt - a.savedAt : a.title.localeCompare(b.title, undefined, { sensitivity: "base" }))
+        || a.localId.localeCompare(b.localId),
+  );
 }
 
 export function canHangArtwork(work: SavedWork, signedIn: boolean) {
