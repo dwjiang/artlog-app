@@ -295,7 +295,6 @@ export function ScanScreen() {
         >
           <Sentry.Mask style={StyleSheet.absoluteFill}>
             <TapToFocusCamera
-              device="back"
               orientationSource="custom"
               resizeMode="cover"
               isActive={cameraActive}

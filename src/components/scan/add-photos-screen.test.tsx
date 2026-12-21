@@ -52,6 +52,7 @@ jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
 let mockCameraAccess = true;
 let mockCameraProps: { onStarted: () => void; onError: (error: Error) => void } | undefined;
 jest.mock("react-native-vision-camera", () => ({
+  useCameraDevices: () => [],
   Camera: (props: NonNullable<typeof mockCameraProps>) => {
     mockCameraProps = props;
     return null;

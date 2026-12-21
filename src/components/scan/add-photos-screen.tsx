@@ -424,7 +424,6 @@ function PhotoSession({
         >
           <Sentry.Mask style={styles.camera}>
             <TapToFocusCamera
-              device="back"
               outputs={[output]}
               isActive={active}
               resizeMode="cover"
