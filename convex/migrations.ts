@@ -2,6 +2,8 @@ import { Migrations, type MigrationFunctionReference } from "@convex-dev/migrati
 import { getFunctionName } from "convex/server";
 import { v } from "convex/values";
 
+import { pickBySeed } from "../shared/pick-by-seed";
+import { STARTER_WALLS } from "../shared/wall/defaults";
 import { components, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
 import { internalAction, internalQuery, type MutationCtx } from "./_generated/server";
@@ -11,9 +13,17 @@ import { reportBackendError } from "./lib/observability";
 // Migrations write through the trigger-installing wrapper, so derived fields stay current.
 export const migrations = new Migrations<DataModel>(components.migrations, { internalMutation });
 
+// Posts published without a wallpaper get a starter look, as new posts do. A color with no pattern is a chosen plain wall.
+export const backfillVisitWallpapers = migrations.define({
+  table: "sharedVisits",
+  // Post triggers reread the post and its visit, each of which can carry a full-length note.
+  batchSize: 25,
+  migrateOne: (_, post) => (post.color === undefined ? { ...pickBySeed(post.postId, STARTER_WALLS) } : undefined),
+});
+
 // Every production deploy runs these in order once its functions are live; a finished migration never runs again.
 // Define each migration in this module and append it here; see docs/operations/production.md.
-export const deployMigrations: MigrationFunctionReference[] = [];
+export const deployMigrations: MigrationFunctionReference[] = [internal.migrations.backfillVisitWallpapers];
 
 const pollMs = 60_000;
 

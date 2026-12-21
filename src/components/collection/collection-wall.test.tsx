@@ -19,8 +19,8 @@ import { switchOwner } from "@/lib/account/owner-store";
 import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collection/pending-removals";
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
-import { wallAspect, type WallArrangement, type WallPiece } from "@/lib/wall/wall-layout";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
+import { wallAspect, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
 import { CollectionScreen } from "./collection-screen";

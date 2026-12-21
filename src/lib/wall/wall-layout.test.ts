@@ -2,15 +2,13 @@ import {
   arrangeWall,
   constrainLayout,
   constrainWallPiece,
-  dropWallPiece,
-  nextWallLayout,
-  removeWallPiece,
-  resizeWallLayout,
   wallBottom,
   wallPieceBounds,
   type WallArrangement,
   type WallPiece,
-} from "./wall-layout";
+} from "@/shared/wall/arrangement";
+
+import { dropWallPiece, nextWallLayout, removeWallPiece, resizeWallLayout } from "./wall-layout";
 
 const piece = (width: number, height: number): WallPiece => ({
   localId: "one",

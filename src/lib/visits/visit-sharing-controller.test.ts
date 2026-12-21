@@ -1,14 +1,19 @@
 import { waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
+import { upsertFromRemote } from "@/db/repos/saved-works";
 import { upsertVisitsFromRemote } from "@/db/repos/visits";
 import { captureOwner, subscribeOwner, switchOwner } from "@/lib/account/owner-store";
+import { onCollectionChange } from "@/lib/account/sync-events";
+import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 import { STARTER_WALLS } from "@/shared/wall/defaults";
 
 import { createVisitSharingController } from "./visit-sharing-controller";
 import type { ShareState, VisitSharingTransport } from "./visit-sharing-transport";
 
+jest.mock("@/db/repos/saved-works", () => ({ upsertFromRemote: jest.fn(async () => []) }));
+jest.mock("@/lib/files/unreferenced-photos", () => ({ removeUnreferencedPhotos: jest.fn(async () => {}) }));
 jest.mock("@/db/repos/visits", () => ({ upsertVisitsFromRemote: jest.fn(async () => {}) }));
 jest.mock("@/lib/observability", () => ({
   reportError: jest.fn(),
@@ -427,6 +432,83 @@ it("starts from the visit's audience and posts the one chosen", async () => {
     expect.anything(),
   );
   expect(upsertVisitsFromRemote).toHaveBeenCalledWith([updatedVisit], "account:a");
+});
+
+it("posts the frames picked for shared artworks and keeps them with the saved artworks", async () => {
+  await controller.load();
+  expect(controller.getSnapshot().draft?.frames).toBeUndefined();
+  const frames = [
+    { saveLocalId: "save-0", expectedFrame: "white" as const, frame: "carved-leaf" as const },
+    { saveLocalId: "save-1", expectedFrame: "black" as const, frame: "mat" as const },
+  ];
+  controller.edit({ frames });
+  // An artwork left out of the post takes its frame with it.
+  controller.edit({ saveLocalIds: ["save-0", "save-2"] });
+  const updatedSaves = [{ localId: "save-0", frame: "carved-leaf" }];
+  transport.publish.mockResolvedValueOnce({ ...initial, updatedSaves });
+  jest.mocked(upsertFromRemote).mockResolvedValueOnce(["old-crop.jpg"]);
+  expect(await controller.publish(undefined, ["save-0", "save-2"])).toBe("published");
+  expect(transport.publish).toHaveBeenCalledWith(expect.objectContaining({ frames: [frames[0]] }), expect.anything());
+  expect(upsertFromRemote).toHaveBeenCalledWith(updatedSaves, "account:a");
+  expect(removeUnreferencedPhotos).toHaveBeenCalledWith(["old-crop.jpg"]);
+  // The frames now belong to the artworks, so the next update doesn't send them again.
+  expect(controller.getSnapshot().draft?.frames).toBeUndefined();
+});
+
+it("does not reframe the wall for an artwork whose lead photo no longer shows the crop", async () => {
+  await controller.load();
+  const keep = { saveLocalId: "save-1", expectedFrame: "black" as const, frame: "mat" as const };
+  controller.edit({
+    frames: [{ saveLocalId: "save-0", expectedFrame: "white" as const, frame: "black" }, keep],
+    photoSelections: [{ saveLocalId: "save-0", photoLocalIds: ["full", "detail"] }],
+  });
+  controller.edit({ photoSelections: [{ saveLocalId: "save-0", photoLocalIds: ["detail"] }] });
+  await controller.publish(undefined, ["save-1"]);
+  expect(transport.publish).toHaveBeenCalledWith(expect.objectContaining({ frames: [keep] }), expect.anything());
+});
+
+it.each([
+  ["crop_changed", "photo changed"],
+  ["frame_changed", "frame changed"],
+])("refreshes after %s and drops only the stale frame before a retry", async (reason, message) => {
+  await controller.load();
+  const keep = { saveLocalId: "save-1", expectedFrame: "black" as const, frame: "mat" as const };
+  controller.edit({ frames: [{ saveLocalId: "save-0", expectedFrame: "white" as const, frame: "oak" }, keep] });
+  const sync = jest.fn();
+  const unsubscribe = onCollectionChange(sync);
+  transport.publish.mockRejectedValueOnce(new ConvexError({ code: "conflict", reason, saveLocalId: "save-0" }));
+  const result = await controller.publish(undefined, ["save-0", "save-1"]);
+  unsubscribe();
+  expect(result).toBe("failed");
+  expect(sync).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot()).toMatchObject({
+    error: expect.stringContaining(message),
+    draft: { frames: [keep] },
+  });
+  expect(await controller.publish(undefined, ["save-0", "save-1"])).toBe("published");
+  expect(transport.publish).toHaveBeenLastCalledWith(expect.objectContaining({ frames: [keep] }), expect.anything());
+});
+
+it("keeps an oversized frame draft and explains how to reduce it", async () => {
+  await controller.load();
+  const frames = [{ saveLocalId: "save-0", expectedFrame: "white" as const, frame: "oak" as const }];
+  controller.edit({ frames });
+  transport.publish.mockRejectedValueOnce(new ConvexError({ code: "batch_too_large" }));
+  expect(await controller.publish(undefined, ["save-0"])).toBe("failed");
+  expect(controller.getSnapshot()).toMatchObject({
+    draft: { frames },
+    error: expect.stringContaining("fewer artworks"),
+  });
+  expect(reportError).not.toHaveBeenCalled();
+});
+
+it("keeps a successful post when this phone can't store its frames", async () => {
+  const failure = new Error("Storage unavailable");
+  jest.mocked(upsertFromRemote).mockRejectedValueOnce(failure);
+  await controller.load();
+  transport.publish.mockResolvedValueOnce({ ...initial, updatedSaves: [{ localId: "save-0" }] });
+  expect(await controller.publish()).toBe("published");
+  expect(reportError).toHaveBeenCalledWith(failure, "visit.publish.frames");
 });
 
 it("does not replace a freshly narrowed audience without warning", async () => {

@@ -202,11 +202,25 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
             .run();
         }
-        if (existing.syncedAt === null || !isNewer(row, existing)) continue;
+        // An acknowledgement stamps syncedAt before the matching page brings the frame.
+        const frameChange =
+          row.updatedAt >= (existing.syncedAt ?? 0) && row.updatedAt > (existing.frameSyncedAt ?? -1)
+            ? { frame: row.frame ?? null, frameSyncedAt: row.updatedAt }
+            : undefined;
+        if (existing.syncedAt === null || !isNewer(row, existing)) {
+          if (frameChange) {
+            tx.update(savedWorks)
+              .set(frameChange)
+              .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
+              .run();
+          }
+          continue;
+        }
         // Optional snapshot fields arrive absent when cleared; drizzle skips undefined in SET, so write nulls explicitly.
         tx.update(savedWorks)
           .set({
             ...row.snapshot,
+            ...frameChange,
             date: row.snapshot.date ?? null,
             medium: row.snapshot.medium ?? null,
             institution: row.snapshot.institution ?? null,
@@ -238,6 +252,8 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             cropStorageId: row.cropStorageId,
             cropPhotoLocalId: row.cropPhotoLocalId,
             photoUpdatedAt: row.photoUpdatedAt ?? 0,
+            frame: row.frame,
+            frameSyncedAt: row.updatedAt,
           })
           .run();
       }

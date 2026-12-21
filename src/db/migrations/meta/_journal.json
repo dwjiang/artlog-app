@@ -99,6 +99,20 @@
       "when": 1793268844398,
       "tag": "0013_model-crop-geometry",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797824724771,
+      "tag": "0014_artwork-frame",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797831179793,
+      "tag": "0015_artwork-frame-sync",
+      "breakpoints": true
     }
   ]
 }

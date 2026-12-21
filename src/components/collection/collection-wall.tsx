@@ -26,19 +26,12 @@ import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
-import {
-  arrangeWall,
-  isLightWall,
-  nextWallLayout,
-  removeWallPiece,
-  type WallArrangement,
-  type WallDraft,
-  type Wallpaper,
-} from "@/lib/wall/wall-layout";
+import { isLightWall, nextWallLayout, removeWallPiece, type WallDraft, type Wallpaper } from "@/lib/wall/wall-layout";
 import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
+import { arrangeWall, type WallArrangement } from "@/shared/wall/arrangement";
 import { DEFAULT_WALL_COLOR } from "@/shared/wall/defaults";
-import { startingFrame } from "@/shared/wall/starting-frame";
+import { savedFrame } from "@/shared/wall/starting-frame";
 
 import { WallBackdrop } from "./collection-tabs";
 import { CollectionWallEmpty } from "./collection-wall-empty";
@@ -286,7 +279,7 @@ export function CollectionWallContent({
         }
         const placementId = randomUUID();
         firstPlacement ??= placementId;
-        const layout = nextWallLayout(nextPieces, startingFrame(selection.savedAt), width || undefined);
+        const layout = nextWallLayout(nextPieces, savedFrame(selection), width || undefined);
         const photoLocalId = selectArtworkPhotos(localId)
           .all()
           .find((photo) => photo.kind !== "label")?.localId;

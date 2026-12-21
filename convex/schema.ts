@@ -5,6 +5,7 @@ import { v } from "convex/values";
 import { albumPhoto, albumEncounter } from "../shared/collection/album";
 import { journalOwner, journalVisit, journalSave } from "../shared/journal/contracts";
 import {
+  frame,
   wallLayout,
   wallPattern,
   relationshipState,
@@ -831,6 +832,8 @@ export default defineSchema({
   collections: defineTable({
     ...journalSave.omit("note").fields,
     owner: journalOwner,
+    // Absent until its owner picks one; a frame on the owner's wall takes precedence while the artwork hangs there.
+    frame: v.optional(frame),
     cropStorageId: v.optional(v.id("files")),
     cropPhotoLocalId: v.optional(v.string()),
     cropWidth: v.optional(v.number()),

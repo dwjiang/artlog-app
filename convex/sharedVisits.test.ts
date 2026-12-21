@@ -6,6 +6,7 @@ import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { MAX_MENTIONS } from "../shared/social/mentions";
 import { DEFAULT_WALL_COLOR } from "../shared/wall/defaults";
 import { api, internal } from "./_generated/api";
+import { fileStorage } from "./lib/fileStorage";
 import { compareHistory, PAGE_BYTES } from "./lib/sharedPublications";
 import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { harness } from "./test.helpers";
@@ -526,6 +527,89 @@ it("merges date and post-ID keysets across friends without losing tied records o
       data: { code: "invalid_pagination" },
     });
   }
+});
+
+async function fullFrameSelection(t: ReturnType<typeof harness>) {
+  const owner = await socialUser(t);
+  const { saves, visit, selection } = await socialVisit(t, owner, LIMITS.selectedSaves);
+  const photoSelections = [];
+  for (const save of saves) {
+    const localId = crypto.randomUUID();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("artworkPhotos", {
+        owner: visit.owner,
+        saveId: save.id,
+        savedLocalId: save.localId,
+        localId,
+        kind: "full",
+        capturedAt: 1,
+        visitLocalId: visit.localId,
+        updatedAt: 1,
+        changeVersion: 1,
+      });
+      await ctx.db.patch("collections", save.id, {
+        frame: "black",
+        cropPhotoLocalId: localId,
+        cropStorageId: await fileStorage.store(ctx, new Blob(["crop"], { type: "image/jpeg" })),
+        cropWidth: 200,
+        cropHeight: 400,
+        photoUpdatedAt: 1,
+      });
+    });
+    photoSelections.push({ saveLocalId: save.localId, photoLocalIds: [localId] });
+  }
+  const input = { ...selection, photoSelections };
+  const frames = saves.map(({ localId }) => ({
+    saveLocalId: localId,
+    expectedFrame: "black" as const,
+    frame: "mat" as const,
+  }));
+  return { owner, saves, visit, selection, input, frames };
+}
+
+it("rejects a frame batch before running out of queries and lets a smaller edit through", async () => {
+  // Leave the query budget of a photo-heavy post without loading thousands of photos.
+  const t = harness({ transactionLimits: { databaseQueries: 380 } });
+  const { owner, saves, input, frames } = await fullFrameSelection(t);
+  await expect(owner.as.action(api.sharedVisits.publish, { ...input, frames })).rejects.toMatchObject({
+    data: { code: "batch_too_large" },
+  });
+  expect(await t.run((ctx) => ctx.db.query("sharedVisits").first())).toBeNull();
+  expect(await t.run((ctx) => ctx.db.get("collections", saves[0].id))).toMatchObject({ frame: "black" });
+  const retry = await owner.as.action(api.sharedVisits.publish, { ...input, frames: frames.slice(0, 1) });
+  expect(retry.updatedSaves).toMatchObject([{ frame: "mat" }]);
+});
+
+it("frames a full post and rejects oversized frame edits atomically before exhausting the read budget", async () => {
+  const t = harness({ transactionLimits: true });
+  const { owner, saves, visit, selection, input, frames } = await fullFrameSelection(t);
+  const post = await owner.as.action(api.sharedVisits.publish, { ...input, frames });
+  expect(post.updatedSaves).toHaveLength(saves.length);
+
+  const text = "界".repeat(LIMITS.snapshot);
+  for (const save of saves) {
+    await t.run((ctx) =>
+      ctx.db.patch("collections", save.id, {
+        snapshot: { title: text, artist: text, date: text, medium: text, institution: text },
+      }),
+    );
+  }
+  const update = { ...input, revision: post.revision, color: "#6C2F2B" };
+  const changes = saves.map(({ localId }) => ({
+    saveLocalId: localId,
+    expectedFrame: "mat" as const,
+    frame: "oak" as const,
+  }));
+  await expect(owner.as.action(api.sharedVisits.publish, { ...update, frames: changes })).rejects.toMatchObject({
+    data: { code: "batch_too_large" },
+  });
+  expect(await owner.as.query(api.sharedVisits.getState, { visitLocalId: visit.localId })).toMatchObject({
+    revision: post.revision,
+    color: selection.color,
+  });
+  expect(await t.run((ctx) => ctx.db.get("collections", saves[0].id))).toMatchObject({ frame: "mat" });
+  const retry = await owner.as.action(api.sharedVisits.publish, { ...update, frames: changes.slice(0, 1) });
+  expect(retry.updatedSaves).toMatchObject([{ frame: "oak" }]);
 });
 
 it("bounds maximum-size artwork responses with continuation pages and revision-bound cursors", async () => {

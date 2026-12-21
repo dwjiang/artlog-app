@@ -6,8 +6,8 @@ import { SafeAreaProvider, type SafeAreaProviderProps } from "react-native-safe-
 import { scrollViewHolding } from "@/components/scroll-view.testing";
 import type { SavedWork } from "@/db/schema";
 import { playToggleHaptic } from "@/lib/ui/haptics";
-import type { WallPiece } from "@/lib/wall/wall-layout";
 import { LIMITS } from "@/shared/journal/limits";
+import type { WallPiece } from "@/shared/wall/arrangement";
 
 import { WallArtworkPicker } from "./wall-artwork-picker";
 

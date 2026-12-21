@@ -16,7 +16,7 @@ import {
 import { DEFAULT_WALL_COLOR } from "../../shared/wall/defaults";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { cropMedia, ownedAlbumPhoto, photoMedia } from "./albumMedia";
+import { cropMedia, ownedAlbumPhoto, photoMedia, uploadedCrop } from "./albumMedia";
 import { resolveDisplayAsset } from "./displayMedia";
 import { linkedMentions } from "./mentions";
 import { findOwnedVisit, requireMembership, requireOwnedSave } from "./ownership";
@@ -79,9 +79,9 @@ const POST_READ_RESERVE = 6 * 1024 * 1024;
 // Each post can read 300 highlight photos plus the visibility checks for 30 mentions and 10 companions.
 const POST_QUERY_RESERVE = 1024;
 
-export async function readHeadroom(ctx: QueryCtx, reserve = POST_READ_RESERVE) {
+export async function readHeadroom(ctx: QueryCtx, reserve = POST_READ_RESERVE, extraQueries = 0) {
   const metrics = await ctx.meta.getTransactionMetrics();
-  return metrics.bytesRead.remaining > reserve && metrics.databaseQueries.remaining > 100;
+  return metrics.bytesRead.remaining > reserve && metrics.databaseQueries.remaining > 100 + extraQueries;
 }
 
 export async function historyBatchSize(ctx: QueryCtx) {
@@ -119,8 +119,16 @@ export async function selectedSaves(
     }
     const save = await requireOwnedSave(ctx, owner, localId);
     await requireMembership(ctx, save, visit);
+    let lead: Doc<"artworkPhotos"> | undefined;
     for (const id of input.photoSelections?.find((row) => row.saveLocalId === localId)?.photoLocalIds ?? []) {
-      await ownedAlbumPhoto(ctx, save, id);
+      const photo = await ownedAlbumPhoto(ctx, save, id);
+      lead ??= photo;
+    }
+    if (
+      input.frames?.some((row) => row.saveLocalId === localId)
+      && (lead?.kind !== "full" || !uploadedCrop(save, lead.localId))
+    ) {
+      throw new ConvexError({ code: "conflict", reason: "crop_changed", saveLocalId: localId });
     }
     saves.push(save);
   }

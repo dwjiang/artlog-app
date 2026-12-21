@@ -1,22 +1,14 @@
-import { Button, Column, Host, RNHostView, Text as NativeText } from "@expo/ui";
-import {
-  accessibilityAddTraits,
-  accessibilityLabel,
-  background,
-  buttonStyle,
-  contentShape,
-  frame,
-  padding,
-  shapes,
-} from "@expo/ui/swift-ui/modifiers";
 import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 
+import { MotionPressable } from "@/components/motion-pressable";
+import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
-import { wallAspect, type WallFrame as Frame, type WallPiece } from "@/lib/wall/wall-layout";
-import { wallFrameInset, WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
+import { type WallFrame as Frame } from "@/lib/wall/wall-layout";
+import { wallAspect } from "@/shared/wall/arrangement";
+import { fitWallFrame, wallFrameInset, WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
 
-import { WallArtwork } from "./wall-artwork";
+import { type FramedPicture, WallArtwork } from "./wall-artwork";
 import { WallFrame } from "./wall-frame";
 
 function WallChoice({
@@ -24,57 +16,36 @@ function WallChoice({
   selected,
   onPress,
   children,
-  width = 68,
+  width,
   disabled = false,
+  previewSize,
 }: {
   label: string;
   selected: boolean;
   onPress: () => void;
   children: ReactNode;
-  width?: number;
+  width: number;
   disabled?: boolean;
+  previewSize: { width: number; height: number };
 }) {
-  const { fontScale } = useWindowDimensions();
+  // Keep the Skia frame in the React Native view hierarchy so its texture appears in the thumbnail.
   return (
-    <Host matchContents colorScheme="light" seedColor={Gallery.accent}>
-      <Button
-        variant="text"
-        onPress={onPress}
-        disabled={disabled}
-        style={{ paddingVertical: 4 }}
-        modifiers={[
-          buttonStyle("plain"),
-          frame({ minWidth: width * fontScale, maxWidth: width * fontScale, minHeight: 72 }),
-          accessibilityLabel(label),
-          accessibilityAddTraits(selected ? ["isSelected"] : []),
-        ]}
+    <MotionPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.choice, { width }, disabled && styles.disabled]}
+    >
+      <View
+        pointerEvents="none"
+        style={[styles.preview, { width: previewSize.width + 6, height: previewSize.height + 8 }]}
       >
-        <Column
-          spacing={7}
-          alignment="center"
-          modifiers={[frame({ maxWidth: Infinity, minHeight: 72 }), contentShape(shapes.rectangle())]}
-        >
-          <RNHostView matchContents>
-            <View pointerEvents="none" style={styles.preview}>
-              {children}
-            </View>
-          </RNHostView>
-          <NativeText
-            modifiers={[
-              padding({ horizontal: 6, vertical: 2 }),
-              background(selected ? Gallery.highlight : "transparent"),
-            ]}
-            textStyle={{
-              fontSize: 13 * fontScale,
-              fontWeight: selected ? "600" : "400",
-              color: selected ? Gallery.accent : Gallery.muted,
-            }}
-          >
-            {label}
-          </NativeText>
-        </Column>
-      </Button>
-    </Host>
+        {children}
+      </View>
+      <Text style={[styles.label, selected && styles.selected]}>{label}</Text>
+    </MotionPressable>
   );
 }
 
@@ -83,54 +54,67 @@ export function WallFramePicker({
   onChange,
   disabled = false,
   piece,
+  gridWidth,
 }: {
   value: Frame;
   onChange: (value: Frame) => void;
   disabled?: boolean;
-  piece?: WallPiece;
+  piece?: FramedPicture;
+  /** Lays the frames out in a grid this wide, with larger previews, instead of one row that scrolls sideways. */
+  gridWidth?: number;
 }) {
-  return (
+  const { fontScale } = useWindowDimensions();
+  const room = gridWidth ? GRID_PREVIEW : ROW_PREVIEW;
+  const rowWidth = CHOICE_WIDTH * fontScale;
+  const columns = gridWidth && Math.max(1, Math.floor(gridWidth / (rowWidth + CHOICE_GAP)));
+  const width = gridWidth && columns ? Math.floor(gridWidth / columns) : rowWidth;
+  const choices = wallFrames.map((finish) => (
+    <WallChoice
+      key={finish.value}
+      label={finish.name}
+      width={width}
+      selected={finish.value === value}
+      disabled={disabled}
+      onPress={() => onChange(finish.value)}
+      previewSize={room}
+    >
+      {piece ? (
+        <WallArtwork
+          piece={{ ...piece, layout: { frame: finish.value } }}
+          width={fitWallFrame(finish.value, wallAspect(piece), room).width}
+        />
+      ) : (
+        <WallFrame frame={finish.value} width={38} height={28}>
+          <View
+            style={{
+              width: 38 - wallFrameInset(finish.value, 38) * 2,
+              height: 28 - wallFrameInset(finish.value, 38) * 2,
+              backgroundColor: Gallery.fill,
+            }}
+          />
+        </WallFrame>
+      )}
+    </WallChoice>
+  ));
+  return gridWidth ? (
+    <View style={styles.grid}>{choices}</View>
+  ) : (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.frames}>
-      {wallFrames.map((finish) => (
-        <WallChoice
-          key={finish.value}
-          label={finish.name}
-          width={94}
-          selected={finish.value === value}
-          disabled={disabled}
-          onPress={() => onChange(finish.value)}
-        >
-          {piece ? (
-            <WallArtwork
-              piece={{
-                ...piece,
-                layout: { ...piece.layout, frame: finish.value },
-              }}
-              width={Math.min(64, 48 * wallAspect(piece))}
-            />
-          ) : (
-            <WallFrame frame={finish.value} width={38} height={28}>
-              <View
-                style={{
-                  width: 38 - wallFrameInset(finish.value, 38) * 2,
-                  height: 28 - wallFrameInset(finish.value, 38) * 2,
-                  backgroundColor: Gallery.fill,
-                }}
-              />
-            </WallFrame>
-          )}
-        </WallChoice>
-      ))}
+      {choices}
     </ScrollView>
   );
 }
 
+const CHOICE_WIDTH = 94;
+const CHOICE_GAP = 8;
+const ROW_PREVIEW = { width: 64, height: 48 };
+const GRID_PREVIEW = { width: 88, height: 68 };
 const styles = StyleSheet.create({
-  preview: {
-    width: 70,
-    height: 56,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  frames: { paddingHorizontal: 0, gap: 8, paddingBottom: 4 },
+  choice: { alignItems: "center", gap: 7, minHeight: 72, paddingVertical: 4 },
+  disabled: { opacity: 0.5 },
+  label: { fontSize: 13, color: Gallery.muted, textAlign: "center", paddingHorizontal: 4, paddingVertical: 2 },
+  selected: { fontWeight: "600", color: Gallery.accent, backgroundColor: Gallery.highlight },
+  preview: { alignItems: "center", justifyContent: "center" },
+  frames: { alignItems: "flex-start", gap: CHOICE_GAP, paddingBottom: 4 },
+  grid: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", rowGap: CHOICE_GAP },
 });

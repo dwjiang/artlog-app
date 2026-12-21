@@ -15,6 +15,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, query, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { acceptedRelationships, relationshipSnapshot } from "./lib/friendships";
+import { frameSaves } from "./lib/journal";
 import { resolveMentions } from "./lib/mentions";
 import { flaggedUserTexts } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
@@ -80,15 +81,19 @@ const selectionArgs = {
   expectedAudience: v.optional(visitAudience),
   ...sharedSelection.fields,
 };
-const publicationResult = publicationState.extend({ updatedVisit: v.optional(schema.doc("visits")) });
+const publicationResult = publicationState.extend({
+  updatedVisit: v.optional(schema.doc("visits")),
+  updatedSaves: v.optional(v.array(schema.doc("collections"))),
+});
 async function readPublicationRequest(ctx: QueryCtx, input: ObjectType<typeof selectionArgs>) {
   const { profile, owner, accountId, device } = await requireProfile(ctx);
   const publication = await publicationForVisit(ctx, profile._id, input.visitLocalId);
   if (publication?.removal) throw new ConvexError({ code: "not_found" });
   checkPublicationRevision(input.revision, publication?.publicationRevision ?? 0);
+  const expectedAudience = input.expectedAudience ?? input.audience;
+  if (expectedAudience !== input.audience || input.frames?.length) await requireClaimComplete(ctx, device._id);
   const { visit, saves } = await selectedSaves(ctx, owner, input);
-  if (visit.visibility !== (input.expectedAudience ?? input.audience)) throw new ConvexError({ code: "conflict" });
-  if (visit.visibility !== input.audience) await requireClaimComplete(ctx, device._id);
+  if (visit.visibility !== expectedAudience) throw new ConvexError({ code: "conflict" });
   return { profile, accountId, device, publication, visit, saves };
 }
 export const getState = query({
@@ -202,8 +207,22 @@ export const savePublication = internalMutation({
         });
       }
     }
+    const picked = new Map(input.frames?.map((row) => [row.saveLocalId, row]));
+    const updatedSaves = await frameSaves(
+      ctx,
+      profile._id,
+      device._id,
+      saves.flatMap((save) => {
+        const choice = picked.get(save.localId);
+        return choice ? [{ save, frame: choice.frame, expectedFrame: choice.expectedFrame }] : [];
+      }),
+    );
     const post = (await ctx.db.get("sharedVisits", publicationId))!;
-    return { ...(await stateForPublication(ctx, post, updatedVisit ?? visit)), updatedVisit };
+    return {
+      ...(await stateForPublication(ctx, post, updatedVisit ?? visit)),
+      updatedVisit,
+      ...(updatedSaves.length > 0 ? { updatedSaves } : {}),
+    };
   },
 });
 export const get = query({
