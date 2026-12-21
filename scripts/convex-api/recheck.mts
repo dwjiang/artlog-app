@@ -98,7 +98,8 @@ export function recheckPulls({ version, releasedAt }: AppStoreRelease, now: numb
       if (now - Date.parse(run.createdAt) >= 30 * dayMs || run.attempt > 50) {
         triggerFreshCi(pull, gh);
       } else {
-        gh(["run", "rerun", String(run.databaseId), "--failed"]);
+        // Rerun every job, not only the failed one, so all of them test the current base.
+        gh(["run", "rerun", String(run.databaseId)]);
       }
       console.log(`Requested CI for #${pull.number} against App Store version ${version}.`);
     } catch (error) {
