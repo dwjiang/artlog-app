@@ -2,7 +2,8 @@ import { StyleSheet, View } from "react-native";
 
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
-import { wallAspect, type WallLayout, type WallPiece, type Wallpaper } from "@/lib/wall/wall-layout";
+import { type Wallpaper } from "@/lib/wall/wall-layout";
+import { wallAspect, type WallLayout, type WallPiece } from "@/shared/wall/arrangement";
 
 import { WallArtwork } from "./wall-artwork";
 import { WallFramePicker } from "./wall-options";

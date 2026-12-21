@@ -12,22 +12,13 @@ import Sortable from "react-native-sortables";
 import { artworkGridGap, useArtworkGrid } from "@/components/collection/artwork-grid";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
-import { WallpaperEditor } from "@/components/collection/wallpaper-editor";
 import { MotionPressable } from "@/components/motion-pressable";
 import { PhotoViewer } from "@/components/photo-viewer";
 import { useKeyboardOffsetProps } from "@/components/safe-area-scroll";
 import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ProfileForm } from "@/components/social/profile-form";
 import { ThemedText as Text } from "@/components/themed-text";
-import {
-  Gallery,
-  NavigationTheme,
-  PanelLayout,
-  PinnedFooterBorder,
-  Spacing,
-  TransparentHeader,
-  Typography,
-} from "@/constants/theme";
+import { Gallery, NavigationTheme, PanelLayout, Spacing, TransparentHeader, Typography } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -51,12 +42,14 @@ import { useFramedPhotos } from "@/lib/wall/framed-crop";
 import { useArtworkFrames } from "@/lib/wall/use-artwork-frames";
 import type { VisitVisibility } from "@/shared/journal/contracts";
 import { LIMITS } from "@/shared/journal/limits";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import { api } from "../../../convex/_generated/api";
 import { ArtBand, type BandArtwork } from "./art-band";
 import { ShareArtworkTile } from "./share-artwork-tile";
 import { CompanionPicker, ShareCompanionsRow, usePickedCompanions } from "./share-companions";
 import { SharePhotoPicker } from "./share-photo-picker";
+import { ShareStyleTray, type StyleTab } from "./share-style-tray";
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
 import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
 import { VisitVisibilityPicker } from "./visit-visibility-picker";
@@ -219,7 +212,8 @@ export function VisitShareScreen() {
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const [styling, setStyling] = useState(false);
+  const [styling, setStyling] = useState<StyleTab>();
+  const [framedId, setFramedId] = useState<string>();
   const [viewer, setViewer] = useState<{ saveId: string; photoId: string; open: boolean }>();
   const bandTop = useRef(0);
   const [aspects, setAspects] = useState<Record<string, number>>({});
@@ -342,6 +336,7 @@ export function VisitShareScreen() {
   }
   const viewed = viewer && selected.has(viewer.saveId) ? worksById.get(viewer.saveId) : undefined;
   const original = viewed && sharedPhotos(viewed.localId).find((photo) => photo.localId === viewer?.photoId);
+  const pickedFrames = draft.frames ?? [];
   const band = [...ranks.keys()].flatMap((id): BandArtwork[] => {
     const work = worksById.get(id);
     if (!work) return [];
@@ -360,7 +355,7 @@ export function VisitShareScreen() {
         artist: work.artist,
         aspect: path ? aspects[path] : undefined,
         photoCount: shared.length,
-        frame: crop ? frameOf(work) : undefined,
+        frame: crop ? (pickedFrames.find((row) => row.saveLocalId === id)?.frame ?? frameOf(work)) : undefined,
         onPress: crop && !sharing.busy ? reviewOriginal : undefined,
         renderImage: (size) => (
           <SavedWorkImage
@@ -377,10 +372,33 @@ export function VisitShareScreen() {
       },
     ];
   });
-  const cropSaveLocalIds = band.filter((artwork) => artwork.frame).map((artwork) => artwork.key);
-  /** Opens the wall's wallpaper picker with the band scrolled up into view above it. */
+  const framed = band.filter((artwork) => artwork.frame);
+  const cropSaveLocalIds = framed.map((artwork) => artwork.key);
+  const framing = framed.find((artwork) => artwork.key === framedId) ?? framed[0];
+  const choosingFrames = styling === "frames" && !!framing;
+  function chooseFrame(frame: WallFrame) {
+    const saveLocalId = framing.key;
+    const current = frameOf(worksById.get(saveLocalId)!);
+    const frames = pickedFrames.filter((row) => row.saveLocalId !== saveLocalId);
+    if (frame !== current) {
+      // A second pick replaces the draft choice, but still edits the frame seen at the first pick.
+      const expectedFrame = pickedFrames.find((row) => row.saveLocalId === saveLocalId)?.expectedFrame ?? current;
+      frames.push({ saveLocalId, expectedFrame, frame });
+    }
+    edit({ frames });
+  }
+  function framedPicture(id: string, frame: WallFrame) {
+    const { title, artist, cropPath } = worksById.get(id)!;
+    return {
+      frame,
+      artwork: { title, artist, media: { kind: "placeholder", width: 1, height: 1 } as const },
+      cropPath,
+      cropAspectRatio: cropPath ? aspects[cropPath] : undefined,
+    };
+  }
+  /** Opens the wallpaper and frame pickers with the band scrolled up into view above it. */
   function openStyle() {
-    setStyling(true);
+    setStyling("wallpaper");
     scrollRef.current?.scrollTo({ y: bandTop.current - headerHeight, animated: !reduced });
   }
   const postLabel = acknowledged?.status === "active" ? "Update" : "Post";
@@ -414,7 +432,7 @@ export function VisitShareScreen() {
         busy={posting}
         disabled={!styling && (sharing.busy || acknowledged?.removed)}
         onPress={() => {
-          if (styling) setStyling(false);
+          if (styling) setStyling(undefined);
           else void post();
         }}
       />
@@ -502,12 +520,20 @@ export function VisitShareScreen() {
             <ArtBand
               inset={GUTTER}
               wallpaper={draft}
-              artworks={band}
+              artworks={
+                choosingFrames
+                  ? band.map((artwork) => ({
+                      ...artwork,
+                      selected: artwork.frame && artwork.key === framing.key,
+                      onPress: artwork.frame && (() => setFramedId(artwork.key)),
+                    }))
+                  : band
+              }
               accessory={
                 !styling && (
                   <MotionPressable
                     accessibilityRole="button"
-                    accessibilityLabel="Style wallpaper"
+                    accessibilityLabel="Style post"
                     disabled={sharing.busy}
                     hitSlop={6}
                     onPress={openStyle}
@@ -552,12 +578,14 @@ export function VisitShareScreen() {
         />
       )}
       {styling && (
-        <View style={[share.tray, { paddingBottom: insets.bottom }]}>
-          <WallpaperEditor
-            value={{ color: draft.color, pattern: draft.pattern }}
-            onChange={({ color, pattern }) => edit({ color, pattern })}
-          />
-        </View>
+        <ShareStyleTray
+          tab={styling}
+          onTabChange={setStyling}
+          wallpaper={{ color: draft.color, pattern: draft.pattern }}
+          onWallpaperChange={({ color, pattern }) => edit({ color, pattern })}
+          artwork={framing?.frame && framedPicture(framing.key, framing.frame)}
+          onFrameChange={chooseFrame}
+        />
       )}
     </GestureHandlerRootView>
   );
@@ -638,5 +666,4 @@ const share = StyleSheet.create({
     boxShadow: "0 3px 12px rgba(0,0,0,0.14)",
   },
   styleLabel: { fontSize: 14, lineHeight: 18, fontWeight: "600", color: Gallery.ink },
-  tray: { backgroundColor: Gallery.groupedBackground, ...PinnedFooterBorder },
 });

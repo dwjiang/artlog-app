@@ -22,8 +22,8 @@ import {
   matchingLibraryArtworks,
   type LibraryVisit,
 } from "@/lib/wall/artwork-library";
-import type { WallPiece } from "@/lib/wall/wall-layout";
 import { LIMITS } from "@/shared/journal/limits";
+import type { WallPiece } from "@/shared/wall/arrangement";
 
 import {
   ArtworkGridContent,

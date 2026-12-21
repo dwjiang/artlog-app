@@ -246,6 +246,25 @@ it.each(bundle.journal.entries.map((entry) => [entry.idx, entry.tag] as const))(
   },
 );
 
+it("replays account journals once for frames ignored by older builds", async () => {
+  const sqlite = openDatabase();
+  await upgrade(through(13));
+  seedCollection(sqlite, 13);
+  const journal = `journalSync:${otherOwner}`;
+  const album = `albumSync:${otherOwner}`;
+  const guest = `journalSync:${owner}`;
+  for (const key of [journal, album, guest]) insert(sqlite, "settings", { key, value: "20" });
+  const checkpoint = (key: string) => sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key);
+
+  await upgrade();
+  expect(checkpoint(journal)).toBeUndefined();
+  expect(checkpoint(album)).toEqual({ value: "20" });
+  expect(checkpoint(guest)).toEqual({ value: "20" });
+  insert(sqlite, "settings", { key: journal, value: "21" });
+  await upgrade();
+  expect(checkpoint(journal)).toEqual({ value: "21" });
+});
+
 it("keeps pre-album saved photographs available after an upgrade", async () => {
   const sqlite = openDatabase();
   await upgrade(through(0));

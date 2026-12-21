@@ -280,6 +280,8 @@ export const sharedSelection = v.object({
   photoSelections: v.optional(v.array(sharedPhotoSelection)),
   color: v.string(),
   pattern: v.optional(wallPattern),
+  /** Frames picked for artworks in this post; each stays with its artwork, on the wall and in every other post. */
+  frames: v.optional(v.array(v.object({ saveLocalId: v.string(), expectedFrame: frame, frame }))),
   /** Friends who went along; publishing keeps only those who are still friends. */
   companionIds: v.array(v.id("profiles")),
 });
@@ -382,6 +384,12 @@ export function validateSelection(input: Infer<typeof sharedSelection>): void {
     || !isWallColor(input.color)
     || input.companionIds.length > LIMITS.companions
     || new Set(input.companionIds).size !== input.companionIds.length
+  ) {
+    throw new ConvexError({ code: "invalid_post" });
+  }
+  if (
+    new Set(input.frames?.map((row) => row.saveLocalId)).size !== (input.frames?.length ?? 0)
+    || input.frames?.some((row) => !input.saveLocalIds.includes(row.saveLocalId))
   ) {
     throw new ConvexError({ code: "invalid_post" });
   }

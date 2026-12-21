@@ -9,87 +9,99 @@ import type { Wallpaper } from "@/lib/wall/wall-layout";
 
 import { wallPatterns, wallpaperInk, wallpaperStyle } from "./wallpaper";
 
-export function WallpaperEditor({ value, onChange }: { value: Wallpaper; onChange: (value: Wallpaper) => void }) {
-  const { height, fontScale } = useWindowDimensions();
+type WallpaperProps = { value: Wallpaper; onChange: (value: Wallpaper) => void };
+
+/** The share of the window a styling tray takes, leaving the wallpaper it changes in view above it. */
+export const TRAY_HEIGHT = 0.48;
+
+export function WallpaperEditor(props: WallpaperProps) {
+  const { height } = useWindowDimensions();
   const headerPadding = useHorizontalSafeAreaPadding(styles.header);
-  const contentPadding = useHorizontalSafeAreaPadding(styles.content);
-  const colorName = Gallery.colors.find((color) => color.value === value.color)?.name;
-  const columns = fontScale > 1.4 ? 1 : 3;
   return (
-    <View style={{ maxHeight: height * 0.48 }}>
+    <View style={{ maxHeight: height * TRAY_HEIGHT }}>
       <View style={[styles.header, headerPadding]}>
         <Text variant="section" accessibilityRole="header">
           Wallpaper
         </Text>
       </View>
-      <ScrollView alwaysBounceVertical={false} contentContainerStyle={[styles.content, contentPadding]}>
-        <View style={styles.card}>
-          <View style={styles.heading}>
-            <Text variant="section" accessibilityRole="header">
-              Color
-            </Text>
-            <Text variant="secondary" themeColor="textSecondary">
-              {colorName}
-            </Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choices}>
-            {Gallery.colors.map(({ name, value: color }) => {
-              const selected = color === value.color;
-              return (
-                <MotionPressable
-                  key={color}
-                  accessibilityRole="button"
-                  accessibilityLabel={name}
-                  accessibilityState={{ selected }}
-                  onPress={() => onChange({ ...value, color })}
-                  style={styles.colorTarget}
-                >
-                  <View style={[styles.color, { backgroundColor: color }, selected && styles.selected]}>
-                    {selected && <Image source="sf:checkmark" style={styles.check} tintColor={wallpaperInk(color)} />}
-                  </View>
-                </MotionPressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-        <View style={styles.card}>
-          <Text variant="section" accessibilityRole="header">
-            Design
-          </Text>
-          <View style={styles.grid}>
-            {wallPatterns.map(({ name, value: pattern }) => {
-              const selected = pattern === value.pattern;
-              return (
-                <MotionPressable
-                  key={name}
-                  accessibilityRole="button"
-                  accessibilityLabel={name}
-                  accessibilityState={{ selected }}
-                  onPress={() => onChange({ ...value, pattern })}
-                  style={[styles.design, { width: columns === 1 ? "100%" : "33.33%" }]}
-                >
-                  <View style={[styles.tile, wallpaperStyle({ ...value, pattern }), selected && styles.selected]}>
-                    {selected && (
-                      <Image source="sf:checkmark" style={styles.check} tintColor={wallpaperInk(value.color)} />
-                    )}
-                  </View>
-                  <Text
-                    variant="secondary"
-                    style={{
-                      textAlign: "center",
-                      color: selected ? Gallery.accent : Gallery.muted,
-                      fontWeight: selected ? "600" : "400",
-                    }}
-                  >
-                    {name}
-                  </Text>
-                </MotionPressable>
-              );
-            })}
-          </View>
-        </View>
-      </ScrollView>
+      <WallpaperChoices {...props} />
     </View>
+  );
+}
+
+export function WallpaperChoices({ value, onChange }: WallpaperProps) {
+  const { fontScale } = useWindowDimensions();
+  const contentPadding = useHorizontalSafeAreaPadding(styles.content);
+  const colorName = Gallery.colors.find((color) => color.value === value.color)?.name;
+  const columns = fontScale > 1.4 ? 1 : 3;
+  return (
+    <ScrollView alwaysBounceVertical={false} contentContainerStyle={[styles.content, contentPadding]}>
+      <View style={styles.card}>
+        <View style={styles.heading}>
+          <Text variant="section" accessibilityRole="header">
+            Color
+          </Text>
+          <Text variant="secondary" themeColor="textSecondary">
+            {colorName}
+          </Text>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choices}>
+          {Gallery.colors.map(({ name, value: color }) => {
+            const selected = color === value.color;
+            return (
+              <MotionPressable
+                key={color}
+                accessibilityRole="button"
+                accessibilityLabel={name}
+                accessibilityState={{ selected }}
+                onPress={() => onChange({ ...value, color })}
+                style={styles.colorTarget}
+              >
+                <View style={[styles.color, { backgroundColor: color }, selected && styles.selected]}>
+                  {selected && <Image source="sf:checkmark" style={styles.check} tintColor={wallpaperInk(color)} />}
+                </View>
+              </MotionPressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+      <View style={styles.card}>
+        <Text variant="section" accessibilityRole="header">
+          Design
+        </Text>
+        <View style={styles.grid}>
+          {wallPatterns.map(({ name, value: pattern }) => {
+            const selected = pattern === value.pattern;
+            return (
+              <MotionPressable
+                key={name}
+                accessibilityRole="button"
+                accessibilityLabel={name}
+                accessibilityState={{ selected }}
+                onPress={() => onChange({ ...value, pattern })}
+                style={[styles.design, { width: columns === 1 ? "100%" : "33.33%" }]}
+              >
+                <View style={[styles.tile, wallpaperStyle({ ...value, pattern }), selected && styles.selected]}>
+                  {selected && (
+                    <Image source="sf:checkmark" style={styles.check} tintColor={wallpaperInk(value.color)} />
+                  )}
+                </View>
+                <Text
+                  variant="secondary"
+                  style={{
+                    textAlign: "center",
+                    color: selected ? Gallery.accent : Gallery.muted,
+                    fontWeight: selected ? "600" : "400",
+                  }}
+                >
+                  {name}
+                </Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+      </View>
+    </ScrollView>
   );
 }
 

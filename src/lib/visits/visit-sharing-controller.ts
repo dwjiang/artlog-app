@@ -1,7 +1,9 @@
 import { ConvexError } from "convex/values";
 
+import { upsertFromRemote } from "@/db/repos/saved-works";
 import { upsertVisitsFromRemote } from "@/db/repos/visits";
 import { requestCollectionSync } from "@/lib/account/sync-events";
+import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { convexErrorCode } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 import type { RequestContext } from "@/lib/wall/wall-transport";
@@ -46,6 +48,11 @@ function failureOf(cause: unknown): Failure {
     profileRequired: code === "profile_required",
     conflict: code === "conflict",
   };
+}
+/** Choices made for an artwork leave the draft with it, as the server accepts them only for the artworks it shares. */
+function keepSelected(draft: ShareSelection): ShareSelection {
+  const shared = (row: { saveLocalId: string }) => draft.saveLocalIds.includes(row.saveLocalId);
+  return { ...draft, photoSelections: draft.photoSelections?.filter(shared), frames: draft.frames?.filter(shared) };
 }
 const empty = (): State => ({
   acknowledged: null,
@@ -133,6 +140,31 @@ export function createVisitSharingController({
       return current();
     } catch (cause) {
       if (!disposed && active?.request === request && session.isCurrent()) {
+        if (
+          cause instanceof ConvexError
+          && cause.data?.code === "conflict"
+          && (cause.data.reason === "crop_changed" || cause.data.reason === "frame_changed")
+          && state.draft
+        ) {
+          const frames = state.draft.frames?.filter((row) => row.saveLocalId !== cause.data.saveLocalId);
+          emit({
+            ...noFailure,
+            draft: { ...state.draft, frames },
+            error:
+              cause.data.reason === "frame_changed"
+                ? "An artwork’s frame changed on another device. Review its new frame before posting again."
+                : "An artwork photo changed. Its frame choice was reset. Review your photos before posting again.",
+          });
+          requestCollectionSync();
+          return false;
+        }
+        if (convexErrorCode(cause) === "batch_too_large") {
+          emit({
+            ...noFailure,
+            error: "This update is too large. Choose fewer artworks or change fewer frames at once.",
+          });
+          return false;
+        }
         reportError(timedOut ? new Error("Visit sharing timed out") : cause, `visit.sharing.${operation}`, {
           data: {
             step,
@@ -184,15 +216,14 @@ export function createVisitSharingController({
           ...(acknowledged.color ? { color: acknowledged.color, pattern: acknowledged.pattern } : randomWallStyle()),
           companionIds: acknowledged.companions.map((person) => person.profileId),
         };
-    draft.photoSelections = draft.photoSelections?.filter((row) => draft.saveLocalIds.includes(row.saveLocalId));
     emit({
       acknowledged,
       ...noFailure,
-      draft: {
+      draft: keepSelected({
         ...draft,
         reflection: acknowledged.reflection,
         withoutReflection: staleNote || withoutReflection,
-      },
+      }),
       error: staleNote
         ? "The note or its sharing setting changed. Turn on “Include visit note” to review it again."
         : undefined,
@@ -229,7 +260,14 @@ export function createVisitSharingController({
       patch: Partial<
         Pick<
           ShareSelection,
-          "audience" | "saveLocalIds" | "photoSelections" | "color" | "pattern" | "companionIds" | "withoutReflection"
+          | "audience"
+          | "saveLocalIds"
+          | "photoSelections"
+          | "color"
+          | "pattern"
+          | "frames"
+          | "companionIds"
+          | "withoutReflection"
         >
       >,
     ): boolean {
@@ -256,8 +294,7 @@ export function createVisitSharingController({
           }
         }
       }
-      draft.photoSelections = draft.photoSelections?.filter((row) => draft.saveLocalIds.includes(row.saveLocalId));
-      emit({ draft, ...(patch.withoutReflection === false ? { error: undefined } : {}) });
+      emit({ draft: keepSelected(draft), ...(patch.withoutReflection === false ? { error: undefined } : {}) });
       return true;
     },
     publish: async (reviewedReflection?: string, cropSaveLocalIds: string[] = []): Promise<PublishOutcome> => {
@@ -273,8 +310,10 @@ export function createVisitSharingController({
         if (staleNote) return false;
         if (fresh.audience !== expectedAudience) throw new ConvexError({ code: "conflict" });
         request = "sent";
+        // A detail photo can replace the framed crop without removing the artwork from the post.
+        const frames = state.draft!.frames?.filter(({ saveLocalId }) => cropSaveLocalIds.includes(saveLocalId));
         const result = await transport
-          .publish({ ...state.draft!, expectedAudience }, context)
+          .publish({ ...state.draft!, frames, expectedAudience }, context)
           .catch((cause: unknown) => {
             // Only a ConvexError is the server's answer; any other failure can follow a post it saved.
             if (cause instanceof ConvexError) request = "refused";
@@ -282,12 +321,20 @@ export function createVisitSharingController({
           });
         if (!current()) return;
         accept(result, null);
+        // Publishing already succeeded. A failed local write can be recovered by the next journal pull.
         if (result.updatedVisit) {
-          // Publishing already succeeded. A failed local write can be recovered by the next journal pull.
           await upsertVisitsFromRemote([result.updatedVisit], owner).catch((cause: unknown) => {
             reportError(cause, "visit.publish.visibility");
             requestCollectionSync();
           });
+        }
+        if (result.updatedSaves) {
+          await upsertFromRemote(result.updatedSaves, owner)
+            .then(removeUnreferencedPhotos)
+            .catch((cause: unknown) => {
+              reportError(cause, "visit.publish.frames");
+              requestCollectionSync();
+            });
         }
       });
       if (published) return "published";

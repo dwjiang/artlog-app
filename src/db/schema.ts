@@ -2,6 +2,7 @@ import { customType, foreignKey, index, integer, primaryKey, sqliteTable, text }
 
 import type { PreparedPainting, Quad } from "@/lib/capture/stages";
 import type { OfflineResult } from "@/shared/offline/types";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import type { Id } from "../../convex/_generated/dataModel";
 
@@ -71,6 +72,10 @@ export const savedWorks = sqliteTable(
     cropCorners: text({ mode: "json" }).$type<Quad>(),
     cropStorageId: text().$type<string>(),
     photoUpdatedAt: integer().notNull().default(0),
+    /** Picked by its owner and set by the server; null keeps the starting frame. */
+    frame: text().$type<WallFrame>(),
+    /** Last server snapshot applied to the frame, retained while local artwork edits clear syncedAt. */
+    frameSyncedAt: integer(),
     syncedAt: integer(),
     revision: integer().notNull().default(0),
     syncedBy: text().$type<Id<"devices">>(),

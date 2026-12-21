@@ -18,8 +18,9 @@ import { failureDetails } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
-import { constrainLayout, wallAspect, type WallFrame } from "@/lib/wall/wall-layout";
+import { type WallFrame } from "@/lib/wall/wall-layout";
 import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
+import { constrainLayout, wallAspect } from "@/shared/wall/arrangement";
 import { WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
 
 import { ArtworkQueryState } from "./artwork-query-state";

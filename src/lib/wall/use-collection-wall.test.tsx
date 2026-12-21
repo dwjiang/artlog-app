@@ -40,6 +40,15 @@ it("shows an artwork in its wall's frame, and in its scan's once it is taken dow
   expect(await frameNow()).toBe(startingFrame(work.savedAt));
 });
 
+it("shows the frame picked for an artwork while it isn't on the wall", async () => {
+  const picked = { ...work, frame: "mat" } as SavedWork;
+  const frameOf = async () => (await renderHook(() => useCollectionWall([picked]))).result.current.frameOf(picked);
+  mockDraft = hung;
+  expect(await frameOf()).toBe("carved-leaf");
+  mockDraft = { ...hung, items: [] };
+  expect(await frameOf()).toBe("mat");
+});
+
 it("uses the lowest layer for a work hung twice, including while the wall reloads", async () => {
   const first = hung.items[0];
   const second = { ...first, placementId: "other", layout: { ...first.layout, layer: 1, frame: "oak" as const } };

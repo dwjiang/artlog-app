@@ -6,7 +6,7 @@ import Animated, { cubicBezier } from "react-native-reanimated";
 
 import { Gallery, Motion, Radius, Spacing } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
-import type { WallPiece } from "@/lib/wall/wall-layout";
+import type { WallPiece } from "@/shared/wall/arrangement";
 
 function Tool({
   label,

@@ -2,15 +2,19 @@ import { ConvexError, type Infer, v } from "convex/values";
 
 import type { JournalOwner } from "../../shared/journal/contracts";
 import { isWallColor, validateWallItems, wallLayout, wallPattern } from "../../shared/social/contracts";
+import { arrangeWall, type WallArrangement, type WallPiece } from "../../shared/wall/arrangement";
 import { DEFAULT_WALL_COLOR } from "../../shared/wall/defaults";
+import type { WallFrame } from "../../shared/wall/frames";
+import { framesBySave, savedFrame } from "../../shared/wall/starting-frame";
 import { internal } from "../_generated/api";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { ownedAlbumPhoto } from "./albumMedia";
 import { contributionSource, resolveDisplayAsset } from "./displayMedia";
 import { requireOwnedSave } from "./ownership";
-import { activeWallItems } from "./publicWall";
-import { refreshPublishedWallCount } from "./wallItems";
+import { activeWallItems, publicWallProjection } from "./publicWall";
+import { readHeadroom, SAVE_READ_RESERVE } from "./sharedPublications";
+import { advanceWallRevision, refreshPublishedWallCount } from "./wallItems";
 
 export const wallSelection = v.object({
   placementId: v.string(),
@@ -27,6 +31,50 @@ export const wallEdit = v.object({
 
 const sameLayout = (a: Infer<typeof wallLayout>, b: Infer<typeof wallLayout>) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.layer === b.layer && a.frame === b.frame;
+
+export type FrameChoice = { save: Doc<"collections">; expectedFrame: WallFrame; frame: WallFrame };
+
+/** Returns the effective changes, including choices for artworks that are not on the wall. */
+export async function reframeWallItems(ctx: MutationCtx, profileId: Id<"profiles">, choices: FrameChoice[]) {
+  if (choices.length === 0) return [];
+  const wall = await ctx.db
+    .query("walls")
+    .withIndex("by_profileId", (q) => q.eq("profileId", profileId))
+    .unique();
+  const items = await activeWallItems(ctx, wall);
+  const current = framesBySave(items);
+  const changes = choices.filter(({ save, expectedFrame, frame }) => {
+    const actual = current.get(save.localId) ?? savedFrame(save);
+    if (actual === frame) return false;
+    if (actual !== expectedFrame) {
+      throw new ConvexError({ code: "conflict", reason: "frame_changed", saveLocalId: save.localId });
+    }
+    return true;
+  });
+  if (!wall || !changes.some(({ save }) => current.has(save.localId))) return changes;
+
+  // Changing the border also changes the framed height. Settle every changed placement together.
+  const frames = new Map(changes.map(({ save, frame }) => [save._id, frame]));
+  const placed: WallArrangement = {};
+  const pieces: WallPiece[] = [];
+  for (const item of items) {
+    if (!(await readHeadroom(ctx, SAVE_READ_RESERVE))) throw new ConvexError({ code: "batch_too_large" });
+    const shown = await publicWallProjection(ctx, item);
+    if (!shown) continue;
+    const frame = frames.get(item.saveId);
+    if (frame) placed[item._id] = { ...item.layout, frame };
+    pieces.push({ localId: item._id, layout: item.layout, artwork: shown.projection.artwork });
+  }
+  const layouts = arrangeWall(pieces, placed, "allWidths");
+  const moved = items.filter((item) => layouts[item._id] && !sameLayout(item.layout, layouts[item._id]));
+  // Each triggered patch reads its document before and after the write.
+  if (!(await readHeadroom(ctx, SAVE_READ_RESERVE, 3 * moved.length))) {
+    throw new ConvexError({ code: "batch_too_large" });
+  }
+  for (const item of moved) await ctx.db.patch("wallItems", item._id, { layout: layouts[item._id] });
+  await advanceWallRevision(ctx, wall._id);
+  return changes;
+}
 
 /** Both the owner editor and demo publishing use the same ownership, revision and layout rules. */
 export async function setWallLayout(

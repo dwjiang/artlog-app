@@ -836,9 +836,9 @@ it("carries the wrap-up's Friends choice into the draft and through guest sign-i
 it("styles the wallpaper row with the wall's picker, holding Post until Done", async () => {
   await render(<VisitShareLayout />);
   expect(screen.queryByRole("header", { name: "Wallpaper" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Style wallpaper" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Style post" }));
   expect(screen.getByRole("header", { name: "Wallpaper" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Style wallpaper" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Style post" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
   expect(screen.getByRole("button", { name: "Sage", selected: true })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Forest" }));
@@ -848,6 +848,68 @@ it("styles the wallpaper row with the wall's picker, holding Post until Done", a
   await fireEvent.press(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("header", { name: "Wallpaper" })).toBeNull();
   expect(screen.getByRole("button", { name: "Post" })).toBeOnTheScreen();
+  expect(mockController.publish).not.toHaveBeenCalled();
+});
+
+it("frames the artwork chosen in the band, and says the frame follows it", async () => {
+  const work = mockVisit.works[0];
+  mockVisit.works = [
+    { ...work, cropPath: "crop.jpg", cropPhotoLocalId: "front" },
+    { ...work, localId: "plain", title: "The Rock" },
+    { ...work, localId: "wave", title: "The Wave", cropPath: "wave.jpg", cropPhotoLocalId: "wave-front", frame: "mat" },
+  ];
+  const photo = { owner: "account:a", visitLocalId: "visit", kind: "full", path: "front.jpg", deletedAt: null };
+  mockPhotos = [
+    { ...photo, savedLocalId: "save", localId: "front" },
+    { ...photo, savedLocalId: "plain", localId: "plain-front" },
+    { ...photo, savedLocalId: "wave", localId: "wave-front" },
+  ] as ArtworkPhoto[];
+  Object.assign(mockSharing.draft!, {
+    saveLocalIds: ["save", "plain", "wave"],
+    photoSelections: mockPhotos.map((row) => ({ saveLocalId: row.savedLocalId, photoLocalIds: [row.localId] })),
+  });
+  const view = await render(<VisitShareLayout />);
+  const band = () => within(screen.getByTestId("art-band"));
+  // One hangs on the wall; the other keeps the frame picked for it.
+  expect(within(band().getByTestId("frame-gilt")).getByText("Water Lilies: crop.jpg")).toBeOnTheScreen();
+  expect(within(band().getByTestId("frame-mat")).getByText("The Wave: wave.jpg")).toBeOnTheScreen();
+
+  await fireEvent.press(screen.getByRole("button", { name: "Style post" }));
+  expect(screen.getByRole("button", { name: "Wallpaper", selected: true })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "View The Wave" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Frames" }));
+  expect(screen.queryByRole("button", { name: "Sage" })).toBeNull();
+  expect(screen.getByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
+  expect(screen.getByText("This also updates your wall and past posts.")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Antique Gold", selected: true })).toBeOnTheScreen();
+  expect(band().getByRole("button", { name: "Water Lilies", selected: true })).toBeOnTheScreen();
+  // A photo with no cut-out has no frame to change.
+  expect(band().queryByRole("button", { name: "The Rock" })).toBeNull();
+
+  await fireEvent.press(band().getByRole("button", { name: "The Wave", selected: false }));
+  expect(screen.queryByRole("image", { name: "Original photo of The Wave" })).toBeNull();
+  expect(screen.getByRole("header", { name: "The Wave" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Museum Mat", selected: true })).toBeOnTheScreen();
+  const first = { saveLocalId: "save", expectedFrame: "gilt", frame: "oak" } as const;
+  mockSharing.draft!.frames = [first];
+  await view.rerender(<VisitShareLayout />);
+  await fireEvent.press(screen.getByRole("button", { name: "Carved Leaf" }));
+  const wave = { saveLocalId: "wave", expectedFrame: "mat", frame: "carved-leaf" } as const;
+  const frames = [first, wave];
+  expect(mockController.edit).toHaveBeenLastCalledWith({ frames });
+  mockSharing.draft!.frames = frames;
+  await view.rerender(<VisitShareLayout />);
+  expect(within(band().getByTestId("frame-carved-leaf")).getByText("The Wave: wave.jpg")).toBeOnTheScreen();
+  expect(within(band().getByTestId("frame-oak")).getByText("Water Lilies: crop.jpg")).toBeOnTheScreen();
+
+  await fireEvent.press(screen.getByRole("button", { name: "Natural Oak" }));
+  expect(mockController.edit).toHaveBeenLastCalledWith({ frames: [first, { ...wave, frame: "oak" }] });
+  await fireEvent.press(screen.getByRole("button", { name: "Museum Mat" }));
+  expect(mockController.edit).toHaveBeenLastCalledWith({ frames: [first] });
+
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("button", { name: "Carved Leaf" })).toBeNull();
+  expect(screen.getByRole("button", { name: "View The Wave" })).toBeOnTheScreen();
   expect(mockController.publish).not.toHaveBeenCalled();
 });
 

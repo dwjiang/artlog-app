@@ -10,7 +10,7 @@ import {
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { playLightHaptic } from "@/lib/ui/haptics";
-import { wallPieceBounds, type WallArrangement, type WallPiece } from "@/lib/wall/wall-layout";
+import { wallPieceBounds, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 
 import { WallGallery } from "./wall-gallery";
 

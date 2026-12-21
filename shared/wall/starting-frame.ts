@@ -1,7 +1,7 @@
 import { pickBySeed } from "../pick-by-seed";
 import type { WallFrame } from "./frames";
 
-// Finishes plain enough for any artwork; the ornate ones stay a choice made on the wall.
+// Finishes plain enough for any artwork; the ornate ones stay the owner's choice.
 export const STARTING_FRAMES = ["oak", "walnut", "black", "white", "gilt"] as const satisfies readonly WallFrame[];
 
 /**
@@ -10,6 +10,11 @@ export const STARTING_FRAMES = ["oak", "walnut", "black", "white", "gilt"] as co
  */
 export function startingFrame(capturedAt: number): WallFrame {
   return pickBySeed(String(capturedAt), STARTING_FRAMES);
+}
+
+/** The frame an artwork has while it isn't hung on its owner's wall: the one picked for it, or its starting frame. */
+export function savedFrame(save: { frame?: WallFrame | null; savedAt: number }): WallFrame {
+  return save.frame ?? startingFrame(save.savedAt);
 }
 
 type Placement = { saveLocalId: string; layout: { layer: number; frame: WallFrame } };

@@ -10,11 +10,12 @@ import { captureFileUri } from "@/lib/files/photos";
 import { convexErrorCode } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { socialErrorMessage } from "@/shared/social/errors";
+import type { WallPiece } from "@/shared/wall/arrangement";
 
 import { publishClaimedWall } from "./claimed-wall";
 import { useArtworkFrames } from "./use-artwork-frames";
 import { useWallRepository } from "./use-wall-repository";
-import type { WallDraft, WallPiece } from "./wall-layout";
+import type { WallDraft } from "./wall-layout";
 import type { OwnerWall } from "./wall-transport";
 
 // Only an account's wall is published; a signed-out wall stays on this iPhone.

@@ -1,8 +1,10 @@
 import { expect, it, vi } from "vitest";
 
 import { LIMITS } from "../shared/journal/limits";
+import { wallPieceBounds } from "../shared/wall/arrangement";
 import { STARTER_WALLS } from "../shared/wall/defaults";
-import { WALL_FRAMES } from "../shared/wall/frames";
+import { type WallFrame, WALL_FRAMES } from "../shared/wall/frames";
+import { WALL_LABEL_GAP } from "../shared/wall/spacing";
 import { startingFrame } from "../shared/wall/starting-frame";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -682,6 +684,183 @@ it("hangs a post's artwork, cut out of the photo it shares, in the frame it has 
   await share([detail]);
   expect(await card()).not.toHaveProperty("framed");
   expect((await f.t.fetch(crop.replace(itemId, (await card()).itemId))).status).toBe(404);
+});
+
+it("requires a completed claim to change frames even when the audience is unchanged", async () => {
+  const f = await galleryFixture();
+  await f.t.run((ctx) =>
+    ctx.db.insert("journalClaims", {
+      accountId: f.owner.accountId,
+      deviceId: f.owner.deviceId,
+      phase: "saves",
+    }),
+  );
+  const input = {
+    ...f.visit.selection,
+    frames: [{ saveLocalId: f.save.localId, expectedFrame: "black" as const, frame: "mat" as const }],
+  };
+  await expect(f.owner.as.action(api.sharedVisits.publish, input)).rejects.toMatchObject({
+    data: { code: "claim_required" },
+  });
+  await expect(f.owner.as.mutation(internal.sharedVisits.savePublication, input)).rejects.toMatchObject({
+    data: { code: "claim_required" },
+  });
+  expect(await f.t.run((ctx) => ctx.db.get("wallItems", f.itemId))).toMatchObject({ layout: { frame: "black" } });
+});
+
+async function attachCrop(f: Awaited<ReturnType<typeof galleryFixture>>, photoId: string, height = 400) {
+  return f.owner.as.mutation(internal.collectionPhotos.attach, {
+    scope: f.owner.scope,
+    localId: f.save.localId,
+    kind: "crop",
+    photoId,
+    storageId: await f.t.run((ctx) => fileStorage.store(ctx, new Blob(["crop"], { type: "image/jpeg" }))),
+    width: 200,
+    height,
+  });
+}
+
+it("protects a frame changed on the wall after preparing a post and accepts a matching retry", async () => {
+  const f = await galleryFixture();
+  const photoId = f.photos[0].localId;
+  await attachCrop(f, photoId);
+  const choice = { saveLocalId: f.save.localId, expectedFrame: "black", frame: "mat" } as const;
+  const input = {
+    ...f.visit.selection,
+    photoSelections: [{ saveLocalId: f.save.localId, photoLocalIds: [photoId] }],
+    frames: [choice],
+  };
+  await f.owner.as.mutation(internal.sharedVisits.preparePublication, input);
+  const [item] = f.input.items;
+  const newer = await f.owner.as.mutation(api.walls.setLayout, {
+    ...f.input,
+    revision: f.wall.revision,
+    items: [{ ...item, layout: { ...item.layout, frame: "gilt" } }],
+  });
+  await expect(f.owner.as.mutation(internal.sharedVisits.savePublication, input)).rejects.toMatchObject({
+    data: { code: "conflict", reason: "frame_changed", saveLocalId: f.save.localId },
+  });
+  expect(await f.t.run((ctx) => ctx.db.query("sharedVisits").first())).toBeNull();
+  expect(await f.t.run((ctx) => ctx.db.get("collections", f.save.id))).not.toHaveProperty("frame");
+  const result = await f.owner.as.action(api.sharedVisits.publish, {
+    ...input,
+    frames: [{ ...choice, frame: "gilt" }],
+  });
+  expect(result.updatedSaves).toBeUndefined();
+  expect(await f.owner.as.query(api.walls.getMine, {})).toEqual(newer);
+});
+
+it("refuses a frame if a different photo supplies the crop after the post was prepared", async () => {
+  const f = await galleryFixture();
+  const [first, second] = f.photos;
+  await f.t.run((ctx) => ctx.db.patch("artworkPhotos", second.id, { kind: "full" }));
+  const input = {
+    ...f.visit.selection,
+    photoSelections: [{ saveLocalId: f.save.localId, photoLocalIds: [first.localId, second.localId] }],
+    frames: [{ saveLocalId: f.save.localId, expectedFrame: "black" as const, frame: "mat" as const }],
+  };
+  await attachCrop(f, first.localId);
+  await f.owner.as.mutation(internal.sharedVisits.preparePublication, input);
+  await attachCrop(f, second.localId);
+  await expect(f.owner.as.mutation(internal.sharedVisits.savePublication, input)).rejects.toMatchObject({
+    data: { code: "conflict", reason: "crop_changed", saveLocalId: f.save.localId },
+  });
+  expect(await f.owner.as.query(api.walls.getMine, {})).toMatchObject({ revision: 1 });
+  expect(await f.t.run((ctx) => ctx.db.get("collections", f.save.id))).not.toHaveProperty("frame");
+  expect(await f.t.run((ctx) => ctx.db.query("sharedVisits").first())).toBeNull();
+});
+
+it.each([
+  { height: 600, before: "carved-leaf", after: "black", wallWidth: 390 },
+  { height: 1000, before: "carved-leaf", after: "walnut", wallWidth: 740 },
+  { height: 80, before: "black", after: "carved-leaf", wallWidth: 740 },
+] as const)(
+  "keeps a $wallWidth-point wall clear across orientations after changing $before to $after",
+  async ({ height, before, after, wallWidth }) => {
+    const f = await galleryFixture();
+    const [photo] = f.photos;
+    await attachCrop(f, photo.localId, height);
+    const other = await socialVisit(f.t, f.owner, 1);
+    const top = { x: 0.05, y: 0.06, width: 0.52, layer: 0, frame: before };
+    const piece = { localId: "top", layout: top, artwork: f.wall.items[0].artwork, cropAspectRatio: 200 / height };
+    const y = top.y + wallPieceBounds(piece, wallWidth).height + WALL_LABEL_GAP;
+    const below = { x: 0.05, y, width: 0.6, layer: 1, frame: "oak" as const };
+    await f.owner.as.mutation(api.walls.setLayout, {
+      ...f.input,
+      revision: 1,
+      items: [
+        { ...f.input.items[0], layout: top },
+        { placementId: crypto.randomUUID(), saveLocalId: other.saves[0].localId, layout: below },
+      ],
+    });
+    await f.owner.as.action(api.sharedVisits.publish, {
+      ...f.visit.selection,
+      photoSelections: [{ saveLocalId: f.save.localId, photoLocalIds: [photo.localId] }],
+      frames: [{ saveLocalId: f.save.localId, expectedFrame: before, frame: after }],
+    });
+    const wall = await f.owner.as.query(api.walls.getMine, {});
+    expect(wall.revision).toBe(3);
+    expect(wall.items[0].layout).toEqual({ ...top, frame: after });
+    for (const width of [320, 390, 740]) {
+      const bounds = wallPieceBounds({ localId: "top", ...wall.items[0] }, width);
+      expect(wall.items[1].layout.y).toBeGreaterThanOrEqual(top.y + bounds.height + WALL_LABEL_GAP - 1e-6);
+    }
+  },
+);
+
+it("keeps a frame picked while posting with the artwork, on its wall, its posts and the owner's devices", async () => {
+  const f = await galleryFixture();
+  const [full] = f.photos.map((photo) => photo.localId);
+  await attachCrop(f, full);
+  const publish = async (frame?: WallFrame) => {
+    const { revision } = await f.owner.as.query(api.sharedVisits.getState, { visitLocalId: f.visit.visit.localId });
+    return f.owner.as.action(api.sharedVisits.publish, {
+      ...f.visit.selection,
+      revision,
+      photoSelections: [{ saveLocalId: f.save.localId, photoLocalIds: [full] }],
+      ...(frame && { frames: [{ saveLocalId: f.save.localId, expectedFrame: "black" as const, frame }] }),
+    });
+  };
+  const { postId } = await publish();
+  const posted = async () =>
+    (await f.t.query(api.sharedVisits.get, { postId: postId! })).artworks.page[0].framed?.frame;
+  const wall = () => f.owner.as.query(api.walls.getMine, {});
+  expect(await posted()).toBe("black");
+  // The frame it already has changes nothing, so nothing syncs and an open wall editor stays current.
+  expect((await publish("black")).updatedSaves).toBeUndefined();
+  expect((await wall()).revision).toBe(1);
+
+  const before = (await f.t.run((ctx) => ctx.db.get("collections", f.save.id)))!;
+  const { updatedSaves } = await publish("carved-leaf");
+  expect(await posted()).toBe("carved-leaf");
+  expect(await wall()).toMatchObject({
+    revision: 2,
+    items: [{ layout: { ...f.input.items[0].layout, frame: "carved-leaf" } }],
+  });
+  const changes = await f.owner.as.mutation(api.sync.syncJournal, {
+    scope: f.owner.scope,
+    visits: [],
+    saves: [],
+    since: before.changeVersion,
+  });
+  expect(changes.saves).toEqual(updatedSaves);
+  expect(changes.saves).toMatchObject([{ localId: f.save.localId, frame: "carved-leaf", updatedBy: f.owner.deviceId }]);
+  expect(changes.saves[0].updatedAt).toBeGreaterThan(before.updatedAt);
+
+  // Taking the artwork off the wall, or posting again without choosing, keeps the frame.
+  await f.owner.as.mutation(api.walls.setLayout, { ...f.input, revision: 2, items: [] });
+  await publish();
+  expect(await posted()).toBe("carved-leaf");
+  // So does an edit from an app that sends no frame.
+  const { localId, visitLocalId, venueId, savedAt } = before;
+  const edited = { localId, visitLocalId, venueId, savedAt, snapshot: { title: "Renamed", artist: "Artist" } };
+  const synced = await f.owner.as.mutation(api.sync.syncJournal, {
+    scope: f.owner.scope,
+    visits: [],
+    saves: [edited],
+    since: changes.checkpoint,
+  });
+  expect(synced.saves).toMatchObject([{ snapshot: { title: "Renamed" }, frame: "carved-leaf" }]);
 });
 
 it("names the museum on a wall artwork's page only, without flagged words", async () => {

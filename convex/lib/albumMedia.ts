@@ -37,16 +37,21 @@ export async function selectedPhotoMedia(
   return photoMedia(await ownedAlbumPhoto(ctx, save, localId), context);
 }
 /** The painting cut out of a photo, or null when the save's crop came from another photo or has not uploaded. */
-export function cropMedia(save: Doc<"collections">, photoLocalId: string, context: MediaContext): Media | null {
+export function uploadedCrop(save: Doc<"collections">, photoLocalId: string) {
   const { cropStorageId, cropWidth, cropHeight, photoUpdatedAt } = save;
   if (save.cropPhotoLocalId !== photoLocalId || !cropStorageId || !cropWidth || !cropHeight || !photoUpdatedAt) {
     return null;
   }
+  return { width: cropWidth, height: cropHeight, cropRevision: photoUpdatedAt };
+}
+export function cropMedia(save: Doc<"collections">, photoLocalId: string, context: MediaContext): Media | null {
+  const crop = uploadedCrop(save, photoLocalId);
+  if (!crop) return null;
   return {
     kind: "photo",
-    width: cropWidth,
-    height: cropHeight,
-    reference: { ...context, photoLocalId, variant: "crop", cropRevision: photoUpdatedAt },
+    width: crop.width,
+    height: crop.height,
+    reference: { ...context, photoLocalId, variant: "crop", cropRevision: crop.cropRevision },
   };
 }
 /** The stored file a media reference names; the caller has already checked that the viewer may see the photo. */

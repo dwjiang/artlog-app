@@ -1,4 +1,4 @@
-import { ConvexError } from "convex/values";
+import { ConvexError, getDocumentSize } from "convex/values";
 
 import {
   type JournalOwner,
@@ -12,6 +12,8 @@ import type { MutationCtx } from "../_generated/server";
 import { recordArtworkScore, recordVisitScore } from "./leaderboard";
 import { findOwnedSave, findOwnedVisit, nextChangeVersion } from "./ownership";
 import { invalidateDeletedSave } from "./publicationAccess";
+import { readHeadroom, SAVE_READ_RESERVE } from "./sharedPublications";
+import { type FrameChoice, reframeWallItems } from "./wallLayouts";
 
 export async function upsertJournalVisit(
   ctx: MutationCtx,
@@ -196,6 +198,31 @@ export async function deleteSave(
   const deleted = (await ctx.db.get("collections", save._id))!;
   await settleSaveWrite(ctx, owner, deleted, save);
   return deleted;
+}
+
+/** Keeps each picked frame with its artwork, on the wall too, and returns the saves that changed. */
+export async function frameSaves(
+  ctx: MutationCtx,
+  profileId: Id<"profiles">,
+  deviceId: Id<"devices">,
+  choices: FrameChoice[],
+): Promise<Doc<"collections">[]> {
+  const changes = await reframeWallItems(ctx, profileId, choices);
+  if (changes.length === 0) return [];
+  // A patch reads the save once and the trigger wrapper reads it before and after.
+  const patchReads = changes.reduce((bytes, { save }) => bytes + 3 * getDocumentSize(save), 0);
+  // Each save also needs a sync-state lookup and two triggered patches (sync state and save).
+  const queries = changes.length * (1 + 2 * 3);
+  if (!(await readHeadroom(ctx, patchReads + SAVE_READ_RESERVE, queries))) {
+    throw new ConvexError({ code: "batch_too_large" });
+  }
+  const updated = [];
+  for (const { save, frame } of changes) {
+    const change = { frame, ...(await saveStamps(ctx, save.owner, deviceId, save)) };
+    await ctx.db.patch("collections", save._id, change);
+    updated.push({ ...save, ...change });
+  }
+  return updated;
 }
 
 async function saveStamps(

@@ -525,10 +525,14 @@ it("enforces shared selection, profile, and geography boundaries", () => {
       revision: 0,
       color: "#cdd0ca",
       companionIds: [],
+      frames: [{ saveLocalId: id, expectedFrame: "black", frame: "oak" }],
     }),
   ).not.toThrow();
   const friend = "friend" as Id<"profiles">;
+  const framed = { saveLocalId: id, expectedFrame: "black", frame: "oak" } as const;
   for (const input of [
+    { saveLocalIds: [], reflection: "", revision: 0, frames: [framed] },
+    { saveLocalIds: [id], reflection: "", revision: 0, frames: [framed, framed] },
     { saveLocalIds: [id, id], reflection: "", revision: 0 },
     { saveLocalIds: [], reflection: "", revision: 0, companionIds: [friend, friend] },
     {

@@ -16,18 +16,15 @@ import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { playLightHaptic, playSelectionHaptic } from "@/lib/ui/haptics";
+import { dropWallPiece, resizeWallLayout, type WallCorner, type Wallpaper } from "@/lib/wall/wall-layout";
 import {
   constrainWallPiece,
-  dropWallPiece,
-  resizeWallLayout,
   wallPieceBounds,
   wallBottom,
   type WallArrangement,
-  type WallCorner,
   type WallLayout,
   type WallPiece,
-  type Wallpaper,
-} from "@/lib/wall/wall-layout";
+} from "@/shared/wall/arrangement";
 
 import { WallBackdrop } from "./collection-tabs";
 import { WallArtwork } from "./wall-artwork";

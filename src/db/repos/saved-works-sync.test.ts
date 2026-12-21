@@ -319,3 +319,45 @@ it("takes the server's museum for a save moved with its visit, even while a loca
     syncedAt: null,
   });
 });
+
+it("takes the frame picked on another device, even past an edit pending here, and drops a removed one", async () => {
+  await repo.upsertFromRemote([remote]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ frame: null });
+  editSavedWork("work", { title: "Pending here", artist: "Monet", date: null, medium: null });
+  const framed = { ...remote, frame: "carved-leaf" as const, updatedAt: 20 };
+  await repo.upsertFromRemote([framed]);
+  expect(await repo.getSavedWork("work")).toMatchObject({
+    frame: "carved-leaf",
+    title: "Pending here",
+    syncedAt: null,
+  });
+  await repo.upsertFromRemote([{ ...framed, frame: undefined, updatedAt: 30 }]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ frame: null });
+});
+
+it("ignores delayed frames before and during a pending title edit, including after a frame is cleared", async () => {
+  const framed = { ...remote, frame: "mat" as const, updatedAt: 20 };
+  await repo.upsertFromRemote([framed]);
+  editSavedWork("work", { title: "Pending", artist: "Monet", date: null, medium: null });
+  await repo.upsertFromRemote([remote]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ frame: "mat", syncedAt: null });
+  await repo.upsertFromRemote([{ ...remote, updatedAt: 30 }, framed]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ frame: null, title: "Pending", syncedAt: null });
+});
+
+it("takes the frame that arrives with the acknowledgement of an edit, and ignores an older page", async () => {
+  await repo.upsertFromRemote([remote]);
+  editSavedWork("work", { title: "Renamed", artist: "Monet", date: null, medium: null });
+  const [{ revision }] = await repo.listUnsynced();
+  const stamps = { updatedAt: 20, updatedBy: deviceId };
+  await repo.markSynced([{ localId: "work", revision, ...stamps }]);
+  const snapshot = { title: "Renamed", artist: "Monet" };
+  await repo.upsertFromRemote([{ ...remote, ...stamps, snapshot, frame: "carved-leaf" }]);
+  await repo.upsertFromRemote([remote]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ frame: "carved-leaf", title: "Renamed", syncedAt: 20 });
+});
+
+it("imports an artwork with the frame its owner picked", async () => {
+  await repo.upsertFromRemote([{ ...remote, frame: "gilt" }]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ frame: "gilt" });
+});

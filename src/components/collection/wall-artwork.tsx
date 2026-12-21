@@ -1,11 +1,20 @@
 import { DisplayMedia } from "@/components/artwork/display-media";
-import { wallAspect, type WallPiece } from "@/lib/wall/wall-layout";
+import { wallAspect, type WallLayout, type WallPiece } from "@/shared/wall/arrangement";
 import { wallFrameInset } from "@/shared/wall/frames";
 
 import { SavedWorkImage } from "./saved-work-image";
 import { WallFrame } from "./wall-frame";
 
-export function WallArtwork({ piece, width }: { piece: WallPiece; width: number }) {
+/** What a frame needs to show an artwork, wherever it hangs. */
+export type FramedPicture = Pick<WallPiece, "artwork" | "cropPath" | "cropAspectRatio">;
+
+export function WallArtwork({
+  piece,
+  width,
+}: {
+  piece: FramedPicture & { layout: Pick<WallLayout, "frame"> };
+  width: number;
+}) {
   const inset = wallFrameInset(piece.layout.frame, width);
   const innerWidth = Math.max(1, width - inset * 2);
   const innerHeight = innerWidth / wallAspect(piece);
