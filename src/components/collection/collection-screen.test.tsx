@@ -2,15 +2,18 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { FlatList, StyleSheet } from "react-native";
 
+import { Gallery } from "@/constants/theme";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit } from "@/db/repos/visits";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
+import { playSelectionHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { AllArtworksScreen } from "./all-artworks-screen";
 import { CollectionScreen } from "./collection-screen";
 
 jest.mock("@/lib/audio/use-listening");
+jest.mock("@/lib/ui/haptics");
 
 jest.mock("expo-network", () => ({
   useNetworkState: () => ({ isInternetReachable: true }),
@@ -113,7 +116,7 @@ jest.mock("./collection-wall", () => {
       onEditingChange,
     }: {
       header: ReactNode;
-      controls: ReactNode;
+      controls: (wallpaper: { color: string }) => ReactNode;
       paneRef: unknown;
       onEditingChange: (editing: boolean) => void;
     }) => {
@@ -123,7 +126,7 @@ jest.mock("./collection-wall", () => {
         <ScrollView ref={scroll} testID="wall" onLayout={room.onLayout} onScroll={room.onScroll}>
           {header}
           <View testID="wall-controls" onLayout={room.onPinnedLayout}>
-            {controls}
+            {controls({ color: "#45524B" })}
           </View>
           <Text>Collection wall</Text>
           <Pressable accessibilityRole="button" onPress={() => onEditingChange(true)}>
@@ -145,6 +148,24 @@ it("opens the wall for guests without a sign-in gate", async () => {
   expect(screen.getByRole("button", { name: "Visits" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   expect(screen.queryByText("Keep your collection across devices")).toBeNull();
+});
+
+it("joins the selected tab to its surface and gives feedback only when switching panes", async () => {
+  await render(<CollectionScreen />);
+  jest.mocked(playSelectionHaptic).mockClear();
+  const wall = screen.getByRole("button", { name: "Wall", selected: true });
+  expect(wall).toHaveStyle({ backgroundColor: "#45524B" });
+  await fireEvent.press(wall);
+  expect(playSelectionHaptic).not.toHaveBeenCalled();
+
+  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  expect(screen.getByRole("button", { name: "Visits", selected: true })).toHaveStyle({
+    backgroundColor: Gallery.paper,
+  });
+  expect(screen.getByRole("button", { name: "Wall", selected: false })).not.toHaveStyle({ backgroundColor: "#45524B" });
+  await fireEvent.press(screen.getByRole("button", { name: "Wall" }));
+  expect(screen.getByRole("button", { name: "Wall", selected: true })).toHaveStyle({ backgroundColor: "#45524B" });
+  expect(playSelectionHaptic).toHaveBeenCalledTimes(2);
 });
 
 const venueId = "museum-1" as Id<"museums">;

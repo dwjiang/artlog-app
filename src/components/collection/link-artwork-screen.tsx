@@ -53,7 +53,7 @@ export function LinkArtworkScreen() {
 
 function LinkUnavailable() {
   return (
-    <StateScreen grouped>
+    <StateScreen>
       <SocialState
         title="Link unavailable."
         detail="Open an artwork or visit before linking."

@@ -1,10 +1,10 @@
 import { StyleSheet, View } from "react-native";
 
-import { HighlightHeading } from "@/components/highlight-heading";
 import { ParagraphSkeleton } from "@/components/loading-skeleton";
 import { DocentSection } from "@/components/scan/result/docent-section";
-import { Spacing } from "@/constants/theme";
-import { useArtworkEnrichment } from "@/lib/use-artwork-enrichment";
+import { ThemedText } from "@/components/themed-text";
+import { GroupedPanel, Spacing } from "@/constants/theme";
+import { type ArtworkEnrichment, useArtworkEnrichment } from "@/lib/use-artwork-enrichment";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 
@@ -12,6 +12,16 @@ import type { Id } from "../../../convex/_generated/dataModel";
 export function GuideTranscript({ artworkId }: { artworkId: Id<"artworks"> }) {
   const enrichment = useArtworkEnrichment(artworkId);
   if (!enrichment || enrichment instanceof Error) return null;
+  return <TranscriptSection artworkId={artworkId} enrichment={enrichment} />;
+}
+
+export function TranscriptSection({
+  artworkId,
+  enrichment,
+}: {
+  artworkId: Id<"artworks">;
+  enrichment: NonNullable<ArtworkEnrichment>;
+}) {
   const { narration, narrationFacts, narrationWriting } = enrichment;
   if (narration?.length) {
     return (
@@ -26,15 +36,17 @@ export function GuideTranscript({ artworkId }: { artworkId: Id<"artworks"> }) {
   if (!narrationWriting) return null;
   return (
     <View style={styles.writing}>
-      <HighlightHeading>{TRANSCRIPT_TITLE}</HighlightHeading>
+      <ThemedText variant="section" accessibilityRole="header">
+        {TRANSCRIPT_TITLE}
+      </ThemedText>
       <ParagraphSkeleton label={TRANSCRIPT_WRITING} />
     </View>
   );
 }
 
-export const TRANSCRIPT_TITLE = "Audio guide transcript";
-export const TRANSCRIPT_WRITING = "Writing the transcript…";
+const TRANSCRIPT_TITLE = "Audio guide transcript";
+const TRANSCRIPT_WRITING = "Writing the transcript…";
 
 const styles = StyleSheet.create({
-  writing: { gap: Spacing.two, paddingTop: Spacing.one },
+  writing: { ...GroupedPanel, gap: Spacing.compact },
 });

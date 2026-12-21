@@ -124,7 +124,7 @@ function Editor({ work }: { work: SavedWork }) {
     <>
       <CommitToolbar label="Save" disabled={busy} onPress={save} />
       <SafeAreaScrollView
-        style={{ flex: 1, backgroundColor: Gallery.paper }}
+        style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={{ padding: 20, gap: 18 }}

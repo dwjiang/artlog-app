@@ -31,7 +31,7 @@ export function BlockedPeopleScreen() {
   );
   if (session.status !== "ready") {
     return (
-      <StateScreen grouped>
+      <StateScreen>
         <SocialGate session={session} />
       </StateScreen>
     );

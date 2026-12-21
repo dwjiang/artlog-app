@@ -29,7 +29,7 @@ export function ProfileFriendsScreen({ profileId }: { profileId: string }) {
   );
   if (session.status !== "ready") {
     return (
-      <StateScreen grouped>
+      <StateScreen>
         <SocialGate session={session} />
       </StateScreen>
     );

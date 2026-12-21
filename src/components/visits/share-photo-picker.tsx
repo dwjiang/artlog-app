@@ -1,5 +1,5 @@
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -11,6 +11,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
+import { photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { gridColumns } from "@/lib/ui/grid-columns";
@@ -43,7 +44,7 @@ function SelectAllButton({
 export function SharePhotoPicker({
   work,
   visitId,
-  selected,
+  selected: selectedIds,
   onChange,
 }: {
   work: SavedWork;
@@ -61,13 +62,17 @@ export function SharePhotoPicker({
   useEffect(() => {
     if (error) reportError(error, "visit.share-photos.load");
   }, [error]);
-  const photos = data.filter((row) => row.owner === work.owner);
+  const photos = useMemo(
+    () => data.filter((row) => row.owner === work.owner && !photoUnrecoverable(row, work.cropStorageId)),
+    [data, work.owner, work.cropStorageId],
+  );
+  const selected = selectedIds.filter((id) => photos.some((photo) => photo.localId === id));
   const columns = gridColumns(2, width, fontScale);
   const size = (width - 2 * GUTTER - (columns - 1) * GAP) / columns;
   return (
     <SafeAreaScrollView
       contentInsetAdjustmentBehavior="automatic"
-      style={{ backgroundColor: Gallery.paper }}
+      style={{ backgroundColor: Gallery.groupedBackground }}
       contentContainerStyle={styles.content}
     >
       <View style={visitStyles.sectionLabel}>
@@ -116,8 +121,8 @@ export function SharePhotoPicker({
                   <LoadingImage
                     uri={captureFileUri(photo.path)}
                     label={`${KIND_LABELS[photo.kind]} photo`}
-                    style={{ width: size, height: size }}
-                    contentFit="cover"
+                    style={{ width: size, height: size, backgroundColor: Gallery.fill }}
+                    contentFit="contain"
                   />
                 ) : (
                   <View style={[styles.unavailable, { width: size, height: size }]}>

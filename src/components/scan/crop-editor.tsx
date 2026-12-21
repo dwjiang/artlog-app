@@ -215,7 +215,7 @@ export function CropEditor({
   );
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
   instructions: { paddingHorizontal: 24, paddingTop: 16, color: Gallery.muted },
   stage: { flex: 1 },
   photo: { alignSelf: "center", marginTop: PHOTO_TOP, marginBottom: HANDLE_REACH },

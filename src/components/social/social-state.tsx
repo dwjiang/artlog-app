@@ -17,19 +17,11 @@ import { socialErrorMessage } from "@/shared/social/errors";
 import { SocialInvitation } from "./social-invitation";
 import { socialStyles } from "./social-styles";
 
-/** Holds a full-screen state below a transparent navigation bar, on paper or on the gray of a grouped page. */
-export function StateScreen({
-  grouped = false,
-  scrollEnabled,
-  children,
-}: {
-  grouped?: boolean;
-  scrollEnabled?: boolean;
-  children: ReactNode;
-}) {
+/** Holds a full-screen state below a transparent navigation bar. */
+export function StateScreen({ scrollEnabled, children }: { scrollEnabled?: boolean; children: ReactNode }) {
   return (
     <SafeAreaScrollView
-      style={[socialStyles.root, grouped && { backgroundColor: Gallery.groupedBackground }]}
+      style={socialStyles.root}
       contentInsetAdjustmentBehavior="automatic"
       bounces={false}
       scrollEnabled={scrollEnabled}
@@ -58,7 +50,7 @@ export function SocialState({
   onSecondaryAction?: () => void;
   action?: string;
   onAction?: () => void;
-  /** Sets the state as a gray card under other content. */
+  /** Sets the state as a card under other content. */
   card?: boolean;
 }) {
   if (loading) {
@@ -96,7 +88,7 @@ export function SocialGate({
   context?: SignInContext;
   /** What signing in opens on this screen; pair it with the `context` whose sign-in title says the same. */
   signedOut?: { title: string; detail: string };
-  /** Sets each state as a gray card under other content. */
+  /** Sets each state as a card under other content. */
   card?: boolean;
 }) {
   const router = useRouter();

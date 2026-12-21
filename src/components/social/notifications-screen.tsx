@@ -11,7 +11,7 @@ import { ListSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaSectionList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Spacing, Typography } from "@/constants/theme";
+import { Gallery, PanelCorners, Radius, Spacing, Typography } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
 import { notificationAge } from "@/lib/social/presentation";
 import { useCursorPages } from "@/lib/social/use-social-query";
@@ -99,8 +99,10 @@ export function NotificationsScreen() {
           {section.title}
         </Text>
       )}
-      renderItem={({ item }) => (
-        <NotificationRow row={item} session={session} now={now} onRelationshipChanged={list.refresh} />
+      renderItem={({ item, index, section }) => (
+        <View style={[styles.panel, index === 0 && styles.first, index === section.data.length - 1 && styles.last]}>
+          <NotificationRow row={item} session={session} now={now} onRelationshipChanged={list.refresh} />
+        </View>
       )}
       ItemSeparatorComponent={Separator}
       ListEmptyComponent={
@@ -293,17 +295,22 @@ function VisitThumbnail({ media, label, token }: { media?: Media; label: string;
 }
 
 function Separator() {
-  return <View style={styles.separator} />;
+  return (
+    <View style={styles.panel}>
+      <View style={styles.separator} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
   section: { paddingHorizontal: Spacing.content, paddingTop: Spacing.four, paddingBottom: Spacing.one },
+  panel: { marginHorizontal: Spacing.three, backgroundColor: Gallery.surface },
+  ...PanelCorners,
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.compact,
-    paddingLeft: Spacing.content,
-    paddingRight: Spacing.content,
+    paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.compact,
   },
   main: { flex: 1, flexDirection: "row", alignItems: "flex-start", gap: Spacing.compact },
@@ -332,7 +339,7 @@ const styles = StyleSheet.create({
   },
   separator: {
     height: StyleSheet.hairlineWidth,
-    marginLeft: Spacing.content + LEAD + Spacing.compact,
+    marginLeft: Spacing.three + LEAD + Spacing.compact,
     backgroundColor: Gallery.separator,
   },
 });

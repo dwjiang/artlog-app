@@ -1,6 +1,6 @@
 ---
 name: Artlog Index
-description: A personal art journal with Space Grotesk headings, native SF Pro body text, and ultramarine actions on white.
+description: A personal art journal with Space Grotesk headings, native SF Pro body text, and ultramarine actions on cool gray.
 omitted:
   - section: colors
     reason: "Token values are defined in src/constants/theme.ts"
@@ -19,10 +19,9 @@ omitted:
 ## Overview
 
 Artlog records artworks and visits in a personal collection. It is an iPhone
-app in light mode only, in portrait and landscape. The interface is calm, spacious, and typographic, with dark ink on white,
-ultramarine actions, and pale blue selection accents. Artwork supplies the visual detail, so chrome stays quiet: content
-rows and thin dividers give structure, and white cards appear only where content
-needs grouping. Native navigation, dialogs, Apple sign-in, menus, and sharing
+app in light mode only, in portrait and landscape. The interface is calm, spacious, and typographic, with dark ink, ultramarine actions, and pale blue selection accents. Flat cool gray
+continues behind every tab and detail page. Group related content into rounded white
+cards without outlines. Let artwork, photography, and custom wallpapers supply color. Native navigation, dialogs, Apple sign-in, menus, and sharing
 keep their platform behavior.
 
 Normative token values live in [src/constants/theme.ts](src/constants/theme.ts);
@@ -37,10 +36,9 @@ this document explains how to apply them. Dimensions are logical points.
 - **Placeholder pastels**: a missing picture is a flat pastel tile with its subject's
   symbol large and centered in a deeper tone of the same hue. The item's name picks the
   pastel, so neighbors differ and an item keeps its color on every screen.
-- **Neutral (dark ink on white)**: ink for text, other bar items, and
-  structural symbols; muted ink for metadata; white for inputs and cards; fill
-  for loading ghosts, never behind a shown photo; separators and soft borders for
-  structure.
+- **Neutral**: Use dark ink for text and structural symbols, muted ink for
+  metadata, white for cards and inputs, and light gray for loading placeholders.
+  Keep photographs clear of placeholder fills. Separate rows with fine lines.
 - **Status**: success, warning, and destructive tones pair with a word or
   symbol; badges stay system red. Uncertain, queued, and rejected identification
   stays distinct from verified.
@@ -63,8 +61,8 @@ display, and controls stack.
 
 ## Layout
 
-Use 20-point page gutters, 24-point section spacing, 16-point row padding, and
-8 points between related items, drawn from the spacing tokens. A text button
+Use the shared panel layout for card gutters and gaps. Use the spacing tokens
+for page gutters, section spacing, row padding, and related items. A text button
 under another button gets no added gap (`ActionStack`): its 44-point target
 already leaves about 11 points above the label. Long names,
 titles, and notes wrap. Above 1.4× text scale, artwork grids collapse to one
@@ -80,7 +78,7 @@ Flat by default: hierarchy comes from type weight, ink versus muted, separators,
 and cool gray grouping surfaces. Notes use plain text and quiet separators. A footer pinned under scrolling content
 takes a hairline separator on its top edge. Interface surfaces carry no gradients. Soft paper shadows
 lift prints, postcards, empty-state papers, and the Now card. Material finishes
-stay on glass bars and controls over the wall, wall frames, camera, visit-band and
+stay on glass bars and controls over the wall, artwork frames, camera, visit-band and
 wall-edge scrims. Onboarding is the one playful surface: each page is a placeholder-pastel
 room of crayon sticker art above a floating white sheet with capsule buttons, under a
 white back button and one progress bar. Toasts
@@ -89,9 +87,9 @@ with an opaque backing; reduced-motion settings govern animated transitions.
 
 ## Shapes
 
-Artwork stays square. Thumbnails round 2 points, buttons and inputs 6, cards 12,
-and in-content sheets 16; avatars are circular. Native controls keep their
-platform geometry. Every control offers at least a 44 × 44-point target.
+Artwork keeps square corners. Page cards use the panel radius. Primary actions
+use capsules, and avatars and standalone icon buttons are circular. Native controls
+keep their platform geometry. Every control offers at least a 44 × 44-point target.
 
 ## Do's and Don'ts
 

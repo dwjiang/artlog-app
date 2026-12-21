@@ -23,7 +23,7 @@ export function ExhibitionStatusLine({ status, detail }: { status: ExhibitionSta
         accessible={false}
         style={{ width: 13 * fontScale, height: 13 * fontScale }}
       />
-      <Text style={[styles.label, { color }]} numberOfLines={1}>
+      <Text style={[styles.label, { color }]} numberOfLines={detail && fontScale <= 1.4 ? 1 : undefined}>
         {status.label}
         {detail && <Text style={styles.detail}>{` · ${detail}`}</Text>}
       </Text>

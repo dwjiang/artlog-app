@@ -64,7 +64,6 @@ export function ReportScreen({ kind, id, renderId }: { kind?: string; id?: strin
     <FormSheet
       title={reportTitle(target.kind)}
       busy={busy}
-      grouped
       commit={{
         label: "Report",
         busyLabel: "Sending…",

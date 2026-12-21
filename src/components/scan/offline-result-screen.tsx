@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ThemedView } from "@/components/themed-view";
+import { Gallery } from "@/constants/theme";
 import type { PendingScan } from "@/db/schema";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
@@ -11,6 +12,7 @@ import { draftFromCandidate } from "@/lib/result/snapshot";
 import { selectResultCandidates, type ResultCandidate, type ResultViewState } from "@/lib/result/state";
 import { useSaveResult } from "@/lib/result/use-save-result";
 import type { OfflineResult } from "@/shared/offline/types";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import { CaptureContextButton } from "./capture-context-button";
 import { CardHeader } from "./result/card-header";
@@ -24,10 +26,12 @@ type Card = { kind: "match" } | { kind: "picked"; candidate: ResultCandidate } |
 
 export function OfflineResultScreen({
   capture,
+  frame,
   result,
   onViewResult,
 }: {
   capture: PendingScan;
+  frame: WallFrame | undefined;
   result: OfflineResult;
   onViewResult?: () => void;
 }) {
@@ -84,7 +88,7 @@ export function OfflineResultScreen({
     return <ScanCropEditor capture={capture} onCancel={cancelCrop} />;
   }
   return (
-    <ThemedView style={{ flex: 1 }}>
+    <ThemedView style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}>
       <ResultCard
         key={cardKey}
         manual={manual}
@@ -97,6 +101,7 @@ export function OfflineResultScreen({
           <CardHeader
             cropUri={cropUri}
             artworkTitle={view.primary?.title}
+            frame={frame}
             kind={view.kind}
             probability={view.primary?.probability}
             picked={view.picked}

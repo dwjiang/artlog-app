@@ -1,12 +1,11 @@
 import { Image } from "expo-image";
-import { useState, type ComponentRef, type Ref } from "react";
+import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { ThemedText } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { ThemedText, useTextScale } from "@/components/themed-text";
+import { Gallery, GroupedPanel, Spacing, Typography } from "@/constants/theme";
 import { ARTIST_LINE_SEPARATOR } from "@/lib/catalog/artist-line";
 
-/** An artwork page's title, artist and date, then its medium and museum, as the scan card and catalog page show them. */
 export function ArtworkIdentity({
   title,
   artist,
@@ -16,6 +15,8 @@ export function ArtworkIdentity({
   onOpenArtist,
   headingRef,
   onHeadingLayout,
+  selectable,
+  children,
 }: {
   title: string;
   artist?: string;
@@ -26,15 +27,24 @@ export function ArtworkIdentity({
   onOpenArtist?: () => void;
   headingRef?: Ref<ComponentRef<typeof ThemedText>>;
   onHeadingLayout?: () => void;
+  selectable?: boolean;
+  children?: ReactNode;
 }) {
   const [pressed, setPressed] = useState(false);
   return (
     <View style={styles.identity}>
-      <ThemedText type="title" accessibilityRole="header" ref={headingRef} onLayout={onHeadingLayout}>
+      <ThemedText
+        variant="display"
+        style={title.length > 25 ? styles.longTitle : styles.title}
+        accessibilityRole="header"
+        ref={headingRef}
+        onLayout={onHeadingLayout}
+        selectable={selectable}
+      >
         {title}
       </ThemedText>
       {(!!artist || !!date) && (
-        <ThemedText style={styles.attribution}>
+        <ThemedText style={styles.attribution} selectable={selectable}>
           {artist && onOpenArtist ? (
             <ThemedText
               accessibilityRole="link"
@@ -53,17 +63,26 @@ export function ArtworkIdentity({
           {date}
         </ThemedText>
       )}
-      {!!medium && <Metadata icon="sf:paintbrush.pointed" text={medium} />}
-      {!!institution && <Metadata icon="sf:building.columns" text={institution} />}
+      {!!medium && <Metadata icon="sf:paintbrush.pointed" text={medium} selectable={selectable} />}
+      {!!institution && <Metadata icon="sf:building.columns" text={institution} selectable={selectable} />}
+      {children}
     </View>
   );
 }
 
-function Metadata({ icon, text }: { icon: string; text: string }) {
+function Metadata({ icon, text, selectable }: { icon: string; text: string; selectable?: boolean }) {
+  const scale = useTextScale();
+  const size = 16 * scale;
+  const marginTop = (Typography.secondary.lineHeight * scale - size) / 2;
   return (
     <View style={styles.metadata}>
-      <Image source={icon} tintColor={Gallery.muted} style={styles.metadataIcon} accessible={false} />
-      <ThemedText variant="metadata" themeColor="textSecondary" style={{ flexShrink: 1 }}>
+      <Image
+        source={icon}
+        tintColor={Gallery.muted}
+        style={{ width: size, height: size, marginTop }}
+        accessible={false}
+      />
+      <ThemedText variant="secondary" themeColor="textSecondary" selectable={selectable} style={{ flexShrink: 1 }}>
         {text}
       </ThemedText>
     </View>
@@ -71,11 +90,11 @@ function Metadata({ icon, text }: { icon: string; text: string }) {
 }
 
 const styles = StyleSheet.create({
-  identity: { gap: Spacing.two },
-  attribution: { fontSize: 18, lineHeight: 26 },
-  link: { color: Gallery.accent },
+  identity: { ...GroupedPanel, gap: Spacing.two },
+  title: { fontSize: 32, lineHeight: 37, letterSpacing: -1 },
+  longTitle: { fontSize: 29, lineHeight: 34, letterSpacing: -1 },
+  attribution: { fontSize: 16, lineHeight: 22 },
+  link: { color: Gallery.accent, fontWeight: "500" },
   pressed: { backgroundColor: Gallery.highlight },
-  metadata: { flexDirection: "row", alignItems: "flex-start", gap: 4 },
-  // Centers the icon on the first text line so it stays put when a long name wraps.
-  metadataIcon: { width: 12, height: 12, marginTop: 3 },
+  metadata: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
 });

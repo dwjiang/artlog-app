@@ -8,12 +8,13 @@ import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, Spacing } from "@/constants/theme";
+import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
 import { selectPendingScan } from "@/db/repos/pending-scans";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
+import { scanFrame } from "@/lib/capture/scan-frame";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { retryPendingScan } from "@/lib/queue/queue";
@@ -51,7 +52,9 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
   }, [offlineError]);
   const offlineResult = offlineResults?.find((result) => result.owner === owner)?.result;
   const row = data.find((row) => row.owner === owner);
-  const stage = row && localScanStage(row, { labelCapture: !manual && !!row.photoPath && isLabelCapture(row) });
+  const labelOnly = !!row?.photoPath && isLabelCapture(row);
+  const stage = row && localScanStage(row, { labelCapture: !manual && labelOnly });
+  const frame = row && scanFrame(row.capturedAt, labelOnly);
   const scanId = stage?.kind === "answered" ? stage.scanId : undefined;
   const { saving, savedId, completion, error: saveError, save } = useSaveResult();
   const offlineCard = row && offlineResult && !manual && !completion;
@@ -135,6 +138,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
       <OfflineResultScreen
         key={`${owner}:${localId}`}
         capture={row}
+        frame={frame}
         result={offlineResult}
         onViewResult={scanId ? openResult : undefined}
       />
@@ -153,6 +157,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
         {row && (
           <CardHeader
             cropUri={captureFileUri(scanDisplayPath(row.cropPath))}
+            frame={frame}
             kind={row.status === "failed" ? "failed" : "loading"}
           />
         )}
@@ -199,8 +204,8 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { padding: 20, gap: Spacing.four },
-  section: { gap: Spacing.two },
+  container: { flex: 1, backgroundColor: Gallery.groupedBackground },
+  content: { ...PanelLayout, paddingTop: Spacing.one, paddingBottom: Spacing.four },
+  section: { ...GroupedPanel, gap: Spacing.two },
   loading: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
 });

@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Fonts, Gallery, Spacing } from "@/constants/theme";
+import { Gallery, Spacing, Typography } from "@/constants/theme";
 import { nearbyMuseums } from "@/lib/explore/lists";
 import { museumLine, museumSummary } from "@/lib/explore/museum-summary";
 import type { ExploreCatalog, ExploreMuseum } from "@/lib/explore/types";
@@ -27,7 +27,9 @@ export function MuseumListScreen() {
       contentContainerStyle={listStyles.content}
       data={museums}
       keyExtractor={(museum) => museum.id}
-      renderItem={({ item, index }) => <MuseumRow data={data} museum={item} separator={index < museums.length - 1} />}
+      renderItem={({ item, index }) => (
+        <MuseumRow data={data} museum={item} first={index === 0} last={index === museums.length - 1} />
+      )}
     />
   );
 }
@@ -35,35 +37,35 @@ export function MuseumListScreen() {
 export function MuseumRow({
   data,
   museum,
-  separator,
+  first = false,
+  last = false,
   selected = false,
 }: {
   data: ExploreCatalog;
   museum: ExploreMuseum;
-  separator: boolean;
+  first?: boolean;
+  last?: boolean;
   selected?: boolean;
 }) {
   const summary = museumSummary(data, museum);
   const line = museumLine(museum);
   return (
-    <View style={[styles.row, selected && styles.selected]}>
+    <View style={[listStyles.row, first && listStyles.first, last && listStyles.last, selected && styles.selected]}>
       <MotionPressable
         accessibilityRole="button"
         accessibilityState={{ selected }}
         accessibilityLabel={[museum.name, line, summary.count, summary.ending].filter(Boolean).join(", ")}
         onPress={() => openMuseum(museum.id)}
-        style={styles.content}
+        style={listStyles.rowContent}
       >
         <MuseumPhoto data={data} museum={museum} width={64} height={64} />
-        <View style={[styles.text, separator && styles.separator]}>
-          <Text style={styles.name} numberOfLines={2}>
-            {museum.name}
-          </Text>
+        <View style={[styles.text, !last && listStyles.separator]}>
+          <Text style={styles.name}>{museum.name}</Text>
           {line !== "" && <Text style={styles.line}>{line}</Text>}
           <MuseumSummaryLine data={data} museum={museum} />
         </View>
       </MotionPressable>
-      <View style={[styles.accessory, separator && styles.separator]}>
+      <View style={[listStyles.accessory, !last && listStyles.separator]}>
         <WantToSeeMuseumButton museum={museum} />
       </View>
     </View>
@@ -71,12 +73,8 @@ export function MuseumRow({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "stretch", paddingLeft: Spacing.content, paddingRight: Spacing.two },
-  content: { flex: 1, flexDirection: "row", alignItems: "center", gap: Spacing.compact },
   text: { flex: 1, alignSelf: "stretch", justifyContent: "center", gap: 2, paddingVertical: Spacing.compact },
-  accessory: { justifyContent: "center" },
   selected: { backgroundColor: Gallery.highlight },
-  separator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Gallery.separator },
-  name: { fontFamily: Fonts.display, fontSize: 17, lineHeight: 22, letterSpacing: -0.2, color: Gallery.ink },
+  name: { ...Typography.button, color: Gallery.ink },
   line: { fontSize: 14, lineHeight: 20, color: Gallery.muted },
 });

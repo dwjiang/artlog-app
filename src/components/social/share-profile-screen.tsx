@@ -49,7 +49,7 @@ export function ShareProfileScreen() {
   const gated = !profileId && session.status !== "ready";
   if (gated || !profile.data) {
     return (
-      <StateScreen grouped>
+      <StateScreen>
         {gated ? (
           <SocialGate session={session} />
         ) : profile.data === null ? (
@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     padding: Spacing.compact,
     backgroundColor: Gallery.surface,
-    borderRadius: Radius.card,
+    borderRadius: Radius.panel,
     borderCurve: "continuous",
   },
   pressed: { opacity: 0.6 },

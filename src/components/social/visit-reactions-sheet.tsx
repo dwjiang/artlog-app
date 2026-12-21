@@ -108,7 +108,7 @@ export function VisitReactionsSheet({
   const [sheetHeight, setSheetHeight] = useState<number>();
   const [headingHeight, setHeadingHeight] = useState(0);
   const listSpace = sheetHeight === undefined ? undefined : sheetHeight - headingHeight;
-  const background = kind === "likes" ? Gallery.groupedBackground : Gallery.paper;
+  const background = Gallery.groupedBackground;
   // Closing drops the draft, so the sheet stays open while a comment posts and a failed post keeps its text. Convex
   // fails an in-flight post only once a new socket opens, so the lock lasts only while the socket is up (Convex
   // closes a silent one after 60 s).
@@ -456,7 +456,7 @@ function Comments({
             <View
               style={[
                 styles.comment,
-                menuFor === item.commentId && { backgroundColor: Gallery.fill },
+                menuFor === item.commentId && { backgroundColor: Gallery.surface },
                 deleting === item.commentId && { opacity: 0.5 },
               ]}
             >

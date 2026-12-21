@@ -64,6 +64,7 @@ export function WantToSeeScreen() {
       ListHeaderComponent={
         <View style={styles.picker}>
           <NativeSegmentedPicker
+            grouped
             label="Want to see"
             value={tab}
             onChange={setTab}
@@ -82,16 +83,16 @@ export function WantToSeeScreen() {
         ) : null
       }
       renderItem={({ item, index, section }) => {
-        const separator = index < section.data.length - 1;
+        const position = { first: index === 0, last: index === section.data.length - 1 };
         return item.kind === "museum" ? (
-          <MuseumRow data={item.catalog} museum={item.museum} separator={separator} />
+          <MuseumRow data={item.catalog} museum={item.museum} {...position} />
         ) : (
           <ExhibitionRow
             exhibition={item.exhibition}
             museum={museumById(item.catalog, item.exhibition.museumId)}
             today={item.catalog.today}
             thumbnail={88}
-            separator={separator}
+            {...position}
           />
         );
       }}
@@ -134,7 +135,7 @@ function tabSections(tab: Tab, catalog: ExploreCatalog, ids: ReadonlySet<string>
 }
 
 const styles = StyleSheet.create({
-  picker: { paddingHorizontal: Spacing.content, paddingTop: Spacing.two, paddingBottom: Spacing.compact },
-  heading: { paddingHorizontal: Spacing.content, paddingTop: Spacing.four, paddingBottom: Spacing.one },
+  picker: { paddingBottom: Spacing.compact },
+  heading: { paddingHorizontal: Spacing.one, paddingTop: Spacing.four, paddingBottom: Spacing.two },
   state: { flexGrow: 1, justifyContent: "center" },
 });

@@ -4,7 +4,7 @@ import Animated, { cubicBezier } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { VisitSeparator } from "@/components/social/visit-separator";
-import { Gallery, Motion, Radius } from "@/constants/theme";
+import { Gallery, GroupedPanel, Motion, PanelLayout, Radius } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 
@@ -33,7 +33,7 @@ export function Ghost({
           width,
           height,
           borderRadius: round ? height / 2 : 2,
-          backgroundColor: Gallery.fill,
+          backgroundColor: Gallery.separator,
         },
         style,
       ]}
@@ -43,7 +43,7 @@ export function Ghost({
 
 /** A placeholder in the footprint of a 44-point button. */
 export function ButtonGhost() {
-  return <Ghost height={44} style={{ borderRadius: Radius.button }} />;
+  return <Ghost height={44} style={{ borderRadius: Radius.full }} />;
 }
 
 /**
@@ -231,15 +231,16 @@ export function FeedSkeleton({ label = "Loading visits…" }: { label?: string }
 
 export function ArtworkSkeleton({ label = "Opening artwork…" }: { label?: string }) {
   return (
-    <LoadingSkeleton label={label} style={{ padding: 20 }}>
-      <View style={{ gap: 24 }}>
-        <Ghost style={{ height: undefined, aspectRatio: 1 }} />
-        <View style={{ gap: 12 }}>
+    <LoadingSkeleton label={label} style={{ paddingTop: 8 }}>
+      <View style={PanelLayout}>
+        <Ghost width="95%" style={{ alignSelf: "center", height: undefined, aspectRatio: 1.25, maxHeight: 360 }} />
+        <View style={{ ...GroupedPanel, gap: 12 }}>
           <Ghost width="65%" height={32} />
           <Ghost width="80%" height={18} />
           <Ghost width="38%" />
+          <Ghost height={62} style={{ borderRadius: 19 }} />
         </View>
-        <View style={{ gap: 11, paddingTop: 20 }}>
+        <View style={{ ...GroupedPanel, gap: 11 }}>
           <Ghost width="50%" height={24} />
           <Ghost />
           <Ghost />
@@ -311,7 +312,7 @@ export function WallSkeleton({ label = "Opening wall…" }: { label?: string }) 
 }
 
 const styles = StyleSheet.create({
-  listCard: { paddingHorizontal: 16, borderRadius: Radius.card, backgroundColor: Gallery.surface },
+  listCard: { paddingHorizontal: 16, borderRadius: Radius.panel, backgroundColor: Gallery.surface },
   cardRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14 },
   cardSeparator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Gallery.separator },
   row: {
@@ -323,9 +324,10 @@ const styles = StyleSheet.create({
     borderBottomColor: Gallery.separator,
   },
   card: {
+    borderRadius: Radius.panel,
+    backgroundColor: Gallery.surface,
+    marginHorizontal: 16,
     gap: 16,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 24,
+    padding: 16,
   },
 });

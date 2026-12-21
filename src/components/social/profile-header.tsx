@@ -1,17 +1,14 @@
-import { router } from "expo-router";
 import type { ComponentRef, ReactNode, Ref } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { View, useWindowDimensions, type ViewStyle } from "react-native";
 
-import { GalleryButton } from "@/components/collection/gallery-button";
 import { ButtonGhost, Ghost, LoadingSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
-import { CompactBarMaxTypeSize, Gallery } from "@/constants/theme";
+import { Gallery, GroupedPanel, Spacing } from "@/constants/theme";
 import { suggestionReasonText } from "@/lib/social/presentation";
 import type { Mention, PublicProfile } from "@/lib/social/types";
 import type { AvatarId } from "@/shared/social/avatars";
 
-import { ProfileActionRow } from "./friendship-controls";
 import { ProfileAvatar } from "./profile-avatar";
 import { ProfileBio } from "./profile-bio";
 import { socialStyles } from "./social-styles";
@@ -20,9 +17,7 @@ import { SuggestionReasonLine } from "./suggested-people";
 type ProfileIdentity = {
   name: string;
   subtitle?: string;
-  avatarName?: string;
   avatarPhotoUrl?: string;
-  avatar?: AvatarId;
   profile?: { photoUrl?: string; avatar: AvatarId; bio?: string; bioMentions?: readonly Mention[] };
 };
 /** A count left undefined is still loading. */
@@ -30,44 +25,54 @@ type ProfileStat = { noun: string; count?: number; onPress?: () => void };
 
 const AVATAR_SIZE = 84;
 
-/**
- * Leaving `identity` undefined draws the loading state. The top edge sits at the safe area so the corners line up
- * with navigation bar items: `accessory` takes the top-right corner, and a pushed screen's back button the top-left.
- */
-export function ProfileHeader({
-  identity,
-  stats,
-  accessory,
-  headingRef,
-  onHeadingLayout,
-  children,
-}: {
-  identity?: ProfileIdentity;
-  stats: ProfileStat[];
-  accessory?: ReactNode;
-  headingRef?: Ref<ComponentRef<typeof Text>>;
-  onHeadingLayout?: () => void;
-  children?: ReactNode;
-}) {
-  const large = useWindowDimensions().fontScale >= 1.6;
+export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[]; compact?: boolean }) {
+  const { fontScale } = useWindowDimensions();
+  const stack = compact && fontScale >= 1.6;
   const countsLoading = stats.some((stat) => stat.count === undefined);
+  const style: ViewStyle = compact
+    ? {
+        ...(!stack && { flex: 1 }),
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 5,
+        alignItems: "center",
+        alignContent: "center",
+        justifyContent: "center",
+        minHeight: 44,
+        minWidth: 44,
+      }
+    : { alignItems: "center", maxWidth: "100%" };
   const statRow = (
     <View
       style={{
         alignSelf: "stretch",
-        flexDirection: "row",
+        flexDirection: stack ? "column" : "row",
         flexWrap: "wrap",
         justifyContent: "center",
-        columnGap: 36,
-        rowGap: 12,
+        columnGap: compact ? 0 : 36,
+        rowGap: compact ? 0 : 12,
       }}
     >
-      {stats.map(({ noun, count, onPress }) => {
+      {stats.map(({ noun, count, onPress }, index) => {
         const label = count === 1 ? noun : `${noun}s`;
         const content = (
           <>
-            {count === undefined ? <Ghost width={32} height={39} /> : <Text variant="display">{count}</Text>}
-            <Text style={socialStyles.caption}>{label}</Text>
+            {compact && !stack && index > 0 && (
+              <View
+                style={{ position: "absolute", left: 0, width: 1, height: 20, backgroundColor: Gallery.separator }}
+              />
+            )}
+            {count === undefined ? (
+              <Ghost width={compact ? 22 : 32} height={compact ? 20 : 39} />
+            ) : (
+              <Text variant={compact ? "section" : "display"}>{count}</Text>
+            )}
+            <Text
+              variant={compact ? "secondary" : undefined}
+              style={compact ? { color: Gallery.muted } : socialStyles.caption}
+            >
+              {label}
+            </Text>
           </>
         );
         return onPress && count !== undefined ? (
@@ -76,7 +81,7 @@ export function ProfileHeader({
             accessibilityRole="button"
             accessibilityLabel={`${count} ${label}`}
             onPress={onPress}
-            style={{ alignItems: "center", minWidth: 44, maxWidth: "100%" }}
+            style={[style, { minWidth: 44 }]}
           >
             {content}
           </MotionPressable>
@@ -85,7 +90,7 @@ export function ProfileHeader({
             key={noun}
             accessible={count !== undefined}
             accessibilityLabel={count === undefined ? undefined : `${count} ${label}`}
-            style={{ alignItems: "center", maxWidth: "100%" }}
+            style={style}
           >
             {content}
           </View>
@@ -93,24 +98,46 @@ export function ProfileHeader({
       })}
     </View>
   );
+  return countsLoading ? (
+    <LoadingSkeleton label="Loading counts" style={{ alignSelf: "stretch" }}>
+      {statRow}
+    </LoadingSkeleton>
+  ) : (
+    statRow
+  );
+}
+
+/** Leaving `identity` undefined draws the loading state. */
+export function ProfileHeader({
+  identity,
+  stats,
+  headingRef,
+  onHeadingLayout,
+  children,
+}: {
+  identity?: ProfileIdentity;
+  stats: ProfileStat[];
+  headingRef?: Ref<ComponentRef<typeof Text>>;
+  onHeadingLayout?: () => void;
+  children?: ReactNode;
+}) {
+  const large = useWindowDimensions().fontScale >= 1.6;
   return (
     <View
       style={{
-        paddingHorizontal: 20,
-        paddingTop: 12,
-        paddingBottom: 12,
-        gap: 12,
+        ...GroupedPanel,
+        marginHorizontal: Spacing.three,
+        marginVertical: Spacing.compact,
+        gap: Spacing.compact,
         alignItems: "center",
-        backgroundColor: Gallery.paper,
       }}
     >
-      {accessory && <View style={{ position: "absolute", top: 0, right: 8 }}>{accessory}</View>}
       {identity ? (
         <>
           <ProfileAvatar
-            name={identity.profile ? identity.name : identity.avatarName}
+            name={identity.profile ? identity.name : undefined}
             photoUrl={identity.profile ? identity.profile.photoUrl : identity.avatarPhotoUrl}
-            avatar={identity.profile ? identity.profile.avatar : identity.avatar}
+            avatar={identity.profile?.avatar}
             size={AVATAR_SIZE}
           />
           <View style={{ alignSelf: "stretch", alignItems: "center", gap: 6 }}>
@@ -151,13 +178,7 @@ export function ProfileHeader({
           </View>
         </LoadingSkeleton>
       )}
-      {countsLoading ? (
-        <LoadingSkeleton label="Loading counts" style={{ alignSelf: "stretch" }}>
-          {statRow}
-        </LoadingSkeleton>
-      ) : (
-        statRow
-      )}
+      <ProfileStats stats={stats} />
       {children && <View style={{ alignSelf: "stretch" }}>{children}</View>}
     </View>
   );
@@ -187,43 +208,11 @@ export function MutualFriends({ friends, onPress }: { friends: PublicProfile[]; 
   );
 }
 
-/** A guest has no `profileId`, so nothing to share. */
-export function OwnProfileActions({ profileId }: { profileId?: PublicProfile["profileId"] }) {
-  return (
-    <ProfileActionRow
-      actions={[
-        <GalleryButton
-          key="edit"
-          label="Edit Profile"
-          variant="outlined"
-          fullWidth
-          maxTypeSize={CompactBarMaxTypeSize}
-          onPress={() => router.push("/edit-profile")}
-        />,
-      ]}
-      trailing={profileId ? <ShareProfileButton profileId={profileId} /> : undefined}
-    />
-  );
-}
-
 /** The friendship action while someone else's profile loads. */
 export function ProfileActionsSkeleton() {
   return (
     <LoadingSkeleton label="Loading profile actions…">
       <ButtonGhost />
     </LoadingSkeleton>
-  );
-}
-
-function ShareProfileButton({ profileId }: { profileId: PublicProfile["profileId"] }) {
-  return (
-    <GalleryButton
-      label="Share Profile"
-      icon="square.and.arrow.up"
-      iconOnly
-      variant="outlined"
-      tone="ink"
-      onPress={() => router.push({ pathname: "/share-profile", params: { profileId } })}
-    />
   );
 }

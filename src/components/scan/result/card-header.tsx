@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 
-import { ArtworkFrame } from "@/components/artwork/artwork-frame";
+import { ArtworkFrame, PhotoButton } from "@/components/artwork/artwork-frame";
 import { MotionPressable } from "@/components/motion-pressable";
 import { PhotoViewer } from "@/components/photo-viewer";
 import { ThemedText } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
 import type { ResultKind } from "@/lib/result/state";
+import type { WallFrame } from "@/shared/wall/frames";
 
 import type { ConfirmedSource } from "../../../../convex/lib/validators";
 import { ConfidenceChip } from "./confidence-chip";
@@ -16,6 +17,7 @@ export type CardHeaderProps = {
   /** The user's unpadded artwork preview. */
   cropUri?: string;
   artworkTitle?: string;
+  frame?: WallFrame;
   loading?: boolean;
   kind: ResultKind;
   probability?: number;
@@ -30,6 +32,7 @@ export type CardHeaderProps = {
 export function CardHeader({
   cropUri,
   artworkTitle,
+  frame,
   loading = false,
   kind,
   probability,
@@ -49,26 +52,23 @@ export function CardHeader({
     <View style={styles.header}>
       <ArtworkFrame
         uri={cropUri}
+        frame={frame}
         loading={loading}
         cachePolicy="memory"
         accessibilityLabel="Your photo of this painting"
         unavailableTitle={artworkTitle}
+        wrapPhoto={(picture) => (
+          <PhotoButton accessibilityLabel="View photo" onPress={() => setViewing(true)}>
+            {picture}
+          </PhotoButton>
+        )}
         onError={(message) => {
           setFailedUri(cropUri);
           reportError(new Error(message ?? "Painting preview unavailable"), "result.load_preview", {
             level: "warning",
           });
         }}
-      >
-        {viewable && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="View photo"
-            onPress={() => setViewing(true)}
-            style={StyleSheet.absoluteFill}
-          />
-        )}
-      </ArtworkFrame>
+      />
       {viewable && (
         <PhotoViewer
           visible={viewing}
@@ -98,7 +98,7 @@ export function CardHeader({
 const CORRECTION_SLOP = { top: 12, bottom: 12, left: 8, right: 8 };
 
 const styles = StyleSheet.create({
-  header: { gap: Spacing.compact },
+  header: { gap: Spacing.three, paddingHorizontal: Spacing.two },
   status: {
     flexDirection: "row",
     alignItems: "center",

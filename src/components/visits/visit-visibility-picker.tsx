@@ -32,6 +32,7 @@ export function VisitVisibilityPicker({
     <View style={{ gap: 8 }}>
       <Text style={visitStyles.eyebrow}>Visibility</Text>
       <NativeSegmentedPicker
+        grouped
         label={LABEL}
         value={value}
         onChange={onChange}

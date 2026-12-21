@@ -6,12 +6,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ArtworkIdentity } from "@/components/artwork/artwork-identity";
 import { ArtworkStory } from "@/components/artwork/artwork-story";
+import { ListenActions } from "@/components/audio/listen-actions";
 import { GalleryButton } from "@/components/collection/gallery-button";
-import { HighlightHeading } from "@/components/highlight-heading";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { useCapturePhotos } from "@/components/scan/capture-photos-button";
 import { ThemedText } from "@/components/themed-text";
-import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import type { SaveResultInput } from "@/lib/result/save";
 import {
@@ -128,9 +128,23 @@ export function ResultCard({
         date={attributed ? draft.date : undefined}
         medium={!editingDetails && settled ? draft.medium : undefined}
         institution={!editingDetails && settled ? draft.institution : undefined}
-      />
+      >
+        {named && view.primary?.artworkId && (
+          <ListenActions
+            artworkId={view.primary.artworkId}
+            title={draft.title}
+            artist={draft.artist}
+            date={draft.date}
+            scanId={captureInput?.scanId}
+            savedId={savedId}
+            imageUri={
+              captureInput?.capture ? captureFileUri(scanDisplayPath(captureInput.capture.cropPath)) : undefined
+            }
+          />
+        )}
+      </ArtworkIdentity>
       {!settled && !manual && (
-        <View style={styles.recovery}>
+        <View style={styles.section}>
           <ThemedText themeColor="textSecondary">
             {view.primary
               ? "This match needs a closer look. Scan the museum label to check the details, or keep your photo for later."
@@ -166,12 +180,6 @@ export function ResultCard({
       {named && (
         <ArtworkStory
           artworkId={view.primary?.artworkId}
-          title={draft.title}
-          artist={draft.artist}
-          date={draft.date}
-          scanId={captureInput?.scanId}
-          savedId={savedId}
-          imageUri={captureInput?.capture ? captureFileUri(scanDisplayPath(captureInput.capture.cropPath)) : undefined}
           docent={view.docent}
           factSheet={view.factSheet}
           status={view.docentStatus}
@@ -185,7 +193,9 @@ export function ResultCard({
       )}
       {suggestions.length > 0 && (
         <View style={styles.section}>
-          <HighlightHeading>Other possibilities</HighlightHeading>
+          <ThemedText accessibilityRole="header" variant="section">
+            Other possibilities
+          </ThemedText>
           <RunnerUps candidates={suggestions} onOpen={onOpenMatch} />
         </View>
       )}
@@ -280,19 +290,16 @@ export function ResultCard({
 
 const styles = StyleSheet.create({
   content: {
-    paddingHorizontal: Spacing.content,
+    ...PanelLayout,
     // The result screen's loading view puts its photo here too, so the photo stays put when this card replaces it.
     paddingTop: Spacing.one,
     paddingBottom: Spacing.four,
-    // Keeps the status row under the photo close to the title it qualifies.
-    gap: Spacing.two,
   },
   columns: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.content },
   aside: { width: "40%" },
   main: { flex: 1 },
-  details: { gap: Spacing.three },
-  section: { gap: Spacing.compact, paddingTop: Spacing.two },
-  recovery: { gap: Spacing.two, padding: Spacing.three, borderRadius: Radius.card, backgroundColor: Gallery.fill },
+  details: { gap: PanelLayout.gap },
+  section: { ...GroupedPanel, gap: Spacing.compact },
   save: {
     paddingHorizontal: 20,
     ...PinnedFooterBorder,

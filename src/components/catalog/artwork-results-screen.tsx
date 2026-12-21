@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { SearchEmptyState } from "@/components/empty-state";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { loadingFirstPage, PageFooter, SocialState } from "@/components/social/social-state";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { catalogPageState } from "@/lib/catalog/catalog-page-state";
 import { useCatalogReady } from "@/lib/catalog/use-catalog-ready";
 import { useSavedCatalogWorks } from "@/lib/catalog/use-saved-catalog-works";
@@ -69,5 +69,5 @@ export function ArtworkResultsScreen({ query, onOpen }: { query: string; onOpen?
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingTop: Spacing.two, paddingBottom: Spacing.five },
-  rows: { paddingHorizontal: Spacing.content },
+  rows: { paddingHorizontal: PanelLayout.paddingHorizontal },
 });

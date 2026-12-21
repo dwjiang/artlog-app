@@ -16,12 +16,13 @@ import {
 import { DEFAULT_WALL_COLOR } from "../../shared/wall/defaults";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { ownedAlbumPhoto, selectedPhotoMedia } from "./albumMedia";
+import { cropMedia, ownedAlbumPhoto, photoMedia } from "./albumMedia";
 import { resolveDisplayAsset } from "./displayMedia";
 import { linkedMentions } from "./mentions";
 import { findOwnedVisit, requireMembership, requireOwnedSave } from "./ownership";
 import { matchesRecord, projectProfile, projectSharedVisitCard, recordTitles } from "./projections";
 import { visibleCompanions } from "./visitCompanions";
+import { artworkFrame } from "./wallItems";
 
 export const publicationHeader = v.object({
   audience: visitAudience,
@@ -398,16 +399,11 @@ export async function projectVisitAlbum(
   save: Doc<"collections">,
   postId: string,
 ): Promise<Infer<typeof sharedVisitCard>> {
-  const photos = [];
+  const context = { kind: "sharedVisit", postId, itemId: item._id } as const;
+  const photos: Doc<"artworkPhotos">[] = [];
   for (const localId of item.photoLocalIds ?? []) {
     try {
-      photos.push(
-        await selectedPhotoMedia(ctx, save, localId, {
-          kind: "sharedVisit",
-          postId,
-          itemId: item._id,
-        }),
-      );
+      photos.push(await ownedAlbumPhoto(ctx, save, localId));
     } catch (error) {
       if (!(error instanceof ConvexError && error.data.code === "not_found")) {
         throw error;
@@ -419,5 +415,14 @@ export async function projectVisitAlbum(
     matchesRecord(ctx, save),
   ]);
   const card = projectSharedVisitCard(item, save, asset, postId, fromRecord);
-  return photos.length > 0 ? { ...card, artwork: { ...card.artwork, media: photos[0] }, photos } : card;
+  const [first] = photos;
+  // A close-up or wall label leads the post as it was taken. A media row already holds only the artwork.
+  const picture = !first ? card.artwork.media : first.kind === "full" ? cropMedia(save, first.localId, context) : null;
+  const framed =
+    picture && picture.kind !== "placeholder"
+      ? { framed: { frame: await artworkFrame(ctx, save), media: picture } }
+      : {};
+  if (!first) return { ...card, ...framed };
+  const media = photos.map((photo) => photoMedia(photo, context));
+  return { ...card, artwork: { ...card.artwork, media: media[0] }, photos: media, ...framed };
 }

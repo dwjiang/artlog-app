@@ -5,9 +5,9 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
-import { isLightWall, type Wallpaper } from "@/lib/wall/wall-layout";
+import type { Wallpaper } from "@/lib/wall/wall-layout";
 
-import { wallPatterns, wallpaperStyle } from "./wallpaper";
+import { wallPatterns, wallpaperInk, wallpaperStyle } from "./wallpaper";
 
 export function WallpaperEditor({ value, onChange }: { value: Wallpaper; onChange: (value: Wallpaper) => void }) {
   const { height, fontScale } = useWindowDimensions();
@@ -49,13 +49,7 @@ export function WallpaperEditor({ value, onChange }: { value: Wallpaper; onChang
                 style={styles.colorTarget}
               >
                 <View style={[styles.color, { backgroundColor: color }, selected && styles.selectedColor]}>
-                  {selected && (
-                    <Image
-                      source="sf:checkmark"
-                      style={styles.check}
-                      tintColor={isLightWall(color) ? Gallery.ink : Gallery.paper}
-                    />
-                  )}
+                  {selected && <Image source="sf:checkmark" style={styles.check} tintColor={wallpaperInk(color)} />}
                 </View>
               </MotionPressable>
             );

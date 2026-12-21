@@ -200,7 +200,7 @@ function ProfileFormSheet({
       <CancelToolbar disabled={busy} onPress={() => router.back()} />
       <CommitToolbar label="Save" busyLabel="Saving profile…" busy={busy} disabled={!canSave} onPress={onSave} />
       <SafeAreaScrollView
-        style={{ flex: 1, backgroundColor: Gallery.paper }}
+        style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"

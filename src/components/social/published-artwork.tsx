@@ -1,13 +1,14 @@
 import { useState, type ComponentRef, type Ref } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
-import { ArtworkFrame, useArtworkFrameHeight } from "@/components/artwork/artwork-frame";
+import { ArtworkFrame } from "@/components/artwork/artwork-frame";
 import { ArtworkIdentity } from "@/components/artwork/artwork-identity";
 import { ArtworkStory } from "@/components/artwork/artwork-story";
 import { DisplayMedia } from "@/components/artwork/display-media";
 import { PhotoGallery } from "@/components/artwork/photo-gallery";
+import { ListenActions } from "@/components/audio/listen-actions";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { PanelLayout, Spacing } from "@/constants/theme";
 import type { SharedArtwork } from "@/lib/social/types";
 import { useArtworkResearch } from "@/lib/use-artwork-research";
 
@@ -44,8 +45,17 @@ export function PublishedArtwork({
         institution={artwork.institution}
         headingRef={headingRef}
         onHeadingLayout={onHeadingLayout}
-      />
-      {enrichment && <PublishedStory artwork={artwork} story={enrichment} />}
+      >
+        {enrichment && (
+          <ListenActions
+            artworkId={enrichment.artworkId}
+            title={artwork.title}
+            artist={artwork.artist}
+            date={artwork.date}
+          />
+        )}
+      </ArtworkIdentity>
+      {enrichment && <PublishedStory story={enrichment} />}
       {artwork.media.kind !== "placeholder" && artwork.media.credit && (
         <Text selectable variant="metadata" themeColor="textSecondary">
           {artwork.media.credit}
@@ -55,20 +65,11 @@ export function PublishedArtwork({
   );
 }
 
-function PublishedStory({
-  artwork,
-  story,
-}: {
-  artwork: SharedArtwork["artwork"];
-  story: NonNullable<SharedArtwork["enrichment"]>;
-}) {
+function PublishedStory({ story }: { story: NonNullable<SharedArtwork["enrichment"]> }) {
   const research = useArtworkResearch(story.artworkId);
   return (
     <ArtworkStory
       artworkId={story.artworkId}
-      title={artwork.title}
-      artist={artwork.artist}
-      date={artwork.date}
       docent={story.docent}
       factSheet={story.factSheet}
       status={research.status}
@@ -89,55 +90,48 @@ function PublishedArtworkGallery({
   token?: string | null;
 }) {
   const [page, setPage] = useState(0);
-  const maxImageHeight = useArtworkFrameHeight();
   if (photos.length === 0) {
     return <ArtworkFrame accessibilityLabel={title} unavailableText="No photos shared for this artwork." />;
   }
   return (
-    <View style={styles.gallery}>
-      <PhotoGallery
-        photos={photos.map((media, index) => ({
-          media,
-          id: String(index),
-          label: `photo ${index + 1}`,
-          width: media.width,
-          height: media.height,
-        }))}
-        page={page}
-        onPageChange={setPage}
-        maxImageHeight={maxImageHeight}
-        renderPhoto={({ media }, index, size) => (
-          <DisplayMedia
-            media={media}
-            title={title}
-            label={`${title}, photo ${index + 1}`}
-            width={size.width}
-            height={size.height}
-            token={token}
-          />
-        )}
-        renderThumbnail={({ media }, index) => (
-          <DisplayMedia
-            media={media}
-            title={title}
-            label={`${title}, thumbnail ${index + 1}`}
-            width={36}
-            height={44}
-            token={token}
-            feedSize
-          />
-        )}
-      />
-    </View>
+    <PhotoGallery
+      photos={photos.map((media, index) => ({
+        media,
+        id: String(index),
+        label: `photo ${index + 1}`,
+        width: media.width,
+        height: media.height,
+      }))}
+      page={page}
+      onPageChange={setPage}
+      renderPhoto={({ media }, index, size) => (
+        <DisplayMedia
+          media={media}
+          title={title}
+          label={`${title}, photo ${index + 1}`}
+          width={size.width}
+          height={size.height}
+          token={token}
+        />
+      )}
+      renderThumbnail={({ media }, index) => (
+        <DisplayMedia
+          media={media}
+          title={title}
+          label={`${title}, thumbnail ${index + 1}`}
+          width={36}
+          height={44}
+          token={token}
+          feedSize
+        />
+      )}
+    />
   );
 }
 
 const styles = StyleSheet.create({
   page: {
-    paddingHorizontal: Spacing.content,
+    ...PanelLayout,
     paddingTop: Spacing.two,
-    gap: Spacing.three,
   },
-  // The gallery pages span the safe area and pad each photo back to the content edge.
-  gallery: { marginHorizontal: -Spacing.content },
 });

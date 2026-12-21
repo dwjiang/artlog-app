@@ -222,7 +222,6 @@ export function PeopleScreen() {
             )}
             {exploring && (
               <SuggestionList
-                grouped
                 people={suggestions.people}
                 session={session}
                 onDismiss={suggestions.dismiss}

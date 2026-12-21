@@ -9,12 +9,13 @@ import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, Spacing } from "@/constants/theme";
+import { Colors, Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { markFailed, selectCaptureForScan } from "@/db/repos/pending-scans";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
+import { scanFrame } from "@/lib/capture/scan-frame";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { canShareLabel, confirmedLabelForm } from "@/lib/label/fields";
@@ -274,6 +275,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
     <CardHeader
       cropUri={cropUri}
       artworkTitle={view.primary?.title}
+      frame={capture && scanFrame(capture.capturedAt, labelOnly)}
       loading={!captureUpdatedAt && !captureError}
       kind={view.kind}
       probability={view.primary?.probability}
@@ -386,12 +388,11 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
-    paddingHorizontal: 20,
+    ...PanelLayout,
     paddingTop: 4,
     paddingBottom: 16,
-    gap: Spacing.two,
   },
   loading: { gap: Spacing.two },
 });

@@ -266,7 +266,7 @@ it("sizes shared photos like a scan's picture and keeps the thumbnails just belo
   await fireEvent.press(screen.getByRole("button", { name: "Show photo 2" }));
   // The scan card's frame height at this window's text size.
   expect(screen.getByLabelText("Artwork photos")).toHaveStyle({
-    height: Math.min(360, height * (fontScale > 1.4 ? 0.25 : 0.36)),
+    height: Math.min(360, height * (fontScale > 1.4 ? 0.25 : 0.325)),
   });
 });
 

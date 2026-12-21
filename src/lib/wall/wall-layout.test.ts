@@ -44,7 +44,7 @@ it("keeps a newly hung local photo at its original proportions before publishing
   ).toBeCloseTo(0.9663);
 });
 
-it("uses a matte black frame for every new placement without changing existing customization", () => {
+it("hangs a new placement in the given frame without changing existing customization", () => {
   const pieces = [
     piece(1, 1),
     {
@@ -53,8 +53,8 @@ it("uses a matte black frame for every new placement without changing existing c
       layout: { ...piece(2, 1).layout, frame: "walnut" as const },
     },
   ];
-  expect(nextWallLayout([]).frame).toBe("black");
-  expect(nextWallLayout(pieces).frame).toBe("black");
+  expect(nextWallLayout([], "oak").frame).toBe("oak");
+  expect(nextWallLayout(pieces, "oak").frame).toBe("oak");
   expect(pieces.map((item) => item.layout.frame)).toEqual(["gilt", "walnut"]);
 });
 
@@ -75,7 +75,7 @@ it("keeps a moved or enlarged artwork inside the wall", () => {
 it("varies new artwork sizes while keeping each placement clear of existing paintings and labels", () => {
   const pieces: WallPiece[] = [];
   for (let index = 0; index < 16; index++) {
-    const next = nextWallLayout(pieces);
+    const next = nextWallLayout(pieces, "black");
     expect(next.x).toBeGreaterThanOrEqual(0.025);
     expect(next.x + next.width).toBeLessThanOrEqual(0.975);
     const overlapping = pieces.filter(

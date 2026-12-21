@@ -2,7 +2,7 @@ import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { Image } from "expo-image";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { createContext, use, useEffect, useRef, useState } from "react";
+import { createContext, use, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
@@ -13,6 +13,7 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { WallpaperEditor } from "@/components/collection/wallpaper-editor";
 import { MotionPressable } from "@/components/motion-pressable";
+import { PhotoViewer } from "@/components/photo-viewer";
 import { useKeyboardOffsetProps } from "@/components/safe-area-scroll";
 import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ProfileForm } from "@/components/social/profile-form";
@@ -30,20 +31,27 @@ import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useOwnerGeneration } from "@/lib/account/owner-store";
 import { signInRoute } from "@/lib/account/sign-in-context";
+import { photoSourceExists, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
+import { captureFileUri } from "@/lib/files/photos";
 import { formatVisitDate } from "@/lib/journal/history";
 import { useVisits } from "@/lib/journal/use-visits";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { reportError } from "@/lib/observability";
+import { useSocialQuery } from "@/lib/social/use-social-query";
+import { useSocialSession } from "@/lib/social/use-social-session";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playErrorHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { horizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { showToast } from "@/lib/ui/toast";
 import { arrangeShareGrid, sharedOrder } from "@/lib/visits/share-order";
 import { useVisitSharing } from "@/lib/visits/use-visit-sharing";
+import { useFramedPhotos } from "@/lib/wall/framed-crop";
+import { useArtworkFrames } from "@/lib/wall/use-artwork-frames";
 import type { VisitVisibility } from "@/shared/journal/contracts";
 import { LIMITS } from "@/shared/journal/limits";
 
+import { api } from "../../../convex/_generated/api";
 import { ArtBand, type BandArtwork } from "./art-band";
 import { ShareArtworkTile } from "./share-artwork-tile";
 import { CompanionPicker, ShareCompanionsRow, usePickedCompanions } from "./share-companions";
@@ -138,10 +146,14 @@ function GuestVisitSignIn({ visitId }: { visitId: string }) {
     </VisitPage>
   );
 }
-async function publishVisit(notes: VisitNotesHandle | null, controller: Sharing["controller"]) {
+async function publishVisit(
+  notes: VisitNotesHandle | null,
+  controller: Sharing["controller"],
+  cropSaveLocalIds: string[],
+) {
   if (!notes) return false;
   const reviewed = notes.text().trim();
-  return (await notes.save()) && (await controller.publish(reviewed)) === "published";
+  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds)) === "published";
 }
 export function VisitShareScreen() {
   const { sharing, visit, edit, edited } = useShareFlow();
@@ -161,14 +173,36 @@ export function VisitShareScreen() {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [styling, setStyling] = useState(false);
+  const [viewer, setViewer] = useState<{ saveId: string; photoId: string; open: boolean }>();
   const bandTop = useRef(0);
   const [aspects, setAspects] = useState<Record<string, number>>({});
+  const { cropOf, markFailed } = useFramedPhotos();
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
+  const worksById = useMemo(() => new Map(visit.works.map((work) => [work.localId, work])), [visit.works]);
+  const availablePhotos = useMemo(() => {
+    const bySave = new Map<string, typeof photos.data>();
+    for (const photo of photos.data) {
+      if (photo.owner !== visit.owner || photo.visitLocalId !== visit.localId || photo.deletedAt !== null) continue;
+      const work = worksById.get(photo.savedLocalId);
+      if (!work || photoUnrecoverable(photo, work.cropStorageId)) continue;
+      const album = bySave.get(work.localId);
+      if (album) album.push(photo);
+      else bySave.set(work.localId, [photo]);
+    }
+    return bySave;
+  }, [photos.data, visit.owner, visit.localId, worksById]);
   useEffect(() => {
     if (photos.error) reportError(photos.error, "visit.share-photos.load");
   }, [photos.error]);
   const { controller, draft, acknowledged } = sharing;
-  const companions = usePickedCompanions(draft?.companionIds ?? [], acknowledged?.companions ?? []);
+  const session = useSocialSession();
+  const wall = useSocialQuery(
+    api.walls.getMine,
+    session.status === "ready" && visit.owner.startsWith("account:") && draft ? {} : "skip",
+    session.key,
+  );
+  const frameOf = useArtworkFrames(visit.owner, wall.data?.scope === session.scope ? wall.data?.items : undefined);
+  const companions = usePickedCompanions(session, draft?.companionIds ?? [], acknowledged?.companions ?? []);
   const { noteEdited, onDraftChange } = useNoteEdited(visit.reflection);
   const leave = useDiscardEditsGuard({ edited: edited || noteEdited, busy: posting });
   if (!visit.owner.startsWith("account:")) {
@@ -211,32 +245,17 @@ export function VisitShareScreen() {
     );
   }
   const selected = new Set(draft.saveLocalIds);
-  const worksById = new Map(visit.works.map((work) => [work.localId, work]));
   const grid = arrangeShareGrid(
     layout,
     draft.saveLocalIds,
     visit.works.map((work) => work.localId),
   );
   const ranks = new Map(sharedOrder(grid, selected).map((id, rank) => [id, rank]));
-  const photoTotal = (saveLocalId: string) =>
-    photos.data.filter((photo) => photo.savedLocalId === saveLocalId && photo.visitLocalId === visit.localId).length;
-  const visitPhotos = (saveLocalId: string) =>
-    photos.data.filter(
-      (row) =>
-        row.owner === visit.owner
-        && row.savedLocalId === saveLocalId
-        && row.visitLocalId === visit.localId
-        && row.deletedAt === null,
-    );
+  const visitPhotos = (saveLocalId: string) => availablePhotos.get(saveLocalId) ?? [];
   function sharedPhotos(saveLocalId: string) {
     const available = visitPhotos(saveLocalId);
     const selectedIds = draft!.photoSelections?.find((row) => row.saveLocalId === saveLocalId)?.photoLocalIds ?? [];
     return selectedIds.flatMap((localId) => available.find((row) => row.localId === localId) ?? []);
-  }
-  // An included artwork shows only a photo chosen for sharing; one left out shows the photo including it would add.
-  function tilePhotoPath(saveLocalId: string, isIncluded: boolean) {
-    if (!isIncluded) return visitPhotos(saveLocalId).find((photo) => photo.kind !== "label")?.path ?? null;
-    return sharedPhotos(saveLocalId)[0]?.path ?? null;
   }
   function arrange(next: string[], included: ReadonlySet<string>) {
     setLayout(next);
@@ -267,7 +286,7 @@ export function VisitShareScreen() {
     setPosting(true);
     setPostError(undefined);
     const { audience } = draft!;
-    const posted = await publishVisit(notes.current, controller).catch((cause: unknown) => {
+    const posted = await publishVisit(notes.current, controller, cropSaveLocalIds).catch((cause: unknown) => {
       reportError(cause, "visit.publish.visibility");
       setPostError("Your visit could not be posted. Your selection is kept. Try again.");
       return false;
@@ -290,11 +309,22 @@ export function VisitShareScreen() {
     submitting.current = false;
     setPosting(false);
   }
+  function choosePhotos(saveId: string) {
+    router.push({ pathname: "/visit-share/[visitId]/photos", params: { visitId: visit.localId, saveId } });
+  }
+  const viewed = viewer && selected.has(viewer.saveId) ? worksById.get(viewer.saveId) : undefined;
+  const original = viewed && sharedPhotos(viewed.localId).find((photo) => photo.localId === viewer?.photoId);
   const band = [...ranks.keys()].flatMap((id): BandArtwork[] => {
     const work = worksById.get(id);
     if (!work) return [];
     const shared = sharedPhotos(id);
-    const path = shared[0]?.path ?? null;
+    const [lead] = shared;
+    const crop = lead && cropOf(work, lead);
+    const path = crop ?? lead?.path ?? null;
+    function reviewOriginal() {
+      if (photoSourceExists(lead.path, "album")) setViewer({ saveId: id, photoId: lead.localId, open: true });
+      else choosePhotos(id);
+    }
     return [
       {
         key: id,
@@ -302,12 +332,15 @@ export function VisitShareScreen() {
         artist: work.artist,
         aspect: path ? aspects[path] : undefined,
         photoCount: shared.length,
+        frame: crop ? frameOf(work) : undefined,
+        onPress: crop && !sharing.busy ? reviewOriginal : undefined,
         renderImage: (size) => (
           <SavedWorkImage
             contain
             path={path}
             title={work.title}
             style={size}
+            onError={crop ? () => markFailed(crop) : undefined}
             onLoad={(image) => {
               if (path) setAspects((known) => ({ ...known, [path]: image.width / image.height }));
             }}
@@ -316,6 +349,7 @@ export function VisitShareScreen() {
       },
     ];
   });
+  const cropSaveLocalIds = band.filter((artwork) => artwork.frame).map((artwork) => artwork.key);
   /** Opens the wall's wallpaper picker with the band scrolled up into view above it. */
   function openStyle() {
     setStyling(true);
@@ -326,26 +360,21 @@ export function VisitShareScreen() {
   const postLabel = acknowledged?.status === "active" ? "Update" : "Post";
   const tile = (work: VisitSummary["works"][number]) => {
     const position = ranks.get(work.localId);
+    const available = visitPhotos(work.localId);
+    const chosen = sharedPhotos(work.localId);
+    const preview = position === undefined ? available.find((photo) => photo.kind !== "label") : chosen[0];
     return (
       <ShareArtworkTile
         title={work.title}
         artist={work.artist}
-        path={tilePhotoPath(work.localId, position !== undefined)}
+        path={preview?.path ?? null}
         size={tileSize}
         position={position}
         selectable={position !== undefined || selected.size < LIMITS.selectedSaves}
-        photos={{
-          chosen: draft.photoSelections?.find((row) => row.saveLocalId === work.localId)?.photoLocalIds.length ?? 0,
-          total: photoTotal(work.localId),
-        }}
+        photos={{ chosen: chosen.length, total: available.length }}
         disabled={sharing.busy}
         onToggle={() => toggleSelection(work.localId)}
-        onChoosePhotos={() =>
-          router.push({
-            pathname: "/visit-share/[visitId]/photos",
-            params: { visitId: visit.localId, saveId: work.localId },
-          })
-        }
+        onChoosePhotos={() => choosePhotos(work.localId)}
         onMove={position === undefined ? undefined : (offset) => move(work.localId, offset)}
       />
     );
@@ -400,6 +429,11 @@ export function VisitShareScreen() {
             value={draft.audience}
             disabled={sharing.busy}
             onChange={(audience) => edit({ audience })}
+            note={
+              !acknowledged?.removed && cropSaveLocalIds.length > 0
+                ? "Your post includes the full photos. Tap a framed artwork below to see the original."
+                : undefined
+            }
           />
           <ShareCompanionsRow
             people={companions}
@@ -480,6 +514,14 @@ export function VisitShareScreen() {
           />
         )}
       </Animated.ScrollView>
+      {viewed && original?.path && (
+        <PhotoViewer
+          visible={!!viewer?.open}
+          uri={captureFileUri(original.path)}
+          label={`Original photo of ${viewed.title}`}
+          onClose={() => setViewer((current) => current && { ...current, open: false })}
+        />
+      )}
       {styling && (
         <View style={[share.tray, { paddingBottom: insets.bottom }]}>
           <WallpaperEditor
@@ -548,7 +590,7 @@ export function VisitShareCompanionsScreen() {
 }
 
 const share = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Gallery.paper },
+  page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingHorizontal: GUTTER, paddingTop: 12, paddingBottom: 40 },
   header: { gap: 24, paddingBottom: 12 },
   venue: { ...Typography.display, color: Gallery.ink },

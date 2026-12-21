@@ -110,7 +110,7 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
       />
       <SafeAreaScrollView
         ref={scrollRef}
-        style={{ flex: 1, backgroundColor: Gallery.paper }}
+        style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -156,6 +156,7 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
           />
         )}
         <NativeSegmentedPicker
+          grouped
           label="Photo type"
           value={kind}
           options={[

@@ -14,7 +14,7 @@ import {
 } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
-import { photoTransferNeeded, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
+import { photoSourceExists, photoTransferNeeded, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
 import type { AlbumEncounter, AlbumPhoto } from "@/shared/collection/album";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
@@ -522,13 +522,19 @@ export function publishableWallItems<T extends { photoLocalId?: string }>(owner:
     item.photoLocalId && missing.has(item.photoLocalId) ? { ...item, photoLocalId: undefined } : item,
   );
 }
-/**
- * True while a photo the caller is about to reference has no storage yet, or a save's album rows still await the server.
- * A photo that can never transfer is not pending.
- */
+/** Only wait for the originals, framed crops and album rows the caller needs. Missing files cannot upload. */
 export function albumMediaPending(
   owner: string,
-  { photoLocalIds = [], saveLocalIds = [] }: { photoLocalIds?: string[]; saveLocalIds?: string[] },
+  {
+    photoLocalIds = [],
+    saveLocalIds = [],
+    cropSaveLocalIds = [],
+  }: {
+    photoLocalIds?: string[];
+    saveLocalIds?: string[];
+    cropSaveLocalIds?: string[];
+  },
+  unreadableCropPaths?: ReadonlySet<string>,
 ): boolean {
   if (
     photoLocalIds.length > 0
@@ -538,6 +544,23 @@ export function albumMediaPending(
     )
   ) {
     return true;
+  }
+  if (cropSaveLocalIds.length > 0) {
+    const crops = db
+      .select({ path: savedWorks.cropPath })
+      .from(savedWorks)
+      .where(
+        and(
+          eq(savedWorks.owner, owner),
+          inArray(savedWorks.localId, cropSaveLocalIds),
+          isNull(savedWorks.deletedAt),
+          isNull(savedWorks.cropStorageId),
+        ),
+      )
+      .all();
+    if (crops.some(({ path }) => path && !unreadableCropPaths?.has(path) && photoSourceExists(path, "crop"))) {
+      return true;
+    }
   }
   if (saveLocalIds.length === 0) return false;
   return (

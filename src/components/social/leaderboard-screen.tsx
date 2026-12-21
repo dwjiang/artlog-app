@@ -15,7 +15,7 @@ import { usePaneRoom, usePaneSwitch } from "@/components/pane-scroll";
 import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelCorners, Spacing } from "@/constants/theme";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { useAccount } from "@/lib/account/use-account";
 import { needsToJoin } from "@/lib/social/social-status";
@@ -91,6 +91,7 @@ export function LeaderboardScreen() {
         ListHeaderComponent={
           <View style={styles.filters} onLayout={room.onHeaderLayout}>
             <NativeSegmentedPicker
+              grouped
               label="Leaderboard audience"
               value={audience}
               onChange={(value) => filter({ audience: value })}
@@ -126,8 +127,10 @@ export function LeaderboardScreen() {
                 onPress={() => router.push(profileHref(item.profile.profileId))}
                 style={[
                   styles.row,
+                  index === 0 && styles.first,
+                  index === rows.length - 1 && styles.last,
                   own && styles.ownRow,
-                  aboveOwn && { borderBottomWidth: 0 },
+                  (aboveOwn || index === rows.length - 1) && { borderBottomWidth: 0 },
                   largeText && { flexWrap: "wrap" },
                 ]}
               >
@@ -273,9 +276,15 @@ function LeaderboardSignIn() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   filters: { paddingHorizontal: 20, paddingTop: Spacing.two },
-  filterRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two, marginTop: Spacing.two },
+  filterRow: {
+    marginBottom: Spacing.two,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   row: {
     flexDirection: "row",
@@ -283,18 +292,14 @@ const styles = StyleSheet.create({
     gap: 10,
     minHeight: 60,
     paddingVertical: 7,
-    marginHorizontal: 18,
+    marginHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.compact,
+    backgroundColor: Gallery.surface,
     borderBottomWidth: 0.5,
     borderBottomColor: Gallery.separator,
   },
-  // Extend the highlight around the shared content column.
-  ownRow: {
-    backgroundColor: Gallery.highlight,
-    borderRadius: 2,
-    marginHorizontal: 6,
-    paddingHorizontal: 12,
-    borderBottomWidth: 0,
-  },
+  ...PanelCorners,
+  ownRow: { backgroundColor: Gallery.highlight, borderBottomWidth: 0 },
   rank: {
     minWidth: 25,
     fontSize: 14,

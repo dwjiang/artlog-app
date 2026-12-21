@@ -3,7 +3,7 @@ import { ConvexError } from "convex/values";
 import { LIMITS } from "../../shared/journal/limits";
 import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { selectedPhotoMedia } from "./albumMedia";
+import { cropMedia, selectedPhotoMedia } from "./albumMedia";
 import { resolveDisplayAsset } from "./displayMedia";
 import { matchesRecord, projectWallArtwork } from "./projections";
 import { requirePublicWallItem } from "./publicationAccess";
@@ -27,31 +27,9 @@ export async function publicWallProjection(ctx: QueryCtx, item: Doc<"wallItems">
       await matchesRecord(ctx, current.save),
     );
     if (item.photoLocalId) {
-      projection.artwork.media = await selectedPhotoMedia(ctx, current.save, item.photoLocalId, {
-        kind: "wallItem",
-        itemId: item._id,
-      });
-      const { save } = current;
-      if (
-        save.cropPhotoLocalId === item.photoLocalId
-        && save.cropStorageId
-        && save.cropWidth
-        && save.cropHeight
-        && save.photoUpdatedAt
-      ) {
-        projection.artwork.media = {
-          kind: "photo",
-          width: save.cropWidth,
-          height: save.cropHeight,
-          reference: {
-            kind: "wallItem",
-            itemId: item._id,
-            photoLocalId: item.photoLocalId,
-            variant: "crop",
-            cropRevision: save.photoUpdatedAt,
-          },
-        };
-      }
+      const context = { kind: "wallItem", itemId: item._id } as const;
+      const photo = await selectedPhotoMedia(ctx, current.save, item.photoLocalId, context);
+      projection.artwork.media = cropMedia(current.save, item.photoLocalId, context) ?? photo;
     }
     return { ...current, projection };
   } catch (error) {

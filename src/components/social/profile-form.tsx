@@ -136,7 +136,7 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   };
   return (
     <SafeAreaScrollView
-      style={{ flex: 1, backgroundColor: Gallery.paper }}
+      style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"

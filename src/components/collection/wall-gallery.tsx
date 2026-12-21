@@ -19,7 +19,6 @@ import { playLightHaptic, playSelectionHaptic } from "@/lib/ui/haptics";
 import {
   constrainWallPiece,
   dropWallPiece,
-  isLightWall,
   resizeWallLayout,
   wallPieceBounds,
   wallBottom,
@@ -31,7 +30,7 @@ import {
 } from "@/lib/wall/wall-layout";
 
 import { WallArtwork } from "./wall-artwork";
-import { wallpaperStyle } from "./wallpaper";
+import { wallpaperInk, wallpaperStyle } from "./wallpaper";
 
 const corners: WallCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 // A drag resting this long, within this many points, previews where every artwork will hang on release.
@@ -115,7 +114,7 @@ export function WallGallery({
   header?: ReactNode;
   children?: ReactNode;
 }) {
-  const light = isLightWall(wallpaper.color);
+  const labelColor = wallpaperInk(wallpaper.color);
   const { left, right } = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(0);
   // Placements the wall has not saved yet: a resting drag's preview, then the release until the save lands.
@@ -193,7 +192,7 @@ export function WallGallery({
             editing={editing}
             movable={editing && !locked && !!onArrange}
             selected={selectedId === piece.localId}
-            labelColor={light ? Gallery.ink : Gallery.paper}
+            labelColor={labelColor}
             arrangement={arrangement}
             gesture={gesture}
             drag={drag}

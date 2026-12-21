@@ -33,3 +33,22 @@ it("opens a picture it has drawn before at that picture's shape", async () => {
   expect(frameStyle()).toMatchObject({ aspectRatio: 2 });
   expect(frameStyle()).not.toHaveProperty("height");
 });
+
+it("hangs a measured picture in its frame, refitted when the column narrows", async () => {
+  await render(<ArtworkFrame uri="file:///framed.jpg" frame="oak" accessibilityLabel={LABEL} />);
+  await fireEvent(screen.getByLabelText(LABEL), "load", { source: { width: 400, height: 200 } });
+  await fireEvent(screen.getByLabelText(LABEL), "layout", { nativeEvent: { layout: { width: 200 } } });
+  const { width, height, padding } = frameStyle();
+  expect(width).toBe(200);
+  expect(padding).toBeGreaterThan(0);
+  expect((width - padding * 2) / (height - padding * 2)).toBeCloseTo(2);
+});
+
+it("shows the placeholder without a frame when the picture can't load", async () => {
+  await render(<ArtworkFrame uri="file:///broken.jpg" frame="oak" accessibilityLabel={LABEL} />);
+  await fireEvent(screen.getByLabelText(LABEL), "load", { source: { width: 400, height: 200 } });
+  expect(frameStyle()).toHaveProperty("padding");
+  await fireEvent(screen.getByLabelText(LABEL), "error", { error: "Missing file" });
+  expect(screen.queryByLabelText(LABEL)).toBeNull();
+  expect(screen.getByText("Photo unavailable")).toBeOnTheScreen();
+});

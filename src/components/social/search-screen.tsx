@@ -485,7 +485,7 @@ export function SearchScreen() {
         onCancelButtonPress={() => setText("")}
       />
       <SafeAreaScrollView
-        style={[socialStyles.root, styles.page]}
+        style={socialStyles.root}
         contentContainerStyle={[styles.content, state && { paddingBottom: 0 }]}
         contentInsetAdjustmentBehavior="automatic"
         bounces={!state}
@@ -518,7 +518,6 @@ const publicFields = ({ profileId, username, name, bio, photoUrl, avatar, publis
 });
 
 const styles = StyleSheet.create({
-  page: { backgroundColor: Gallery.groupedBackground },
   content: { paddingTop: Spacing.two, paddingBottom: Spacing.five },
   sections: { gap: Spacing.four, paddingHorizontal: Spacing.content },
   people: { paddingTop: Spacing.four },

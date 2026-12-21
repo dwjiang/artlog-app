@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 
 import { FieldInput } from "@/components/scan/field-input";
 import { ThemedText } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { GroupedPanel, Spacing } from "@/constants/theme";
 import { SNAPSHOT_FIELDS, type SnapshotDraft, type SnapshotField } from "@/lib/result/snapshot";
 import { LIMITS } from "@/shared/journal/limits";
 
@@ -44,6 +44,6 @@ export function FieldsForm({ draft, editable, onChange }: FieldsFormProps) {
 }
 
 const styles = StyleSheet.create({
-  form: { gap: Spacing.three },
+  form: { ...GroupedPanel, gap: Spacing.three },
   field: { gap: Spacing.one },
 });

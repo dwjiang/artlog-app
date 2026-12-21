@@ -340,7 +340,7 @@ function ControlsFrame({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Gallery.paper },
+  container: { flex: 1, backgroundColor: Gallery.groupedBackground },
   overlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 1,

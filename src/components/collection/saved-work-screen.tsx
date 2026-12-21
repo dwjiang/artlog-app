@@ -11,7 +11,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
@@ -26,6 +26,7 @@ import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 import { nextWallLayout } from "@/lib/wall/wall-layout";
 import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
+import { startingFrame } from "@/shared/wall/starting-frame";
 
 import { ArtworkAlbum } from "./artwork-album";
 import { ArtworkEncounterList, useArtworkEncounters } from "./artwork-encounters";
@@ -75,9 +76,6 @@ function SavedWorkQuery({
     <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
   );
 }
-function Divider() {
-  return <View style={styles.divider} />;
-}
 function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: string; photoId?: string }) {
   const router = useRouter();
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(work.title);
@@ -115,7 +113,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
                 placementId: randomUUID(),
                 saveLocalId: work.localId,
                 photoLocalId: wallPhoto?.localId,
-                layout: nextWallLayout(wall.pieces),
+                layout: nextWallLayout(wall.pieces, startingFrame(work.savedAt)),
               },
             ],
           }
@@ -134,44 +132,50 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
   return (
     <SafeAreaScrollView
       ref={scrollRef}
-      style={{ flex: 1, backgroundColor: Gallery.paper }}
+      style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
       keyboardDismissMode="interactive"
-      contentContainerStyle={{ paddingBottom: 35 }}
+      contentContainerStyle={{ ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five }}
       onContentSizeChange={measureHeading}
       onScroll={onScroll}
     >
-      <View style={{ paddingHorizontal: 20, gap: 8 }}>
-        <ArtworkAlbum
-          key={currentEncounter?.visit.localId ?? "all"}
-          work={work}
-          visitId={currentEncounter?.visit.localId}
-          photoId={photoId}
-          headingRef={headingRef}
-          onHeadingLayout={measureHeading}
-        >
-          {work.artworkId && (
-            <ListenActions
-              artworkId={work.artworkId}
-              title={work.title}
-              artist={work.artist}
-              date={work.date}
-              savedId={work.localId}
-              imageUri={work.cropPath ? captureFileUri(work.cropPath) : undefined}
-            />
-          )}
-        </ArtworkAlbum>
-        {!canHang && (
-          <View style={{ padding: 14, gap: 12, backgroundColor: Gallery.highlight }}>
-            <Text style={{ fontSize: 14, lineHeight: 21 }}>
-              Saved on this iPhone. Waiting to sync before this artwork can appear on your public wall.
-            </Text>
-            <Text variant="metadata">On your wall · Waiting for sync</Text>
-            <GalleryButton label="Back" onPress={() => router.back()} />
-          </View>
+      <ArtworkAlbum
+        key={currentEncounter?.visit.localId ?? "all"}
+        work={work}
+        frame={wall.frameOf(work)}
+        visitId={currentEncounter?.visit.localId}
+        photoId={photoId}
+        headingRef={headingRef}
+        onHeadingLayout={measureHeading}
+      >
+        {work.artworkId && (
+          <ListenActions
+            artworkId={work.artworkId}
+            title={work.title}
+            artist={work.artist}
+            date={work.date}
+            savedId={work.localId}
+            imageUri={work.cropPath ? captureFileUri(work.cropPath) : undefined}
+          />
         )}
-        <Divider />
+      </ArtworkAlbum>
+      {!canHang && (
+        <View style={styles.panel}>
+          <Text style={{ fontSize: 14, lineHeight: 21 }}>
+            Saved on this iPhone. Waiting to sync before this artwork can appear on your public wall.
+          </Text>
+          <Text variant="metadata">On your wall · Waiting for sync</Text>
+          <GalleryButton label="Back" onPress={() => router.back()} />
+        </View>
+      )}
+      {work.artworkId ? (
+        // Linking the saved work to another artwork is a new visit to that work's research.
+        <ArtworkEnrichment key={work.artworkId} artworkId={work.artworkId} />
+      ) : (
+        work.scanId && <ScanEnrichment scanId={work.scanId} work={work} />
+      )}
+      <View style={styles.panel}>
         <ArtworkEncounterList
           work={work}
           encounters={encounters}
@@ -179,95 +183,83 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
           loadError={encounterError}
           visitId={currentEncounter?.visit.localId}
         />
-        <Divider />
-        {work.artworkId ? (
-          // Linking the saved work to another artwork is a new visit to that work's research.
-          <ArtworkEnrichment key={work.artworkId} artworkId={work.artworkId} />
-        ) : (
-          work.scanId && <ScanEnrichment scanId={work.scanId} work={work} />
-        )}
-        {!!wall.draft && (
-          <>
-            <Divider />
-            <Host matchContents={{ vertical: true }} colorScheme="light" seedColor={Gallery.accent}>
-              <Switch
-                label="On your wall"
-                value={!!hung}
-                onValueChange={toggleWall}
-                disabled={wall.pending || !canHang || wallFull}
-              />
-            </Host>
-            {wallFull && (
-              <Text style={styles.caption}>
-                Your wall holds {LIMITS.wallItems} artworks. Take one off to hang this piece.
-              </Text>
-            )}
-            {hung && (
-              <>
-                <Divider />
-                <MotionPressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Wall display options"
-                  onPress={() =>
-                    router.push({
-                      pathname: "/wall-display",
-                      params: { savedId: work.localId },
-                    })
-                  }
-                  style={styles.row}
-                >
-                  <Image
-                    source="sf:slider.horizontal.3"
-                    tintColor={Gallery.ink}
-                    style={{ width: 22, height: 22 }}
-                    accessible={false}
-                  />
-                  <Text style={styles.rowLabel}>Wall display options</Text>
-                  <Image
-                    source="sf:chevron.right"
-                    tintColor={Gallery.muted}
-                    style={{ width: 13, height: 13 }}
-                    accessible={false}
-                  />
-                </MotionPressable>
-              </>
-            )}
-          </>
-        )}
-        {wall.error && (
-          <View style={{ gap: 8 }}>
-            <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-              {wall.error}
-            </Text>
-            <View style={styles.actions}>
-              <GalleryButton
-                label="Retry"
-                disabled={wall.pending}
-                onPress={() => {
-                  if (wall.layoutDraft) void saveLayout();
-                  else void wall.refresh();
-                }}
-              />
-              {wall.layoutDraft && isWallConflict(wall.error) && (
-                <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discardLayout} />
-              )}
-            </View>
-          </View>
-        )}
-        {wall.pending && <LoadingRing accessibilityLabel="Saving wall changes…" />}
       </View>
+      {!!wall.draft && (
+        <View style={styles.panel}>
+          <Host matchContents={{ vertical: true }} colorScheme="light" seedColor={Gallery.accent}>
+            <Switch
+              label="On your wall"
+              value={!!hung}
+              onValueChange={toggleWall}
+              disabled={wall.pending || !canHang || wallFull}
+            />
+          </Host>
+          {wallFull && (
+            <Text style={styles.caption}>
+              Your wall holds {LIMITS.wallItems} artworks. Take one off to hang this piece.
+            </Text>
+          )}
+          {hung && (
+            <MotionPressable
+              accessibilityRole="button"
+              accessibilityLabel="Wall display options"
+              onPress={() =>
+                router.push({
+                  pathname: "/wall-display",
+                  params: { savedId: work.localId },
+                })
+              }
+              style={styles.row}
+            >
+              <Image
+                source="sf:slider.horizontal.3"
+                tintColor={Gallery.ink}
+                style={{ width: 22, height: 22 }}
+                accessible={false}
+              />
+              <Text style={styles.rowLabel}>Wall display options</Text>
+              <Image
+                source="sf:chevron.right"
+                tintColor={Gallery.muted}
+                style={{ width: 13, height: 13 }}
+                accessible={false}
+              />
+            </MotionPressable>
+          )}
+        </View>
+      )}
+      {wall.error && (
+        <View style={styles.panel}>
+          <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
+            {wall.error}
+          </Text>
+          <View style={styles.actions}>
+            <GalleryButton
+              label="Retry"
+              disabled={wall.pending}
+              onPress={() => {
+                if (wall.layoutDraft) void saveLayout();
+                else void wall.refresh();
+              }}
+            />
+            {wall.layoutDraft && isWallConflict(wall.error) && (
+              <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discardLayout} />
+            )}
+          </View>
+        </View>
+      )}
+      {wall.pending && <LoadingRing accessibilityLabel="Saving wall changes…" />}
     </SafeAreaScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: Gallery.separator,
-  },
+  panel: { ...GroupedPanel, gap: Spacing.two },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   actions: { flexDirection: "row", flexWrap: "wrap", columnGap: Spacing.three },
   row: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: Gallery.separator,
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",

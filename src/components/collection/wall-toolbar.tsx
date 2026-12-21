@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { GlassSurface } from "@/components/glass-surface";
 import { LoadingRing } from "@/components/loading-ring";
@@ -27,6 +27,7 @@ export function WallToolbar({
   disabled: boolean;
   refreshing: boolean;
 }) {
+  const { fontScale } = useWindowDimensions();
   const count = works.length;
   const previews = works
     .flatMap(({ localId, cropPath }) => (cropPath ? [{ localId, cropPath }] : []))
@@ -35,7 +36,7 @@ export function WallToolbar({
     <View style={styles.row}>
       {onEdit && (
         <GlassButton label="Edit Wall" disabled={disabled} onPress={onEdit}>
-          <Image source="sf:slider.horizontal.3" style={styles.icon} tintColor={Gallery.accent} accessible={false} />
+          <Image source="sf:pencil" style={styles.icon} tintColor={Gallery.accent} accessible={false} />
           <Text maxFontSizeMultiplier={CompactBarMaxTextScale} style={styles.label}>
             Edit Wall
           </Text>
@@ -51,7 +52,7 @@ export function WallToolbar({
           disabled={disabled}
           onPress={onAllArtworks}
         >
-          {previews.length > 0 && (
+          {fontScale < 1.3 && previews.length > 0 && (
             <View style={styles.previews}>
               {previews.map(({ localId, cropPath }, index) => (
                 <Image
@@ -113,24 +114,24 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.content,
+    paddingHorizontal: Spacing.three,
     paddingTop: Spacing.compact,
-    paddingBottom: Spacing.one,
+    paddingBottom: Spacing.compact,
   },
   trailing: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.compact,
+    gap: Spacing.one,
     marginLeft: "auto",
     maxWidth: "100%",
   },
   spinner: { width: SPINNER_SIZE, height: SPINNER_SIZE, flexShrink: 0 },
-  glass: { borderRadius: Radius.button, overflow: "hidden", maxWidth: "100%", flexShrink: 1 },
+  glass: { borderRadius: Radius.full, overflow: "hidden", maxWidth: "100%", flexShrink: 1 },
   button: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
+    gap: 6,
     paddingHorizontal: Spacing.compact,
   },
   pressed: { opacity: 0.6 },
@@ -149,5 +150,5 @@ const styles = StyleSheet.create({
     borderColor: Gallery.surface,
     backgroundColor: Gallery.fill,
   },
-  overlap: { marginLeft: -9 },
+  overlap: { marginLeft: -12 },
 });

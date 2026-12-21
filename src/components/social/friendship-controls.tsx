@@ -147,17 +147,9 @@ function CompactFriendshipAction({
 
 /**
  * One row of profile actions that stacks at large text sizes. `secondary` takes a smaller share than each action,
- * so "Accept Friend" stays on one line beside it through XXXL text; `trailing` keeps its own width.
+ * so "Accept Friend" stays on one line beside it through XXXL text.
  */
-export function ProfileActionRow({
-  actions,
-  secondary,
-  trailing,
-}: {
-  actions: ReactElement[];
-  secondary?: ReactNode;
-  trailing?: ReactNode;
-}) {
+function ProfileActionRow({ actions, secondary }: { actions: ReactElement[]; secondary?: ReactNode }) {
   const stacked = useWindowDimensions().fontScale >= 1.5;
   return (
     <View style={{ flexDirection: stacked ? "column" : "row", gap: Spacing.two }}>
@@ -167,7 +159,6 @@ export function ProfileActionRow({
         </View>
       ))}
       {secondary && <View style={stacked ? undefined : { flex: 0.6 }}>{secondary}</View>}
-      {trailing}
     </View>
   );
 }
@@ -185,7 +176,7 @@ function FriendsMenu({
     <Host
       matchContents={{ vertical: true }}
       colorScheme="light"
-      style={{ width: "100%", borderWidth: 1, borderColor: Gallery.accentBorder, borderRadius: Radius.button }}
+      style={{ width: "100%", borderWidth: 1, borderColor: Gallery.accentBorder, borderRadius: Radius.full }}
     >
       <Menu
         modifiers={[

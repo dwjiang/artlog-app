@@ -33,7 +33,9 @@ export function WidgetSettingRow({
   children?: ReactNode;
 }) {
   return (
-    <Sentry.Mask style={{ borderBottomWidth: 0.5, borderBottomColor: Gallery.softBorder }}>
+    <Sentry.Mask
+      style={selected === undefined ? undefined : { borderBottomWidth: 0.5, borderBottomColor: Gallery.softBorder }}
+    >
       <Host matchContents={{ vertical: true }} colorScheme="light" ignoreSafeArea="all" style={{ width: "100%" }}>
         <Button
           variant="text"

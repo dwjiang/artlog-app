@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Spacing } from "@/constants/theme";
+import { Gallery, GroupedPanel, Radius, Spacing } from "@/constants/theme";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { sharedMuseum, useMakeVisit, useVisitlessSavesToday } from "@/lib/journal/visitless-saves";
 
@@ -57,9 +57,9 @@ function OwnerVisitlessSavesCard({ owner }: { owner: string }) {
 }
 
 const styles = StyleSheet.create({
-  section: { paddingHorizontal: Spacing.content, paddingTop: Spacing.two, paddingBottom: Spacing.two },
+  section: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.two },
   heading: { paddingBottom: Spacing.two },
-  card: { gap: Spacing.compact, padding: Spacing.three, borderRadius: Radius.card, backgroundColor: Gallery.fill },
+  card: { ...GroupedPanel, gap: Spacing.compact },
   thumbnails: { flexDirection: "row", gap: Spacing.two },
   thumbnail: { width: 64, height: 64, borderRadius: Radius.thumbnail },
   text: { gap: Spacing.half },

@@ -11,7 +11,9 @@ export function AppUpdateGate({ children, waitForCheck }: PropsWithChildren<{ wa
   if (updateRequired) return <AppUpdateScreen />;
   if (loading) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: Gallery.paper }}>
+      <View
+        style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: Gallery.groupedBackground }}
+      >
         <LoadingRing accessibilityLabel="Opening Artlog" color={Gallery.accent} />
       </View>
     );

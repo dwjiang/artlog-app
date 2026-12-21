@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { LIMITS } from "../shared/journal/limits";
 import { STARTER_WALLS } from "../shared/wall/defaults";
 import { WALL_FRAMES } from "../shared/wall/frames";
+import { startingFrame } from "../shared/wall/starting-frame";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
@@ -610,6 +611,77 @@ it("versions replacement crops and refuses stale or malformed crop references", 
   }
   expect((await f.t.fetch(`${path}&cropRevision=${current.revision}`)).status).toBe(404);
   expect(await (await f.t.fetch(path)).text()).toBe("full");
+});
+
+it("hangs a post's artwork, cut out of the photo it shares, in the frame it has on its owner's wall", async () => {
+  const f = await galleryFixture();
+  const share = async (photoLocalIds: string[]) => {
+    const { revision } = await f.owner.as.query(api.sharedVisits.getState, { visitLocalId: f.visit.visit.localId });
+    const { postId } = await f.owner.as.action(api.sharedVisits.publish, {
+      ...f.visit.selection,
+      revision,
+      photoSelections: [{ saveLocalId: f.save.localId, photoLocalIds }],
+    });
+    return postId!;
+  };
+  const [full, detail] = f.photos.map((photo) => photo.localId);
+  const postId = await share([full, detail]);
+  const card = async () => (await f.t.query(api.sharedVisits.get, { postId })).artworks.page[0];
+  expect(await card()).not.toHaveProperty("framed");
+  const storageId = await f.t.run((ctx) =>
+    fileStorage.store(ctx, new Blob(["cropped painting"], { type: "image/jpeg" })),
+  );
+  const { photoUpdatedAt } = await f.owner.as.mutation(internal.collectionPhotos.attach, {
+    scope: f.owner.scope,
+    localId: f.save.localId,
+    kind: "crop",
+    photoId: full,
+    storageId,
+    width: 300,
+    height: 200,
+  });
+  const { itemId, framed, photos } = await card();
+  const reference = { kind: "sharedVisit", postId, itemId, photoLocalId: full };
+  expect(framed).toEqual({
+    frame: "black",
+    media: {
+      kind: "photo",
+      width: 300,
+      height: 200,
+      reference: { ...reference, variant: "crop", cropRevision: photoUpdatedAt },
+    },
+  });
+  // The photos stay whole, for builds that know no frames and for the artwork's own page.
+  expect(photos?.[0]).toMatchObject({ width: 400, height: 600, reference });
+  const path = `/display-media?kind=sharedVisit&postId=${postId}&itemId=${itemId}&photoLocalId=${full}&variant=crop`;
+  const crop = `${path}&cropRevision=${photoUpdatedAt}`;
+  expect(await (await f.t.fetch(crop)).text()).toBe("cropped painting");
+  for (const url of [path, `${path}&cropRevision=1`, `${crop}&size=feed`, crop.replace(full, detail)]) {
+    expect((await f.t.fetch(url)).status).toBe(404);
+  }
+
+  const [original] = f.input.items;
+  await f.owner.as.mutation(api.walls.setLayout, {
+    ...f.input,
+    revision: 1,
+    items: [
+      { ...original, layout: { ...original.layout, layer: 1 } },
+      { ...original, placementId: crypto.randomUUID(), layout: { ...original.layout, frame: "oak" } },
+    ],
+  });
+  expect((await card()).framed?.frame).toBe("oak");
+
+  await f.owner.as.mutation(api.walls.setLayout, { ...f.input, revision: 2, items: [] });
+  expect((await card()).framed?.frame).toBe(startingFrame(0));
+
+  await setVisitVisibility(f.t, f.owner, f.visit.visit._id, "friends");
+  expect((await f.t.fetch(crop)).status).toBe(404);
+  await setVisitVisibility(f.t, f.owner, f.visit.visit._id, "public");
+
+  // A post led by a close-up shows it as it was taken, and never the crop of a photo it doesn't share.
+  await share([detail]);
+  expect(await card()).not.toHaveProperty("framed");
+  expect((await f.t.fetch(crop.replace(itemId, (await card()).itemId))).status).toBe(404);
 });
 
 it("names the museum on a wall artwork's page only, without flagged words", async () => {

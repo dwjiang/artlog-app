@@ -895,6 +895,7 @@ describe("Exhibition", () => {
   it("describes the show when its pages did", async () => {
     await render(<ExhibitionScreen exhibitionId="signal" />);
 
+    expect(screen.getByRole("header", { name: "About this exhibition" })).toBeOnTheScreen();
     expect(screen.getByText("Paintings and video that turn radio static into images.")).toBeOnTheScreen();
   });
 });
@@ -1028,6 +1029,18 @@ describe("museum pictures", () => {
 });
 
 describe("location map", () => {
+  it("lets a visitor find the exhibition's museum under Location and get directions", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await render(<ExhibitionScreen exhibitionId="signal" />);
+    expect(screen.getByRole("header", { name: "Location" })).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Map of San Francisco Museum of Modern Art" })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Directions" }));
+    expect(open).toHaveBeenCalledWith(
+      "https://maps.apple.com/?daddr=37.785718,-122.401051&q=San%20Francisco%20Museum%20of%20Modern%20Art",
+    );
+    open.mockRestore();
+  });
+
   it("maps the museum under Location on its page, opening it in Maps on a tap", async () => {
     const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
     await render(<MuseumScreen museumId="sfmoma" />);

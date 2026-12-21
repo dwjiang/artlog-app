@@ -273,7 +273,7 @@ const notes = StyleSheet.create({
   title: { fontSize: 20, lineHeight: 25, fontWeight: "600", color: Gallery.ink },
   card: {
     borderWidth: 0,
-    borderRadius: Radius.sheet,
+    borderRadius: Radius.panel,
     backgroundColor: Gallery.surface,
     padding: Spacing.three,
     minHeight: 104,

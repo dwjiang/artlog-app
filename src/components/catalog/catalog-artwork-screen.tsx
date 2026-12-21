@@ -1,13 +1,14 @@
 import { useRouter } from "expo-router";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { ArtworkFrame } from "@/components/artwork/artwork-frame";
 import { ArtworkIdentity } from "@/components/artwork/artwork-identity";
 import { ArtworkStory } from "@/components/artwork/artwork-story";
+import { ListenActions } from "@/components/audio/listen-actions";
 import { ArtworkSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SocialState, StateScreen } from "@/components/social/social-state";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { pageSizedImage } from "@/lib/catalog/catalog-image";
 import { catalogPageState } from "@/lib/catalog/catalog-page-state";
 import { useCatalogReady } from "@/lib/catalog/use-catalog-ready";
@@ -67,15 +68,17 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.content}
     >
-      <ArtworkFrame
-        uri={work.thumbnailUrl && pageSizedImage(work.thumbnailUrl)}
-        title={work.title}
-        accessibilityLabel={`${work.title} by ${work.artist}`}
-        unavailableText="No public-domain image"
-        onError={(message) =>
-          reportError(new Error(message ?? "Catalog image unavailable"), "catalog.load_image", { level: "warning" })
-        }
-      />
+      <View style={styles.stage}>
+        <ArtworkFrame
+          uri={work.thumbnailUrl && pageSizedImage(work.thumbnailUrl)}
+          title={work.title}
+          accessibilityLabel={`${work.title} by ${work.artist}`}
+          unavailableText="No public-domain image"
+          onError={(message) =>
+            reportError(new Error(message ?? "Catalog image unavailable"), "catalog.load_image", { level: "warning" })
+          }
+        />
+      </View>
       <ArtworkIdentity
         title={work.title}
         artist={work.artist}
@@ -85,12 +88,11 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
         onOpenArtist={
           artistId ? () => router.push({ pathname: "/artist/[artistId]", params: { artistId } }) : undefined
         }
-      />
+      >
+        <ListenActions artworkId={artworkId} title={work.title} artist={work.artist} date={work.date} />
+      </ArtworkIdentity>
       <ArtworkStory
         artworkId={artworkId}
-        title={work.title}
-        artist={work.artist}
-        date={work.date}
         docent={story?.docent}
         factSheet={story?.factSheet}
         status={research.status}
@@ -111,11 +113,11 @@ function State(props: Parameters<typeof SocialState>[0]) {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Gallery.paper },
+  page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
-    paddingHorizontal: Spacing.content,
+    ...PanelLayout,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.five,
-    gap: Spacing.three,
   },
+  stage: { marginHorizontal: Spacing.two, marginBottom: 10 },
 });

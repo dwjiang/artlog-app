@@ -3,12 +3,14 @@ import { useRef, type ReactElement, type ReactNode } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { wallpaperStyle } from "@/components/collection/wallpaper";
+import { WallFrame } from "@/components/collection/wall-frame";
+import { wallpaperInk, wallpaperStyle } from "@/components/collection/wallpaper";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Colors, Gallery, Spacing } from "@/constants/theme";
+import { Colors, Spacing } from "@/constants/theme";
 import { safeAreaBleed, useSafeAreaWidth } from "@/lib/ui/safe-area";
-import { isLightWall, type Wallpaper } from "@/lib/wall/wall-layout";
+import type { Wallpaper } from "@/lib/wall/wall-layout";
+import { fitWallFrame, wallFrameInset, type WallFrame as Frame } from "@/shared/wall/frames";
 
 const ART_HEIGHT = 200;
 const MIN_PIECE_WIDTH = 120;
@@ -20,6 +22,8 @@ export type BandArtwork = {
   /** Width over height; a local photo's is unknown until it loads. */
   aspect?: number;
   photoCount?: number;
+  /** Hangs the picture, which then holds only the artwork, in this frame. */
+  frame?: Frame;
   onPress?: () => void;
   renderImage: (size: { width: number; height: number }) => ReactNode;
 };
@@ -27,6 +31,7 @@ export type BandArtwork = {
 /** A visit's artworks hung in one row on its wallpaper, with wall labels; the row scrolls sideways. */
 export function ArtBand({
   wallpaper,
+  inset = 0,
   artworks,
   accessory,
   footer,
@@ -35,6 +40,8 @@ export function ArtBand({
   onOffsetChange,
 }: {
   wallpaper: Wallpaper;
+  /** Inset from the safe edges when the band sits inside a feed card. */
+  inset?: number;
   artworks: BandArtwork[];
   accessory?: ReactNode;
   footer?: ReactElement;
@@ -46,10 +53,10 @@ export function ArtBand({
   const restoring = useRef(initialOffset ?? 0);
   const width = useSafeAreaWidth();
   const insets = useSafeAreaInsets();
-  const band = safeAreaBleed(styles.track, insets);
-  const labelColor = isLightWall(wallpaper.color) ? Gallery.ink : Gallery.paper;
+  const band = inset ? { style: undefined, contentContainerStyle: styles.track } : safeAreaBleed(styles.track, insets);
+  const labelColor = wallpaperInk(wallpaper.color);
   // A wide artwork stops short of the screen edge so the next one still peeks in.
-  const maxWidth = width - 2 * Spacing.content - 48;
+  const maxWidth = width - 2 * (Spacing.content + inset) - 48;
   return (
     <View style={[wallpaperStyle(wallpaper), band.style]}>
       <FlatList
@@ -80,7 +87,10 @@ export function ArtBand({
       />
       {accessory && (
         // The wallpaper runs to the screen edges; controls laid over it stay inside the safe area.
-        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left: insets.left, right: insets.right }]}>
+        <View
+          pointerEvents="box-none"
+          style={[StyleSheet.absoluteFill, { left: inset ? 0 : insets.left, right: inset ? 0 : insets.right }]}
+        >
           {accessory}
         </View>
       )}
@@ -93,14 +103,25 @@ function BandPiece({ artwork, maxWidth, labelColor }: { artwork: BandArtwork; ma
   const artist = artwork.artist || "Artist unknown";
   const photos = photoCount > 1 ? `, ${photoCount} photos` : "";
   const ratio = artwork.aspect && Number.isFinite(artwork.aspect) && artwork.aspect > 0 ? artwork.aspect : 1;
-  const width = Math.min(ART_HEIGHT * ratio, maxWidth);
-  const size = { width, height: width / ratio };
+  const { frame } = artwork;
+  const framed = frame && fitWallFrame(frame, ratio, { width: maxWidth, height: ART_HEIGHT });
+  const inset = framed ? wallFrameInset(frame, framed.width) * 2 : 0;
+  const width = framed?.width ?? Math.min(ART_HEIGHT * ratio, maxWidth);
+  const size = framed
+    ? { width: framed.width - inset, height: framed.height - inset }
+    : { width, height: width / ratio };
   const style = { width: Math.max(width, MIN_PIECE_WIDTH) };
   const content = (
     <>
       <View style={styles.hanging}>
-        <View style={[styles.print, size]}>
-          {artwork.renderImage(size)}
+        <View style={framed ?? [styles.print, size]}>
+          {framed ? (
+            <WallFrame frame={frame} {...framed}>
+              {artwork.renderImage(size)}
+            </WallFrame>
+          ) : (
+            artwork.renderImage(size)
+          )}
           {photoCount > 1 && (
             <View style={styles.stack}>
               <Image

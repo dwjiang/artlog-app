@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { EmptyActions, EmptyCard, EmptyState, type EmptyAction } from "@/components/empty-state";
 import { EmptyFriends } from "@/components/empty-state-art";
 
-/** `card` sets the invitation as a gray card under other content, drawing only the action props. */
+/** `card` sets the invitation as a card under other content, drawing only the action props. */
 export function SocialInvitation({
   title,
   detail,

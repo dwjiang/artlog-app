@@ -52,7 +52,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const session = useSocialSession();
   const router = useRouter();
   const headerHeight = useHeaderHeight();
-  const { top, left, right } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const [tab, setTab] = useState<"wall" | "visits">("wall");
   const [chosenAudience, setAudience] = useState<VisitAudienceFilterValue>("all");
   const [visitCount, setVisitCount] = useState<number>();
@@ -110,11 +110,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
         : !canReadVisits || (visits.done && visits.items.length === 0)),
   });
   usePaneSwitch(tab, () => room);
-  // The header rises under the bar into the spinner's place, so the spinner rises with it to stay clear of the photo.
-  const raisedBy = isIOS26OrLater() ? headerHeight - top : 0;
   const pull = usePullToRefresh({
     enabled: !!profile.data,
-    progressViewOffset: -raisedBy,
     refreshing: profile.refreshing || (tab === "wall" ? wall.refreshing : visits.refreshing),
     onRefresh: () => {
       profile.refresh();
@@ -157,8 +154,6 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
       </StateScreen>
     );
   }
-  // The photo fits between iOS 26 bar items; older bars blur their full width, so the photo stays below them.
-  const pulledToSafeArea = { marginTop: -raisedBy };
   // The wallpaper reaches the screen edges, as on Collection; the wall hangs its artworks inside the safe area.
   const fullBleed = { marginLeft: -left, marginRight: -right };
   // Until the profile arrives, the same layout draws ghosts in place of the header, actions, and the open section.
@@ -226,7 +221,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
         }}
         contentContainerStyle={{ paddingBottom: room.empty ? 0 : 30, minHeight: room.minHeight }}
       >
-        <View style={pulledToSafeArea}>
+        <View>
           <ProfileHeader
             identity={person && { name: person.name, subtitle: `@${person.username}`, profile: person }}
             stats={[
@@ -266,13 +261,14 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
           >
             <View
               style={{
-                backgroundColor: Gallery.paper,
+                backgroundColor: Gallery.groupedBackground,
                 paddingHorizontal: 20,
                 paddingBottom: 12,
                 paddingTop: 4,
               }}
             >
               <NativeSegmentedPicker
+                grouped
                 label="Profile section"
                 value={tab}
                 onChange={setTab}

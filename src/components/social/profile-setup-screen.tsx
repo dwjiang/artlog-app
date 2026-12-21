@@ -460,7 +460,7 @@ function Heading({ title, detail, centered = false }: { title: string; detail: s
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
     flexGrow: 1,
     paddingHorizontal: Spacing.content,

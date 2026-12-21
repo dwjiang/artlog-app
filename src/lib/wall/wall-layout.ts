@@ -1,4 +1,3 @@
-import { DEFAULT_WALL_FRAME } from "@/shared/wall/defaults";
 import { wallFrameInset } from "@/shared/wall/frames";
 import { REFERENCE_WALL_WIDTH, WALL_LABEL_GAP, WALL_SIDE_GAP } from "@/shared/wall/spacing";
 
@@ -276,7 +275,7 @@ export function resizeWallLayout(
   };
 }
 
-export function nextWallLayout(pieces: WallPiece[], wallWidth = REFERENCE_WALL_WIDTH): WallLayout {
+export function nextWallLayout(pieces: WallPiece[], frame: WallFrame, wallWidth = REFERENCE_WALL_WIDTH): WallLayout {
   const index = pieces.length;
   const placements = [
     { x: 0.05, width: 0.52 },
@@ -296,7 +295,7 @@ export function nextWallLayout(pieces: WallPiece[], wallWidth = REFERENCE_WALL_W
     ...placement,
     y: neighbors.length > 0 ? wallBottom(neighbors, wallWidth) + WALL_LABEL_GAP : index % 2 ? 0.12 : 0.06,
     layer: index,
-    frame: DEFAULT_WALL_FRAME,
+    frame,
   };
 }
 

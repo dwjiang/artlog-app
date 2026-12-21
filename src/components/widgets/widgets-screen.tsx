@@ -9,6 +9,7 @@ import { NativeSegmentedPicker } from "@/components/collection/native-segmented-
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
+import { SettingsGroup } from "@/components/settings/settings-group";
 import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder, Spacing } from "@/constants/theme";
@@ -44,7 +45,8 @@ export function WidgetsScreen() {
   const [sheet, setSheet] = useState<Sheet>("source");
   const [presented, setPresented] = useState(false);
   const fitted = useFittedSheetHeight();
-  const contentWidth = Math.min(width - 40, 420);
+  const contentWidth = Math.min(width - 32, 420);
+  const stackPicker = contentWidth < 320 || fontScale > 1.2;
   const mediumHeight = (contentWidth * 158) / 334;
   const artwork = prepared[currentWidgetIndex(prepared.length)];
   const color = widgetColors.find((option) => option.value === preferences.color)!;
@@ -102,59 +104,53 @@ export function WidgetsScreen() {
   return (
     <>
       <SafeAreaScrollView
-        style={{ flex: 1, backgroundColor: Gallery.paper }}
+        style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
-          paddingHorizontal: 20,
+          paddingHorizontal: 16,
           paddingTop: Spacing.two,
           paddingBottom: 32,
           alignItems: "center",
         }}
       >
         <View style={{ width: contentWidth }}>
-          {preview(size)}
-          <View
-            style={{
-              flexDirection: fontScale > 1.4 ? "column" : "row",
-              justifyContent: "space-between",
-              alignItems: fontScale > 1.4 ? "stretch" : "center",
-              gap: 12,
-              paddingVertical: 14,
-            }}
-          >
-            <Text style={{ fontSize: 15, fontWeight: "600" }}>Preview size</Text>
-            <View style={{ width: fontScale > 1.4 ? "100%" : 172 }}>
-              <NativeSegmentedPicker
-                label="Preview size"
-                value={size}
-                onChange={setSize}
-                options={[
-                  { value: "small", label: "Small" },
-                  { value: "medium", label: "Medium" },
-                ]}
-              />
+          <View style={{ marginBottom: 16 }}>{preview(size)}</View>
+          <SettingsGroup>
+            <View
+              style={{
+                flexDirection: stackPicker ? "column" : "row",
+                justifyContent: "space-between",
+                alignItems: stackPicker ? "stretch" : "center",
+                gap: 12,
+                paddingVertical: 14,
+              }}
+            >
+              <Text style={{ fontSize: 15, fontWeight: "600" }}>Preview size</Text>
+              <View style={{ width: stackPicker ? "100%" : 172 }}>
+                <NativeSegmentedPicker
+                  label="Preview size"
+                  value={size}
+                  onChange={setSize}
+                  options={[
+                    { value: "small", label: "Small" },
+                    { value: "medium", label: "Medium" },
+                  ]}
+                />
+              </View>
             </View>
-          </View>
-          <View
-            style={{
-              borderTopWidth: 0.5,
-              borderTopColor: Gallery.softBorder,
-              marginTop: 8,
-            }}
-          >
             <WidgetSettingRow title="Artwork source" subtitle={sourceDescription} onPress={() => open("source")} />
             {size === "medium" && (
-              <>
-                <WidgetSettingRow title="Caption" subtitle={caption.name} onPress={() => open("caption")} />
-                <WidgetSettingRow
-                  title="Painting frame"
-                  detail={
-                    finish.name
-                    + (finish.value === "none" ? "" : ` · ${preferences.frameWidth === "slim" ? "Slim" : "Wide"}`)
-                  }
-                  onPress={() => open("frame")}
-                />
-              </>
+              <WidgetSettingRow title="Caption" subtitle={caption.name} onPress={() => open("caption")} />
+            )}
+            {size === "medium" && (
+              <WidgetSettingRow
+                title="Painting frame"
+                detail={
+                  finish.name
+                  + (finish.value === "none" ? "" : ` · ${preferences.frameWidth === "slim" ? "Slim" : "Wide"}`)
+                }
+                onPress={() => open("frame")}
+              />
             )}
             <WidgetSettingRow
               title="Widget color"
@@ -162,7 +158,7 @@ export function WidgetsScreen() {
               swatch={color.color}
               onPress={() => open("color")}
             />
-          </View>
+          </SettingsGroup>
           {(loading || (syncing && !artwork && artworks.length > 0)) && (
             <View style={{ paddingTop: 12 }}>
               <LoadingRing accessibilityLabel="Preparing your widget" />

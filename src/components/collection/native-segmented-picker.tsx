@@ -77,7 +77,7 @@ export function NativeSegmentedPicker<T extends string>({
           spacing={Spacing.one}
           style={{
             backgroundColor: track,
-            borderRadius: Radius.input,
+            borderRadius: stacked ? Radius.sheet : Radius.full,
             padding: Spacing.one,
           }}
           modifiers={[
@@ -92,6 +92,7 @@ export function NativeSegmentedPicker<T extends string>({
         >
           {options.map((option) => {
             const selected = option.value === value;
+            const color = selected ? Gallery.accent : grouped ? Gallery.widgetCaption : Gallery.muted;
             return (
               <Button
                 key={option.value}
@@ -124,13 +125,9 @@ export function NativeSegmentedPicker<T extends string>({
                       contentShape(shapes.rectangle()),
                     ]}
                   >
-                    {option.icon && (
-                      <Icon name={option.icon} size={17} color={selected ? Gallery.accent : Gallery.muted} />
-                    )}
+                    {option.icon && <Icon name={option.icon} size={17} color={color} />}
                     <Text
-                      textStyle={{
-                        color: selected ? Gallery.accent : Gallery.muted,
-                      }}
+                      textStyle={{ color }}
                       modifiers={[
                         font({
                           textStyle: "subheadline",
@@ -144,7 +141,7 @@ export function NativeSegmentedPicker<T extends string>({
                   <Background.Content>
                     {selected ? (
                       <RoundedRectangle
-                        cornerRadius={Radius.input - Spacing.half}
+                        cornerRadius={stacked ? Radius.card : Radius.full}
                         modifiers={[
                           foregroundStyle(Gallery.segmentSelection),
                           matchedGeometryEffect("selection", namespace),
@@ -152,7 +149,7 @@ export function NativeSegmentedPicker<T extends string>({
                       />
                     ) : (
                       <RoundedRectangle
-                        cornerRadius={Radius.input - Spacing.half}
+                        cornerRadius={stacked ? Radius.card : Radius.full}
                         modifiers={[foregroundStyle(track)]}
                       />
                     )}

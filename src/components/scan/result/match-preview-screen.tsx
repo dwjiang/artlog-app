@@ -10,7 +10,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SocialState, StateScreen } from "@/components/social/social-state";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
+import { Colors, Gallery, PanelLayout, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { pageSizedImage } from "@/lib/catalog/catalog-image";
 import { reportError } from "@/lib/observability";
 import { formatConfidence } from "@/lib/result/confidence";
@@ -134,12 +134,11 @@ function PictureLabel({ text }: { text: string }) {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1 },
+  page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
-    paddingHorizontal: Spacing.content,
+    ...PanelLayout,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.four,
-    gap: Spacing.two,
   },
   header: { gap: Spacing.compact },
   chip: { alignSelf: "flex-start" },
@@ -157,6 +156,7 @@ const styles = StyleSheet.create({
   },
   labelText: { color: Colors.light.overlayText },
   footer: {
+    backgroundColor: Gallery.surface,
     paddingHorizontal: Spacing.content,
     paddingTop: Spacing.two,
     ...PinnedFooterBorder,

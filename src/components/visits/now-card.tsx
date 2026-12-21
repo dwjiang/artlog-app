@@ -102,7 +102,6 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
                   inverse
                   fullWidth
                   size="compact"
-                  cornerRadius={Radius.full}
                   onPress={() => router.navigate("/scan")}
                 />
               </View>
@@ -137,7 +136,6 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
             inverse
             fullWidth
             size="compact"
-            cornerRadius={Radius.full}
             busy={starting}
             busyLabel="Starting…"
             onPress={() => start(ready.venue.venueId)}
@@ -151,15 +149,7 @@ export function NowCard({ onLayout }: { onLayout?: (event: LayoutChangeEvent) =>
         top={`${options.length} ${options.length === 1 ? "museum" : "museums"} nearby`}
         name="Which museum are you in?"
         action={
-          <GalleryButton
-            label="Choose museum"
-            variant="filled"
-            inverse
-            fullWidth
-            size="compact"
-            cornerRadius={Radius.full}
-            onPress={choose}
-          />
+          <GalleryButton label="Choose museum" variant="filled" inverse fullWidth size="compact" onPress={choose} />
         }
       />
     );
@@ -269,13 +259,13 @@ const styles = StyleSheet.create({
   heading: { paddingBottom: Spacing.two },
   // The shadow sits outside the clipping card, which would otherwise cut it off on iOS.
   shadow: {
-    borderRadius: Radius.card,
+    borderRadius: Radius.panel,
     shadowColor: Gallery.ink,
     shadowOpacity: 0.18,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 10 },
   },
-  card: { borderRadius: Radius.card, overflow: "hidden", backgroundColor: Gallery.ink },
+  card: { borderRadius: Radius.panel, overflow: "hidden", backgroundColor: Gallery.ink },
   scrim: OnPhoto.scrim,
   // Building photos often have a bright sky, so the status line and credit get a fade of their own along the top.
   museumScrim: {

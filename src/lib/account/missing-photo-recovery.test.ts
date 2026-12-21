@@ -7,6 +7,7 @@ import {
 } from "@/db/repos/artwork-album";
 import * as saved from "@/db/repos/saved-works";
 import { artworkPhotos, savedWorks, settings } from "@/db/schema";
+import { tagFailure } from "@/lib/failure-step";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { syncArtworkAlbums } from "./album-sync";
@@ -102,6 +103,38 @@ it("downloads a backed-up crop whose old local path survived but whose file is m
   });
   expect(mockUpload).not.toHaveBeenCalled();
   expect(mockRemove).not.toHaveBeenCalled();
+});
+
+it("allows an uploaded original to post after a crop decode failure but still waits for retryable uploads", async () => {
+  const id = "water-lilies";
+  savedWork({ cropPath: "bad.jpg", cropPhotoLocalId: "full" });
+  mockFiles.add("file:///documents/bad.jpg");
+  db.insert(artworkPhotos)
+    .values({
+      owner,
+      localId: "full",
+      savedLocalId: id,
+      kind: "full",
+      capturedAt: 100,
+      storageId: "uploaded",
+      syncedAt: 200,
+    })
+    .run();
+  const media = { saveLocalIds: [id], photoLocalIds: ["full"], cropSaveLocalIds: [id] };
+  const unreadable = new Set<string>();
+  const photos = { ...deps, onUnreadableCrop: (path: string) => unreadable.add(path) };
+  const corrupt = new Error("Cannot decode crop");
+  tagFailure(corrupt, { step: "read_source", source_exists: true });
+  mockUpload.mockRejectedValueOnce(corrupt);
+  await expect(syncCollectionPhotos(photos)).rejects.toBe(corrupt);
+  expect(albumMediaPending(owner, media, unreadable)).toBe(false);
+
+  mockFiles.add("file:///documents/replacement.jpg");
+  saved.replaceSavedCrop(id, "replacement.jpg", null, "full.jpg", owner);
+  const offline = new Error("Network request failed");
+  mockUpload.mockRejectedValueOnce(offline);
+  await expect(syncCollectionPhotos(photos)).rejects.toBe(offline);
+  expect(albumMediaPending(owner, media, unreadable)).toBe(true);
 });
 
 it("keeps a selected photo pending and restores its interrupted resize before upload", async () => {

@@ -13,8 +13,8 @@ import { useCollectionData } from "@/lib/collection/use-collection-data";
 import { isOffline } from "@/lib/network-state";
 
 import { CollectionHeader } from "./collection-header";
+import { CollectionTabs } from "./collection-tabs";
 import { CollectionWall } from "./collection-wall";
-import { NativeSegmentedPicker } from "./native-segmented-picker";
 
 export function CollectionScreen() {
   return <CollectionSession key={useLocalOwner()} />;
@@ -95,32 +95,13 @@ function OwnedCollection({
   const wallPane = useRef<PaneRoom>(null);
   const visitsPane = useRef<PaneRoom>(null);
   const preparePane = usePaneSwitch(mode, (pane) => (pane === "collection" ? wallPane : visitsPane).current);
-  const controls = (
-    <View
-      style={{
-        paddingHorizontal: 20,
-        paddingBottom: 12,
-        backgroundColor: Gallery.paper,
-      }}
-    >
-      <NativeSegmentedPicker
-        label="Collection view"
-        singleRow
-        value={mode}
-        onChange={(next) => {
-          preparePane(next);
-          setMode(next);
-        }}
-        disabled={editing}
-        options={[
-          { value: "collection", label: "Wall" },
-          { value: "visits", label: "Visits" },
-        ]}
-      />
-    </View>
-  );
+  function switchPane() {
+    const next = mode === "collection" ? "visits" : "collection";
+    preparePane(next);
+    setMode(next);
+  }
   const header = (
-    <>
+    <View style={{ backgroundColor: Gallery.groupedBackground }}>
       <CollectionHeader
         loading={data.loading && data.works.length === 0 && data.visits.length === 0 && !data.error}
         artworkCount={data.works.length}
@@ -129,11 +110,11 @@ function OwnedCollection({
       {isOffline(network) && (
         <View
           style={{
-            marginHorizontal: 20,
+            marginHorizontal: 16,
             marginBottom: 12,
             padding: 12,
             borderRadius: 8,
-            backgroundColor: Gallery.fill,
+            backgroundColor: Gallery.paper,
           }}
         >
           <Text style={{ color: Gallery.muted, fontSize: 13 }}>
@@ -141,7 +122,7 @@ function OwnedCollection({
           </Text>
         </View>
       )}
-    </>
+    </View>
   );
   const collection = (
     <CollectionSection key="collection" shown={mode === "collection"}>
@@ -155,7 +136,7 @@ function OwnedCollection({
         onEditingChange={setEditing}
         paneRef={wallPane}
         header={header}
-        controls={controls}
+        controls={(wallpaper) => <CollectionTabs surface={wallpaper} onSwitch={switchPane} />}
         shown={mode === "collection"}
       />
     </CollectionSection>
@@ -165,7 +146,7 @@ function OwnedCollection({
       <CollectionVisits
         {...data}
         header={header}
-        collectionControls={controls}
+        collectionControls={<CollectionTabs surface="visits" onSwitch={switchPane} />}
         paneRef={visitsPane}
         search={search}
         onSearchChange={setSearch}
@@ -175,7 +156,10 @@ function OwnedCollection({
     </CollectionSection>
   );
   return (
-    <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: Gallery.paper }}>
+    <SafeAreaView
+      edges={["top"]}
+      style={{ flex: 1, backgroundColor: editing ? Gallery.paper : Gallery.groupedBackground }}
+    >
       {/* The shown section comes first: react-native-screens scrolls the first subview chain to the top on a tab re-tap. */}
       <View style={{ flex: 1 }}>{mode === "collection" ? [collection, visits] : [visits, collection]}</View>
     </SafeAreaView>

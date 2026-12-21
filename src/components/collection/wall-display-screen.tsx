@@ -92,7 +92,7 @@ function WallDisplay({ work }: { work: SavedWork }) {
   }
   return (
     <SafeAreaScrollView
-      style={{ flex: 1, backgroundColor: Gallery.paper }}
+      style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.content}
       scrollEnabled={!!wall.draft || !wall.loading}

@@ -358,7 +358,7 @@ function PickerContent({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
   header: {
     flexDirection: "row",
     alignItems: "center",

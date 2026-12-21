@@ -43,7 +43,7 @@ export default function TabsLayout() {
             preferredPlacement="sidebar"
             hidden={hidden}
             tintColor={Gallery.accent}
-            backgroundColor={Gallery.paper}
+            backgroundColor={Gallery.groupedBackground}
           >
             {accessoryConfigured && (
               <NativeTabs.BottomAccessory>

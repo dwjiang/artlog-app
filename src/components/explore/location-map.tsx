@@ -31,5 +31,5 @@ export function LocationMap({ museum }: { museum: ExploreMuseum }) {
 }
 
 const styles = StyleSheet.create({
-  map: { height: 180, borderRadius: Radius.card, overflow: "hidden" },
+  map: { height: 180, borderRadius: Radius.sheet, overflow: "hidden" },
 });

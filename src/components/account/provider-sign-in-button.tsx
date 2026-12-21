@@ -18,7 +18,7 @@ export function ProviderSignInButton({
   disabled,
   busy,
   minHeight = SIGN_IN_BUTTON_HEIGHT,
-  cornerRadius = Radius.button,
+  cornerRadius = Radius.full,
   onPress,
 }: {
   provider: "apple" | "google";

@@ -13,7 +13,7 @@ import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ReportableHeading } from "@/components/reportable-heading";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
-import { Gallery, PinnedFooterBorder, Spacing } from "@/constants/theme";
+import { Gallery, PaperShadow, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import type { ListeningWork } from "@/lib/audio/narration";
 import { useListening } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
@@ -244,7 +244,7 @@ function ArtworkPrint({ work, inset = Spacing.four }: { work: ListeningWork; ins
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper, paddingTop: 12 },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground, paddingTop: 12 },
   header: {
     minHeight: 44,
     flexShrink: 0,
@@ -270,12 +270,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginVertical: Spacing.four,
   },
-  paper: {
-    boxShadow: [
-      { offsetX: 0, offsetY: 1, blurRadius: 2, color: "rgba(27,37,49,0.12)" },
-      { offsetX: 0, offsetY: 10, blurRadius: 26, color: "rgba(27,37,49,0.16)" },
-    ],
-  },
+  paper: PaperShadow,
   placed: { position: "absolute" },
   label: { paddingHorizontal: Spacing.content, paddingBottom: Spacing.two, gap: Spacing.one },
   title: { fontSize: 28, lineHeight: 34 },
@@ -285,7 +280,7 @@ const styles = StyleSheet.create({
   },
   empty: {
     flex: 1,
-    backgroundColor: Gallery.paper,
+    backgroundColor: Gallery.groupedBackground,
     alignItems: "center",
     justifyContent: "center",
   },

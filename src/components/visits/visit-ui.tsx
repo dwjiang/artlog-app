@@ -8,7 +8,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { ListSkeleton, VisitSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Typography } from "@/constants/theme";
+import { Gallery, GroupedPanel, Typography } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { cropSyncing } from "@/lib/account/photo-sync";
 
@@ -83,13 +83,17 @@ export function VisitPrivacyNote() {
     <View
       style={{
         flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
         gap: 6,
         paddingHorizontal: 20,
         paddingVertical: 20,
       }}
     >
       <VisitSymbol name="lock" size={12} color={Gallery.muted} />
-      <Text style={[visitStyles.fine, { flex: 1 }]}>Your visits are private until you choose to share one.</Text>
+      <Text style={[visitStyles.fine, { flexShrink: 1, textAlign: "center" }]}>
+        Your visits are private until you choose to share one.
+      </Text>
     </View>
   );
 }
@@ -130,7 +134,7 @@ export function ArtworkPreviews({
   );
 }
 export const visitStyles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Gallery.paper },
+  page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 32, gap: 12 },
   section: { padding: 20, gap: 12 },
   title: { ...Typography.display, color: Gallery.ink },
@@ -143,12 +147,8 @@ export const visitStyles = StyleSheet.create({
   body: { fontSize: 17, lineHeight: 25, color: Gallery.ink },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   card: {
-    padding: 16,
+    ...GroupedPanel,
     gap: 10,
-    backgroundColor: Gallery.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: Radius.card,
-    borderColor: Gallery.softBorder,
   },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   previews: { flexDirection: "row", gap: 5, flexWrap: "wrap" },

@@ -392,6 +392,7 @@ function PhotoSession({
         disabled={busy}
       />
       <NativeSegmentedPicker
+        grouped
         label={currentPhoto ? "Photo type" : "Next photo type"}
         value={currentPhoto?.kind ?? kind}
         disabled={busy}
@@ -611,7 +612,7 @@ function PhotoSession({
   );
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
   page: { flexGrow: 1, padding: 20, paddingBottom: 30, gap: 12 },
   target: {
     paddingBottom: 16,

@@ -45,7 +45,7 @@ function ErrorPage({ error, retry }: ErrorBoundaryProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
     flexGrow: 1,
     justifyContent: "center",

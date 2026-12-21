@@ -71,7 +71,7 @@ export function createVisitSharingController({
   transport: VisitSharingTransport;
   capture: () => Session;
   subscribeOwner: (listener: () => void) => () => void;
-  flush: () => Promise<void>;
+  flush: (cropSaveLocalIds: string[]) => Promise<void>;
 }) {
   let state = empty();
   let active: { operation: "load" | "publish"; request: AbortController } | undefined;
@@ -90,6 +90,7 @@ export function createVisitSharingController({
   }
   async function run(
     operation: "load" | "publish",
+    cropSaveLocalIds: string[],
     work: (context: RequestContext, current: () => boolean, owner: string) => Promise<void | false>,
   ): Promise<boolean> {
     if (disposed) return false;
@@ -124,7 +125,7 @@ export function createVisitSharingController({
     // One timer covers the photo upload and the request, so the step says which one ran out of time.
     let step = "flush";
     try {
-      await Promise.race([flush(), cancelled]);
+      await Promise.race([flush(cropSaveLocalIds), cancelled]);
       if (!current()) return false;
       step = "request";
       if ((await Promise.race([work(context, current, session.owner), cancelled])) === false) return false;
@@ -219,7 +220,7 @@ export function createVisitSharingController({
       state = empty();
     },
     load: () =>
-      run("load", async (context, current) => {
+      run("load", [], async (context, current) => {
         const result = await transport.getState({ visitLocalId }, context);
         if (current()) accept(result);
       }),
@@ -259,12 +260,12 @@ export function createVisitSharingController({
       emit({ draft, ...(patch.withoutReflection === false ? { error: undefined } : {}) });
       return true;
     },
-    publish: async (reviewedReflection?: string): Promise<PublishOutcome> => {
+    publish: async (reviewedReflection?: string, cropSaveLocalIds: string[] = []): Promise<PublishOutcome> => {
       if (!state.draft || !state.acknowledged || state.acknowledged.removed) return "failed";
       const expectedAudience = state.acknowledged.audience;
       const draft = { ...state.draft, reflection: reviewedReflection ?? state.draft.reflection };
       let request = "unsent" as "unsent" | "sent" | "refused";
-      const published = await run("publish", async (context, current, owner) => {
+      const published = await run("publish", cropSaveLocalIds, async (context, current, owner) => {
         const fresh = await transport.getState({ visitLocalId }, context);
         if (!current()) return;
         const staleNote = accept(fresh, draft);

@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ThemedText } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { GroupedPanel, Spacing } from "@/constants/theme";
 import { FAILED_TITLE, failureCopy } from "@/lib/result/failure-copy";
 
 export const RETRY_BUTTON = "Try again";
@@ -15,12 +15,10 @@ export type FailedCardProps = {
 
 export function FailedCard({ error, onRetry, retrying = false }: FailedCardProps) {
   return (
-    <>
-      <View style={styles.section}>
-        <ThemedText type="title">{FAILED_TITLE}</ThemedText>
-        <ThemedText themeColor="textSecondary">{failureCopy(error)}</ThemedText>
-        <ThemedText themeColor="textSecondary">Your photo is still here. Try again or keep it for later.</ThemedText>
-      </View>
+    <View style={styles.section}>
+      <ThemedText type="title">{FAILED_TITLE}</ThemedText>
+      <ThemedText themeColor="textSecondary">{failureCopy(error)}</ThemedText>
+      <ThemedText themeColor="textSecondary">Your photo is still here. Try again or keep it for later.</ThemedText>
       {onRetry && (
         <GalleryButton
           label={RETRY_BUTTON}
@@ -32,10 +30,10 @@ export function FailedCard({ error, onRetry, retrying = false }: FailedCardProps
           onPress={onRetry}
         />
       )}
-    </>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: Spacing.two },
+  section: { ...GroupedPanel, gap: Spacing.two },
 });

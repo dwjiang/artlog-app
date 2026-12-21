@@ -124,7 +124,7 @@ export function CollectionArtworks({
   );
   return (
     <SafeAreaFlatList
-      style={{ flex: 1, backgroundColor: Gallery.paper }}
+      style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       data={rows}
       keyExtractor={(row) => row.key}
       contentInsetAdjustmentBehavior="automatic"

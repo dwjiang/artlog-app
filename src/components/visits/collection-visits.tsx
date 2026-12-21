@@ -41,7 +41,8 @@ export function CollectionVisits({
   onSearchChange: (value: string) => void;
   onRetry: () => void;
 }) {
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = fontScale >= 1.5 || width < 340 * fontScale;
   const [loaded, setLoaded] = useState<{ owner: string; visits: VisitSummary[] }>();
   if (!loading && !error && (loaded?.owner !== owner || loaded.visits !== visits)) {
     setLoaded({ owner, visits });
@@ -65,23 +66,32 @@ export function CollectionVisits({
       {collectionControls}
       <View
         style={{
-          flexDirection: fontScale > 1.5 ? "column" : "row",
-          alignItems: fontScale > 1.5 ? "stretch" : "center",
-          gap: 8,
-          paddingHorizontal: 20,
-          paddingTop: 4,
+          flexDirection: stacked ? "column" : "row",
+          alignItems: stacked ? "stretch" : "center",
+          gap: 9,
+          paddingHorizontal: 17,
+          paddingTop: 14,
           paddingBottom: 10,
         }}
       >
         <SearchField
           value={search}
           label="Search your visits"
+          variant="capsule"
           showLabel={false}
           onChange={onSearchChange}
           onClear={clearSearch}
-          style={fontScale > 1.5 ? undefined : { flex: 1 }}
+          style={stacked ? undefined : { flex: 1 }}
         />
-        <GalleryButton label="Add Visit" icon="plus" onPress={() => router.push("/visit-add")} />
+        <GalleryButton
+          label="Add Visit"
+          icon="plus"
+          variant="filled"
+          tone="highlight"
+          size="compact"
+          fullWidth={stacked}
+          onPress={() => router.push("/visit-add")}
+        />
       </View>
     </View>
   );

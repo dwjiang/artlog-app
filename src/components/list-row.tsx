@@ -6,7 +6,7 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
 import { PopOnTurnOn } from "@/components/pop-on-turn-on";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, SettingsOutline, Spacing, Typography } from "@/constants/theme";
+import { Gallery, PanelCorners, Radius, Spacing, Typography } from "@/constants/theme";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import { highlightMatch } from "@/lib/ui/highlight-match";
 
@@ -234,8 +234,7 @@ const styles = StyleSheet.create({
     paddingLeft: Spacing.three,
     backgroundColor: Gallery.surface,
   },
-  first: { borderTopLeftRadius: Radius.card, borderTopRightRadius: Radius.card },
-  last: { borderBottomLeftRadius: Radius.card, borderBottomRightRadius: Radius.card },
+  ...PanelCorners,
   pressed: { backgroundColor: Gallery.separator },
   passive: { pointerEvents: "none" },
   boxNone: { pointerEvents: "box-none" },
@@ -261,7 +260,7 @@ const styles = StyleSheet.create({
   icon: {
     width: 32,
     height: 32,
-    borderRadius: Radius.button,
+    borderRadius: Radius.full,
     borderCurve: "continuous",
     backgroundColor: Gallery.highlight,
     alignItems: "center",
@@ -269,10 +268,15 @@ const styles = StyleSheet.create({
   },
   iconSymbol: { width: 18, height: 18 },
   section: { gap: Spacing.two },
-  sectionTitle: { ...Typography.eyebrow, color: Gallery.muted, paddingHorizontal: Spacing.three },
+  sectionTitle: { ...Typography.section, color: Gallery.ink, paddingHorizontal: Spacing.two },
   flushTitle: { paddingHorizontal: 0 },
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   // The button keeps its 44-point target without pushing the rows below away from their title.
   headingAction: { marginVertical: -Spacing.compact, paddingRight: Spacing.two },
-  outlined: { ...SettingsOutline, overflow: "hidden" },
+  outlined: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Gallery.separator,
+    borderRadius: Radius.panel,
+    overflow: "hidden",
+  },
 });

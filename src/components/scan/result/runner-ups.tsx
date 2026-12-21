@@ -22,7 +22,7 @@ export type RunnerUpsProps = {
 /** Similar works as rows; a museum thumbnail appears only where the server hotlinked a public-domain one. */
 export function RunnerUps({ candidates, onOpen, busyObjectId, disabled = false }: RunnerUpsProps) {
   return (
-    <ListSection outlined>
+    <ListSection>
       {candidates.map((candidate, index) => {
         const confidence = formatConfidence(candidate.probability);
         // The year tells apart works that share a title and artist, like a series.

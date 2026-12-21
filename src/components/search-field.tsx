@@ -6,12 +6,12 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Radius, Spacing, Typography } from "@/constants/theme";
 
-/** The one in-page search field: white with a control border on white and grouped gray pages alike. */
 export function SearchField({
   value,
   label,
   placeholder = label,
   showLabel = true,
+  variant = "default",
   onChange,
   onClear,
   inputRef,
@@ -24,6 +24,7 @@ export function SearchField({
   label: string;
   placeholder?: string;
   showLabel?: boolean;
+  variant?: "default" | "capsule";
   onChange: (value: string) => void;
   onClear: () => void;
   editable?: boolean;
@@ -34,7 +35,7 @@ export function SearchField({
   return (
     <View style={[{ gap: Spacing.two }, style]}>
       {showLabel && <ThemedText variant="metadata">{label}</ThemedText>}
-      <View style={[styles.field, { borderColor: focused ? Gallery.accent : Gallery.controlBorder }]}>
+      <View style={[styles.field, variant === "capsule" && styles.capsule, focused && styles.focused]}>
         <Image
           source="sf:magnifyingglass"
           tintColor={Gallery.muted}
@@ -54,7 +55,7 @@ export function SearchField({
           onBlur={() => setFocused(false)}
           keyboardAppearance="light"
           selectionColor={Gallery.accent}
-          placeholderTextColor={Gallery.muted}
+          placeholderTextColor={variant === "capsule" ? Gallery.widgetCaption : Gallery.muted}
           returnKeyType="search"
           clearButtonMode="never"
           style={styles.input}
@@ -91,8 +92,11 @@ const styles = StyleSheet.create({
     borderRadius: Radius.input,
     borderCurve: "continuous",
     borderWidth: 1,
+    borderColor: Gallery.controlBorder,
     backgroundColor: Gallery.surface,
   },
+  capsule: { backgroundColor: Gallery.fill, borderColor: "transparent", borderRadius: Radius.full },
+  focused: { borderColor: Gallery.accent },
   input: {
     flex: 1,
     minWidth: 0,

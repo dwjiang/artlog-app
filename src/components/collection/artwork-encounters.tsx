@@ -62,7 +62,7 @@ function SectionHeading({ title, children }: { title: string; children?: ReactNo
   const stacked = fontScale >= 1.5;
   return (
     <View style={[styles.heading, stacked && styles.stacked]}>
-      <Text accessibilityRole="header" style={[styles.title, stacked && { flex: 0 }]}>
+      <Text variant="section" accessibilityRole="header" style={[styles.title, stacked && { flex: 0 }]}>
         {title}
       </Text>
       {children}
@@ -108,7 +108,7 @@ export function ArtworkEncounterList({
         />
       </SectionHeading>
       {encounters.length > 0 && (
-        <ListSection outlined>
+        <ListSection>
           {encounters.map(({ visit }, index) => (
             <ListRow
               key={visit.localId}
@@ -162,5 +162,5 @@ const styles = StyleSheet.create({
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   heading: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
   stacked: { flexDirection: "column", alignItems: "stretch" },
-  title: { flex: 1, fontSize: 16, fontWeight: "600", lineHeight: 22, color: Gallery.ink },
+  title: { flex: 1 },
 });

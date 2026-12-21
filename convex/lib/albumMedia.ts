@@ -16,21 +16,56 @@ export async function ownedAlbumPhoto(ctx: QueryCtx, save: Doc<"collections">, l
   }
   return photo;
 }
-export async function selectedPhotoMedia(
-  ctx: QueryCtx,
-  save: Doc<"collections">,
-  localId: string,
-  context: Infer<typeof displayMediaContext>,
-): Promise<Infer<typeof displayMedia>> {
-  const photo = await ownedAlbumPhoto(ctx, save, localId);
+type MediaContext = Infer<typeof displayMediaContext>;
+type Media = Infer<typeof displayMedia>;
+export function photoMedia(photo: Doc<"artworkPhotos">, context: MediaContext): Media {
   return {
     kind: "photo",
     width: photo.width ?? 1,
     height: photo.height ?? 1,
-    reference: { ...context, photoLocalId: localId },
+    reference: { ...context, photoLocalId: photo.localId },
     // Advertised only once the copy exists, so the feed-size URL never serves the original first.
     ...(context.kind === "sharedVisit" && photo.feedStorageId ? { feedSize: true as const } : {}),
   };
+}
+export async function selectedPhotoMedia(
+  ctx: QueryCtx,
+  save: Doc<"collections">,
+  localId: string,
+  context: MediaContext,
+): Promise<Media> {
+  return photoMedia(await ownedAlbumPhoto(ctx, save, localId), context);
+}
+/** The painting cut out of a photo, or null when the save's crop came from another photo or has not uploaded. */
+export function cropMedia(save: Doc<"collections">, photoLocalId: string, context: MediaContext): Media | null {
+  const { cropStorageId, cropWidth, cropHeight, photoUpdatedAt } = save;
+  if (save.cropPhotoLocalId !== photoLocalId || !cropStorageId || !cropWidth || !cropHeight || !photoUpdatedAt) {
+    return null;
+  }
+  return {
+    kind: "photo",
+    width: cropWidth,
+    height: cropHeight,
+    reference: { ...context, photoLocalId, variant: "crop", cropRevision: photoUpdatedAt },
+  };
+}
+/** The stored file a media reference names; the caller has already checked that the viewer may see the photo. */
+export async function referencedPhotoFile(
+  ctx: QueryCtx,
+  save: Doc<"collections">,
+  { photoLocalId, variant, cropRevision }: MediaContext & { photoLocalId: string },
+  size?: "feed",
+) {
+  const photo = await ownedAlbumPhoto(ctx, save, photoLocalId);
+  if (variant === "crop") {
+    if (size || save.cropPhotoLocalId !== photo.localId || cropRevision !== save.photoUpdatedAt) {
+      throw new ConvexError({ code: "not_found" });
+    }
+    return save.cropStorageId;
+  }
+  if (cropRevision !== undefined) throw new ConvexError({ code: "not_found" });
+  // Until its copy exists, a photo's feed size is the original.
+  return (size === "feed" && photo.storageId && photo.feedStorageId) || photo.storageId;
 }
 
 export async function invalidateAlbumPhoto(ctx: MutationCtx, photo: Doc<"artworkPhotos">) {

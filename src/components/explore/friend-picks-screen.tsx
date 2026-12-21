@@ -24,7 +24,8 @@ export function FriendPicksScreen() {
           museum={museumById(data, item.museumId)}
           today={data.today}
           thumbnail={88}
-          separator={index < picks.length - 1}
+          first={index === 0}
+          last={index === picks.length - 1}
         />
       )}
     />
