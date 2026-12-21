@@ -5,7 +5,7 @@ import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { ImagePlaceholder } from "@/components/image-placeholder";
 import { ImageSkeleton } from "@/components/loading-skeleton";
 import { ThemedText } from "@/components/themed-text";
-import { Spacing } from "@/constants/theme";
+import { PaperShadow, Spacing } from "@/constants/theme";
 
 // A picture drawn before opens at its shape when a page mounts it again (the scan result replacing its loading view);
 // otherwise the new frame starts at full height and jumps when the picture reports its size.
@@ -19,7 +19,7 @@ function rememberShape(uri: string, aspectRatio: number) {
 
 /**
  * An artwork's picture at the top of its page, as tall as the picture up to about a third of the screen, so the
- * title follows right under it. `children` are laid over the frame (the match preview's picture labels).
+ * title follows right under it. `children` are laid over the frame.
  */
 export function ArtworkFrame({
   uri,
@@ -31,6 +31,7 @@ export function ArtworkFrame({
   cachePolicy,
   maxHeight: heightCap,
   onError,
+  caption,
   children,
 }: {
   uri?: string;
@@ -45,6 +46,7 @@ export function ArtworkFrame({
   /** A lower cap where two frames share the screen. */
   maxHeight?: number;
   onError?: (message?: string) => void;
+  caption?: ReactNode;
   children?: ReactNode;
 }) {
   const frameHeight = useArtworkFrameHeight();
@@ -55,51 +57,61 @@ export function ArtworkFrame({
   // Until the picture reports its size the frame keeps its full height, so a slow load doesn't push the page down.
   const aspectRatio = available ? (shape?.uri === uri ? shape.aspectRatio : knownShapes.get(uri)) : undefined;
   return (
-    <View style={[styles.frame, aspectRatio ? { aspectRatio, maxHeight } : { height: maxHeight }]}>
-      {available ? (
-        <Image
-          cachePolicy={cachePolicy}
-          source={uri}
-          contentFit="contain"
-          accessibilityLabel={accessibilityLabel}
-          style={styles.photo}
-          onLoad={({ source }) => {
-            if (source.width <= 0 || source.height <= 0) return;
-            const loaded = source.width / source.height;
-            rememberShape(uri, loaded);
-            setShape({ uri, aspectRatio: loaded });
-          }}
-          onError={(event) => {
-            onError?.(event?.error);
-            setFailedUri(uri);
-          }}
-        />
-      ) : loading ? (
-        <ImageSkeleton style={{ width: "100%", height: "100%" }} />
-      ) : (
-        <ImagePlaceholder
-          subject="artwork"
-          seed={title ?? unavailableTitle ?? accessibilityLabel}
-          style={styles.placeholder}
-        >
-          <ThemedText type="smallBold">{unavailableText}</ThemedText>
-          {unavailableTitle && <ThemedText>{unavailableTitle}</ThemedText>}
-        </ImagePlaceholder>
-      )}
-      {available && children}
-    </View>
+    <>
+      {available && caption}
+      <View
+        style={[
+          styles.frame,
+          aspectRatio
+            ? { aspectRatio, maxHeight, maxWidth: maxHeight * aspectRatio, ...PaperShadow }
+            : { height: maxHeight },
+        ]}
+      >
+        {available ? (
+          <Image
+            cachePolicy={cachePolicy}
+            source={uri}
+            contentFit="contain"
+            accessibilityLabel={accessibilityLabel}
+            style={styles.photo}
+            onLoad={({ source }) => {
+              if (source.width <= 0 || source.height <= 0) return;
+              const loaded = source.width / source.height;
+              rememberShape(uri, loaded);
+              setShape({ uri, aspectRatio: loaded });
+            }}
+            onError={(event) => {
+              onError?.(event?.error);
+              setFailedUri(uri);
+            }}
+          />
+        ) : loading ? (
+          <ImageSkeleton style={{ width: "100%", height: "100%" }} />
+        ) : (
+          <ImagePlaceholder
+            subject="artwork"
+            seed={title ?? unavailableTitle ?? accessibilityLabel}
+            style={styles.placeholder}
+          >
+            <ThemedText type="smallBold">{unavailableText}</ThemedText>
+            {unavailableTitle && <ThemedText>{unavailableTitle}</ThemedText>}
+          </ImagePlaceholder>
+        )}
+        {available && children}
+      </View>
+    </>
   );
 }
 
 /** The tallest an artwork page's picture grows, so the title stays close under it. */
 export function useArtworkFrameHeight() {
   const { height, fontScale } = useWindowDimensions();
-  return Math.min(360, height * (fontScale > 1.4 ? 0.25 : 0.36));
+  return Math.min(360, height * (fontScale > 1.4 ? 0.25 : 0.325));
 }
 
 const styles = StyleSheet.create({
   // A tall picture narrows the frame to its own width; centering keeps it where the full-width frame drew it.
-  frame: { width: "100%", alignSelf: "center", justifyContent: "center", overflow: "hidden" },
+  frame: { width: "100%", alignSelf: "center", justifyContent: "center" },
   photo: { width: "100%", height: "100%" },
   // Top-left, like a wall label, above the placeholder's centered symbol.
   placeholder: {

@@ -128,7 +128,7 @@ export function DemoPhotoSheet({ ref }: { ref: Ref<DemoPhotoSheetHandle> }) {
 }
 
 const styles = StyleSheet.create({
-  sheet: { flex: 1, backgroundColor: Gallery.paper },
+  sheet: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { padding: Spacing.content, gap: Spacing.four },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
   title: { flexShrink: 1 },

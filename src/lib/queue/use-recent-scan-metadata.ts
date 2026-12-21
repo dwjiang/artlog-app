@@ -34,7 +34,7 @@ export function useRecentScanMetadata(item: PendingScan, session: PhotoSessionDr
     : !confirmed && !!candidate && (result?.outcome !== "confident" || candidate.identityStatus === "tentative");
 
   return {
-    title: details?.title.trim() || "Artwork scan",
+    title: details?.title.trim(),
     attribution: artistLine(details?.artist, details?.date),
     uncertain,
   };

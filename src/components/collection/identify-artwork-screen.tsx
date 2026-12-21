@@ -1,14 +1,15 @@
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, TextInput, View } from "react-native";
+import { Alert, View } from "react-native";
 
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
+import { FieldsForm, useFieldsForm } from "@/components/scan/result/fields-form";
 import { SearchField } from "@/components/search-field";
 import { CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { editSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
@@ -53,14 +54,17 @@ function Editor({ work }: { work: SavedWork }) {
     date: work.date ?? "",
     medium: work.medium ?? "",
   });
-  const [title, setTitle] = useState(initial.title);
-  const [artist, setArtist] = useState(initial.artist);
-  const [focusedField, setFocusedField] = useState<string>();
-  const [date, setDate] = useState(initial.date);
-  const [medium, setMedium] = useState(initial.medium);
+  const { draft, formProps, readDraft } = useFieldsForm(initial);
+  // iOS can blur a field during Back. Keep the guard active through that dismissal attempt.
+  const [touched, setTouched] = useState(false);
+  const hasChanges = (values: typeof initial) =>
+    values.title !== initial.title
+    || values.artist !== initial.artist
+    || values.date !== initial.date
+    || values.medium !== initial.medium;
   // Merging or using a match replaces these details, so those leave without asking too.
   const leave = useDiscardEditsGuard({
-    edited: title !== initial.title || artist !== initial.artist || date !== initial.date || medium !== initial.medium,
+    edited: touched ? () => hasChanges(readDraft()) : hasChanges(draft),
   });
   const [search, setSearch] = useState("");
   const [choosing, setChoosing] = useState(false);
@@ -104,6 +108,7 @@ function Editor({ work }: { work: SavedWork }) {
   };
   const save = () => {
     try {
+      const { title, artist, date, medium } = readDraft();
       editSavedWork(
         work.localId,
         {
@@ -124,62 +129,27 @@ function Editor({ work }: { work: SavedWork }) {
     <>
       <CommitToolbar label="Save" disabled={busy} onPress={save} />
       <SafeAreaScrollView
-        style={{ flex: 1, backgroundColor: Gallery.paper }}
+        style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
-        contentContainerStyle={{ padding: 20, gap: 18 }}
+        contentContainerStyle={{ ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five }}
       >
-        <SavedWorkImage path={work.cropPath} title={work.title} contain style={{ width: "100%", height: 160 }} />
+        <SavedWorkImage path={work.cropPath} title={work.title} contain style={{ width: "100%", height: 185 }} />
         <SavedRecognition work={work} disabled={merging} onBusyChange={setRecognizing} onAccepted={() => leave()} />
-        <Text variant="section" accessibilityRole="header">
-          Artwork details
-        </Text>
-        {[
-          { label: "Title", value: title, change: setTitle },
-          { label: "Artist", value: artist, change: setArtist },
-          { label: "Date", value: date, change: setDate },
-          { label: "Medium", value: medium, change: setMedium },
-        ].map((field) => (
-          <View key={field.label} style={{ gap: 8 }}>
-            <Text style={{ color: Gallery.ink, fontSize: 15 }}>{field.label}</Text>
-            <TextInput
-              accessibilityLabel={field.label}
-              value={field.value}
-              onChangeText={field.change}
-              onFocus={() => setFocusedField(field.label)}
-              onBlur={() => setFocusedField(undefined)}
-              maxLength={500}
-              editable={!busy}
-              selectionColor={Gallery.accent}
-              keyboardAppearance="light"
-              style={{
-                backgroundColor: Gallery.surface,
-                color: Gallery.ink,
-                fontSize: 17,
-                padding: 16,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: focusedField === field.label ? Gallery.accent : Gallery.controlBorder,
-              }}
-            />
-          </View>
-        ))}
-        <View
-          style={{
-            borderTopWidth: 1,
-            borderColor: Gallery.separator,
-            paddingTop: 24,
-            gap: 8,
-          }}
-        >
+        <FieldsForm {...formProps} editable={!busy} maxLength={500} onFocus={() => setTouched(true)} />
+        <View style={{ ...GroupedPanel, paddingVertical: Spacing.two, gap: Spacing.two }}>
           <GalleryButton
             label="This is an artwork I already saved"
+            fullWidth
+            icon={choosing ? "chevron.up" : "chevron.down"}
+            iconPosition="trailing"
             disabled={busy}
             onPress={() => setChoosing(!choosing)}
           />
           {choosing && (
             <View style={{ gap: 12 }}>
               <SearchField
+                variant="capsule"
                 label="Find saved artwork"
                 placeholder="Search your collection"
                 value={search}

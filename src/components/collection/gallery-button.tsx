@@ -39,7 +39,7 @@ export function GalleryButton({
   size = "regular",
   minHeight: minHeightOverride,
   iconOnly = false,
-  cornerRadius = Radius.button,
+  cornerRadius = Radius.full,
   maskInReplay = false,
   iconModifiers = [],
   maxTypeSize,
@@ -58,7 +58,7 @@ export function GalleryButton({
   fullWidth?: boolean;
   destructive?: boolean;
   /** `neutral` fills with the paper fill and ink text: a quiet secondary next to a filled primary. */
-  tone?: "accent" | "ink" | "neutral";
+  tone?: "accent" | "ink" | "neutral" | "highlight";
   size?: "regular" | "compact";
   minHeight?: number;
   /** Draws only `icon`; `label` remains the accessible name. */
@@ -80,7 +80,10 @@ export function GalleryButton({
         : tone === "neutral"
           ? Gallery.fill
           : Gallery.accent;
-  const foreground = variant === "filled" ? (inverse || tone === "neutral" ? Gallery.ink : Gallery.surface) : accent;
+  const highlighted = variant === "filled" && tone === "highlight" && !destructive && !inverse;
+  const background = highlighted ? Gallery.highlight : variant === "filled" ? accent : undefined;
+  const foreground =
+    variant === "filled" && !highlighted ? (inverse || tone === "neutral" ? Gallery.ink : Gallery.surface) : accent;
   const minHeight = minHeightOverride ?? (variant === "filled" && expand ? (size === "compact" ? 48 : 52) : 44);
   useEffect(() => {
     if (busy) {
@@ -112,7 +115,7 @@ export function GalleryButton({
             minWidth: 44,
             maxWidth: "100%",
             borderRadius: cornerRadius,
-            backgroundColor: variant === "filled" ? accent : "transparent",
+            backgroundColor: background ?? "transparent",
             borderWidth: variant === "outlined" ? 1 : 0,
             borderColor: destructive ? Gallery.destructive : Gallery.accentBorder,
             opacity: disabled && !busy ? 0.5 : 1,
@@ -124,7 +127,7 @@ export function GalleryButton({
             disabled={disabled || busy}
             variant={variant}
             style={{
-              paddingHorizontal: variant === "text" ? 0 : Spacing.compact,
+              paddingHorizontal: variant === "text" ? 0 : iconOnly ? Spacing.two : Spacing.three,
             }}
             modifiers={[
               accessibilityLabelModifier(accessibilityLabel),
@@ -188,7 +191,7 @@ export function GalleryButton({
                 gap: Spacing.two,
                 paddingHorizontal: Spacing.two,
                 borderRadius: cornerRadius,
-                backgroundColor: variant === "filled" ? accent : undefined,
+                backgroundColor: background,
               },
             ]}
           >

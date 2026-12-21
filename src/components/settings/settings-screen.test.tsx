@@ -40,6 +40,9 @@ jest.mock("./dev-tools", () => ({ DevTools: () => null }));
 jest.mock("expo-localization", () => ({ getLocales: () => [{ measurementSystem: "metric" }] }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: (url: string) => mockOpenBrowser(url) }));
 
+jest.mock("@/lib/account/local-profile", () => ({
+  useLocalProfile: () => ({ name: "Local Guest", avatar: "vermeer" }),
+}));
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => ({
     account: mockAccount,
@@ -116,6 +119,16 @@ it("shows grouped settings and opens the matching detail", async () => {
   expect(mockPush).toHaveBeenLastCalledWith("/widgets");
   await fireEvent.press(screen.getByRole("button", { name: "Send Feedback" }));
   expect(mockPush).toHaveBeenLastCalledWith("/send-feedback");
+});
+
+it("uses the guest painting only on the local collection card", async () => {
+  const view = await render(<SettingsScreen />);
+  expect(screen.getByLabelText("Local Guest profile avatar", { includeHiddenElements: true })).toBeOnTheScreen();
+  mockAccount = { linked: true, deviceCount: 1 };
+  await view.rerender(<SettingsScreen />);
+  expect(screen.queryByLabelText("Local Guest profile avatar", { includeHiddenElements: true })).toBeNull();
+  expect(screen.getByText("@alex")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
 it("opens measurement units in General", async () => {

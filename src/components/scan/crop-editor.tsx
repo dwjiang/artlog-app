@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { fitPhoto, validCrop, wholePhoto } from "@/lib/capture/crop-geometry";
 import { discardEditedCrop, prepareEditedCrop, type EditedCrop } from "@/lib/capture/edit-crop";
@@ -215,10 +215,10 @@ export function CropEditor({
   );
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Gallery.paper },
-  instructions: { paddingHorizontal: 24, paddingTop: 16, color: Gallery.muted },
+  screen: { flex: 1, backgroundColor: Gallery.groupedBackground },
+  instructions: { paddingHorizontal: Spacing.three, paddingTop: 16, color: Gallery.muted },
   stage: { flex: 1 },
   photo: { alignSelf: "center", marginTop: PHOTO_TOP, marginBottom: HANDLE_REACH },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  controls: { paddingHorizontal: 24, gap: 4 },
+  controls: { paddingHorizontal: Spacing.three, gap: 4 },
 });

@@ -125,7 +125,8 @@ beforeEach(() => {
 
 it("shows the shared visit as its feed card, opening each artwork and the author’s profile", async () => {
   await render(<VisitScreen postId="post-a" />);
-  expect(screen.getByText("Musée d’Orsay · Paris")).toBeOnTheScreen();
+  expect(screen.getByText("Musée d’Orsay")).toBeOnTheScreen();
+  expect(screen.getByText(/Sep 12 · Paris/)).toBeOnTheScreen();
   expect(screen.getByText("The small details always win.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View visit" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "View Still Life" }));

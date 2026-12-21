@@ -17,7 +17,7 @@ const Pastels = {
 
 export const Gallery = {
   ink: "#1B2531",
-  muted: "#66717C",
+  muted: "#5F6B78",
   widgetCaption: "#51565B",
   paper: "#FFFFFF",
   groupedBackground: "#F0F3F7",
@@ -46,8 +46,8 @@ export const Gallery = {
 export const Colors = {
   light: {
     text: Gallery.ink,
-    background: Gallery.paper,
-    backgroundElement: Gallery.fill,
+    background: Gallery.groupedBackground,
+    backgroundElement: Gallery.surface,
     backgroundSelected: Gallery.highlight,
     textSecondary: Gallery.muted,
     accent: Gallery.accent,
@@ -128,15 +128,30 @@ export const Radius = {
   button: 6,
   input: 6,
   card: 12,
+  panel: 26,
   sheet: 16,
   full: 9999,
 } as const;
 
-export const SettingsOutline = {
-  borderWidth: 0.5,
-  borderColor: Gallery.separator,
-  borderRadius: Radius.card,
+export const GroupedPanel = {
+  backgroundColor: Gallery.surface,
+  borderRadius: Radius.panel,
+  padding: 18,
+} as const satisfies ViewStyle;
+
+export const PanelCorners = {
+  first: { borderTopLeftRadius: Radius.panel, borderTopRightRadius: Radius.panel },
+  last: { borderBottomLeftRadius: Radius.panel, borderBottomRightRadius: Radius.panel },
 } as const;
+
+export const PanelLayout = {
+  paddingHorizontal: Spacing.three,
+  gap: Spacing.compact,
+} as const satisfies ViewStyle;
+
+export const PaperShadow = {
+  boxShadow: "0 13px 18px -9px #21190857, 0 2px 4px #151b2226",
+} as const satisfies ViewStyle;
 
 export const PinnedFooterBorder = {
   borderTopWidth: StyleSheet.hairlineWidth,
@@ -149,7 +164,7 @@ export const NavigationTheme = {
   headerTitleStyle: { color: Gallery.ink },
   headerLargeTitleStyle: { color: Gallery.ink, fontFamily: Fonts.display },
   headerShadowVisible: false,
-  contentStyle: { backgroundColor: Gallery.paper },
+  contentStyle: { backgroundColor: Gallery.groupedBackground },
   // Ends editing as a screen disappears; otherwise UIKit refocuses the field, keyboard and all, when it reappears.
   keyboardHandlingEnabled: true,
 } as const satisfies NativeStackNavigationOptions;

@@ -8,7 +8,7 @@ import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, Spacing } from "@/constants/theme";
+import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
 import { selectPendingScan } from "@/db/repos/pending-scans";
 import { useScreenActive } from "@/hooks/use-screen-active";
@@ -141,6 +141,12 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
     );
   }
 
+  const status =
+    stage?.kind === "failed" ? (
+      <FailedCard error={row?.lastError} onRetry={retry} retrying={retrying} />
+    ) : stage?.kind === "waiting" ? (
+      <WaitingForSignalCard status={stage.status} onLabel={openLabel} />
+    ) : null;
   return (
     <ThemedView style={styles.container}>
       {row && !saving && !savedId && <ScanOptionsToolbar onAdjustCrop={adjustCrop} />}
@@ -150,12 +156,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
         keyboardDismissMode="interactive"
         contentContainerStyle={styles.content}
       >
-        {row && (
-          <CardHeader
-            cropUri={captureFileUri(scanDisplayPath(row.cropPath))}
-            kind={row.status === "failed" ? "failed" : "loading"}
-          />
-        )}
+        {row && <CardHeader cropUri={captureFileUri(scanDisplayPath(row.cropPath))} />}
         {row && !savedId && <CaptureContextButton capture={row} disabled={saving} />}
         {loadError ? (
           <ThemedText themeColor="error" accessibilityRole="alert">
@@ -180,18 +181,19 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
           </View>
         ) : stage.kind === "answered" ? (
           keepForm && <ResultReady edited={hasDraft && !savedId} saving={saving} onOpen={openResult} />
-        ) : stage.kind === "failed" ? (
-          <FailedCard error={row.lastError} onRetry={retry} retrying={retrying} />
-        ) : (
-          <WaitingForSignalCard status={stage.status} onLabel={openLabel} />
+        ) : null}
+        {row && (status || keepForm) && (
+          <SaveAnywayForm
+            {...saveProps}
+            initiallyEditing={manual}
+            secondary={stage?.kind === "failed"}
+            status={!loadError && updatedAt ? status : null}
+          />
         )}
         {retryError && (
           <ThemedText themeColor="error" accessibilityRole="alert">
             {retryError}
           </ThemedText>
-        )}
-        {row && (stage?.kind === "waiting" || stage?.kind === "failed" || keepForm) && (
-          <SaveAnywayForm {...saveProps} initiallyEditing={manual} />
         )}
       </SafeAreaScrollView>
     </ThemedView>
@@ -199,8 +201,8 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { padding: 20, gap: Spacing.four },
-  section: { gap: Spacing.two },
+  container: { flex: 1, backgroundColor: Gallery.groupedBackground },
+  content: { ...PanelLayout, paddingTop: Spacing.one, paddingBottom: Spacing.four },
+  section: { ...GroupedPanel, gap: Spacing.two },
   loading: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
 });

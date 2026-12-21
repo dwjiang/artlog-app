@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
-import { EmptyActions, EmptyCard, EmptyState, EmptySymbol } from "@/components/empty-state";
+import { EmptyActions, EmptyState, EmptySymbol } from "@/components/empty-state";
 import { LoadingRing } from "@/components/loading-ring";
 import { FeedSkeleton, ListSkeleton, VisitSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
@@ -14,22 +14,14 @@ import { pageStatus } from "@/lib/social/cursor-pages";
 import type { SocialSession } from "@/lib/social/use-social-session";
 import { socialErrorMessage } from "@/shared/social/errors";
 
-import { SocialInvitation } from "./social-invitation";
+import { SocialInvitation, SocialPanel } from "./social-invitation";
 import { socialStyles } from "./social-styles";
 
-/** Holds a full-screen state below a transparent navigation bar, on paper or on the gray of a grouped page. */
-export function StateScreen({
-  grouped = false,
-  scrollEnabled,
-  children,
-}: {
-  grouped?: boolean;
-  scrollEnabled?: boolean;
-  children: ReactNode;
-}) {
+/** Holds a full-screen state below a transparent navigation bar. */
+export function StateScreen({ scrollEnabled, children }: { scrollEnabled?: boolean; children: ReactNode }) {
   return (
     <SafeAreaScrollView
-      style={[socialStyles.root, grouped && { backgroundColor: Gallery.groupedBackground }]}
+      style={socialStyles.root}
       contentInsetAdjustmentBehavior="automatic"
       bounces={false}
       scrollEnabled={scrollEnabled}
@@ -58,7 +50,7 @@ export function SocialState({
   onSecondaryAction?: () => void;
   action?: string;
   onAction?: () => void;
-  /** Sets the state as a gray card under other content. */
+  /** Sets the state as a card under other content. */
   card?: boolean;
 }) {
   if (loading) {
@@ -71,10 +63,14 @@ export function SocialState({
   const primary = action && onAction ? { label: action, onPress: onAction } : undefined;
   const secondary =
     secondaryAction && onSecondaryAction ? { label: secondaryAction, onPress: onSecondaryAction } : undefined;
-  if (card) return <EmptyCard title={title} detail={detail} action={primary} secondaryAction={secondary} />;
-  return (
-    <EmptyState title={title} detail={detail ?? ""} visual={<EmptySymbol name={icon} size={132} />}>
-      <EmptyActions action={primary} secondaryAction={secondary} />
+  const actions = <EmptyActions action={primary} secondaryAction={secondary} />;
+  return card ? (
+    <SocialPanel title={title} detail={detail} icon={icon}>
+      {actions}
+    </SocialPanel>
+  ) : (
+    <EmptyState title={title} detail={detail} visual={<EmptySymbol name={icon} size={132} />}>
+      {actions}
     </EmptyState>
   );
 }
@@ -96,7 +92,7 @@ export function SocialGate({
   context?: SignInContext;
   /** What signing in opens on this screen; pair it with the `context` whose sign-in title says the same. */
   signedOut?: { title: string; detail: string };
-  /** Sets each state as a gray card under other content. */
+  /** Sets each state as a card under other content. */
   card?: boolean;
 }) {
   const router = useRouter();
@@ -180,7 +176,7 @@ export function PageFooter({
   canLoadMore: boolean;
   noun?: string;
   /** `card` mirrors the white `ListRow` card of a grouped (gray) page. */
-  skeleton?: "feed" | "list" | "card" | "gallery";
+  skeleton?: "feed" | "profile" | "list" | "card" | "gallery";
 }) {
   const router = useRouter();
   const status = pageStatus({ ...pages, error });
@@ -195,24 +191,34 @@ export function PageFooter({
         </View>
       );
     }
-    if (skeleton === "feed") return <FeedSkeleton label={label} />;
+    if (skeleton === "feed" || skeleton === "profile") {
+      return <FeedSkeleton label={label} profile={skeleton === "profile"} />;
+    }
     if (skeleton === "gallery") {
       return <VisitSkeleton label={label} heading={false} />;
     }
     if (skeleton === "card") {
       return (
-        <View style={{ paddingHorizontal: Spacing.content }}>
+        <View style={{ paddingHorizontal: Spacing.three }}>
           <ListSkeleton card label={label} avatar={noun === "friends"} />
         </View>
       );
     }
     return <ListSkeleton label={label} avatar={noun === "friends"} />;
   }
+  const feed = skeleton === "feed" || skeleton === "profile";
   if (status === "error" && count > 0) {
     return (
-      <View style={{ padding: 20, gap: 4, alignItems: "center" }}>
+      <View style={[socialStyles.footer, feed && { backgroundColor: Gallery.surface }]}>
         <Text style={socialStyles.caption}>Couldn’t load more {noun}.</Text>
-        <GalleryButton label="Try loading more" onPress={refresh} />
+        <GalleryButton
+          label="Try loading more"
+          onPress={refresh}
+          icon="arrow.clockwise"
+          variant={feed ? "filled" : "text"}
+          tone={feed ? "highlight" : "accent"}
+          fullWidth={feed}
+        />
       </View>
     );
   }

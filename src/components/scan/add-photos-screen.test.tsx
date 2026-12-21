@@ -49,6 +49,7 @@ jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
 }));
 jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+let mockCameraAccess = true;
 let mockCameraProps: { onStarted: () => void; onError: (error: Error) => void } | undefined;
 jest.mock("react-native-vision-camera", () => ({
   useCameraDevices: () => [],
@@ -56,19 +57,9 @@ jest.mock("react-native-vision-camera", () => ({
     mockCameraProps = props;
     return null;
   },
+  useCameraPermission: () => ({ hasPermission: mockCameraAccess, canRequestPermission: false }),
   usePhotoOutput: () => ({}),
 }));
-jest.mock("./camera-permission", () => {
-  const { Text } = jest.requireActual("react-native");
-  return {
-    CameraPermission: ({ children, loading }: { children: React.ReactNode; loading?: boolean }) => (
-      <>
-        {children}
-        {loading && <Text>Starting camera…</Text>}
-      </>
-    ),
-  };
-});
 jest.mock("expo-image-picker", () => ({ launchImageLibraryAsync: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("@/lib/capture/check-album-photo", () => ({
@@ -147,6 +138,7 @@ const getToast = () => toastHook.result.current;
 afterEach(() => dismissToast());
 
 beforeEach(async () => {
+  mockCameraAccess = true;
   toastHook = await renderHook(useToast);
   jest.clearAllMocks();
   mockVisitForSave.mockImplementation(async (venueId: never, capturedAt: number) => {
@@ -199,6 +191,14 @@ beforeEach(async () => {
   });
 });
 
+it("keeps importing available without a camera shutter when permission is denied", async () => {
+  mockCameraAccess = false;
+  await render(<AddPhotosScreen />);
+  expect(await screen.findByRole("button", { name: "Open Settings" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Import a photo" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Take photo" })).toBeNull();
+});
+
 it("shows photo import progress inside the import button", async () => {
   const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
   jest.mocked(ImagePicker.launchImageLibraryAsync).mockReturnValue(new Promise(() => {}));
@@ -215,7 +215,7 @@ it("retains an edited visit after leaving the session and saves only new photos 
   const capture = await render(<AddPhotosScreen />);
   await fireEvent.press(
     await screen.findByRole("button", {
-      name: "The Met · Sep 1, 2026 · Change",
+      name: "Visit: Sep 1, 2026 · The Met · Change",
     }),
   );
   expect(mockPush).toHaveBeenCalledWith({
@@ -243,7 +243,7 @@ it("retains an edited visit after leaving the session and saves only new photos 
   await render(<AddPhotosScreen />);
   expect(
     await screen.findByRole("button", {
-      name: "Other museum · Sep 2, 2026 · Change",
+      name: "Visit: Sep 2, 2026 · Other museum · Change",
     }),
   ).toBeOnTheScreen();
   mockBack.mockClear();
@@ -309,7 +309,7 @@ it("names a chosen visit that has since been deleted instead of calling it the c
     photos: [{ localId: "detail", path: "detail.jpg", kind: "detail", capturedAt: 2 }],
   });
   await render(<AddPhotosScreen />);
-  expect(await screen.findByRole("button", { name: "Visit unavailable · Change" })).toBeOnTheScreen();
+  expect(await screen.findByRole("button", { name: "Visit: Unavailable · Change" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the photos. Your draft is still here.");
   expect(
@@ -493,7 +493,7 @@ it("saves a conflicting photo as its own artwork in the museum visit the context
   await render(<AddPhotosScreen />);
   expect(
     await screen.findByRole("button", {
-      name: "The Met · Dec 31, 1969 · Change",
+      name: "Visit: Dec 31, 1969 · The Met · Change",
     }),
   ).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Save as a separate artwork" }));
@@ -557,7 +557,7 @@ it("waits for the reopened camera to start before taking another photo", async (
   expect(screen.queryByRole("button", { name: "Take photo" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Back to camera" }));
   expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
-  expect(screen.getByText("Starting camera…")).toBeOnTheScreen();
+  expect(screen.getByRole("progressbar", { name: "Starting camera…" })).toBeOnTheScreen();
   await act(async () => mockCameraProps?.onStarted());
   expect(screen.getByRole("button", { name: "Take photo" })).toBeEnabled();
 });
@@ -572,7 +572,7 @@ it("keeps a camera failure apart from photo imports", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Import a photo" })).toBeEnabled());
   expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
-  expect(screen.queryByText("Starting camera…")).toBeNull();
+  expect(screen.queryByRole("progressbar", { name: "Starting camera…" })).toBeNull();
   expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
 });
 
@@ -632,7 +632,7 @@ it("keeps a camera that failed to start explained after a photo import", async (
   await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Import a photo" })).toBeEnabled());
   expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
-  expect(screen.queryByText("Starting camera…")).toBeNull();
+  expect(screen.queryByRole("progressbar", { name: "Starting camera…" })).toBeNull();
   await act(() => mockCameraProps!.onStarted());
   expect(screen.queryByRole("alert")).toBeNull();
 });

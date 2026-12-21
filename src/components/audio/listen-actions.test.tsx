@@ -120,7 +120,12 @@ it("resumes the current guide and shows its remaining time", async () => {
   };
   await renderActions();
   expect(screen.getByText("1:20 left · AI-generated voice")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Resume audio guide" }));
+  await fireEvent.press(
+    screen.getByRole("button", {
+      name: "Resume audio guide",
+      value: { text: "1:20 left · AI-generated voice" },
+    }),
+  );
   expect(mockController.toggle).toHaveBeenCalledTimes(1);
   expect(mockController.play).not.toHaveBeenCalled();
   expect(mockOpenPlayer).toHaveBeenCalledTimes(1);

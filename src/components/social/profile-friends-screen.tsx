@@ -29,8 +29,15 @@ export function ProfileFriendsScreen({ profileId }: { profileId: string }) {
   );
   if (session.status !== "ready") {
     return (
-      <StateScreen grouped>
-        <SocialGate session={session} />
+      <StateScreen>
+        <SocialGate
+          session={session}
+          context="account"
+          signedOut={{
+            title: "Sign in to see their friends.",
+            detail: "See who’s connected to this profile and which friends you have in common.",
+          }}
+        />
       </StateScreen>
     );
   }
@@ -86,5 +93,5 @@ export function ProfileFriendsScreen({ profileId }: { profileId: string }) {
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingTop: Spacing.three },
-  inset: { paddingHorizontal: Spacing.content },
+  inset: { paddingHorizontal: Spacing.three },
 });

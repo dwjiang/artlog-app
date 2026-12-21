@@ -6,47 +6,43 @@ import { AppState } from "react-native";
 import { isIosBuildSupported, parseIosBuild } from "@/shared/app-compatibility";
 
 import { api } from "../../convex/_generated/api";
-import { cacheMinimum, fetchMinimum, readCachedMinimum } from "./app-compatibility";
+import { type AppPolicy, cachePolicy, checkArgs, fetchPolicy, readCachedPolicy } from "./app-compatibility";
 import { convex } from "./convex-client";
+import { isNetworkError } from "./network-error";
 import { hasInternetSignal } from "./network-state";
 import { reportError } from "./observability";
 
 const checkTimeoutMs = 4_000;
 const checkIntervalMs = 60_000;
 
-// `unknown` is the documented fail-open: no saved answer and the first check failed or timed out.
-type Requirement = { status: "pending" } | { status: "known"; minimum: string | null } | { status: "unknown" };
-
-/** `waitForCheck` keeps `loading` until the server answers or the check times out, even with a saved answer. */
-export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: boolean } = {}) {
-  const [requirement, setRequirement] = useState<Requirement>({ status: "pending" });
+export function useAppCompatibility() {
+  // Undefined while checking, null if offline without a policy for this installation.
+  const [policy, setPolicy] = useState<AppPolicy | null>();
   const build = Constants.platform?.ios?.buildNumber ?? null;
 
   useEffect(() => {
     let disposed = false;
-    let initialized = false;
-    let fallback: Requirement = { status: "unknown" };
-    let pushed = false;
+    let fallback: AppPolicy | null | undefined;
     let request: AbortController | null = null;
     let timeout: ReturnType<typeof setTimeout> | undefined;
 
     async function refresh() {
-      if (disposed || !initialized || request || AppState.currentState !== "active") return;
+      if (disposed || fallback === undefined || request || AppState.currentState !== "active") return;
       const controller = new AbortController();
       request = controller;
       timeout = setTimeout(() => controller.abort(), checkTimeoutMs);
       try {
-        const next = await fetchMinimum(controller.signal);
+        const next = await fetchPolicy(controller.signal);
         if (disposed || request !== controller || controller.signal.aborted) return;
-        setRequirement({ status: "known", minimum: next });
-        await cacheMinimum(next);
+        setPolicy(next);
+        void cachePolicy(next);
       } catch (cause) {
-        if (!controller.signal.aborted) reportError(cause, "app-update.check");
+        if (!controller.signal.aborted && !isNetworkError(cause)) reportError(cause, "app-update.check");
       } finally {
         if (request === controller) {
           clearTimeout(timeout);
           request = null;
-          if (!disposed) setRequirement((current) => (current.status === "pending" ? fallback : current));
+          if (!disposed) setPolicy((current) => (current === undefined ? fallback : current));
         }
       }
     }
@@ -57,20 +53,15 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
       clearTimeout(timeout);
     }
 
-    void readCachedMinimum().then((cached) => {
+    void readCachedPolicy().then((cached) => {
       if (disposed) return;
-      // A saved answer opens the app at once; the check below still shows the update screen if the minimum rose.
-      if (cached !== undefined && !pushed) {
-        fallback = { status: "known", minimum: cached };
-        if (!waitForCheck) setRequirement(fallback);
-      }
-      initialized = true;
+      // A cached pass must not mount navigation or start sync before the live check finishes.
+      fallback = cached ?? null;
       void refresh();
     });
-    // The deploy workflow raises the minimum before deploying, so open apps switch to the update screen first.
-    const watch = convex.watchQuery(api.appCompatibility.get, {});
+    const watch = convex.watchQuery(api.appCompatibility.check, checkArgs);
     const applyWatched = () => {
-      let next: string | null | undefined;
+      let next: AppPolicy | undefined;
       try {
         next = watch.localQueryResult();
       } catch (cause) {
@@ -79,13 +70,11 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
       }
       if (disposed || next === undefined) return;
       // A pushed answer is newer than the saved one and any check still in flight.
-      pushed = true;
       cancel();
-      setRequirement({ status: "known", minimum: next });
-      void cacheMinimum(next);
+      setPolicy(next);
+      void cachePolicy(next);
     };
     const unwatch = watch.onUpdate(applyWatched);
-    applyWatched();
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") void refresh();
       else if (state === "background") cancel();
@@ -102,7 +91,7 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
       network.remove();
       clearInterval(interval);
     };
-  }, [waitForCheck]);
+  }, []);
 
   useEffect(() => {
     if (build === null || !parseIosBuild(build)) {
@@ -111,7 +100,7 @@ export function useAppCompatibility({ waitForCheck = false }: { waitForCheck?: b
   }, [build]);
 
   return {
-    loading: requirement.status === "pending",
-    updateRequired: requirement.status === "known" && !isIosBuildSupported(build, requirement.minimum),
+    loading: policy === undefined,
+    updateRequired: !!policy && (!policy.modelSupported || !isIosBuildSupported(build, policy.minimum)),
   };
 }

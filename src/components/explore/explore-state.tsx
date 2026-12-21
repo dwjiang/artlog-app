@@ -1,23 +1,21 @@
 import { SocialState, StateScreen } from "@/components/social/social-state";
 import type { ExploreView } from "@/lib/explore/explore-view";
 
-/** What an Explore page shows until its city's shows arrive. */
-export function ExploreState({ view }: { view: ExploreView }) {
+type ExploreStateProps = {
+  view: Pick<ExploreView, "status" | "retry">;
+  subject?: "exhibitions" | "museums" | "this museum";
+};
+
+export function ExploreState(props: ExploreStateProps) {
   return (
     <StateScreen>
-      <ExploreStateMessage view={view} />
+      <ExploreStateMessage {...props} />
     </StateScreen>
   );
 }
 
 /** The loading, offline, failure or empty message alone, for a page that keeps its own controls above it. */
-export function ExploreStateMessage({
-  view,
-  subject = "exhibitions",
-}: {
-  view: Pick<ExploreView, "status" | "retry">;
-  subject?: "exhibitions" | "museums";
-}) {
+export function ExploreStateMessage({ view, subject = "exhibitions" }: ExploreStateProps) {
   if (view.status === "offline") {
     return <SocialState title="You’re offline." detail={`Connect to see ${subject}.`} icon="wifi.slash" />;
   }
@@ -31,6 +29,9 @@ export function ExploreStateMessage({
       />
     );
   }
-  if (view.status === "empty") return <SocialState title="No exhibitions listed yet." icon="building.columns" />;
+  if (view.status === "empty") {
+    const title = subject === "this museum" ? "This museum isn’t listed." : `No ${subject} listed yet.`;
+    return <SocialState title={title} icon="building.columns" />;
+  }
   return <SocialState title={`Loading ${subject}…`} loading />;
 }

@@ -4,6 +4,7 @@ import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { Alert, Text, type AlertButton } from "react-native";
 
+import { withholdTextChanges } from "@/components/scan/result/__fixtures__/pending-input";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 
@@ -69,6 +70,24 @@ it("goes back without asking while the details are unchanged", async () => {
   expect(alert).not.toHaveBeenCalled();
 });
 
+it("checks the focused field before going back when SwiftUI has not delivered the edit", async () => {
+  withholdTextChanges();
+  const view = await open();
+  const date = screen.getByLabelText("Date");
+  await fireEvent(date, "focus");
+  await fireEvent.changeText(date, "1906");
+  await act(() => router.back());
+  expect(view.getPathname()).toBe("/identify-artwork");
+  expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
+  await act(() => alertButton("Keep Editing").onPress?.());
+  expect(date).toHaveDisplayValue("1906");
+
+  await fireEvent.changeText(date, "");
+  await act(() => router.back());
+  expect(view.getPathname()).toBe("/");
+  expect(alert).toHaveBeenCalledTimes(1);
+});
+
 it("asks before going back with typed details, and discarding keeps the saved ones", async () => {
   const view = await open();
   await fireEvent.changeText(screen.getByLabelText("Date"), "1906");
@@ -91,6 +110,17 @@ it("saves the details from the bar and goes back without asking", async () => {
   expect(view.getPathname()).toBe("/");
   expect(alert).not.toHaveBeenCalled();
   expect((await getSavedWork("lilies"))?.medium).toBe("Oil on canvas");
+});
+
+it("saves a focused field when SwiftUI has not delivered its last change event", async () => {
+  withholdTextChanges();
+  const view = await open();
+  const title = screen.getByLabelText("Title");
+  await fireEvent(title, "focus");
+  await fireEvent.changeText(title, "Water Lilies II");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(view.getPathname()).toBe("/");
+  expect((await getSavedWork("lilies"))?.title).toBe("Water Lilies II");
 });
 
 const combineInto = async (label: string) => {

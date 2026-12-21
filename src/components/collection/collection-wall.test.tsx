@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/react-native";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 import type { ReactNode } from "react";
-import { Image, ScrollView, Text, type ScrollViewInstance } from "react-native";
+import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import { addArtworkPhoto } from "@/db/repos/artwork-album";
@@ -284,7 +284,7 @@ it("gives signed-out owners a private wall on this iPhone without contacting the
   expect(screen.root?.queryAll((node) => node.type === "RCTScrollView")[0].props.contentInsetAdjustmentBehavior).toBe(
     "automatic",
   );
-  await fireEvent.press(screen.getByRole("button", { name: "Choose artworks" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Choose Artworks" }));
   await fireEvent.press(await screen.findByRole("checkbox", { name: "Water Lilies" }));
   await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
   await fireEvent(await screen.findByLabelText("Collection wall"), "layout", {
@@ -736,7 +736,7 @@ it("cancels an in-flight save when its owner changes without retaining a stale w
   expect(screen.queryByRole("button", { name: "The Milkmaid" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry saving" })).toBeNull();
-  expect(await screen.findByRole("button", { name: "Scan artwork" })).toBeOnTheScreen();
+  expect(await screen.findByRole("button", { name: "Scan Artwork" })).toBeOnTheScreen();
 });
 
 it("persists resizing directly from the wall without opening a sheet", async () => {
@@ -789,7 +789,7 @@ it("shows the empty wall instead of a spinner while the account scope is still m
   switchOwner("account:a");
   await render(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
   expect(screen.queryByText("Opening your wall…")).toBeNull();
-  expect(screen.getByRole("button", { name: "Load wall" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Load Wall" })).toBeOnTheScreen();
   expect(mockTransport.getMine).not.toHaveBeenCalled();
 });
 
@@ -940,7 +940,7 @@ it("does not reload the wall when only the auth token rotates", async () => {
 it("shows a blank wall to an account without a profile until it has art to hang", async () => {
   mockTransport.getMine.mockRejectedValue(new ConvexError({ code: "profile_required" }));
   await render(<CollectionWall works={[]} onEditingChange={jest.fn()} />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Scan artwork" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Scan Artwork" }));
   expect(mockPush).toHaveBeenLastCalledWith("/scan");
   expect(screen.queryByRole("button", { name: "Create profile" })).toBeNull();
 });
@@ -948,7 +948,7 @@ it("shows a blank wall to an account without a profile until it has art to hang"
 it("asks an account without a profile to create one before choosing artworks", async () => {
   mockTransport.getMine.mockRejectedValue(new ConvexError({ code: "profile_required" }));
   await render(<CollectionWall works={libraryWorks} />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Choose artworks" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Choose Artworks" }));
   expect(screen.getByRole("header", { name: "Your Public Wall" })).toBeOnTheScreen();
 });
 
@@ -959,7 +959,7 @@ it("clears a rendered wall immediately when its owner changes", async () => {
     switchOwner("device:guest", "guest-scope");
   });
   expect(screen.queryByRole("button", { name: "The Milkmaid" })).toBeNull();
-  expect(await screen.findByRole("button", { name: "Scan artwork" })).toBeOnTheScreen();
+  expect(await screen.findByRole("button", { name: "Scan Artwork" })).toBeOnTheScreen();
 });
 
 it.each([false, true])("loads local draft artwork proportions, tolerating a missing photo (%s)", async (missing) => {
@@ -1053,8 +1053,9 @@ it("keeps artwork tools contextual and lets the picker add artwork without resel
 
 it("saves an empty wall’s wallpaper with Done and has no separate apply or cancel controls", async () => {
   mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
-  await render(<CollectionWall works={[]} />);
+  await render(<CollectionScreen />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Wall" }));
+  expect(screen.queryByRole("button", { name: "Visits" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Wallpaper" }));
   await fireEvent.press(screen.getByRole("button", { name: "Burgundy" }));
   await fireEvent.press(screen.getByRole("button", { name: "Trellis" }));
@@ -1070,12 +1071,21 @@ it("saves an empty wall’s wallpaper with Done and has no separate apply or can
   await fireEvent.press(screen.getByRole("button", { name: "Wallpaper" }));
   expect(screen.getByRole("button", { name: "Burgundy" })).toBeSelected();
   expect(screen.getByRole("button", { name: "Trellis" })).toBeSelected();
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
+  const wallpapers = screen.root!.queryAll((node) => {
+    const style = StyleSheet.flatten(node.props.style);
+    return style?.backgroundColor === "#6C2F2B" && !!style.experimental_backgroundImage;
+  });
+  expect(wallpapers).toHaveLength(1);
+  expect(wallpapers[0]).toHaveStyle({ experimental_backgroundImage: expect.stringContaining("linear-gradient") });
 });
 
 it("shows a blank wall and opens Scan when there is no saved art", async () => {
   mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
   await render(<CollectionWall works={[]} />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Scan artwork" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Scan Artwork" }));
   expect(mockPush).toHaveBeenLastCalledWith("/scan");
   expect(screen.getByText("No artworks on your wall yet.")).toBeOnTheScreen();
   expect(screen.queryByText("No saved artworks yet.")).toBeNull();
@@ -1134,7 +1144,7 @@ it("shows only the pull spinner while a pull refreshes the wall", async () => {
 it("opens the editor from an empty wall when saved art is available", async () => {
   mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
   await render(<CollectionWall works={libraryWorks} />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Choose artworks" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Choose Artworks" }));
   await fireEvent.press(await screen.findByRole("checkbox", { name: "Sunflowers" }));
   await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
   expect(screen.getByRole("header", { name: "Edit Wall" })).toBeOnTheScreen();

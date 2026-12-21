@@ -9,6 +9,7 @@ import { formStateFromFlow, setFieldValue } from "@/lib/label/fields";
 import { LabelFlowError, type LabelStage } from "@/lib/label/flow";
 import { reportError } from "@/lib/observability";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
+import model from "@/shared/model/model-version.json";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
@@ -34,6 +35,7 @@ type StageCallback = (stage: LabelStage) => void;
 
 let mockReachable: boolean | undefined = true;
 let mockCameraPermission = true;
+let mockCanRequestCamera = false;
 let mockCameraProps: CameraProps;
 let mockQr: { enabled: boolean; onCode: (url: string) => void };
 const mockPhoto = jest.fn();
@@ -97,7 +99,7 @@ jest.mock("react-native-vision-camera", () => ({
   useCameraDevices: () => [],
   useCameraPermission: () => ({
     hasPermission: mockCameraPermission,
-    canRequestPermission: false,
+    canRequestPermission: mockCanRequestCamera,
     requestPermission: jest.fn(),
   }),
   usePhotoOutput: () => ({ capturePhotoToFile: mockPhoto }),
@@ -229,6 +231,7 @@ beforeEach(() => {
     .mockImplementation((event, listener) => DeviceEventEmitter.addListener(event, listener));
   mockReachable = true;
   mockCameraPermission = true;
+  mockCanRequestCamera = false;
   AppState.currentState = "active";
   jest.spyOn(AppState, "addEventListener").mockReturnValue({ remove: jest.fn() } as never);
   jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -287,9 +290,18 @@ it("disables capture until the camera starts and keeps both controls busy during
   expect(await screen.findByText("Confirm artwork details")).toBeOnTheScreen();
 });
 
+it("explains how to read the museum label before requesting camera access", async () => {
+  mockCameraPermission = false;
+  mockCanRequestCamera = true;
+  await render(<LabelCaptureScreen scanId={scanId} />);
+  expect(screen.getByText(/Point your camera at the museum label/)).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+});
+
 it("offers one photo import when camera permission is denied", async () => {
   mockCameraPermission = false;
   await render(<LabelCaptureScreen scanId={scanId} />);
+  expect(screen.getByText(/choose a label photo from your library/)).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Open Settings" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Read label" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Import a label photo" })).toBeNull();
@@ -640,15 +652,39 @@ it("offers a retry when the queued label exhausted its attempts", async () => {
   expect(mockRetryLabel).toHaveBeenCalledWith("cap-1");
 });
 
+it.each([true, false])("waits for automatic identification after a model change (scan loaded: %s)", async (loaded) => {
+  mockCapture = {
+    ...capture,
+    status: "failed",
+    labelPhotoPath: "labels/waiting.jpg",
+    attemptModelVersion: "previous-model",
+    attempts: 0,
+  };
+  mockScan = loaded ? { scanId, status: "unsupported_version" } : undefined;
+  await start({ scanId: "local-cap-1" });
+  expect(screen.getByRole("header", { name: "Waiting for identification" })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Back to the scan" }));
+  expect(mockBack).toHaveBeenCalledTimes(1);
+  expect(mockRetryLabel).not.toHaveBeenCalled();
+  expect(mockDiscardLabel).not.toHaveBeenCalled();
+});
+
 it.each([true, false])(
-  "keeps the queued label for an update when the unsupported scan is available: %s",
+  "offers retry for a saved label when the failed model is still installed (scan loaded: %s)",
   async (loaded) => {
-    mockCapture = { ...capture, status: "failed", labelPhotoPath: "labels/waiting.jpg", attempts: 0 };
+    mockCapture = {
+      ...capture,
+      status: "failed",
+      labelPhotoPath: "labels/waiting.jpg",
+      attemptModelVersion: model.modelVersion,
+      attempts: 0,
+    };
     mockScan = loaded ? { scanId, status: "unsupported_version" } : undefined;
     await start({ scanId: "local-cap-1" });
-    expect(screen.getByRole("button", { name: "Update the app" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(mockRetryLabel).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(mockRetryLabel).toHaveBeenCalledWith("cap-1");
     expect(mockDiscardLabel).not.toHaveBeenCalled();
   },
 );

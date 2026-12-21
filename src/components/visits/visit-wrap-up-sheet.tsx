@@ -7,7 +7,7 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
-import { Colors, Spacing } from "@/constants/theme";
+import { Spacing } from "@/constants/theme";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { captureOwner } from "@/lib/account/owner-store";
@@ -20,7 +20,7 @@ import { showToast } from "@/lib/ui/toast";
 import { calendarDate } from "@/shared/journal/limits";
 
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
-import { ArtworkPreviews } from "./visit-ui";
+import { ArtworkPreviews, visitStyles } from "./visit-ui";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -32,7 +32,7 @@ export function VisitWrapUpSheet() {
   const { visitId } = useLocalSearchParams<{ visitId: string }>();
   const { owner, visits, loading, error } = useVisits();
   const visit = visits.find((row) => row.localId === visitId);
-  const sheetStyle = [styles.container, useFittedFormSheetStyle()];
+  const sheetStyle = [visitStyles.sheet, useFittedFormSheetStyle()];
   const notes = useRef<VisitNotesHandle>(null);
   const submitting = useRef(false);
   const mounted = useRef(false);
@@ -106,7 +106,7 @@ export function VisitWrapUpSheet() {
 
   if (!visit) {
     return (
-      <ScrollView style={sheetStyle} contentContainerStyle={styles.content} bounces={false}>
+      <ScrollView style={sheetStyle} contentContainerStyle={visitStyles.sheetContent} bounces={false}>
         {loading && !error ? (
           <LoadingRing accessibilityLabel="Loading visit" />
         ) : (
@@ -134,22 +134,24 @@ export function VisitWrapUpSheet() {
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}
+      contentContainerStyle={visitStyles.sheetContent}
       bounces={false}
     >
       <View style={styles.header}>
         <ThemedText type="subtitle" accessibilityRole="header" style={styles.title}>
           Wrap up your visit?
         </ThemedText>
-        <GalleryButton label="Skip" disabled={!!busy} onPress={dismiss} />
+        <GalleryButton label="Skip" fullWidth={false} disabled={!!busy} onPress={dismiss} />
       </View>
-      <View style={styles.summary}>
-        <ThemedText style={styles.venue}>{visit.venueName}</ThemedText>
-        <ThemedText variant="metadata" themeColor="textSecondary">
-          {meta}
-        </ThemedText>
+      <View style={visitStyles.card}>
+        <View style={styles.summary}>
+          <ThemedText variant="section">{visit.venueName}</ThemedText>
+          <ThemedText variant="secondary" themeColor="textSecondary">
+            {meta}
+          </ThemedText>
+        </View>
+        {count > 0 && <ArtworkPreviews works={visit.works} size={72} limit={3} overflow />}
       </View>
-      {count > 0 && <ArtworkPreviews works={visit.works} size={56} overflow />}
       <VisitNotes ref={notes} visit={visit} autoSave={false} editable={!busy} onDraftChange={onDraftChange} />
       {failure && (
         <ThemedText themeColor="error" accessibilityRole="alert">
@@ -169,7 +171,8 @@ export function VisitWrapUpSheet() {
         />
         <GalleryButton
           label="Keep it private"
-          variant="outlined"
+          variant="filled"
+          inverse
           fullWidth
           disabled={busy === "share"}
           busy={busy === "keep"}
@@ -182,10 +185,7 @@ export function VisitWrapUpSheet() {
 }
 
 const styles = StyleSheet.create({
-  container: { backgroundColor: Colors.light.background },
-  content: { padding: Spacing.content, paddingTop: Spacing.four, gap: Spacing.three },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
   title: { flex: 1 },
   summary: { gap: Spacing.half },
-  venue: { fontWeight: "600" },
 });

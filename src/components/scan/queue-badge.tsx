@@ -12,20 +12,21 @@ export function queueBadgeLabel(total: number): string {
 }
 
 /** Includes viewed results until they are saved or discarded. */
-export function QueueBadge() {
+export function QueueBadge({ light = false }: { light?: boolean }) {
+  const foreground = light ? "text" : "overlayText";
   const router = useRouter();
   const { items } = useQueue();
   if (items.length === 0) return null;
   return (
-    <GlassSurface isInteractive style={styles.badge}>
+    <GlassSurface isInteractive tone={light ? "light" : "dark"} style={styles.badge}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={queueBadgeLabel(items.length)}
         onPress={() => router.push("/queue")}
         style={({ pressed }) => [styles.content, pressed && styles.pressed]}
       >
-        <Image source="sf:clock.arrow.circlepath" style={styles.icon} tintColor={Colors.light.overlayText} />
-        <ThemedText type="smallBold" themeColor="overlayText">
+        <Image source="sf:clock.arrow.circlepath" style={styles.icon} tintColor={Colors.light[foreground]} />
+        <ThemedText type="smallBold" themeColor={foreground}>
           Recent {items.length}
         </ThemedText>
       </Pressable>

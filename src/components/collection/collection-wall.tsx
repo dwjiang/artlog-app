@@ -8,15 +8,12 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { EmptyState } from "@/components/empty-state";
-import { EmptyFrames } from "@/components/empty-state-art";
-import { LoadingRing } from "@/components/loading-ring";
 import { WallSkeleton } from "@/components/loading-skeleton";
 import { usePaneRoom, type PaneRoom } from "@/components/pane-scroll";
 import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { useHideTabBar } from "@/components/tab-bar-visibility";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, PinnedFooterBorder, Spacing } from "@/constants/theme";
+import { Gallery, PinnedFooterBorder } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -42,6 +39,8 @@ import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 import { DEFAULT_WALL_COLOR } from "@/shared/wall/defaults";
 
+import { WallBackdrop } from "./collection-tabs";
+import { CollectionWallEmpty } from "./collection-wall-empty";
 import { GalleryButton } from "./gallery-button";
 import { WallArtworkPicker } from "./wall-artwork-picker";
 import { WallEditorPalette } from "./wall-editor-palette";
@@ -50,6 +49,7 @@ import { WallProfileSheet } from "./wall-profile-sheet";
 import { WallTopEdge, useWallScrollEdge } from "./wall-scroll-edge";
 import { WallArtworkSheet } from "./wall-sheets";
 import { WallToolbar } from "./wall-toolbar";
+import { wallpaperInk } from "./wallpaper";
 import { WallpaperEditor } from "./wallpaper-editor";
 
 // Each return to the tab re-reads the wall; a re-read that settles within this delay shows no spinner, so the toolbar
@@ -68,7 +68,7 @@ type CollectionWallProps = {
   hiddenIds?: string[];
   onEditingChange?: (editing: boolean) => void;
   header?: ReactElement;
-  controls?: ReactElement;
+  controls?: (wallpaper: Wallpaper) => ReactElement;
   paneRef?: Ref<PaneRoom>;
   /** Whether this pane is on screen; only then may a dark wall turn the status bar light. */
   shown?: boolean;
@@ -99,7 +99,6 @@ export function CollectionWallContent({
   const sides = useHorizontalSafeAreaPadding();
   const editBarPadding = useHorizontalSafeAreaPadding(styles.toolbar);
   const errorPadding = useHorizontalSafeAreaPadding(styles.error);
-  const blankPadding = useHorizontalSafeAreaPadding(styles.blank);
   const [editing, setEditing] = useState(false);
   const [wallWidth, setWallWidth] = useState(0);
   // Artworks hang beside side bars (the iPhone Duo's rail, the camera housing in landscape), not under them.
@@ -137,13 +136,14 @@ export function CollectionWallContent({
   const opening = wall.loading && !wall.draft && !wall.error;
   const blank = !wall.draft?.items.length && !editing && !opening && !wall.error;
   const room = usePaneRoom(scroll, { handle: paneRef, empty: blank });
-  const hasSavedArt = works.some((work) => work.owner === owner && !hiddenIds.includes(work.localId));
-  const wallInk = isLightWall(color) ? Gallery.ink : Gallery.paper;
-  const canvas = !opening && !blank;
+  const wallInk = wallpaperInk(color);
+  const joined = !!controls && !editing;
+  const loadRequired = !wall.draft && !wall.profileRequired;
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
   const pull = usePullToRefresh({ enabled: wall.signedIn && !editing, onRefresh: () => wall.refresh() });
   const available = works.filter((item) => item.owner === owner && !hiddenIds.includes(item.localId));
+  const hasSavedArt = available.length > 0;
   const failedSave = !!wall.layoutDraft && !!wall.error;
   const blocked = wall.pending || failedSave || adding;
   const refreshing = wall.loading && !!wall.draft && !wall.error && !pull.refreshing;
@@ -338,8 +338,8 @@ export function CollectionWallContent({
   );
 
   return (
-    <GestureHandlerRootView style={styles.root}>
-      {shown && focused && canvas && !editing && darkTop && <StatusBar style="light" />}
+    <GestureHandlerRootView style={[styles.root, editing && { backgroundColor: Gallery.paper }]}>
+      {shown && focused && !opening && !editing && darkTop && <StatusBar style="light" />}
       {editing && (
         <View style={[styles.toolbar, editBarPadding, { backgroundColor: Gallery.paper }]}>
           <Text variant="section" accessibilityRole="header">
@@ -369,11 +369,6 @@ export function CollectionWallContent({
           refreshControl={pull.refreshControl}
         >
           {!editing && header && <View style={sides}>{header}</View>}
-          {!editing && (
-            <View style={sides} onLayout={room.onPinnedLayout}>
-              {controls}
-            </View>
-          )}
           {collectionError && (
             <View style={[styles.error, errorPadding]}>
               <Text accessibilityRole="alert" style={styles.caption}>
@@ -408,42 +403,41 @@ export function CollectionWallContent({
               )}
             </View>
           )}
-          {!canvas && !editing && toolbar}
-          {opening ? (
-            <WallSkeleton label="Opening your wall…" />
-          ) : blank ? (
-            // The toolbar above already separates the empty state from the pane picker; the full inset would push its
-            // action under the tab bar.
-            <View style={[styles.blank, blankPadding]}>
-              <EmptyState
-                inset={false}
-                title="No artworks on your wall yet."
-                detail={
-                  hasSavedArt
-                    ? `Choose saved artworks for your ${wall.signedIn ? "public wall" : "wall"}.`
-                    : "Scan an artwork to add it to your collection."
-                }
-                visual={<EmptyFrames />}
-              >
-                <GalleryButton
-                  label={
-                    !wall.draft && !wall.profileRequired
-                      ? "Load wall"
-                      : hasSavedArt
-                        ? "Choose artworks"
-                        : "Scan artwork"
-                  }
-                  variant="filled"
-                  fullWidth
-                  onPress={() => {
-                    if (!wall.draft && !wall.profileRequired) void wall.refresh();
-                    else if (!hasSavedArt) router.navigate("/scan");
-                    // The wall is public, so its profile is created only once there is art to hang.
-                    else if (wall.profileRequired) setProfile(true);
-                    else openPicker();
-                  }}
-                />
-              </EmptyState>
+          {joined && (
+            <View style={[sides, { zIndex: 1 }]} onLayout={room.onPinnedLayout}>
+              {controls(wallpaper)}
+            </View>
+          )}
+          {opening || blank ? (
+            <View style={{ flexGrow: 1 }} onLayout={(event) => edge.wallTop.set(event.nativeEvent.layout.y)}>
+              {/* Cover the screen below short content without growing the scrollable area. */}
+              <WallBackdrop
+                wallpaper={wallpaper}
+                minHeight={room.viewport}
+                bottomInset={insets.bottom}
+                joined={joined}
+              />
+              {toolbar}
+              {opening ? (
+                <WallSkeleton label="Opening your wall…" />
+              ) : (
+                <View style={sides}>
+                  <CollectionWallEmpty
+                    hasSavedArt={hasSavedArt}
+                    signedIn={wall.signedIn}
+                    loadRequired={loadRequired}
+                    disabled={blocked}
+                    wallpaper={wallpaper}
+                    onPress={() => {
+                      if (loadRequired) void wall.refresh();
+                      else if (!hasSavedArt) router.navigate("/scan");
+                      // The wall is public, so its profile is created only once there is art to hang.
+                      else if (wall.profileRequired) setProfile(true);
+                      else openPicker();
+                    }}
+                  />
+                </View>
+              )}
             </View>
           ) : (
             <View
@@ -456,8 +450,12 @@ export function CollectionWallContent({
                 setCanvasTop(event.nativeEvent.layout.y);
               }}
             >
-              {/* Until the wall is measured, its toolbar shows without the wallpaper. */}
-              {width === 0 && !editing && toolbar}
+              {width === 0 && (
+                <>
+                  <WallBackdrop wallpaper={wallpaper} joined={joined} />
+                  {!editing && toolbar}
+                </>
+              )}
               {width > 0 && (
                 <WallGallery
                   pieces={pieces}
@@ -466,6 +464,7 @@ export function CollectionWallContent({
                   minHeight={Math.max(280, room.viewport + (editing ? 0 : room.pinned) - canvasTop)}
                   bottomInset={editing && !wallpaperPreview ? paletteHeight + insets.bottom : 0}
                   backgroundBottomInset={insets.bottom}
+                  joined={joined}
                   editing={editing && !wallpaperPreview}
                   locked={blocked}
                   scrollGesture={scrollGesture}
@@ -491,19 +490,13 @@ export function CollectionWallContent({
                 >
                   {!count && (
                     <View style={styles.empty}>
-                      {!opening && (
-                        <Text variant="display" style={[styles.emptyTitle, { color: wallInk }]}>
-                          No artworks on your wall yet.
-                        </Text>
-                      )}
-                      {!opening && (
-                        <Text style={[styles.emptyCaption, { color: wallInk }]}>
-                          {editing ? "Tap Add to hang your first artwork." : "Choose from your saved artworks."}
-                        </Text>
-                      )}
-                      {opening ? (
-                        <LoadingRing color={wallInk} accessibilityLabel="Opening your wall…" />
-                      ) : !editing && wall.draft ? (
+                      <Text variant="display" style={[styles.emptyTitle, { color: wallInk }]}>
+                        No artworks on your wall yet.
+                      </Text>
+                      <Text style={[styles.emptyCaption, { color: wallInk }]}>
+                        {editing ? "Tap Add to hang your first artwork." : "Choose from your saved artworks."}
+                      </Text>
+                      {!editing && wall.draft ? (
                         <GalleryButton
                           label="Add artworks"
                           variant="filled"
@@ -524,11 +517,12 @@ export function CollectionWallContent({
               )}
             </View>
           )}
-          {/* Bottom overscroll continues the wall; above the header, the paper root shows. */}
-          {canvas && <View pointerEvents="none" style={[styles.bottomOverscroll, { backgroundColor: color }]} />}
+          {!opening && !blank && (
+            <View pointerEvents="none" style={[styles.bottomOverscroll, { backgroundColor: color }]} />
+          )}
         </Animated.ScrollView>
       </GestureDetector>
-      {canvas && !editing && <WallTopEdge edge={edge} height={insets.top} />}
+      {!opening && !editing && <WallTopEdge edge={edge} height={insets.top} />}
       {editing
         && (wallpaperPreview ? (
           <View style={styles.tray}>
@@ -593,7 +587,7 @@ export function CollectionWallContent({
   );
 }
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   bottomOverscroll: {
     position: "absolute",
     left: 0,
@@ -615,7 +609,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     backgroundColor: Gallery.fill,
   },
-  blank: { paddingHorizontal: Spacing.content, paddingTop: Spacing.two },
   empty: {
     minHeight: 440,
     padding: 32,
@@ -633,7 +626,7 @@ const styles = StyleSheet.create({
   },
   palette: { position: "absolute" },
   tray: {
-    backgroundColor: Gallery.paper,
+    backgroundColor: Gallery.groupedBackground,
     ...PinnedFooterBorder,
   },
   trayHeading: {

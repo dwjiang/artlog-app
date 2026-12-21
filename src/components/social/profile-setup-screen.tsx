@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionStack } from "@/components/action-stack";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
+import { SettingsGroup } from "@/components/settings/settings-group";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
 import { useLocalProfile } from "@/lib/account/local-profile";
@@ -278,7 +279,14 @@ export function ProfileSetupScreen({
   if (session.status === "signed-out" || session.status === "error") {
     return (
       <SetupPage bar={bar}>
-        <SocialGate session={session} context="account" />
+        <SocialGate
+          session={session}
+          context="account"
+          signedOut={{
+            title: "Sign in to create your profile.",
+            detail: "Choose a username, a display name and a profile picture.",
+          }}
+        />
       </SetupPage>
     );
   }
@@ -296,21 +304,23 @@ export function ProfileSetupScreen({
     return (
       <SetupPage bar={bar}>
         <Heading title="Your username" detail="Friends can find you by it. You can change it later." />
-        <UsernameField
-          value={chosenUsername}
-          onChangeText={(value) => {
-            setError(undefined);
-            setUsername(value);
-          }}
-          check={check}
-          hint={ready ? "Checking profile…" : undefined}
-          placeholder={suggestion.loading ? "Finding a username…" : "username"}
-          editable={!busy && !ready}
-          autoFocus
-          onSubmitEditing={() => {
-            void claimUsername();
-          }}
-        />
+        <SettingsGroup>
+          <UsernameField
+            value={chosenUsername}
+            onChangeText={(value) => {
+              setError(undefined);
+              setUsername(value);
+            }}
+            check={check}
+            hint={ready ? "Checking profile…" : undefined}
+            placeholder={suggestion.loading ? "Finding a username…" : "username"}
+            editable={!busy && !ready}
+            autoFocus
+            onSubmitEditing={() => {
+              void claimUsername();
+            }}
+          />
+        </SettingsGroup>
         {!ready && check !== "taken" && errorText}
         {session.offline && <Text style={styles.footnote}>Connect to the internet to choose a username.</Text>}
         {mine.error && (
@@ -338,22 +348,24 @@ export function ProfileSetupScreen({
     return (
       <SetupPage bar={bar}>
         <Heading title="Your name" detail="It appears on your profile and on visits you share." />
-        <ProfileField
-          label="Name"
-          value={name}
-          onChangeText={(value) => {
-            setError(undefined);
-            setName(value);
-          }}
-          maxLength={LIMITS.name}
-          editable={!busy}
-          autoFocus
-          textContentType="name"
-          autoComplete="name"
-          onSubmitEditing={() => {
-            void confirmName();
-          }}
-        />
+        <SettingsGroup>
+          <ProfileField
+            label="Name"
+            value={name}
+            onChangeText={(value) => {
+              setError(undefined);
+              setName(value);
+            }}
+            maxLength={LIMITS.name}
+            editable={!busy}
+            autoFocus
+            textContentType="name"
+            autoComplete="name"
+            onSubmitEditing={() => {
+              void confirmName();
+            }}
+          />
+        </SettingsGroup>
         {errorText}
         {offlineNote}
         <GalleryButton
@@ -460,7 +472,7 @@ function Heading({ title, detail, centered = false }: { title: string; detail: s
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
     flexGrow: 1,
     paddingHorizontal: Spacing.content,

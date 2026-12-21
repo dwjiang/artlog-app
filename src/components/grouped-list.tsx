@@ -9,6 +9,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  headerProminence,
   listRowBackground,
   listRowInsets,
   listRowSeparator,
@@ -24,7 +25,7 @@ import {
 import * as Sentry from "@sentry/react-native";
 import { Children, Fragment, isValidElement, type ComponentProps, type ReactNode } from "react";
 
-import { Gallery, Radius, SettingsOutline, Spacing } from "@/constants/theme";
+import { Gallery, Radius, Spacing } from "@/constants/theme";
 
 import { NativeLoadingRing } from "./native-loading-ring";
 
@@ -32,17 +33,16 @@ type IconName = ComponentProps<typeof Icon>["name"];
 
 /** Render as a screen root: the native list needs the available screen frame. */
 export function GroupedList({ children }: { children: ReactNode }) {
-  // Inset-grouped lists clip custom card outlines to the system corner radius.
   return (
     <Sentry.Mask style={{ flex: 1 }}>
       <Host style={{ flex: 1 }} colorScheme="light" seedColor={Gallery.accent}>
         <List
           modifiers={[
             listStyle("grouped"),
-            listSectionSpacing(Spacing.four),
-            padding({ horizontal: Spacing.content }),
+            listSectionSpacing(Spacing.three),
+            padding({ horizontal: Spacing.three }),
             scrollContentBackground("hidden"),
-            background(Gallery.paper),
+            background(Gallery.groupedBackground),
             foregroundStyle(Gallery.ink),
             tint(Gallery.accent),
           ]}
@@ -56,36 +56,21 @@ export function GroupedList({ children }: { children: ReactNode }) {
 
 export function GroupedSection({ children, modifiers = [], ...props }: ComponentProps<typeof Section>) {
   return (
-    <Section {...props} modifiers={[listRowBackground("clear"), ...modifiers]}>
+    <Section {...props} modifiers={[listRowBackground("clear"), headerProminence("increased"), ...modifiers]}>
       <GroupedCard>{children}</GroupedCard>
     </Section>
   );
 }
 
 /** Native grouped rows, also usable inside a Host in a mixed-content scroll view. */
-export function GroupedCard({ children, outlined = true }: { children: ReactNode; outlined?: boolean }) {
+export function GroupedCard({ children, compact = false }: { children: ReactNode; compact?: boolean }) {
   return (
     <Column
       spacing={0}
       modifiers={[
         listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
         listRowSeparator("hidden"),
-        background(
-          Gallery.surface,
-          shapes.roundedRectangle({
-            cornerRadius: outlined ? SettingsOutline.borderRadius : Radius.sheet,
-          }),
-        ),
-        ...(outlined
-          ? [
-              strokeBorder({
-                color: SettingsOutline.borderColor,
-                style: { lineWidth: SettingsOutline.borderWidth },
-                shape: "roundedRectangle",
-                cornerRadius: SettingsOutline.borderRadius,
-              }),
-            ]
-          : []),
+        background(Gallery.surface, shapes.roundedRectangle({ cornerRadius: Radius.panel })),
       ]}
     >
       {Children.toArray(children)
@@ -95,8 +80,8 @@ export function GroupedCard({ children, outlined = true }: { children: ReactNode
             {index > 0 && (
               <Rectangle
                 modifiers={[
-                  foregroundStyle(SettingsOutline.borderColor),
-                  frame({ height: SettingsOutline.borderWidth }),
+                  foregroundStyle(Gallery.separator),
+                  frame({ height: 0.5 }),
                   padding({ horizontal: Spacing.compact }),
                 ]}
               />
@@ -105,7 +90,7 @@ export function GroupedCard({ children, outlined = true }: { children: ReactNode
               modifiers={[
                 padding({
                   horizontal: Spacing.three,
-                  vertical: outlined ? Spacing.compact : Spacing.one + Spacing.half,
+                  vertical: compact ? Spacing.one + Spacing.half : Spacing.compact,
                 }),
                 frame({
                   maxWidth: Infinity,
@@ -279,13 +264,12 @@ export function ListButton({
   const tone = destructive ? Gallery.destructive : Gallery.accent;
   const color = filled ? Gallery.surface : tone;
   const surface = {
-    filled: [background(tone, shapes.roundedRectangle({ cornerRadius: Radius.button }))],
+    filled: [background(tone, shapes.capsule())],
     outlined: [
       strokeBorder({
         color: destructive ? Gallery.destructive : Gallery.accentBorder,
         style: { lineWidth: 1 },
-        shape: "roundedRectangle",
-        cornerRadius: Radius.button,
+        shape: "capsule",
       }),
     ],
     text: [],

@@ -21,8 +21,9 @@ jest.mock("@/lib/files/photos", () => ({
 }));
 jest.mock("./photo-visibility", () => ({ PhotoVisibility: () => null }));
 const mockSetOptions = jest.fn();
+const mockDismissTo = jest.fn();
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ back: jest.fn() }),
+  useRouter: () => ({ back: jest.fn(), dismissTo: mockDismissTo }),
   useNavigation: () => ({ setOptions: mockSetOptions }),
 }));
 jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 }));
@@ -172,15 +173,24 @@ it("names the artwork in the bar only while its heading is scrolled under the ba
   expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
 });
 
-it("tells the owner when the artwork is not on the wall", async () => {
+it("offers a way back to the wall once it loads without this artwork", async () => {
   mockWall = {
     signedIn: true,
+    loading: true,
     pieces: [],
     draft: { color: "#FCFCF9", items: [] },
     setError: jest.fn(),
   };
-  await render(<WallDisplayScreen savedId="lilies" />);
-  expect(await screen.findByText("This artwork is not on your wall.")).toBeOnTheScreen();
+  const view = await render(<WallDisplayScreen savedId="lilies" />);
+  expect(await screen.findByLabelText("Opening your wall…")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "View wall" })).toBeNull();
+  mockWall = { ...mockWall, loading: false };
+  await view.rerender(<WallDisplayScreen savedId="lilies" />);
+  expect(screen.getByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Not on your wall." })).toBeOnTheScreen();
+  expect(screen.queryByText("Frame")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "View wall" }));
+  expect(mockDismissTo).toHaveBeenCalledWith({ pathname: "/collection", params: { view: "wall" } });
 });
 
 async function failFrameSave(cause: Error) {

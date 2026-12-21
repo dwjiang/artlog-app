@@ -1,5 +1,6 @@
 import type { ViewStyle } from "react-native";
 
+import { Gallery } from "@/constants/theme";
 import { isLightWall, type WallPattern, type Wallpaper } from "@/lib/wall/wall-layout";
 
 export const wallPatterns: { value: WallPattern | undefined; name: string }[] = [
@@ -11,6 +12,10 @@ export const wallPatterns: { value: WallPattern | undefined; name: string }[] = 
   { value: "dots", name: "Dots" },
   { value: "trellis", name: "Trellis" },
 ];
+
+export function wallpaperInk(color: string) {
+  return isLightWall(color) ? Gallery.ink : Gallery.paper;
+}
 
 /** Patterns are a faint tint of the wall's label ink, so every color and pattern pair keeps its labels legible. */
 export function wallpaperStyle({ color, pattern }: Wallpaper): ViewStyle {

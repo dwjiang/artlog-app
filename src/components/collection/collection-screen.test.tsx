@@ -1,16 +1,19 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { FlatList, StyleSheet } from "react-native";
 
+import { Gallery } from "@/constants/theme";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit } from "@/db/repos/visits";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
+import { playSelectionHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { AllArtworksScreen } from "./all-artworks-screen";
 import { CollectionScreen } from "./collection-screen";
 
 jest.mock("@/lib/audio/use-listening");
+jest.mock("@/lib/ui/haptics");
 
 jest.mock("expo-network", () => ({
   useNetworkState: () => ({ isInternetReachable: true }),
@@ -113,7 +116,7 @@ jest.mock("./collection-wall", () => {
       onEditingChange,
     }: {
       header: ReactNode;
-      controls: ReactNode;
+      controls: (wallpaper: { color: string }) => ReactNode;
       paneRef: unknown;
       onEditingChange: (editing: boolean) => void;
     }) => {
@@ -123,7 +126,7 @@ jest.mock("./collection-wall", () => {
         <ScrollView ref={scroll} testID="wall" onLayout={room.onLayout} onScroll={room.onScroll}>
           {header}
           <View testID="wall-controls" onLayout={room.onPinnedLayout}>
-            {controls}
+            {controls({ color: "#45524B" })}
           </View>
           <Text>Collection wall</Text>
           <Pressable accessibilityRole="button" onPress={() => onEditingChange(true)}>
@@ -145,6 +148,22 @@ it("opens the wall for guests without a sign-in gate", async () => {
   expect(screen.getByRole("button", { name: "Visits" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   expect(screen.queryByText("Keep your collection across devices")).toBeNull();
+});
+
+it("joins the selected tab to its surface and gives feedback only when switching panes", async () => {
+  await render(<CollectionScreen />);
+  jest.mocked(playSelectionHaptic).mockClear();
+  const wall = screen.getByRole("button", { name: "Wall", selected: true });
+  expect(within(wall).getByText("Wall")).toHaveStyle({ color: Gallery.paper });
+  await fireEvent.press(wall);
+  expect(playSelectionHaptic).not.toHaveBeenCalled();
+
+  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  expect(screen.getByRole("button", { name: "Visits" })).toBeSelected();
+  expect(screen.getByRole("button", { name: "Wall" })).not.toBeSelected();
+  await fireEvent.press(screen.getByRole("button", { name: "Wall" }));
+  expect(screen.getByRole("button", { name: "Wall", selected: true })).toBeVisible();
+  expect(playSelectionHaptic).toHaveBeenCalledTimes(2);
 });
 
 const venueId = "museum-1" as Id<"museums">;
@@ -348,7 +367,7 @@ describe("with saved works", () => {
 
   it("shows every work in artist order, each linking to its detail", async () => {
     await renderArchive();
-    await fireEvent.press(screen.getByRole("button", { name: "Artist" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
     expect(await screen.findByRole("button", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
     expect(screen.getAllByRole("button", { name: /, / }).map((cell) => cell.props.accessibilityLabel)).toEqual([
       "100% Cotton, Anon",
@@ -435,7 +454,7 @@ it("shows the A–Z collection in artist order", async () => {
   switchOwner(anonymousOwner(), "scope-anonymous");
   await renderArchive();
   await screen.findByText("Water Lilies");
-  await fireEvent.press(screen.getByRole("button", { name: "Artist" }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
   expect(screen.getAllByRole("button", { name: /, / }).map((row) => row.props.accessibilityLabel)).toEqual([
     "100% Cotton, Anon",
     "Water Lilies, Claude Monet",

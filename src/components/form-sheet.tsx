@@ -14,7 +14,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { CloseButton, EditBar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
-import { Gallery, Typography } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, Spacing, Typography } from "@/constants/theme";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { useTypingReveal } from "@/hooks/use-keyboard-reveal";
 
@@ -27,14 +27,11 @@ const RevealEnd = createContext<() => void>(() => {});
 export function FormSheet({
   title,
   busy,
-  grouped = false,
   commit,
   children,
 }: {
   title: string;
   busy: boolean;
-  /** Paints the sheet gray for content in grouped `ListRow` cards. */
-  grouped?: boolean;
   commit?: ComponentProps<typeof EditBar>["commit"];
   children: ReactNode;
 }) {
@@ -47,7 +44,7 @@ export function FormSheet({
       <Stack.Screen options={{ gestureEnabled: !busy }} />
       <SafeAreaScrollView
         ref={scrollRef}
-        style={[styles.root, grouped && styles.grouped, sheetStyle]}
+        style={[styles.root, sheetStyle]}
         bounces={false}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
@@ -62,7 +59,7 @@ export function FormSheet({
             cancelDisabled={busy}
             onCancel={() => router.back()}
             commit={{ ...commit, busy }}
-            style={[styles.bar, grouped && styles.grouped]}
+            style={styles.bar}
           />
         ) : (
           <View style={styles.header}>
@@ -117,20 +114,15 @@ export function FormSheetTextArea({
 }
 
 const styles = StyleSheet.create({
-  root: { backgroundColor: Gallery.paper },
-  grouped: { backgroundColor: Gallery.groupedBackground },
-  content: { paddingHorizontal: 20, paddingBottom: 20, gap: 12 },
-  bar: { paddingTop: 24, backgroundColor: Gallery.paper },
+  root: { backgroundColor: Gallery.groupedBackground },
+  content: { ...PanelLayout, paddingBottom: Spacing.content },
+  bar: { paddingTop: 24, backgroundColor: Gallery.groupedBackground },
   header: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingTop: 24, marginBottom: 4 },
   title: { ...Typography.display, fontSize: 36, lineHeight: 42, flex: 1, color: Gallery.ink },
   input: {
-    padding: 14,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: Gallery.controlBorder,
+    ...GroupedPanel,
     color: Gallery.ink,
-    backgroundColor: Gallery.surface,
-    fontSize: 17,
+    fontSize: 16,
     textAlignVertical: "top",
   },
 });

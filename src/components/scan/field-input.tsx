@@ -11,8 +11,9 @@ import {
   strokeBorder,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useImperativeHandle, useState, type ComponentProps, type Ref } from "react";
-import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { ThemedText } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
 
 export type FieldInputRef = { getText: () => string };
@@ -25,11 +26,13 @@ export type FieldInputProps = {
   editable: boolean;
   autoCapitalize: "none" | "words" | "sentences";
   onChangeText: (value: string) => void;
+  onFocus?: () => void;
   onBlur?: () => void;
   /** Existing longer values are preserved and may be corrected or shortened. */
   maxLength?: number;
   numberOfLines?: number;
-  variant?: "outlined" | "filled";
+  variant?: "outlined" | "filled" | "row";
+  last?: boolean;
   icon?: ComponentProps<typeof Icon>["name"];
   style?: StyleProp<ViewStyle>;
 };
@@ -45,15 +48,17 @@ function limitTextLength(value: string, maxLength?: number) {
 export function FieldInput({
   ref,
   label,
-  placeholder = label,
+  placeholder,
   defaultValue,
   editable,
   autoCapitalize,
   onChangeText,
+  onFocus,
   onBlur,
   maxLength: typingLimit,
   numberOfLines,
   variant = "outlined",
+  last,
   icon,
   style,
 }: FieldInputProps) {
@@ -74,6 +79,7 @@ export function FieldInput({
     };
   }, [text, maxLength]);
   useImperativeHandle(ref, () => ({ getText: () => limitTextLength(text.get(), maxLength) }), [text, maxLength]);
+  const row = variant === "row";
   const filled = variant === "filled";
   const hasRow = filled || !!icon;
   // Inset native strokes preserve rounded corners without shifting the Host's initial layout.
@@ -91,7 +97,7 @@ export function FieldInput({
   const input = (
     <TextInput
       value={text}
-      placeholder={placeholder}
+      placeholder={placeholder ?? (row ? `Add ${label.toLowerCase()}…` : label)}
       editable={editable}
       autoCapitalize={autoCapitalize}
       multiline
@@ -103,9 +109,16 @@ export function FieldInput({
       modifiers={[
         font({ textStyle: "body" }),
         accessibilityLabel(label),
-        ...(hasRow ? [frame({ maxWidth: Infinity, alignment: "topLeading" })] : boxModifiers),
+        ...(row
+          ? [frame({ maxWidth: Infinity, minHeight: 44, alignment: "leading" })]
+          : hasRow
+            ? [frame({ maxWidth: Infinity, alignment: "topLeading" })]
+            : boxModifiers),
       ]}
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        setFocused(true);
+        onFocus?.();
+      }}
       onBlur={() => {
         setFocused(false);
         const latest = limitTextLength(text.get(), maxLength);
@@ -116,6 +129,18 @@ export function FieldInput({
       onChangeText={(value) => onChangeText(limitTextLength(value, maxLength))}
     />
   );
+  if (row) {
+    return (
+      <View style={[styles.row, !last && styles.separator, style]}>
+        <ThemedText variant="metadata" style={{ color: focused ? Gallery.accent : Gallery.muted }}>
+          {label}
+        </ThemedText>
+        <Host matchContents={{ vertical: true }} colorScheme="light" style={styles.host}>
+          {input}
+        </Host>
+      </View>
+    );
+  }
   return (
     <Host matchContents={{ vertical: true }} colorScheme="light" style={[styles.host, style]}>
       {hasRow ? (
@@ -139,4 +164,6 @@ export function FieldInput({
 
 const styles = StyleSheet.create({
   host: { width: "100%" },
+  row: { paddingTop: Spacing.two },
+  separator: { borderBottomColor: Gallery.separator, borderBottomWidth: StyleSheet.hairlineWidth },
 });

@@ -17,8 +17,7 @@ type Selection = { start: number; end: number };
  * are suggested for the word at the cursor, and choosing one completes it. Spread `inputProps` onto the `TextInput`
  * (it supplies the text as children, so pass no `value`) and render `suggestions` after it. `docked` shows the list
  * on top of the keyboard, for fields in a scrolling form where a list under the field would sit behind the keyboard;
- * otherwise `suggestions` goes where the list belongs. `replace` sets the whole text with the cursor at its end, for
- * prefills such as a reply's handle; it returns false if editing is disabled or the text exceeds the field limit.
+ * otherwise `suggestions` goes where the list belongs.
  */
 export function useRichTextInput({
   text,
@@ -37,18 +36,20 @@ export function useRichTextInput({
 }) {
   const accessoryId = useId();
   const [selection, setSelection] = useState<Selection>({ start: text.length, end: text.length });
-  // The cursor is set only right after a completion or a replacement, so typing never fights it.
+  // Only place the cursor after a completion or a change of recipient so typing never fights it.
   const [placed, setPlaced] = useState<Selection>();
   const caret = selection.start === selection.end ? selection.start : undefined;
   const tag = caret === undefined ? null : activeHashtag(text, caret);
   const mention = caret === undefined || tag ? null : activeMention(text, caret);
-  const apply = (next: { text: string; cursor: number } | null) => {
-    if (!editable || !next || next.text.length > maxLength) return false;
-    const cursor = { start: next.cursor, end: next.cursor };
-    onChangeText(next.text);
+  function placeCaret(index: number) {
+    const cursor = { start: index, end: index };
     setSelection(cursor);
     setPlaced(cursor);
-    return true;
+  }
+  const apply = (next: { text: string; cursor: number } | null) => {
+    if (!editable || !next || next.text.length > maxLength) return;
+    onChangeText(next.text);
+    placeCaret(next.cursor);
   };
   const list = mention ? (
     <MentionSuggestions
@@ -69,6 +70,7 @@ export function useRichTextInput({
     />
   );
   return {
+    placeCaret,
     inputProps: {
       editable,
       maxLength,
@@ -96,7 +98,6 @@ export function useRichTextInput({
     ) : (
       list
     ),
-    replace: (next: string) => apply({ text: next, cursor: next.length }),
   };
 }
 

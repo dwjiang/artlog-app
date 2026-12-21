@@ -145,13 +145,10 @@ function SuggestionHeading({
 export function SuggestionList({
   people,
   seeAll,
-  grouped = false,
   ...actions
 }: SuggestionActions & {
   people: Suggestion[];
   seeAll?: () => void;
-  /** On a grouped (gray) page the card needs no outline. */
-  grouped?: boolean;
 }) {
   if (people.length === 0) return null;
   const rows = people.map((person, index) => (
@@ -163,19 +160,16 @@ export function SuggestionList({
       {...actions}
     />
   ));
-  // A section eyebrow has no room for See all, so that case keeps the heading the suggestion strip uses.
   return seeAll ? (
     <View>
       <SuggestionHeading action={{ label: "See all", onPress: seeAll }} />
       <View style={styles.list}>
-        <ListSection outlined={!grouped}>{rows}</ListSection>
+        <ListSection>{rows}</ListSection>
       </View>
     </View>
   ) : (
     <View style={[styles.list, styles.listTop]}>
-      <ListSection title="Suggested" outlined={!grouped}>
-        {rows}
-      </ListSection>
+      <ListSection title="Suggested">{rows}</ListSection>
     </View>
   );
 }
@@ -276,6 +270,7 @@ export function SuggestionStrip({
 const styles = StyleSheet.create({
   heading: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: Spacing.two,
@@ -284,20 +279,18 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.four,
     minHeight: 44,
   },
-  list: { paddingHorizontal: Spacing.content },
+  list: { paddingHorizontal: Spacing.three },
   listTop: { paddingTop: Spacing.four },
   // No gap, matching the request rows, whose Ignore button sits flush against Accept.
-  rowActions: { flexDirection: "row", alignItems: "center" },
+  rowActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
   reason: { flexDirection: "row", alignItems: "center", gap: 6 },
   reasonCentered: { alignItems: "center", gap: 6 },
   reasonText: { ...Typography.metadata, color: Gallery.muted, flexShrink: 1 },
   thumb: { borderRadius: Radius.thumbnail, overflow: "hidden" },
   strip: { paddingBottom: Spacing.three },
-  cards: { gap: 10, paddingHorizontal: Spacing.content, paddingTop: Spacing.two },
+  cards: { gap: 10, paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
   card: {
-    borderWidth: 0.5,
-    borderColor: Gallery.separator,
-    borderRadius: Radius.card,
+    borderRadius: Radius.panel,
     padding: Spacing.compact,
     paddingTop: 18,
     gap: Spacing.compact,
@@ -307,7 +300,7 @@ const styles = StyleSheet.create({
   cardIdentity: { alignItems: "center", gap: 6 },
   cardName: { ...Typography.secondary, fontWeight: "600", color: Gallery.ink, textAlign: "center", marginTop: 6 },
   cardDismiss: { position: "absolute", top: -2, right: -2 },
-  invite: { backgroundColor: Gallery.highlight, borderColor: Gallery.accentBorder },
+  invite: { backgroundColor: Gallery.highlight },
   qr: {
     width: 64,
     height: 64,

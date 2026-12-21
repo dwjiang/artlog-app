@@ -204,12 +204,14 @@ export function HomeScreen() {
                 <FeedSkeleton label="Loading your account…" />
               ) : invitation ? undefined : (
                 // A guest's invitation above already asks them to sign in for friends; dismissed, the gate takes over.
-                <SocialGate session={session} onBrowseGlobal={() => choose("global")} card={card} />
+                <View style={!hasHeaderContent && styles.gate}>
+                  <SocialGate session={session} onBrowseGlobal={() => choose("global")} card />
+                </View>
               )
             ) : pageStatus(feed) === "done" ? (
               tab === "global" ? (
                 <SocialInvitation
-                  card={card}
+                  card
                   title="No public visits yet."
                   detail="Find friends to see their collections."
                   action={{ label: "Find friends", onPress: () => router.push("/people") }}
@@ -247,7 +249,7 @@ export function HomeScreen() {
                 )
               ) : (
                 <SocialInvitation
-                  card={card}
+                  card
                   title="No visits from friends yet."
                   detail="Add friends to see the museum visits they share."
                   action={{ label: "Find friends", onPress: () => router.push("/people") }}
@@ -269,6 +271,7 @@ export function HomeScreen() {
 
 const styles = StyleSheet.create({
   invitation: { paddingBottom: Spacing.three },
-  emptyFeed: { paddingHorizontal: 20, paddingTop: 16, gap: 4 },
-  emptyFeedAction: { paddingHorizontal: 20, paddingTop: 16 },
+  gate: { paddingTop: Spacing.six },
+  emptyFeed: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: Spacing.one },
+  emptyFeedAction: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three },
 });

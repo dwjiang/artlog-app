@@ -80,7 +80,7 @@ jest.mock("expo-network", () => ({
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => ({}),
   useNavigation: () => ({ setOptions: jest.fn() }),
-  useRouter: () => ({ push: mockPush, navigate: mockPush }),
+  useRouter: () => ({ push: mockPush, navigate: mockPush, dismissAll: mockDismissAll }),
   router: {
     push: (...args: unknown[]) => mockPush(...args),
     navigate: (...args: unknown[]) => mockPush(...args),
@@ -426,6 +426,17 @@ it.each([
   expect(screen.getByText(visit.reflection)).toBeOnTheScreen();
 });
 
+it("keeps both the saved collection and retry available on offline Home", async () => {
+  mockSession = { ...mockSession, status: "offline", offline: true };
+  await render(<HomeScreen />);
+  expect(screen.getByRole("header", { name: "You’re offline." })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByRole("button", { name: "Open your collection" }));
+  expect(mockDismissAll).toHaveBeenCalledTimes(1);
+  expect(mockPush).toHaveBeenCalledWith("/collection");
+});
+
 it("offers the Friends screen by its name while the public visit feed is empty", async () => {
   mockSession = { ...mockSession, status: "signed-out" };
   await render(<HomeScreen />);
@@ -661,6 +672,19 @@ it("leads Explore with requests and suggestions, each saying why, above the newe
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
   expect(screen.queryByRole("header", { name: "Requests" })).toBeNull();
   expect(screen.queryByText("Friends with Theo and 2 others", { includeHiddenElements: true })).toBeNull();
+});
+
+it("shows a friendship in Explore and omits the redundant label on your own list, even when filtered", async () => {
+  queryData({ "profiles:friends": [profile("Maya Chen")], "profiles:requests": [] });
+  mockPages.mockReturnValue(pages({ items: [profile("Maya Chen")] }));
+  await render(<PeopleScreen />);
+  expect(screen.getAllByText("Friends")).toHaveLength(2);
+  await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
+  expect(screen.getAllByText("Friends")).toHaveLength(1);
+  await fireEvent.changeText(screen.getByLabelText("Name or username"), "maya");
+  expect(screen.getByRole("button", { name: "View Maya Chen’s profile" })).toBeOnTheScreen();
+  expect(screen.getAllByText("Friends")).toHaveLength(1);
+  expect(mockQuery.mock.calls.some(([query]) => getFunctionName(query) === "friendships:getState")).toBe(false);
 });
 
 it("narrows your friends as you type, highlighting the match, and opens a friend’s profile", async () => {

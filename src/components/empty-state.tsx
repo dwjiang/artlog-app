@@ -2,7 +2,7 @@ import { Image } from "expo-image";
 import type { ComponentProps, ReactNode } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
-import { Gallery, Radius, Spacing } from "@/constants/theme";
+import { Gallery, GroupedPanel, Spacing, Typography } from "@/constants/theme";
 
 import { ActionStack } from "./action-stack";
 import { GalleryButton } from "./collection/gallery-button";
@@ -22,6 +22,7 @@ export function EmptyState({
   children,
   footnote,
   compact = false,
+  compactTitle = false,
   inset = true,
 }: {
   title: string;
@@ -30,6 +31,7 @@ export function EmptyState({
   children?: ReactNode;
   footnote?: string;
   compact?: boolean;
+  compactTitle?: boolean;
   inset?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
@@ -42,7 +44,11 @@ export function EmptyState({
           accessibilityRole="header"
           lineBreakStrategyIOS="push-out"
           style={[
-            compact || !visual ? styles.smallTitle : fontScale > 1.3 ? styles.largeTextTitle : styles.title,
+            compact || !visual
+              ? styles.smallTitle
+              : compactTitle || fontScale > 1.3
+                ? styles.mediumTitle
+                : styles.title,
             styles.centeredText,
           ]}
         >
@@ -80,7 +86,7 @@ export function EmptyActions({ action, secondaryAction }: { action?: EmptyAction
 }
 
 /**
- * An empty state set as a gray card in the page gutter, for a section that sits under other content. `visual` trails
+ * An empty state set as a white card in the page gutter, for a section that sits under other content. `visual` trails
  * the text, or follows it at large text sizes.
  */
 export function EmptyCard({
@@ -134,13 +140,29 @@ export function EmptyCard({
   );
 }
 
-export function EmptySymbol({ name, size = 76 }: { name: string; size?: number }) {
+export function EmptySymbol({
+  name,
+  size = 76,
+  tone = "muted",
+}: {
+  name: string;
+  size?: number;
+  tone?: "muted" | "accent";
+}) {
+  const symbolSize = size * (tone === "accent" ? 0.48 : 0.38);
   return (
-    <View accessibilityElementsHidden style={[styles.symbol, { width: size, height: size, borderRadius: size / 2 }]}>
+    <View
+      accessibilityElementsHidden
+      style={[
+        styles.symbol,
+        { width: size, height: size, borderRadius: size / 2 },
+        tone === "accent" && { backgroundColor: Gallery.highlight },
+      ]}
+    >
       <Image
         source={`sf:${name}`}
-        tintColor={Gallery.muted}
-        style={{ width: size * 0.38, height: size * 0.38 }}
+        tintColor={Gallery[tone]}
+        style={{ width: symbolSize, height: symbolSize }}
         accessible={false}
       />
     </View>
@@ -151,14 +173,16 @@ export function SearchEmptyState({
   title = "No results found.",
   detail,
   onClear,
+  clearLabel = "Clear search",
 }: {
   title?: string;
   detail: string;
+  clearLabel?: string;
   onClear?: () => void;
 }) {
   return (
     <EmptyState title={title} detail={detail} visual={<EmptySymbol name="magnifyingglass" size={132} />}>
-      {onClear && <GalleryButton label="Clear search" variant="filled" fullWidth onPress={onClear} />}
+      {onClear && <GalleryButton label={clearLabel} variant="filled" fullWidth onPress={onClear} />}
     </EmptyState>
   );
 }
@@ -168,35 +192,29 @@ const styles = StyleSheet.create({
   // No bottom padding: trailing space would make an empty page that fits the screen scroll.
   inset: { paddingHorizontal: 20, paddingTop: 36 },
   compact: {
-    gap: 12,
-    padding: 20,
-    backgroundColor: Gallery.fill,
-    borderRadius: 8,
+    ...GroupedPanel,
+    gap: Spacing.compact,
   },
   copy: { gap: 10, alignItems: "center" },
   visual: { alignItems: "center" },
   centeredText: { textAlign: "center" },
   title: { fontSize: 40, lineHeight: 46, maxWidth: 330 },
-  largeTextTitle: { fontSize: 32, lineHeight: 40 },
+  mediumTitle: { fontSize: 32, lineHeight: 40 },
   smallTitle: { fontSize: 26, lineHeight: 32 },
   detail: { color: Gallery.muted, fontSize: 15, lineHeight: 23 },
   footnote: { color: Gallery.muted, fontSize: 12, lineHeight: 18 },
   actions: { gap: 8, alignItems: "stretch" },
   card: {
-    marginHorizontal: Spacing.content,
+    ...GroupedPanel,
+    marginHorizontal: Spacing.three,
     marginTop: Spacing.compact,
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: Spacing.three,
     gap: Spacing.one,
-    backgroundColor: Gallery.fill,
-    borderRadius: Radius.card,
   },
   cardHeading: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.compact },
   cardHeadingCentered: { alignItems: "center" },
   cardHeadingStacked: { flexDirection: "column", alignItems: "flex-start" },
   cardCopy: { flexGrow: 1, flexShrink: 1, gap: Spacing.one },
-  cardTitle: { fontSize: 17, lineHeight: 22, fontWeight: "600", color: Gallery.ink },
+  cardTitle: { ...Typography.section, color: Gallery.ink },
   cardDetail: { fontSize: 14, lineHeight: 21, color: Gallery.muted },
   cardActions: {
     flexDirection: "row",

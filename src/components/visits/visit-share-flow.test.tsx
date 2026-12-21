@@ -15,6 +15,7 @@ import { VisitShareLayout } from "./visit-share-flow";
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockDismiss = jest.fn();
+const mockDismissTo = jest.fn();
 const mockDismissAll = jest.fn();
 const mockNavigate = jest.fn();
 const mockReplace = jest.fn();
@@ -65,6 +66,7 @@ jest.mock("@/lib/notifications/offer", () => ({ offerNotifications: () => mockOf
 let mockPage: "index" | "photos" | "companions" = "index";
 let mockSharing: ReturnType<typeof useVisitSharing>;
 let mockPhotos: ArtworkPhoto[] = [];
+let mockVisitLoading = false;
 const mockVisit = {
   visibility: "public",
   localId: "visit",
@@ -85,7 +87,7 @@ jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({
     owner: mockVisit.owner,
     visits: [mockVisit],
-    loading: false,
+    loading: mockVisitLoading,
   }),
 }));
 jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 }));
@@ -184,6 +186,7 @@ jest.mock("expo-router", () => {
       navigate: (...args: unknown[]) => mockNavigate(...args),
       back: () => mockRemove(mockBack),
       dismiss: () => mockRemove(mockDismiss),
+      dismissTo: (...args: unknown[]) => mockDismissTo(...args),
       dismissAll: () => mockRemove(mockDismissAll),
     },
     usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
@@ -224,6 +227,7 @@ beforeEach(() => {
   mockFriends = [mockFriend("maya", "Maya Chen", "maya"), mockFriend("jonah", "Jonah Park", "jonahp")];
   mockVisit.owner = "account:a";
   mockVisit.visibility = "public";
+  mockVisitLoading = false;
   mockPhotos = [];
   mockVisit.works = [
     {
@@ -262,19 +266,74 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useVisitSharing>;
 });
 
-it("shows visual progress before sharing starts and replaces a load failure with retry guidance", async () => {
+it.each([
+  { page: "index", ready: () => screen.getByRole("button", { name: "Post" }) },
+  { page: "photos", ready: () => screen.getByRole("checkbox", { name: "Share detail photo" }) },
+  { page: "companions", ready: () => screen.getByLabelText("Search friends") },
+] as const)("shows progress before and during draft loading on $page, then allows retry", async ({ page, ready }) => {
+  mockPage = page;
+  const { draft } = mockSharing;
   mockSharing.draft = null;
   const view = await render(<VisitShareLayout />);
   expect(screen.getByRole("progressbar", { name: "Preparing sharing…" })).toBeOnTheScreen();
   expect(screen.queryByText("Preparing sharing…")).toBeNull();
+  mockSharing.busy = true;
+  await view.rerender(<VisitShareLayout />);
+  expect(screen.getByRole("progressbar", { name: "Preparing sharing…", busy: true })).toBeOnTheScreen();
+  expect(screen.queryByText(/no longer/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  mockSharing.busy = false;
   mockSharing.error = "Connection failed";
   await view.rerender(<VisitShareLayout />);
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByText("Sharing could not load.")).toBeOnTheScreen();
+  expect(screen.getByRole("alert")).toHaveTextContent("Connection failed");
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(mockController.load).toHaveBeenCalledTimes(2);
+  mockSharing.error = undefined;
+  mockSharing.draft = draft;
+  if (page === "photos") {
+    mockVisit.works[0].owner = mockVisit.owner;
+    mockPhotos = [{ owner: mockVisit.owner, localId: "detail", kind: "detail", path: "detail.jpg" }] as ArtworkPhoto[];
+  }
+  await view.rerender(<VisitShareLayout />);
+  expect(ready()).toBeOnTheScreen();
+});
+
+it("allows cancelling sharing before the draft loads", async () => {
+  mockSharing.draft = null;
+  await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(mockDismiss).toHaveBeenCalledTimes(1);
+});
+
+it.each(["photos", "companions"] as const)(
+  "closes %s when the server confirms removal, even with a local draft",
+  async (page) => {
+    mockPage = page;
+    mockSharing.acknowledged!.removed = true;
+    await render(<VisitShareLayout />);
+    expect(screen.getByText("Sharing is no longer open for this visit.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("reports a missing artwork only after the sharing draft is ready", async () => {
+  mockPage = "photos";
+  mockVisitLoading = true;
+  mockVisit.works = [];
+  const { draft } = mockSharing;
+  mockSharing.draft = null;
+  const view = await render(<VisitShareLayout />);
+  expect(mockController.load).not.toHaveBeenCalled();
+  mockVisitLoading = false;
+  await view.rerender(<VisitShareLayout />);
+  expect(mockController.load).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/no longer part of this visit/)).toBeNull();
+  mockSharing.draft = draft;
+  await view.rerender(<VisitShareLayout />);
+  expect(screen.getByText("This artwork is no longer part of this visit.")).toBeOnTheScreen();
 });
 
 it("uses the explicitly selected visit photo on the tile and the wallpaper row, including a selected label", async () => {
@@ -446,7 +505,7 @@ it("chooses an artwork's shared photos on its own screen, all at once or one by 
   mockVisit.works[0].owner = "account:a";
   mockSharing.draft = { ...mockSharing.draft!, photoSelections: [{ saveLocalId: "save", photoLocalIds: ["full"] }] };
   const view = await render(<VisitShareLayout />);
-  expect(screen.getByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
+  expect(screen.queryByText("Water Lilies")).toBeNull();
   expect(screen.getByText("1 of 2 photos selected")).toBeOnTheScreen();
   expect(screen.queryByText("Full artwork")).toBeNull();
   expect(screen.queryByText("Mine")).toBeNull();
@@ -467,24 +526,53 @@ it("chooses an artwork's shared photos on its own screen, all at once or one by 
   await view.rerender(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Deselect all" }));
   expect(mockController.edit).toHaveBeenLastCalledWith({ photoSelections: [] });
+  mockSharing.busy = true;
+  await view.rerender(<VisitShareLayout />);
+  expect(screen.getByRole("button", { name: "Deselect all" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Share full artwork photo", checked: true })).toBeDisabled();
 });
 
-it("reuses profile and sign-in entry points before offering sharing", async () => {
+it("identifies a missing visit photo visually and to VoiceOver", async () => {
+  mockPage = "photos";
+  mockVisit.works[0].owner = mockVisit.owner;
+  mockPhotos = [
+    {
+      owner: mockVisit.owner,
+      savedLocalId: "save",
+      visitLocalId: "visit",
+      localId: "detail",
+      path: null,
+      kind: "detail",
+    },
+  ] as ArtworkPhoto[];
+  await render(<VisitShareLayout />);
+  expect(screen.getByText("Unavailable")).toBeOnTheScreen();
+  expect(screen.getByRole("checkbox", { name: "Share detail photo" })).toHaveProp(
+    "accessibilityHint",
+    "Photo unavailable on this iPhone.",
+  );
+});
+
+it("offers profile creation before sharing", async () => {
   mockSharing.profileRequired = true;
-  const view = await render(<VisitShareLayout />);
+  await render(<VisitShareLayout />);
   expect(screen.getByRole("button", { name: "Create profile" })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeOnTheScreen();
+});
+
+it.each(["index", "photos", "companions"] as const)("directs guests on %s to sign in before sharing", async (page) => {
+  mockPage = page;
   mockVisit.owner = "device:guest";
-  await view.rerender(<VisitShareLayout />);
-  await waitFor(() => expect(screen.queryByLabelText("Notes")).toBeNull());
+  await render(<VisitShareLayout />);
+  expect(mockController.load).not.toHaveBeenCalled();
   expect(mockReplace).toHaveBeenCalledWith({
     pathname: "/sign-in",
     params: { context: "visit", visitId: "visit" },
   });
 });
 
-describe("creating a profile while sharing reloads in the background", () => {
-  let token: string;
+describe("loading the sharing session", () => {
+  let token: string | null;
   let getState: jest.Mock<Promise<ShareState>>;
   let controller: ReturnType<typeof createVisitSharingController>;
   // Convex Auth hands out a new token on each refresh, and the share flow reloads its state for it.
@@ -528,6 +616,37 @@ describe("creating a profile while sharing reloads in the background", () => {
     mockLiveSharing = useLiveSharing;
   });
   afterEach(() => controller.dispose());
+
+  it.each(["photos", "companions"] as const)(
+    "returns a direct %s link to profile setup with the same visit and audience",
+    async (page) => {
+      mockPage = page;
+      mockAudience = "friends";
+      await render(<VisitShareLayout />);
+      await waitFor(() =>
+        expect(mockDismissTo).toHaveBeenCalledWith({
+          pathname: "/visit-share/[visitId]",
+          params: { visitId: "visit", audience: "friends" },
+        }),
+      );
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    },
+  );
+
+  it("offers retry without a token and resumes automatically when authentication returns", async () => {
+    token = null;
+    const view = await render(<VisitShareLayout />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in and wait for your journal to sync before sharing.");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(getState).not.toHaveBeenCalled();
+
+    token = "restored-token";
+    await view.rerender(<VisitShareLayout />);
+    expect(await screen.findByRole("button", { name: "Create profile" })).toBeOnTheScreen();
+    expect(getState).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 
   it("keeps the typed name while a reload runs and again asks for a profile", async () => {
     const view = await openProfileForm();
@@ -749,6 +868,19 @@ it("keeps a companion from the published post who is missing from the friend lis
   await render(<VisitShareLayout />);
 
   expect(screen.getByRole("button", { name: "Went with Maya Chen" })).toBeOnTheScreen();
+});
+
+it("filters companions by username and restores checked friends when search is cleared", async () => {
+  mockPage = "companions";
+  mockSharing.draft!.companionIds = ["maya"] as never;
+  await render(<VisitShareLayout />);
+
+  await fireEvent.changeText(screen.getByLabelText("Search friends"), "jonahp");
+  expect(screen.queryByRole("checkbox", { name: "Maya Chen" })).toBeNull();
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Jonah Park" }));
+  expect(mockController.edit).toHaveBeenCalledWith({ companionIds: ["maya", "jonah"] });
+  await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getByRole("checkbox", { name: "Maya Chen" })).toBeChecked();
 });
 
 it("picks friends who came along into the draft, up to ten", async () => {

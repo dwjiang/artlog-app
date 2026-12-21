@@ -8,7 +8,7 @@ import { StateScreen } from "@/components/social/social-state";
 import { TabPageTitle } from "@/components/tab-page-title";
 import { ThemedText as Text } from "@/components/themed-text";
 import { TabTitles } from "@/constants/tabs";
-import { Gallery, Spacing, Typography } from "@/constants/theme";
+import { Gallery, GroupedPanel, PanelLayout, Spacing, Typography } from "@/constants/theme";
 import { defaultTiming, timingLabel, type ExhibitionTiming } from "@/lib/explore/exhibition-timing";
 import { cityExhibitions, friendPicks, nearbyMuseums } from "@/lib/explore/lists";
 import { museumById, useExplore } from "@/lib/explore/use-explore";
@@ -92,16 +92,19 @@ export function ExploreScreen() {
             )}
           </View>
           {picks.length > 0 && (
-            <View>
+            <View style={styles.section}>
               <ExploreSectionHeading title="Friends want to see" onSeeAll={() => router.push("/friends-want-to-see")} />
-              {picks.map((exhibition, index) => (
-                <ExhibitionRow
-                  key={exhibition.id}
-                  exhibition={exhibition}
-                  today={data.today}
-                  separator={index < picks.length - 1}
-                />
-              ))}
+              <View style={styles.picks}>
+                {picks.map((exhibition, index) => (
+                  <ExhibitionRow
+                    key={exhibition.id}
+                    exhibition={exhibition}
+                    today={data.today}
+                    first={index === 0}
+                    last={index === picks.length - 1}
+                  />
+                ))}
+              </View>
             </View>
           )}
           {museums.length > 0 && (
@@ -145,10 +148,11 @@ function ElsewhereNote({ home, city, distance }: { home: string; city: string; d
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingBottom: Spacing.five },
-  sections: { gap: Spacing.five },
-  section: { gap: Spacing.compact },
-  note: { flexDirection: "row", gap: Spacing.one + Spacing.half, paddingHorizontal: Spacing.content },
+  sections: { gap: Spacing.three },
+  section: { gap: Spacing.two },
+  picks: { paddingHorizontal: PanelLayout.paddingHorizontal },
+  note: { flexDirection: "row", ...GroupedPanel, gap: Spacing.two, marginHorizontal: PanelLayout.paddingHorizontal },
   noteText: { ...Typography.secondary, color: Gallery.muted, flexShrink: 1 },
 });

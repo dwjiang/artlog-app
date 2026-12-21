@@ -10,7 +10,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SocialState, StateScreen } from "@/components/social/social-state";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Colors, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import { pageSizedImage } from "@/lib/catalog/catalog-image";
 import { reportError } from "@/lib/observability";
 import { formatConfidence } from "@/lib/result/confidence";
@@ -43,11 +43,16 @@ export function MatchPreviewScreen({ previewId }: { previewId?: string }) {
   return (
     <ThemedView style={styles.page}>
       <SafeAreaScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <MatchPictures candidate={candidate} photoUri={photoUri} />
-          <StatusChip label="Possible match" detail={formatConfidence(candidate.probability)} style={styles.chip} />
-        </View>
+        <MatchPictures candidate={candidate} photoUri={photoUri} />
         <ArtworkIdentity
+          beforeTitle={
+            <StatusChip
+              label="Possible match"
+              detail={formatConfidence(candidate.probability)}
+              style={styles.chip}
+              tone="match"
+            />
+          }
           title={candidate.title}
           artist={candidate.artist}
           date={candidate.date}
@@ -95,15 +100,14 @@ function MatchPictures({ candidate, photoUri }: { candidate: ResultCandidate; ph
       uri={pageSizedImage(candidate.thumbnailUrl)}
       title={candidate.title}
       // Two frames share the screen, so each stops short of the usual third of it.
-      maxHeight={photoUri && !landscape ? height * 0.28 : undefined}
+      maxHeight={photoUri && !landscape ? height * 0.23 : undefined}
       accessibilityLabel={`${source} of ${candidate.title}`}
       unavailableText={`${source} unavailable`}
       onError={(message) =>
         reportError(new Error(message ?? "Match image unavailable"), "result.load_match_image", { level: "warning" })
       }
-    >
-      {photoUri && <PictureLabel text={source} />}
-    </ArtworkFrame>
+      caption={photoUri && <PictureLabel text={source} />}
+    />
   );
   if (!photoUri) return theirs;
   return (
@@ -112,11 +116,10 @@ function MatchPictures({ candidate, photoUri }: { candidate: ResultCandidate; ph
         <ArtworkFrame
           uri={photoUri}
           cachePolicy="memory"
-          maxHeight={landscape ? undefined : height * 0.28}
+          maxHeight={landscape ? undefined : height * 0.23}
           accessibilityLabel="Your photo of this painting"
-        >
-          <PictureLabel text="Your photo" />
-        </ArtworkFrame>
+          caption={<PictureLabel text="Your photo" />}
+        />
       </View>
       <View style={landscape && styles.half}>{theirs}</View>
     </View>
@@ -126,38 +129,31 @@ function MatchPictures({ candidate, photoUri }: { candidate: ResultCandidate; ph
 function PictureLabel({ text }: { text: string }) {
   return (
     <View style={styles.label} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <ThemedText type="smallBold" style={styles.labelText}>
-        {text}
-      </ThemedText>
+      <ThemedText style={styles.labelText}>{text}</ThemedText>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1 },
+  page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: {
-    paddingHorizontal: Spacing.content,
+    ...PanelLayout,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.four,
-    gap: Spacing.two,
   },
-  header: { gap: Spacing.compact },
+
   chip: { alignSelf: "flex-start" },
-  stack: { gap: Spacing.two },
+  stack: { gap: Spacing.three },
   row: { flexDirection: "row", gap: Spacing.two },
   half: { flex: 1 },
   label: {
-    position: "absolute",
-    top: Spacing.two,
-    left: Spacing.two,
-    paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.half,
-    borderRadius: Radius.thumbnail,
-    backgroundColor: Colors.light.overlayScrim,
+    marginBottom: Spacing.two,
+    alignItems: "center",
   },
-  labelText: { color: Colors.light.overlayText },
+  labelText: { color: Gallery.ink, fontWeight: "600" },
   footer: {
-    paddingHorizontal: Spacing.content,
+    backgroundColor: Gallery.surface,
+    paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     ...PinnedFooterBorder,
   },

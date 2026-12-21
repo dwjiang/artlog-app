@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ActionStack } from "@/components/action-stack";
 import { GalleryButton } from "@/components/collection/gallery-button";
-import { Gallery, PinnedFooterBorder, Radius } from "@/constants/theme";
+import { Gallery, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
 
 /** The open visit's Save & end visit, with Discard beneath; it steps aside while the keyboard covers it. */
 export function VisitActionBar({
@@ -32,10 +32,10 @@ export function VisitActionBar({
   return (
     <View
       style={{
-        paddingLeft: 20 + left,
-        paddingRight: 20 + right,
-        paddingTop: 12,
-        paddingBottom: Math.max(bottom, 12),
+        paddingLeft: PanelLayout.paddingHorizontal + left,
+        paddingRight: PanelLayout.paddingHorizontal + right,
+        paddingTop: Spacing.compact,
+        paddingBottom: Math.max(bottom, Spacing.compact),
         backgroundColor: Gallery.groupedBackground,
         ...PinnedFooterBorder,
       }}
@@ -57,7 +57,6 @@ export function VisitActionBar({
           busyLabel="Saving…"
           variant="filled"
           fullWidth
-          cornerRadius={Radius.sheet}
           disabled={disabled}
           onPress={onSave}
         />

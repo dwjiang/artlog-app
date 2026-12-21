@@ -1,8 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { getFunctionName as mockGetFunctionName } from "convex/server";
 
-import { dynamicTypeSizeCaps } from "@/components/dynamic-type-test-utils";
-import { CompactBarMaxTypeSize } from "@/constants/theme";
 import { removeSetting } from "@/db/repos/settings";
 import { setLocalProfileName } from "@/lib/account/local-profile";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
@@ -51,7 +49,7 @@ it("does not report zero artworks before collection counts load", async () => {
   expect(screen.getByLabelText("1 visit")).toBeOnTheScreen();
 });
 
-it("shows the saved name in the shared profile header and opens settings", async () => {
+it("shows the saved name in the collection header and opens settings", async () => {
   await setLocalProfileName("Alex Rivera");
   await render(<CollectionHeader artworkCount={3} visitCount={1} />);
   expect(await screen.findByRole("header", { name: "Alex Rivera" })).toBeOnTheScreen();
@@ -71,13 +69,6 @@ it("lets a guest edit the name and picture they skipped in onboarding", async ()
   expect(screen.queryByRole("button", { name: "Share Profile" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Edit Profile" }));
   expect(mockPush).toHaveBeenCalledWith("/edit-profile");
-});
-
-it("stops the Edit Profile label growing at accessibility sizes, like a tab bar's", async () => {
-  await render(<CollectionHeader artworkCount={3} visitCount={1} />);
-  expect(dynamicTypeSizeCaps(await screen.findByText("Edit Profile"))).toEqual([
-    expect.objectContaining({ max: CompactBarMaxTypeSize }),
-  ]);
 });
 
 it("updates a mounted guest header when onboarding saves a name", async () => {
@@ -109,7 +100,7 @@ describe("signed in", () => {
     mockSession = { status: "ready", key: "alex", profileId: "alex" };
   });
 
-  it("shows your profile the way other people see it, with your collection counts", async () => {
+  it("shows your name, username, bio and collection counts", async () => {
     await setLocalProfileName("Local Alex");
     mockProfile = {
       profileId: "alex",
@@ -130,10 +121,12 @@ describe("signed in", () => {
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/share-profile", params: { profileId: "alex" } });
     await fireEvent.press(screen.getByRole("button", { name: "Settings" }));
     expect(mockPush).toHaveBeenLastCalledWith("/settings");
-    mockSession = { status: "signed-out", key: "guest" };
+    // The local owner can switch before the social session catches up.
     await act(() => switchOwner(anonymousOwner()));
     expect(await screen.findByRole("header", { name: "Local Alex" })).toBeOnTheScreen();
     expect(screen.queryByText("@alex")).toBeNull();
+    expect(screen.queryByText("Slow afternoons in museums.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share Profile" })).toBeNull();
   });
 
   it("counts your friends and opens them from the count", async () => {
@@ -152,10 +145,11 @@ describe("signed in", () => {
     expect(screen.queryByRole("button", { name: /friends?$/ })).toBeNull();
   });
 
-  it("says so when your profile has no bio", async () => {
+  it("leaves the bio out when your profile has none", async () => {
     mockProfile = { profileId: "alex", name: "Alex Morgan", username: "alex", publishedWallCount: 0 };
     await render(<CollectionHeader />);
-    expect(screen.getByText("No bio")).toBeOnTheScreen();
+    expect(screen.getByText("@alex")).toBeOnTheScreen();
+    expect(screen.queryByText("No bio")).toBeNull();
   });
 
   it("holds the counts until the collection loads", async () => {
@@ -164,6 +158,20 @@ describe("signed in", () => {
     expect(screen.getByRole("progressbar", { name: "Loading counts" })).toBeOnTheScreen();
     expect(screen.queryByLabelText("0 artworks")).toBeNull();
     expect(screen.getByRole("button", { name: "Settings" })).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["offline", "Offline · saved on this iPhone"],
+    ["error", "Profile unavailable"],
+  ])("keeps counts and settings available while the profile is %s", async (status, message) => {
+    mockSession = { status, key: "alex" };
+    await render(<CollectionHeader artworkCount={7} visitCount={2} />);
+    expect(screen.getByText(message)).toBeOnTheScreen();
+    expect(screen.getByLabelText("7 artworks")).toBeOnTheScreen();
+    expect(screen.getByLabelText("2 visits")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Edit Profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share Profile" })).toBeNull();
   });
 
   it("offers profile creation in place of editing before a profile exists", async () => {

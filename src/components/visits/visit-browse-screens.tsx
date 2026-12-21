@@ -25,6 +25,7 @@ export function VisitPlaceScreen() {
   const matches = visitsAtPlace(visits, placeKey).filter((visit) => !venueId || visit.venueId === venueId);
   // Museum names outgrow a one-line large title, so the name wraps in the page and moves to the bar on scroll.
   const title = name || matches[0]?.venueName || "Visits by Museum";
+  const location = matches[0]?.location;
   const { onHeadingLayout, onScroll } = useScrollTitle(title);
   return (
     <>
@@ -63,7 +64,7 @@ export function VisitPlaceScreen() {
               <Text variant="pageTitle" accessibilityRole="header" onLayout={onHeadingLayout}>
                 {title}
               </Text>
-              <Text style={{ color: Gallery.muted }}>{matches[0].location}</Text>
+              {!!location && location !== title && <Text style={{ color: Gallery.muted }}>{location}</Text>}
               <View
                 style={{
                   flexDirection: "row",

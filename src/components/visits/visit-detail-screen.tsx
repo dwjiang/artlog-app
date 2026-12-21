@@ -6,10 +6,10 @@ import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { WorkLink } from "@/components/collection/work-link";
-import { EmptyState, EmptySymbol, SearchEmptyState } from "@/components/empty-state";
+import { EmptyActions, EmptyState, EmptySymbol, SearchEmptyState } from "@/components/empty-state";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastPill } from "@/components/toast-pill";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import { patchVisit } from "@/db/repos/visits";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
@@ -69,14 +69,23 @@ export function VisitDetailScreen() {
   if (!visit) {
     const opening = loading && !error;
     return (
-      <VisitPage style={detail.page} scrollEnabled={!opening}>
-        <VisitMessage loading={opening} skeleton="visit" action="Back to Collection" onAction={() => router.back()}>
-          {error
-            ? "This visit could not load."
-            : loading
-              ? "Loading visit…"
-              : "This visit is unavailable for this account."}
-        </VisitMessage>
+      <VisitPage style={detail.page} scrollEnabled={!opening} bounces={false}>
+        {opening ? (
+          <VisitMessage loading skeleton="visit">
+            Loading visit…
+          </VisitMessage>
+        ) : (
+          <EmptyState
+            inset={false}
+            visual={<EmptySymbol name="building.columns" size={132} />}
+            title={error ? "Couldn’t load this visit." : "Visit unavailable."}
+            detail={
+              error ? "Try opening the visit again." : "This visit may have been removed or belongs to another account."
+            }
+          >
+            <EmptyActions action={{ label: "View collection", onPress: () => router.dismissTo("/collection") }} />
+          </EmptyState>
+        )}
       </VisitPage>
     );
   }
@@ -122,9 +131,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const [saveError, setSaveError] = useState<string>();
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
-  const [galleryWidth, setGalleryWidth] = useState(width - Spacing.content * 2);
+  const [galleryWidth, setGalleryWidth] = useState(width - PanelLayout.paddingHorizontal * 2);
   const toastPadding = useHorizontalSafeAreaPadding();
-  const columns = gridColumns(fontScale > 1.15 || galleryWidth < 320 ? 2 : 3, width, fontScale);
+  const columns = gridColumns(2, width, fontScale);
   const artworkWidth = (galleryWidth - Spacing.compact * (columns - 1)) / columns;
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
   useEffect(() => {
@@ -385,7 +394,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       {/* Native large-title collapse follows the first descendant; keep the scroll wrappers in the native tree. */}
       <View collapsable={false} style={[styles.page, detail.page]}>
         <View collapsable={false} style={{ flex: 1 }}>
-          <VisitPage style={detail.page} contentContainerStyle={detail.content}>
+          <VisitPage>
             {saveError && (
               <Text accessibilityRole="alert" style={styles.error}>
                 {saveError}
@@ -430,12 +439,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
               visit={visit}
               autoSave={!endingVisit}
               editable={!saving}
-              grouped
               onDraftChange={onDraftChange}
             />
             <View>
               <View style={detail.sectionLabel}>
-                <Text accessibilityRole="header" style={detail.sectionTitle}>
+                <Text accessibilityRole="header" style={styles.heading}>
                   {count > 0 ? `${count} ${count === 1 ? "artwork" : "artworks"}` : "Artworks"}
                 </Text>
                 {count > 0 && <GalleryButton label="Link artwork" icon="plus" onPress={linkArtwork} />}
@@ -568,8 +576,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
 
 const detail = StyleSheet.create({
   page: { backgroundColor: Gallery.groupedBackground },
-  content: { gap: Spacing.three, paddingTop: Spacing.two },
-  sectionTitle: { fontSize: 20, lineHeight: 25, fontWeight: "600", color: Gallery.ink },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",

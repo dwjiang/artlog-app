@@ -3,8 +3,8 @@ import { Keyboard } from "react-native";
 
 import { SearchEmptyState } from "@/components/empty-state";
 import { ListSkeleton } from "@/components/loading-skeleton";
-import { SearchField } from "@/components/search-field";
 import { ThemedText as Text } from "@/components/themed-text";
+import { MuseumSearchField } from "@/components/venue/museum-search-field";
 import {
   MuseumSearchResults,
   museumSearchEmptyDetail,
@@ -18,7 +18,6 @@ import { MUSEUM_SEARCH_LIMIT } from "@/lib/venue/search-venues";
 import { confirmPlace, useVenue } from "@/lib/venue/use-venue";
 import { shownVenueSearch, useVenueSearch } from "@/lib/venue/use-venue-search";
 import { venueOptionKey, type PoiOption } from "@/lib/venue/venue-reducer";
-import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { VisitMessage, visitStyles as styles } from "./visit-ui";
@@ -68,15 +67,7 @@ export function MuseumSearch({
   }
   return (
     <>
-      <SearchField
-        label="Search museums"
-        placeholder="Museum or city"
-        value={query}
-        maxLength={LIMITS.searchMax}
-        showLabel={false}
-        onChange={setQuery}
-        onClear={() => setQuery("")}
-      />
+      <MuseumSearchField heading="Museum" value={query} onChange={setQuery} disabled={disabled} />
       {searching ? (
         <ListSkeleton label="Searching museums…" rows={3} card />
       ) : results?.status === "failed" ? (

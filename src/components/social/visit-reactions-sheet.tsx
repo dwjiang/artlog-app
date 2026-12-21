@@ -2,7 +2,6 @@ import { BottomSheet, Group, Host, RNHostView } from "@expo/ui/swift-ui";
 import {
   frame,
   interactiveDismissDisabled,
-  padding,
   presentationBackground,
   presentationDetents,
   presentationDragIndicator,
@@ -34,7 +33,7 @@ import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { ToastLayer } from "@/components/toast";
 import { VisitSymbol } from "@/components/visits/visit-ui";
-import { Gallery, PinnedFooterBorder } from "@/constants/theme";
+import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
 import { formatRelativeTime } from "@/lib/queue/relative-time";
 import { pageStatus } from "@/lib/social/cursor-pages";
@@ -103,12 +102,13 @@ export function VisitReactionsSheet({
   onJoin: () => void;
 }) {
   const title = kind === "comments" ? "Comments" : "Likes";
+  const total = kind === "comments" ? summary?.commentCount : summary?.likeCount;
   // Hosted content lays out at its own height, and flex children there don't follow the sheet as it resizes, so the
   // list takes an explicit height: the sheet's measured height (which already excludes the keyboard) minus the heading.
   const [sheetHeight, setSheetHeight] = useState<number>();
   const [headingHeight, setHeadingHeight] = useState(0);
   const listSpace = sheetHeight === undefined ? undefined : sheetHeight - headingHeight;
-  const background = kind === "likes" ? Gallery.groupedBackground : Gallery.paper;
+  const background = Gallery.groupedBackground;
   // Closing drops the draft, so the sheet stays open while a comment posts and a failed post keeps its text. Convex
   // fails an in-flight post only once a new socket opens, so the lock lasts only while the socket is up (Convex
   // closes a silent one after 60 s).
@@ -127,22 +127,25 @@ export function VisitReactionsSheet({
         <Group
           modifiers={[
             frame({ maxWidth: Infinity, alignment: "topLeading" }),
-            padding({ top: 16 }),
             presentationDragIndicator("visible"),
             presentationDetents([{ fraction: 0.78 }, "large"]),
-            presentationBackground(background),
+            presentationBackground(kind === "comments" ? Gallery.surface : background),
             interactiveDismissDisabled(locked),
           ]}
         >
           <RNHostView onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}>
             <View style={{ backgroundColor: background }}>
               <View style={styles.heading} onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}>
-                <View style={{ width: 44 }} />
-                <Text accessibilityRole="header" style={styles.title}>
-                  {title}{" "}
-                  <Text style={styles.total}>
-                    {summary ? (kind === "comments" ? summary.commentCount : summary.likeCount) : ""}
-                  </Text>
+                {kind === "likes" && <View style={{ width: 44 }} />}
+                <Text
+                  accessibilityRole="header"
+                  accessibilityLabel={total === undefined ? title : `${title} ${total}`}
+                  variant={kind === "comments" ? "section" : undefined}
+                  style={kind === "comments" ? styles.commentTitle : styles.title}
+                >
+                  {title}
+                  {total !== undefined
+                    && (kind === "comments" ? ` · ${total}` : <Text style={styles.total}> {total}</Text>)}
                 </Text>
                 <CloseButton label={`Close ${kind}`} disabled={locked} onPress={onDismiss} />
               </View>
@@ -242,36 +245,47 @@ function Comments({
   const [draft, setDraft] = useState("");
   const posting = write.kind === "posting";
   const deleting = write.kind === "deleting" ? write.commentId : undefined;
-  // Replying fills in the person's handle; the reply ends with the edit that takes the handle out of the draft.
+  // The recipient is part of the posted text, including the space before the draft.
   const [replyTo, setReplyTo] = useState<PublicProfile>();
-  const handle = replyTo ? `@${replyTo.username}` : "";
-  const changeDraft = (text: string) => {
-    setDraft(text);
-    if (replyTo && text !== handle && !text.startsWith(`${handle} `)) setReplyTo(undefined);
-  };
+  const prefix = replyTo ? `@${replyTo.username} ` : "";
+  const [scrolled, setScrolled] = useState(false);
   const tagging = useRichTextInput({
-    text: draft,
-    onChangeText: changeDraft,
+    text: prefix + draft,
+    onChangeText: (text) => {
+      if (text.startsWith(prefix)) {
+        setDraft(text.slice(prefix.length));
+      } else if (text === prefix.trimEnd() + draft) {
+        // Backspacing over the separating space removes the whole handle.
+        cancelReply(0);
+      } else {
+        // Selecting and replacing the prefix turns the result into an ordinary comment.
+        setReplyTo(undefined);
+        setDraft(text);
+      }
+    },
     maxLength: MAX_COMMENT_LENGTH,
     editable: !posting,
     place: { kind: "comment", postId: visit.postId },
   });
   const input = useRef<TextInputInstance>(null);
-  const afterHandle = () => (replyTo ? draft.slice(handle.length).trimStart() : draft);
   const reply = (item: Comment) => {
     if (posting) return;
-    if (!tagging.replace(`@${item.author.username} ${afterHandle()}`)) {
+    const { length } = `@${item.author.username} ${draft}`;
+    if (length > MAX_COMMENT_LENGTH) {
       setError("Shorten your comment to add a reply.");
       return;
     }
     setError(undefined);
     setReplyTo(item.author);
+    tagging.placeCaret(length);
     input.current?.focus();
   };
-  const cancelReply = () => {
-    if (tagging.replace(afterHandle())) setReplyTo(undefined);
-  };
-  const [focused, setFocused] = useState(false);
+  function cancelReply(caret = draft.length) {
+    if (posting) return;
+    setReplyTo(undefined);
+    tagging.placeCaret(caret);
+    setError(undefined);
+  }
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -309,8 +323,8 @@ function Comments({
     playSuccessHaptic();
   }, [reveals]);
   const send = async () => {
-    const body = draft.trim();
-    if (!body || write.kind !== "idle" || session.status !== "ready") return;
+    if (!draft.trim() || write.kind !== "idle" || session.status !== "ready") return;
+    const body = (prefix + draft).trim();
     setWrite({ kind: "posting" });
     setError(undefined);
     if (request.current?.body !== body) {
@@ -420,13 +434,14 @@ function Comments({
     <>
       <SheetList
         ref={list}
+        grouped
         items={comments.items}
         itemKey={commentId}
         height={height === undefined ? undefined : height - composerHeight}
         onEndReached={comments.loadMore}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        renderItem={(item) => {
+        renderItem={(item, index) => {
           const time =
             now - item.createdAt < 86_400_000
               ? formatRelativeTime(item.createdAt, now)
@@ -456,7 +471,8 @@ function Comments({
             <View
               style={[
                 styles.comment,
-                menuFor === item.commentId && { backgroundColor: Gallery.fill },
+                index > 0 && styles.commentDivider,
+                menuFor === item.commentId && { backgroundColor: Gallery.highlight },
                 deleting === item.commentId && { opacity: 0.5 },
               ]}
             >
@@ -476,17 +492,17 @@ function Comments({
                   spoken.find((action) => action.name === nativeEvent.actionName)?.run()
                 }
                 onLongPress={() => showActions(item)}
-                style={styles.commentContent}
+                style={[styles.commentContent, canReply(item) && { paddingBottom: 0 }]}
               >
                 <MotionPressable accessible={false} disabled={locked} onPress={openAuthor}>
                   <ProfileAvatar
                     name={item.author.name}
                     photoUrl={item.author.photoUrl}
                     avatar={item.author.avatar}
-                    size={28}
+                    size={37}
                   />
                 </MotionPressable>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: Spacing.two }}>
                   <View style={styles.byline}>
                     <TextLink
                       disabled={locked}
@@ -506,7 +522,7 @@ function Comments({
                     <Pressable
                       accessible={false}
                       disabled={posting}
-                      hitSlop={{ top: 12, bottom: 12, left: 8, right: 16 }}
+                      hitSlop={{ left: 8, right: 16 }}
                       onPress={() => reply(item)}
                       style={styles.replyLink}
                     >
@@ -528,7 +544,7 @@ function Comments({
                 onPress={() => toggleLike(item)}
                 style={styles.commentLike}
               >
-                <LikeHeart liked={liked} size={16} color={Gallery.muted} />
+                <LikeHeart liked={liked} size={18} color={Gallery.ink} />
                 {likeCount > 0 && (
                   <Text style={[styles.likeCount, liked && { color: Gallery.accent }]}>{likeCount}</Text>
                 )}
@@ -544,24 +560,6 @@ function Comments({
         }
       />
       <View style={styles.composer} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
-        {replyTo && (
-          <View style={styles.replyBar}>
-            <Text style={styles.replyText} numberOfLines={1}>
-              Replying to <Text style={styles.replyName}>{replyTo.name}</Text>
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel reply"
-              accessibilityState={{ disabled: posting }}
-              disabled={posting}
-              hitSlop={4}
-              onPress={cancelReply}
-              style={styles.replyCancel}
-            >
-              <VisitSymbol name="xmark" size={12} color={Gallery.muted} />
-            </Pressable>
-          </View>
-        )}
         {error && (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
@@ -575,20 +573,49 @@ function Comments({
                 name={viewer.data?.name ?? "You"}
                 photoUrl={viewer.data?.photoUrl}
                 avatar={viewer.data?.avatar}
-                size={28}
+                size={32}
               />
-              <View style={[styles.inputWrap, focused && { borderColor: Gallery.accent }]}>
-                <TextInput
-                  ref={input}
-                  accessibilityLabel="Add a comment"
-                  placeholder="Add a comment…"
-                  placeholderTextColor={Gallery.muted}
-                  {...tagging.inputProps}
-                  multiline
-                  style={styles.input}
-                  onFocus={() => setFocused(true)}
-                  onBlur={() => setFocused(false)}
-                />
+              <View style={styles.inputWrap}>
+                <View style={styles.commentField}>
+                  <TextInput
+                    ref={input}
+                    accessibilityLabel="Add a comment"
+                    accessibilityHint={replyTo ? `Reply to ${replyTo.name}` : undefined}
+                    placeholder={replyTo ? undefined : "Add a comment…"}
+                    placeholderTextColor={Gallery.muted}
+                    {...tagging.inputProps}
+                    multiline
+                    style={styles.input}
+                    onScroll={({ nativeEvent }) => setScrolled(nativeEvent.contentOffset.y > 1)}
+                  />
+                  {replyTo && (
+                    // Attributed input text wraps and scrolls natively but doesn't receive presses on its spans.
+                    <View pointerEvents={scrolled ? "none" : "box-none"} style={styles.replyOverlay}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Cancel reply"
+                        accessibilityValue={{ text: replyTo.name }}
+                        accessibilityState={{ disabled: posting }}
+                        disabled={posting}
+                        onPress={() => cancelReply()}
+                        style={styles.replyTarget}
+                      >
+                        <Text numberOfLines={1} style={[styles.inputText, { color: "transparent" }]}>
+                          {prefix}
+                        </Text>
+                      </Pressable>
+                      {!draft && (
+                        <Text
+                          pointerEvents="none"
+                          numberOfLines={1}
+                          style={[styles.inputText, styles.replyPlaceholder]}
+                        >
+                          Reply…
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                </View>
                 <MotionPressable
                   accessibilityRole="button"
                   accessibilityLabel={posting ? "Posting comment" : "Post comment"}
@@ -637,6 +664,7 @@ function Comments({
 // A FlatList never scrolls inside the hosted sheet, so each list keeps its loaded pages in a ScrollView and asks for
 // the next page when the reader nears the end, or when the pages so far don't fill the list.
 function SheetList<T>({
+  grouped = false,
   items,
   itemKey,
   renderItem,
@@ -647,6 +675,7 @@ function SheetList<T>({
   ref,
   ...scroll
 }: {
+  grouped?: boolean;
   items: T[];
   itemKey: (item: T) => string;
   renderItem: (item: T, index: number) => ReactNode;
@@ -661,7 +690,7 @@ function SheetList<T>({
     <ScrollView
       {...scroll}
       ref={ref}
-      style={height !== undefined && { height }}
+      style={height !== undefined && { height: Math.max(0, height) }}
       scrollEventThrottle={100}
       onScroll={({ nativeEvent }) => {
         if (
@@ -674,9 +703,15 @@ function SheetList<T>({
         if (height !== undefined && nearEnd(height, 0, content)) onEndReached();
       }}
     >
-      {items.length === 0
-        ? empty
-        : items.map((item, index) => <Fragment key={itemKey(item)}>{renderItem(item, index)}</Fragment>)}
+      {items.length === 0 ? (
+        empty
+      ) : (
+        <View style={grouped && styles.thread}>
+          {items.map((item, index) => (
+            <Fragment key={itemKey(item)}>{renderItem(item, index)}</Fragment>
+          ))}
+        </View>
+      )}
       {footer}
     </ScrollView>
   );
@@ -690,12 +725,14 @@ function Empty({ title }: { title: string }) {
   );
 }
 
+const commentLineHeight = 22;
 const styles = StyleSheet.create({
   heading: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
-    minHeight: 48,
+    paddingTop: Spacing.three,
+    minHeight: 64,
   },
   title: {
     flex: 1,
@@ -705,11 +742,22 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   total: { color: Gallery.muted, fontWeight: "400", fontSize: 13 },
+  commentTitle: { flex: 1, marginLeft: Spacing.one },
+  thread: {
+    backgroundColor: Gallery.surface,
+    borderRadius: Radius.panel,
+    marginHorizontal: Spacing.three,
+    marginVertical: Spacing.compact,
+    paddingHorizontal: 18,
+    paddingVertical: 4,
+    overflow: "hidden",
+  },
+  commentDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Gallery.separator },
   // These lists ignore contentContainerStyle inside the native sheet's RN host, so each row carries the inset.
   person: { marginHorizontal: 20 },
-  comment: { flexDirection: "row", alignItems: "flex-start", paddingLeft: 20, paddingRight: 8 },
+  comment: { flexDirection: "row", alignItems: "flex-end" },
   revealed: { backgroundColor: Gallery.highlight },
-  commentContent: { flex: 1, flexDirection: "row", gap: 10, paddingVertical: 8 },
+  commentContent: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: Spacing.compact },
   byline: {
     flexDirection: "row",
     alignItems: "center",
@@ -717,36 +765,29 @@ const styles = StyleSheet.create({
     columnGap: 6,
     rowGap: 2,
   },
-  name: { fontSize: 13, lineHeight: 18, fontWeight: "600", color: Gallery.ink },
+  name: { fontSize: 16, lineHeight: 22, fontWeight: "600", color: Gallery.ink },
   author: {
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 18,
     fontWeight: "600",
     color: Gallery.accent,
     backgroundColor: Gallery.highlight,
-    borderRadius: 4,
+    borderRadius: Radius.full,
     overflow: "hidden",
-    paddingHorizontal: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
   },
-  meta: { fontSize: 12, lineHeight: 18, color: Gallery.muted },
-  replyLink: { alignSelf: "flex-start", marginTop: 4 },
-  reply: { fontSize: 12, lineHeight: 16, fontWeight: "600", color: Gallery.muted },
-  // Spans the composer's insets so the bar reads as a band on top of the field.
-  replyBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginHorizontal: -20,
-    marginTop: -12,
-    paddingLeft: 20,
-    backgroundColor: Gallery.fill,
+  meta: { fontSize: 14, lineHeight: 19, color: Gallery.muted },
+  replyLink: {
+    alignSelf: "flex-start",
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: "center",
+    marginTop: -Spacing.two,
   },
-  replyText: { flex: 1, fontSize: 13, lineHeight: 18, color: Gallery.muted },
-  replyName: { fontWeight: "600", color: Gallery.ink },
-  replyCancel: { width: 44, height: 36, alignItems: "center", justifyContent: "center" },
-  body: { fontSize: 14, lineHeight: 19, color: Gallery.ink },
-  // Centers the heart and count on the name line and first body line: row padding 8 + (name line 18 + body line 19) / 2
-  // − (heart 16 + gap 1 + count 13) / 2. That ends at 41.5, inside a one-line comment's 53, so a first like never grows it.
-  commentLike: { width: 44, minHeight: 44, paddingTop: 11.5, alignItems: "center", gap: 1 },
+  reply: { fontSize: 14, lineHeight: 20, fontWeight: "500", color: Gallery.accent },
+  body: { fontSize: 16, lineHeight: 22, color: Gallery.ink },
+  commentLike: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 1, marginRight: -12 },
   likeCount: { fontSize: 11, lineHeight: 13, color: Gallery.muted },
   empty: {
     flex: 1,
@@ -756,31 +797,25 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   composer: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 12,
+    backgroundColor: Gallery.surface,
+    paddingHorizontal: Spacing.content,
     gap: 8,
     ...PinnedFooterBorder,
   },
   inputRow: { flexDirection: "row", alignItems: "center", gap: 9 },
-  inputWrap: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "flex-end",
-    paddingLeft: 11,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.controlBorder,
-    backgroundColor: Gallery.surface,
-  },
+  inputWrap: { flex: 1, flexDirection: "row", alignItems: "center", gap: Spacing.one },
+  // Grow the handle's target above the first line so tapping the second line still places the caret.
+  commentField: { flex: 1, paddingVertical: commentLineHeight / 2 },
+  replyOverlay: { position: "absolute", left: 0, right: 0, top: 0, flexDirection: "row", alignItems: "flex-start" },
+  replyTarget: { minWidth: 44, minHeight: 44, maxWidth: "100%", paddingTop: commentLineHeight },
+  replyPlaceholder: { marginTop: commentLineHeight, color: Gallery.muted, flexShrink: 1 },
+  inputText: { fontSize: 16, lineHeight: commentLineHeight },
   input: {
-    flex: 1,
     minHeight: 44,
     maxHeight: 120,
-    fontSize: 13,
-    lineHeight: 18,
-    paddingTop: 13,
-    paddingBottom: 13,
+    fontSize: 16,
+    lineHeight: commentLineHeight,
+    paddingVertical: commentLineHeight / 2,
     color: Gallery.ink,
   },
   sendTarget: {
@@ -790,13 +825,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   send: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: Gallery.accent,
     alignItems: "center",
     justifyContent: "center",
   },
-  join: { flexDirection: "row", alignItems: "center", gap: 12 },
-  error: { fontSize: 13, lineHeight: 19, color: Gallery.destructive },
+  join: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: Spacing.two },
+  error: { fontSize: 13, lineHeight: 19, color: Gallery.destructive, paddingTop: Spacing.two },
 });

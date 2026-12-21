@@ -10,6 +10,7 @@ import {
 import { useMutation } from "convex/react";
 import { useRef, useState } from "react";
 
+import { GroupedCard } from "@/components/grouped-list";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
@@ -97,7 +98,7 @@ export function LeaderboardParticipation({ onDismiss }: { onDismiss: () => void 
       {session.status === "ready" ? (
         <>
           <Host matchContents={{ vertical: true }} colorScheme="light" style={{ width: "100%" }}>
-            <Column spacing={0}>
+            <GroupedCard>
               {modes.map((mode) => (
                 <Button
                   key={mode.value}
@@ -107,11 +108,10 @@ export function LeaderboardParticipation({ onDismiss }: { onDismiss: () => void 
                     dismissToast();
                     setDraft(mode.value);
                   }}
-                  style={{ paddingVertical: 14 }}
                   modifiers={[
                     accessibilityLabel(PARTICIPATION_LABELS[mode.value]),
                     accessibilityAddTraits(value === mode.value ? ["isSelected"] : []),
-                    frame({ maxWidth: Infinity }),
+                    frame({ maxWidth: Infinity, minHeight: 44 }),
                   ]}
                 >
                   <Row
@@ -147,7 +147,7 @@ export function LeaderboardParticipation({ onDismiss }: { onDismiss: () => void 
                   </Row>
                 </Button>
               ))}
-            </Column>
+            </GroupedCard>
           </Host>
           {preference.loading && <SocialState title="Loading participation…" loading />}
           {preference.error && (
@@ -155,7 +155,14 @@ export function LeaderboardParticipation({ onDismiss }: { onDismiss: () => void 
           )}
         </>
       ) : (
-        <SocialGate session={session} context="leaderboards" />
+        <SocialGate
+          session={session}
+          context="leaderboards"
+          signedOut={{
+            title: "Sign in to join leaderboards.",
+            detail: "Choose whether friends or everyone can see your totals.",
+          }}
+        />
       )}
       <Text style={{ color: Gallery.muted, fontSize: 13, lineHeight: 20 }}>
         Only your name, photo and activity totals are shared. Museum names, visit dates, private notes and the rest of

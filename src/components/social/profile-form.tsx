@@ -5,8 +5,9 @@ import { View } from "react-native";
 import { ActionStack } from "@/components/action-stack";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
+import { SettingsGroup } from "@/components/settings/settings-group";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
@@ -20,9 +21,8 @@ import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { api } from "../../../convex/_generated/api";
-import { ProfileAvatar } from "./profile-avatar";
 import { BioField, ProfileField, UsernameField } from "./profile-fields";
-import { ProfilePicturePicker } from "./profile-picture-picker";
+import { ProfilePictureField } from "./profile-picture-field";
 
 // `created` outlives a failed photo upload, so a retry only uploads the photo.
 type Submit = { created: boolean } & ({ phase: "idle" | "saving" } | { phase: "failed"; message: string });
@@ -40,7 +40,6 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   const saveProfile = useAction(api.profilePhotos.save);
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
-  const [picking, setPicking] = useState(false);
   const [state, setState] = useState<Submit>({ created: false, phase: "idle" });
   const mounted = useRef(true);
   useEffect(() => {
@@ -136,11 +135,11 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   };
   return (
     <SafeAreaScrollView
-      style={{ flex: 1, backgroundColor: Gallery.paper }}
+      style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ padding: 20, gap: 20 }}
+      contentContainerStyle={{ ...PanelLayout, paddingVertical: Spacing.content }}
     >
       <View style={{ gap: 10 }}>
         <Text variant="pageTitle">{recovered ? "Your profile is ready." : "Create a public profile."}</Text>
@@ -150,28 +149,17 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
             : introduction}
         </Text>
       </View>
-      <View style={{ alignItems: "center", gap: 8 }}>
-        <ProfileAvatar name={name || "You"} photoUrl={shown.photoUrl} avatar={shown.avatar} size={72} />
-        <GalleryButton label="Change picture" disabled={!editable} onPress={() => setPicking(true)} />
-      </View>
-      <ProfilePicturePicker
-        visible={picking}
-        name={name || "You"}
-        shown={shown}
-        onCancel={() => setPicking(false)}
-        onSave={(next) => {
-          choose(next);
-          setPicking(false);
-        }}
-      />
-      <ProfileField label="Name" value={name} onChangeText={setName} maxLength={LIMITS.name} editable={editable} />
-      <UsernameField
-        value={username}
-        onChangeText={setUsername}
-        check={check}
-        hint={usernameSaved ? "Username saved" : undefined}
-        editable={editable}
-      />
+      <ProfilePictureField name={name || "You"} shown={shown} disabled={!editable} onChoose={choose} />
+      <SettingsGroup>
+        <ProfileField label="Name" value={name} onChangeText={setName} maxLength={LIMITS.name} editable={editable} />
+        <UsernameField
+          value={username}
+          onChangeText={setUsername}
+          check={check}
+          hint={usernameSaved ? "Username saved" : undefined}
+          editable={editable}
+        />
+      </SettingsGroup>
       <BioField label="Bio (optional)" value={bio} onChangeText={setBio} editable={editable} />
       <Text style={{ fontSize: 13, lineHeight: 18, color: Gallery.muted }}>
         Your name, picture and bio appear on your public profile. Visits and private notes are separate.

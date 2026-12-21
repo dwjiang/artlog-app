@@ -1,7 +1,7 @@
 import { Host, ProgressView } from "@expo/ui/swift-ui";
 import { tint } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { AccessibilityInfo, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
@@ -46,9 +46,11 @@ export function CommitToolbar({
   disabled = false,
   onPress,
   onDone,
-}: Commit & { onDone?: () => void }) {
+  children,
+}: Commit & { onDone?: () => void; children?: ReactNode }) {
   return (
     <Stack.Toolbar placement="right">
+      {children}
       {onDone && (
         <Stack.Toolbar.Button tintColor={Gallery.accent} onPress={onDone}>
           Done
@@ -168,7 +170,7 @@ const styles = StyleSheet.create({
   editBar: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   title: { ...Typography.button, flex: 1, textAlign: "center", color: Gallery.ink },
   barButton: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
-  prominent: { paddingHorizontal: Spacing.compact, borderRadius: Radius.button, backgroundColor: Gallery.accent },
+  prominent: { paddingHorizontal: Spacing.compact, borderRadius: Radius.full, backgroundColor: Gallery.accent },
   disabled: { opacity: 0.5 },
   cancelLabel: { fontSize: 17, lineHeight: 22, color: Gallery.ink },
   commitLabel: { ...Typography.button, color: Gallery.surface },

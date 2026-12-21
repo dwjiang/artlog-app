@@ -20,7 +20,7 @@ import { useVenue } from "@/lib/venue/use-venue";
 import type { CurrentVisit } from "@/lib/venue/venue-reducer";
 
 import { SafeAreaBand } from "../../../modules/safe-area-band/src";
-import { newestPhoto, VisitBackdrop } from "./visit-backdrop";
+import { useVisitBackdrop } from "./visit-backdrop";
 
 /**
  * Set by the tab layout. Tab screens' own safe areas grow by the band, so the band reads the window's top inset from
@@ -47,16 +47,19 @@ export function VisitBand({ onCamera = false, beforeVisit = false }: { onCamera?
   const { starting, start, choose } = useStartVisit({ openCamera: !onCamera });
   const museumPhoto = useCurrentMuseumPhoto();
   const padding = useHorizontalSafeAreaPadding();
-  if (tabBarHidden || !(visit || (beforeVisit && ready))) return null;
-  const backdrop = (
-    <VisitBackdrop
-      works={works}
-      museumPhoto={museumPhoto}
-      scrim={styles.scrim}
-      watermark={styles.watermark}
-      blurRadius={BLUR_RADIUS}
-    />
-  );
+  const visible = !tabBarHidden && !!(visit || (beforeVisit && ready));
+  const allowPhoto = visible && !reduceTransparency;
+  const name = visit?.venueName ?? (ready?.kind === "here" ? ready.venue.name : undefined);
+  const { backdrop, onPhoto } = useVisitBackdrop({
+    works: allowPhoto ? works : [],
+    museumPhoto: allowPhoto ? museumPhoto : undefined,
+    name,
+    scrim: styles.scrim,
+    watermark: styles.watermark,
+    blurRadius: BLUR_RADIUS,
+  });
+  if (!visible) return null;
+  const blend = onCamera && onPhoto;
   return (
     <SafeAreaBand style={[styles.band, !onCamera && styles.headerGap]}>
       <View style={[styles.surface, { paddingTop: windowTop }, padding]}>
@@ -65,31 +68,26 @@ export function VisitBand({ onCamera = false, beforeVisit = false }: { onCamera?
           importantForAccessibility="no-hide-descendants"
           style={[StyleSheet.absoluteFill, styles.passThrough]}
         >
-          {reduceTransparency && visit ? (
-            <View style={[StyleSheet.absoluteFill, styles.opaque]} />
-          ) : onCamera && (newestPhoto(works) || museumPhoto) ? (
-            // The photo matches the band on the other tabs; the blend keeps a second picture from sitting over the camera.
-            <>
-              <BlurView tint="systemUltraThinMaterialDark" intensity={CAMERA_BLUR} style={StyleSheet.absoluteFill} />
-              <View style={[StyleSheet.absoluteFill, styles.blend]}>{backdrop}</View>
-              <View style={[StyleSheet.absoluteFill, styles.blendScrim]} />
-            </>
-          ) : (
-            backdrop
+          {blend && (
+            <BlurView tint="systemUltraThinMaterialDark" intensity={CAMERA_BLUR} style={StyleSheet.absoluteFill} />
           )}
+          <View style={[StyleSheet.absoluteFill, blend && styles.blend]}>{backdrop}</View>
+          {blend && <View style={[StyleSheet.absoluteFill, styles.blendScrim]} />}
         </View>
         {visit ? (
           <OpenVisitRow
             visit={visit}
             here={visit.venueId === venue?.venueId}
             onCamera={onCamera}
+            onPhoto={onPhoto}
             count={loading || error ? undefined : `${works.length} ${works.length === 1 ? "artwork" : "artworks"}`}
           />
         ) : (
           ready && (
             <View style={styles.row}>
               <BandButton
-                label={ready.kind === "here" ? ready.venue.name : "Which museum?"}
+                label={name ?? "Which museum?"}
+                onPhoto={onPhoto}
                 hint="Opens the museum chooser"
                 chevron="chevron.down"
                 onPress={() => router.push("/venue-picker")}
@@ -102,8 +100,12 @@ export function VisitBand({ onCamera = false, beforeVisit = false }: { onCamera?
                 onPress={() => (ready.kind === "here" ? start(ready.venue.venueId) : choose())}
                 style={({ pressed }) => [styles.action, pressed && styles.pressed]}
               >
-                <View style={[styles.pill, styles.startPill]}>
-                  <Text type="smallBold" maxFontSizeMultiplier={CompactBarMaxTextScale} style={styles.start}>
+                <View style={[styles.pill, styles.startPill, onPhoto && styles.inversePill]}>
+                  <Text
+                    type="smallBold"
+                    maxFontSizeMultiplier={CompactBarMaxTextScale}
+                    style={[styles.start, onPhoto && styles.inverseLabel]}
+                  >
                     Start visit
                   </Text>
                 </View>
@@ -111,8 +113,7 @@ export function VisitBand({ onCamera = false, beforeVisit = false }: { onCamera?
             </View>
           )
         )}
-        {/* Light text on the band's photo; screens above the tabs keep their own status bar. */}
-        {focused && <StatusBar style="light" />}
+        {focused && <StatusBar style={onPhoto ? "light" : "dark"} />}
       </View>
     </SafeAreaBand>
   );
@@ -122,19 +123,23 @@ function OpenVisitRow({
   visit,
   here,
   onCamera,
+  onPhoto,
   count,
 }: {
   visit: CurrentVisit;
   /** Away from its museum the visit is paused, not over: only the person ends it. */
   here: boolean;
   onCamera: boolean;
+  onPhoto: boolean;
   count?: string;
 }) {
   const router = useRouter();
+  const tone = onPhoto ? "dark" : "light";
   return (
     <View style={styles.row}>
       <BandButton
         label={visit.venueName}
+        onPhoto={onPhoto}
         accessibilityLabel={here ? `Visiting ${visit.venueName}` : `Visit open at ${visit.venueName}`}
         value={[`since ${formatVisitStart(visit.startedAt, visit.timeZone)}`, count].filter(Boolean).join(", ")}
         hint="Opens the visit"
@@ -149,8 +154,8 @@ function OpenVisitRow({
           onPress={() => router.navigate("/scan")}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <GlassSurface isInteractive style={[styles.glass, styles.circle]}>
-            <Image source="sf:camera.viewfinder" tintColor={ON_PHOTO} style={styles.icon} />
+          <GlassSurface isInteractive tone={tone} style={[styles.glass, styles.circle]}>
+            <Image source="sf:camera.viewfinder" tintColor={onPhoto ? ON_PHOTO : Gallery.ink} style={styles.icon} />
           </GlassSurface>
         </Pressable>
       )}
@@ -163,8 +168,12 @@ function OpenVisitRow({
         }
         style={({ pressed }) => [styles.action, pressed && styles.pressed]}
       >
-        <GlassSurface isInteractive style={[styles.glass, styles.pill]}>
-          <Text type="smallBold" maxFontSizeMultiplier={CompactBarMaxTextScale} style={styles.end}>
+        <GlassSurface isInteractive tone={tone} style={[styles.glass, styles.pill]}>
+          <Text
+            type="smallBold"
+            maxFontSizeMultiplier={CompactBarMaxTextScale}
+            style={[styles.end, onPhoto && styles.onPhoto]}
+          >
             End
           </Text>
         </GlassSurface>
@@ -176,6 +185,7 @@ function OpenVisitRow({
 /** The museum's name across the band; it opens the visit, or the chooser before one starts. */
 function BandButton({
   label,
+  onPhoto,
   accessibilityLabel = label,
   value,
   hint,
@@ -183,6 +193,7 @@ function BandButton({
   onPress,
 }: {
   label: string;
+  onPhoto: boolean;
   accessibilityLabel?: string;
   value?: string;
   hint: string;
@@ -198,13 +209,17 @@ function BandButton({
       onPress={onPress}
       style={({ pressed }) => [styles.visit, pressed && styles.pressed]}
     >
-      <Image source="sf:building.columns.fill" tintColor={ON_PHOTO} style={styles.icon} />
-      <Text numberOfLines={1} maxFontSizeMultiplier={CompactBarMaxTextScale} style={styles.name}>
+      <Image source="sf:building.columns.fill" tintColor={onPhoto ? ON_PHOTO : Gallery.ink} style={styles.icon} />
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={CompactBarMaxTextScale}
+        style={[styles.name, onPhoto && styles.onPhoto]}
+      >
         {label}
       </Text>
       <Image
         source={`sf:${chevron}`}
-        tintColor={ON_PHOTO}
+        tintColor={onPhoto ? ON_PHOTO : Gallery.ink}
         style={chevron === "chevron.down" ? styles.chevronDown : styles.chevron}
       />
     </Pressable>
@@ -223,9 +238,7 @@ const styles = StyleSheet.create({
   headerGap: { paddingBottom: Spacing.compact },
   surface: { overflow: "hidden" },
   passThrough: { pointerEvents: "none" },
-  opaque: { backgroundColor: Gallery.ink },
-  // White text keeps 4.5:1 over a cream photo; only a near-white one leans on the text shadow.
-  scrim: { backgroundColor: "rgba(10, 14, 20, 0.5)" },
+  scrim: { backgroundColor: "rgba(10, 14, 20, 0.58)" },
   blend: { opacity: 0.6 },
   // Keeps white text above 4.5:1 over a white wall, even with a bright photo in the blend.
   blendScrim: { backgroundColor: "rgba(10, 14, 20, 0.35)" },
@@ -243,14 +256,16 @@ const styles = StyleSheet.create({
   icon: { width: 18, height: 18 },
   chevron: { width: 9, height: 14 },
   chevronDown: { width: 12, height: 12 },
-  name: { flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", color: ON_PHOTO, ...OnPhoto.textShadow },
+  name: { flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600" },
+  onPhoto: { color: ON_PHOTO, ...OnPhoto.textShadow },
   // The touch target surrounds the smaller glass surface so clipping cannot trim its tappable margin.
   action: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   glass: { borderRadius: Radius.full, overflow: "hidden" },
   circle: { width: BUTTON_SIZE, height: BUTTON_SIZE, alignItems: "center", justifyContent: "center" },
   pill: { minHeight: BUTTON_SIZE, justifyContent: "center", paddingHorizontal: Spacing.three },
-  end: { color: ON_PHOTO, fontSize: 15, lineHeight: 20 },
-  // Opaque, unlike End's glass: the one action on the blue band before a visit.
-  startPill: { borderRadius: Radius.full, backgroundColor: Gallery.paper },
-  start: { color: Gallery.accent, fontSize: 15, lineHeight: 20 },
+  end: { fontSize: 15, lineHeight: 20 },
+  startPill: { borderRadius: Radius.full, backgroundColor: Gallery.accent },
+  start: { color: Gallery.paper, fontSize: 15, lineHeight: 20 },
+  inversePill: { backgroundColor: Gallery.paper },
+  inverseLabel: { color: Gallery.accent },
 });

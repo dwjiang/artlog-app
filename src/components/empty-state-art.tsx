@@ -15,7 +15,7 @@ export function EmptyPodium() {
             styles.step,
             {
               height: place === 1 ? 110 : place === 2 ? 78 : 58,
-              backgroundColor: place === 1 ? Gallery.highlight : Gallery.fill,
+              backgroundColor: place === 1 ? Gallery.highlight : Gallery.surface,
             },
           ]}
         >
@@ -155,7 +155,7 @@ export function EmptyFriends() {
                 width: size,
                 height: size,
                 borderRadius: size / 2,
-                backgroundColor: center ? Gallery.highlight : Gallery.fill,
+                backgroundColor: center ? Gallery.highlight : Gallery.surface,
                 zIndex: center ? 1 : 0,
               },
               index > 0 && { marginLeft: -12 },
@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
   hill: { position: "absolute", backgroundColor: Gallery.accentBorder },
   sun: { position: "absolute", backgroundColor: Gallery.accent },
   frames: { height: 136, flexDirection: "row", alignItems: "center", gap: 12 },
-  sideFrame: { width: 56, height: 72, borderRadius: 2, backgroundColor: Gallery.fill },
+  sideFrame: { width: 56, height: 72, borderRadius: 2, backgroundColor: Gallery.surface },
   ticketArea: { height: 136, justifyContent: "center" },
   ticket: { width: 216, height: 100, flexDirection: "row" },
   ticketMain: {

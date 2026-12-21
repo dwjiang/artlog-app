@@ -15,6 +15,7 @@ import { ExhibitionListScreen } from "./exhibition-list-screen";
 import { ExhibitionScreen } from "./exhibition-screen";
 import { ExploreScreen } from "./explore-screen";
 import { shelfSnapProps } from "./explore-section";
+import { FriendPicksScreen } from "./friend-picks-screen";
 import { MuseumListScreen } from "./museum-list-screen";
 import { MuseumScreen } from "./museum-screen";
 import { MUSEUM_TILE_WIDTH } from "./museum-tile";
@@ -497,6 +498,17 @@ describe("Explore", () => {
     expect(screen.getByText("No exhibitions listed yet.")).toBeOnTheScreen();
   });
 
+  it("names the museum destination when the catalog is unavailable", async () => {
+    mockOffline = true;
+    await render(<MuseumScreen museumId="tate" />);
+    expect(screen.getByText("Connect to see this museum.")).toBeOnTheScreen();
+
+    mockOffline = false;
+    mockFailure = new Error("Network request failed");
+    await render(<MuseumListScreen />);
+    expect(screen.getByText("Couldn’t load museums.")).toBeOnTheScreen();
+  });
+
   it("never asks the backend to read museum listings when a city opens", async () => {
     await render(<ExploreScreen />);
     await fireEvent.press(screen.getByRole("checkbox", { name: "San Francisco Bay Area" }));
@@ -895,6 +907,7 @@ describe("Exhibition", () => {
   it("describes the show when its pages did", async () => {
     await render(<ExhibitionScreen exhibitionId="signal" />);
 
+    expect(screen.getByRole("header", { name: "About this exhibition" })).toBeOnTheScreen();
     expect(screen.getByText("Paintings and video that turn radio static into images.")).toBeOnTheScreen();
   });
 });
@@ -1028,6 +1041,18 @@ describe("museum pictures", () => {
 });
 
 describe("location map", () => {
+  it("lets a visitor find the exhibition's museum under Location and get directions", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await render(<ExhibitionScreen exhibitionId="signal" />);
+    expect(screen.getByRole("header", { name: "Location" })).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Map of San Francisco Museum of Modern Art" })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Directions" }));
+    expect(open).toHaveBeenCalledWith(
+      "https://maps.apple.com/?daddr=37.785718,-122.401051&q=San%20Francisco%20Museum%20of%20Modern%20Art",
+    );
+    open.mockRestore();
+  });
+
   it("maps the museum under Location on its page, opening it in Maps on a tap", async () => {
     const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
     await render(<MuseumScreen museumId="sfmoma" />);
@@ -1411,6 +1436,18 @@ describe("Want to see", () => {
     await render(<WantToSeeScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Museums" }));
     expect(screen.getByRole("button", { name: /^Tate St Ives, / })).toBeOnTheScreen();
+  });
+
+  it("explains an empty friends list after the last exhibition is removed", async () => {
+    mockOwner = "account:test";
+    mockFriendSaves = [
+      { exhibitionId: "tides", friend: { profileId: "maya", name: "Maya", avatar: "vermeer" }, savedAt: 2 },
+    ];
+    const view = await render(<FriendPicksScreen />);
+    expect(screen.getByText("Tides of Memory")).toBeOnTheScreen();
+    mockFriendSaves = [];
+    await view.rerender(<FriendPicksScreen />);
+    expect(screen.getByRole("header", { name: "No picks from friends yet." })).toBeOnTheScreen();
   });
 
   it("shows which friends want to see a show once signed in", async () => {

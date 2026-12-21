@@ -108,7 +108,6 @@ function AppContent() {
                   options={{
                     presentation: "modal",
                     headerShown: false,
-                    contentStyle: { backgroundColor: Gallery.paper },
                   }}
                 />
                 <Stack.Screen
@@ -146,10 +145,7 @@ function AppContent() {
                 <Stack.Screen name="widgets" options={{ ...TransparentHeader, title: "Widgets" }} />
                 <Stack.Screen name="saved/[savedId]" options={ScrollTitleHeader} />
                 <Stack.Screen name="wall-display" options={ScrollTitleHeader} />
-                <Stack.Screen
-                  name="journal/[visitId]"
-                  options={{ ...LargeTitleHeader, ...groupedScreen, title: "Visit Details" }}
-                />
+                <Stack.Screen name="journal/[visitId]" options={{ ...LargeTitleHeader, title: "Visit Details" }} />
                 <Stack.Screen name="adjust-crop" options={{ title: "Adjust Crop", gestureEnabled: false }} />
                 <Stack.Screen name="photo-details" options={{ ...TransparentHeader, title: "Photo Details" }} />
                 <Stack.Screen name="identify-artwork" options={{ ...TransparentHeader, title: "Artwork Details" }} />
@@ -165,30 +161,18 @@ function AppContent() {
                 />
                 <Stack.Screen name="want-to-see" options={{ ...LargeTitleHeader, title: "Want to see" }} />
                 <Stack.Screen name="explore-map" options={TransparentHeader} />
-                <Stack.Screen name="people" options={{ ...LargeTitleHeader, ...groupedScreen, title: "Friends" }} />
-                <Stack.Screen
-                  name="blocked-people"
-                  options={{ ...TransparentHeader, ...groupedScreen, title: "Blocked People" }}
-                />
+                <Stack.Screen name="people" options={{ ...LargeTitleHeader, title: "Friends" }} />
+                <Stack.Screen name="blocked-people" options={{ ...TransparentHeader, title: "Blocked People" }} />
                 <Stack.Screen name="notifications" options={{ ...LargeTitleHeader, title: "Notifications" }} />
                 <Stack.Screen name="profile/[profileId]" options={ScrollTitleHeader} />
-                <Stack.Screen
-                  name="profile-friends"
-                  options={{ ...TransparentHeader, ...groupedScreen, title: "Friends" }}
-                />
+                <Stack.Screen name="profile-friends" options={{ ...TransparentHeader, title: "Friends" }} />
                 <Stack.Screen name="visit/[postId]" options={{ ...TransparentHeader, title: "Post" }} />
                 <Stack.Screen name="tag/[tag]" options={LargeTitleHeader} />
                 <Stack.Screen name="catalog/[artworkId]" options={{ title: "" }} />
                 <Stack.Screen name="artist/[artistId]" options={ScrollTitleHeader} />
-                <Stack.Screen
-                  name="search-artworks"
-                  options={{ ...LargeTitleHeader, ...groupedScreen, title: "Artworks" }}
-                />
+                <Stack.Screen name="search-artworks" options={{ ...LargeTitleHeader, title: "Artworks" }} />
                 <Stack.Screen name="edit-profile" options={{ ...visitSheet, title: "Edit Profile" }} />
-                <Stack.Screen
-                  name="share-profile"
-                  options={{ ...TransparentHeader, ...groupedScreen, title: "Share Profile" }}
-                />
+                <Stack.Screen name="share-profile" options={{ ...TransparentHeader, title: "Share Profile" }} />
                 <Stack.Screen
                   name="create-profile"
                   options={{
@@ -200,17 +184,17 @@ function AppContent() {
                 <Stack.Screen name="artwork" options={ScrollTitleHeader} />
                 <Stack.Screen
                   name="visit-create"
-                  options={{ ...visitSheet, ...TransparentHeader, ...groupedScreen, title: "Add Visit" }}
+                  options={{ ...visitSheet, ...TransparentHeader, title: "Add Visit" }}
                 />
-                <Stack.Screen name="capture-context" options={{ ...TransparentHeader, ...groupedScreen }} />
-                <Stack.Screen name="link-artwork" options={{ ...TransparentHeader, ...groupedScreen }} />
+                <Stack.Screen name="capture-context" options={TransparentHeader} />
+                <Stack.Screen name="link-artwork" options={TransparentHeader} />
                 <Stack.Screen
                   name="visit-museum"
-                  options={{ ...visitSheet, ...TransparentHeader, ...groupedScreen, title: "Change Museum" }}
+                  options={{ ...visitSheet, ...TransparentHeader, title: "Change Museum" }}
                 />
                 <Stack.Screen
                   name="add-to-visit"
-                  options={{ ...visitSheet, ...TransparentHeader, ...groupedScreen, title: "Choose Museum" }}
+                  options={{ ...visitSheet, ...TransparentHeader, title: "Choose Museum" }}
                 />
                 <Stack.Screen name="visit-share/[visitId]" options={{ headerShown: false }} />
                 <Stack.Screen
@@ -221,7 +205,6 @@ function AppContent() {
                     sheetAllowedDetents: "fitToContents",
                     sheetGrabberVisible: true,
                     headerShown: false,
-                    ...groupedScreen,
                   }}
                 />
                 <Stack.Screen
@@ -231,7 +214,6 @@ function AppContent() {
                     sheetAllowedDetents: "fitToContents",
                     sheetGrabberVisible: true,
                     headerShown: false,
-                    ...groupedScreen,
                   }}
                 />
                 <Stack.Screen
@@ -279,7 +261,6 @@ function AppContent() {
                     sheetAllowedDetents: "fitToContents",
                     sheetGrabberVisible: true,
                     headerShown: false,
-                    ...groupedScreen,
                   }}
                 />
                 <Stack.Screen
@@ -306,11 +287,6 @@ function AppContent() {
   );
 }
 
-/** Gray page behind the white cards of `ListRow` lists. */
-const groupedScreen = {
-  contentStyle: { backgroundColor: Gallery.groupedBackground },
-};
-
 const visitSheet = {
   presentation: "formSheet" as const,
   sheetAllowedDetents: [1],
@@ -323,8 +299,8 @@ const navigationTheme = {
   colors: {
     ...DefaultTheme.colors,
     primary: Gallery.accent,
-    background: Gallery.paper,
-    card: Gallery.paper,
+    background: Gallery.groupedBackground,
+    card: Gallery.groupedBackground,
     text: Gallery.ink,
     border: Gallery.separator,
     notification: Gallery.destructive,

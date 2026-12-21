@@ -14,6 +14,7 @@ export const LABEL_BUTTON = "Scan the label";
 
 export type SaveBarProps = {
   saveLabel?: string;
+  secondary?: boolean;
   canSave: boolean;
   saving: boolean;
   savedId?: string;
@@ -29,6 +30,7 @@ export type SaveBarProps = {
 
 export function SaveBar({
   saveLabel = "Save to collection",
+  secondary,
   canSave,
   saving,
   savedId,
@@ -102,7 +104,8 @@ export function SaveBar({
               )}
               <GalleryButton
                 label={saveLabel}
-                icon="bookmark"
+                icon={secondary ? "photo" : "bookmark"}
+                tone={secondary ? "neutral" : "accent"}
                 variant="filled"
                 fullWidth
                 busy={saving}

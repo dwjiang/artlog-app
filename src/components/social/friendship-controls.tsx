@@ -38,7 +38,7 @@ const labels: Record<FriendshipAction, string> = {
 };
 
 /**
- * The one-line control for list rows. A row the caller already knows is a friend renders without its own
+ * A row the caller already knows is a friend renders without its own
  * relationship subscription, so the Friends list does not open one query per person.
  */
 export function CompactFriendshipControls({
@@ -102,6 +102,7 @@ function CompactFriendshipAction({
 }) {
   const { state, pending, confirmations, error, act, refresh } = useFriendship(profileId, session, relationship);
   const bounce = useSymbolBounce(confirmations);
+  const { fontScale } = useWindowDimensions();
   const busy = pending !== undefined;
   const allowed = state ? friendshipActions(state, session.profileId!) : [];
   // A row shows one answer; a blocked or loading row keeps a disabled Add in its place.
@@ -112,7 +113,7 @@ function CompactFriendshipAction({
     });
   };
   return (
-    <View style={fullWidth ? { alignItems: "center" } : { alignItems: "flex-end", maxWidth: 150 }}>
+    <View style={fullWidth ? styles.card : fontScale < 1.5 && styles.inline}>
       {state?.state === "accepted" ? (
         <Text style={styles.friends}>Friends</Text>
       ) : (
@@ -122,7 +123,7 @@ function CompactFriendshipAction({
             label={action === "accept" ? "Accept" : action === "cancel" ? "Requested" : "Add"}
             icon={action === "cancel" ? "checkmark" : undefined}
             iconModifiers={bounce}
-            fullWidth={fullWidth || undefined}
+            fullWidth={fullWidth}
             busy={pending === action}
             disabled={busy || !allowed.includes(action)}
             onPress={() => run(action)}
@@ -147,17 +148,9 @@ function CompactFriendshipAction({
 
 /**
  * One row of profile actions that stacks at large text sizes. `secondary` takes a smaller share than each action,
- * so "Accept Friend" stays on one line beside it through XXXL text; `trailing` keeps its own width.
+ * so "Accept Friend" stays on one line beside it through XXXL text.
  */
-export function ProfileActionRow({
-  actions,
-  secondary,
-  trailing,
-}: {
-  actions: ReactElement[];
-  secondary?: ReactNode;
-  trailing?: ReactNode;
-}) {
+function ProfileActionRow({ actions, secondary }: { actions: ReactElement[]; secondary?: ReactNode }) {
   const stacked = useWindowDimensions().fontScale >= 1.5;
   return (
     <View style={{ flexDirection: stacked ? "column" : "row", gap: Spacing.two }}>
@@ -167,7 +160,6 @@ export function ProfileActionRow({
         </View>
       ))}
       {secondary && <View style={stacked ? undefined : { flex: 0.6 }}>{secondary}</View>}
-      {trailing}
     </View>
   );
 }
@@ -185,7 +177,7 @@ function FriendsMenu({
     <Host
       matchContents={{ vertical: true }}
       colorScheme="light"
-      style={{ width: "100%", borderWidth: 1, borderColor: Gallery.accentBorder, borderRadius: Radius.button }}
+      style={{ width: "100%", borderWidth: 1, borderColor: Gallery.accentBorder, borderRadius: Radius.full }}
     >
       <Menu
         modifiers={[
@@ -240,14 +232,14 @@ export function FriendshipControls({
       <GalleryButton
         key={action}
         label={labels[action]}
-        icon={action === "cancel" ? "checkmark" : undefined}
+        icon={action === "request" ? "plus" : action === "cancel" ? "checkmark" : undefined}
         iconModifiers={bounce}
         fullWidth
-        minHeight={44}
+        minHeight={48}
         busy={pending === action}
         disabled={busy}
         variant={primary ? "filled" : "outlined"}
-        tone={primary ? "accent" : "ink"}
+        tone={action === "request" ? "highlight" : primary ? "accent" : "ink"}
         onPress={() => {
           void act(action);
         }}
@@ -266,7 +258,10 @@ export function FriendshipControls({
           <GalleryButton
             key="add"
             label="Add Friend"
-            variant="outlined"
+            icon="plus"
+            variant="filled"
+            minHeight={48}
+            tone="highlight"
             fullWidth
             onPress={() => router.push(session.status === "signed-out" ? signInRoute("friends") : "/create-profile")}
           />,
@@ -336,5 +331,7 @@ export function FriendshipControls({
 
 const styles = StyleSheet.create({
   friends: { color: Gallery.muted, fontSize: 13 },
-  actions: { flexDirection: "row", alignItems: "center", alignSelf: "stretch", justifyContent: "flex-end" },
+  card: { alignItems: "center" },
+  inline: { maxWidth: 150, alignItems: "flex-end" },
+  actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignSelf: "stretch" },
 });

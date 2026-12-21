@@ -77,7 +77,7 @@ export function SignInScreen({
 }
 
 const styles = StyleSheet.create({
-  root: { backgroundColor: Gallery.paper },
+  root: { backgroundColor: Gallery.groupedBackground },
   content: {
     paddingHorizontal: Spacing.content,
     paddingTop: Spacing.five,

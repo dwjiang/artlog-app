@@ -15,7 +15,7 @@ import { usePaneRoom, usePaneSwitch } from "@/components/pane-scroll";
 import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelCorners, Spacing } from "@/constants/theme";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { useAccount } from "@/lib/account/use-account";
 import { needsToJoin } from "@/lib/social/social-status";
@@ -91,6 +91,7 @@ export function LeaderboardScreen() {
         ListHeaderComponent={
           <View style={styles.filters} onLayout={room.onHeaderLayout}>
             <NativeSegmentedPicker
+              grouped
               label="Leaderboard audience"
               value={audience}
               onChange={(value) => filter({ audience: value })}
@@ -125,9 +126,9 @@ export function LeaderboardScreen() {
                 accessibilityLabel={`${tied ? "Tied rank" : "Rank"} ${item.rank}, ${item.profile.name}${own ? ", you" : ""}, ${item.score} ${unit}${item.score === 1 ? "" : "s"}. Open public profile.`}
                 onPress={() => router.push(profileHref(item.profile.profileId))}
                 style={[
-                  styles.row,
+                  rankingRowStyle(index, rows.length),
                   own && styles.ownRow,
-                  aboveOwn && { borderBottomWidth: 0 },
+                  aboveOwn && styles.noSeparator,
                   largeText && { flexWrap: "wrap" },
                 ]}
               >
@@ -247,12 +248,17 @@ export function LeaderboardScreen() {
   );
 }
 
+function rankingRowStyle(index: number, count: number) {
+  return [styles.row, index === 0 && styles.first, index === count - 1 && styles.last];
+}
+
 function LeaderboardSkeleton() {
   const { fontScale } = useWindowDimensions();
+  const count = 6;
   return (
     <LoadingSkeleton label="Opening leaderboard…">
-      {Array.from({ length: 6 }, (_, index) => (
-        <View key={index} style={styles.row}>
+      {Array.from({ length: count }, (_, index) => (
+        <View key={index} style={rankingRowStyle(index, count)}>
           <View style={{ minWidth: 25 * fontScale }}>
             <Ghost width={12} />
           </View>
@@ -273,9 +279,15 @@ function LeaderboardSignIn() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Gallery.paper },
-  filters: { paddingHorizontal: 20, paddingTop: Spacing.two },
-  filterRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two, marginTop: Spacing.two },
+  root: { flex: 1, backgroundColor: Gallery.groupedBackground },
+  filters: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
+  filterRow: {
+    marginBottom: Spacing.two,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   row: {
     flexDirection: "row",
@@ -283,18 +295,16 @@ const styles = StyleSheet.create({
     gap: 10,
     minHeight: 60,
     paddingVertical: 7,
-    marginHorizontal: 18,
+    marginHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.compact,
+    backgroundColor: Gallery.surface,
     borderBottomWidth: 0.5,
     borderBottomColor: Gallery.separator,
   },
-  // Extend the highlight around the shared content column.
-  ownRow: {
-    backgroundColor: Gallery.highlight,
-    borderRadius: 2,
-    marginHorizontal: 6,
-    paddingHorizontal: 12,
-    borderBottomWidth: 0,
-  },
+  first: PanelCorners.first,
+  last: { ...PanelCorners.last, borderBottomWidth: 0 },
+  noSeparator: { borderBottomWidth: 0 },
+  ownRow: { backgroundColor: Gallery.highlight, borderBottomWidth: 0 },
   rank: {
     minWidth: 25,
     fontSize: 14,

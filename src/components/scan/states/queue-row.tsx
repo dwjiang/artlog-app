@@ -5,6 +5,7 @@ import { Image } from "expo-image";
 import { Link, type LinkMenuActionProps } from "expo-router";
 import { StyleSheet, View } from "react-native";
 
+import { GalleryButton } from "@/components/collection/gallery-button";
 import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText } from "@/components/themed-text";
@@ -33,9 +34,9 @@ export function queueStatusText(status: PendingScanStatus): string {
     case "queued":
       return "Waiting for signal";
     case "identifying":
-      return "Identifying…";
+      return "Identifying artwork…";
     case "failed":
-      return "Couldn’t identify";
+      return "Identification failed";
     case "identified":
       return "Ready to save";
   }
@@ -65,6 +66,7 @@ export function QueueRow({
   const hasLabel = Boolean(item.labelPhotoPath || item.qrUrl);
   const session = readPhotoSession(item.owner, item.photoPath);
   const { title, attribution, uncertain } = useRecentScanMetadata(item, session);
+  const headline = title || (item.status === "identified" ? "Artwork scan" : status);
   const photoCount = session.photos.length + 1;
   const busy = discarding || retrying;
   const actions: RowAction[] = [
@@ -87,78 +89,80 @@ export function QueueRow({
   );
   return (
     <View style={styles.row}>
-      {/* Link lends the row only its long-press menu. Its trigger is a plain view, so a press reaches the row, which
+      <View style={styles.entry}>
+        {/* Link lends the row only its long-press menu. Its trigger is a plain view, so a press reaches the row, which
           closes this sheet before opening the scan. */}
-      <Link href={queueResultHref(item)} asChild>
-        <Link.Trigger>
-          <View collapsable={false} style={styles.trigger}>
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityLabel={[title, attribution, `Scan from ${when}`, status, uncertain && "Possible match"]
-                .filter(Boolean)
-                .join(", ")}
-              onPress={() => onOpen(item)}
-              disabled={discarding}
-              accessibilityState={{ disabled: discarding, busy: discarding }}
-              style={styles.capture}
-            >
-              <Image
-                cachePolicy="memory"
-                source={captureFileUri(scanDisplayPath(item.cropPath))}
-                contentFit="cover"
-                style={styles.thumbnail}
-              />
-              <View style={styles.text}>
-                <ThemedText variant="section">{title}</ThemedText>
-                {!!attribution && (
-                  <ThemedText variant="secondary" themeColor="textSecondary">
-                    {attribution}
-                  </ThemedText>
-                )}
-                <ThemedText variant="metadata" themeColor="textSecondary">
-                  {when} · {photoCount} {photoCount === 1 ? "photo" : "photos"}
-                </ThemedText>
-                {uncertain && (
-                  <ThemedText variant="metadata" themeColor="warning">
-                    Possible match
-                  </ThemedText>
-                )}
-                {retrying || item.status === "identifying" || discarding ? (
-                  <LoadingRing
-                    accessibilityLabel={discarding ? "Discarding scan…" : retrying ? "Retrying…" : status}
-                    style={{ alignSelf: "flex-start" }}
-                  />
-                ) : item.status !== "identified" ? (
-                  <ThemedText
-                    type="small"
-                    style={{
-                      alignSelf: "flex-start",
-                      paddingHorizontal: 6,
-                      paddingVertical: 3,
-                      backgroundColor: Gallery.fill,
-                    }}
-                    themeColor={item.status === "failed" ? "error" : "warning"}
-                  >
-                    {status}
-                  </ThemedText>
-                ) : null}
-              </View>
-              {hasLabel && (
+        <Link href={queueResultHref(item)} asChild>
+          <Link.Trigger>
+            <View collapsable={false} style={styles.trigger}>
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={[
+                  title || "Artwork scan",
+                  attribution,
+                  `Scan from ${when}`,
+                  status,
+                  uncertain && "Possible match",
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                onPress={() => onOpen(item)}
+                disabled={discarding}
+                accessibilityState={{ disabled: discarding, busy: discarding }}
+                style={styles.capture}
+              >
                 <Image
-                  source="sf:tag"
-                  accessibilityLabel="Label attached"
-                  style={styles.labelIcon}
-                  tintColor={Colors.light.textSecondary}
+                  cachePolicy="memory"
+                  source={captureFileUri(scanDisplayPath(item.cropPath))}
+                  contentFit="cover"
+                  style={styles.thumbnail}
                 />
-              )}
-            </MotionPressable>
+                <View style={styles.text}>
+                  <ThemedText variant="button">{headline}</ThemedText>
+                  {!!attribution && (
+                    <ThemedText variant="secondary" themeColor="textSecondary">
+                      {attribution}
+                    </ThemedText>
+                  )}
+                  <ThemedText variant="metadata" themeColor="textSecondary">
+                    {when} · {photoCount} {photoCount === 1 ? "photo" : "photos"}
+                  </ThemedText>
+                  {uncertain && (
+                    <ThemedText variant="metadata" themeColor="warning">
+                      Possible match
+                    </ThemedText>
+                  )}
+                  {!!title && item.status !== "identified" && (
+                    <ThemedText variant="metadata" themeColor={item.status === "failed" ? "error" : "warning"}>
+                      {status}
+                    </ThemedText>
+                  )}
+                </View>
+                {(busy || item.status === "identifying") && (
+                  <LoadingRing accessibilityLabel={discarding ? "Discarding scan…" : retrying ? "Retrying…" : status} />
+                )}
+                {hasLabel && (
+                  <Image
+                    source="sf:tag"
+                    accessibilityLabel="Label attached"
+                    style={styles.labelIcon}
+                    tintColor={Colors.light.textSecondary}
+                  />
+                )}
+              </MotionPressable>
+            </View>
+          </Link.Trigger>
+          <Link.Menu>
+            {actions.filter((action) => !action.destructive).map(menuAction)}
+            <Link.Menu inline>{actions.filter((action) => action.destructive).map(menuAction)}</Link.Menu>
+          </Link.Menu>
+        </Link>
+        {item.status === "failed" && (
+          <View style={styles.retry}>
+            <GalleryButton label="Retry" disabled={busy} onPress={() => onRetry(item)} />
           </View>
-        </Link.Trigger>
-        <Link.Menu>
-          {actions.filter((action) => !action.destructive).map(menuAction)}
-          <Link.Menu inline>{actions.filter((action) => action.destructive).map(menuAction)}</Link.Menu>
-        </Link.Menu>
-      </Link>
+        )}
+      </View>
       <Host matchContents colorScheme="light">
         <Menu
           label={
@@ -187,28 +191,28 @@ export function QueueRow({
   );
 }
 
+const THUMBNAIL_WIDTH = 56;
 const styles = StyleSheet.create({
-  // No gap: the link lays its menu out as an empty sibling of the trigger, which a gap would space out too.
   row: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Gallery.separator,
+    paddingVertical: Spacing.compact,
   },
+  entry: { flex: 1 },
   // The long-press preview lifts this view, so it carries the sheet's background.
-  trigger: { flex: 1, marginRight: Spacing.two, backgroundColor: Colors.light.background },
+  trigger: { backgroundColor: Gallery.surface },
   capture: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three,
+    gap: Spacing.compact,
   },
   thumbnail: {
-    width: 88,
-    height: 88,
+    width: THUMBNAIL_WIDTH,
+    height: 52,
     borderRadius: Radius.thumbnail,
-    backgroundColor: Colors.light.backgroundElement,
+    backgroundColor: Gallery.fill,
   },
-  text: { flex: 1, gap: Spacing.one },
+  text: { flex: 1, gap: Spacing.half },
+  retry: { marginLeft: THUMBNAIL_WIDTH + Spacing.compact },
   labelIcon: { width: 20, height: 20 },
 });

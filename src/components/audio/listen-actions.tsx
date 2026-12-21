@@ -1,4 +1,4 @@
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
@@ -32,6 +32,7 @@ export function ListenActions({
   savedId?: string;
   scanId?: string;
 }) {
+  const { width, fontScale } = useWindowDimensions();
   const enrichment = useArtworkEnrichment(artworkId);
   const data = enrichment instanceof Error ? undefined : enrichment;
   const audio = useListening();
@@ -82,6 +83,11 @@ export function ListenActions({
   const label = another ? (queued ? "Added to queue" : "Add to queue") : actionLabel;
   const inPlayer = audio.current?.work.artworkId === artworkId;
   const queuedHere = queued || inPlayer;
+  const stacked = fontScale > 1.4;
+  const showWave = width >= 390 && fontScale <= 1 && !duration && !preparing && !resume;
+  const detail = preparing
+    ? "Tap to view progress"
+    : `${duration ? `${duration}${resume ? " left" : ""} · ` : ""}AI-generated voice`;
   function listen() {
     if (!same) void audio.controller.play(track);
     else if (!preparing && !audio.playing) audio.controller.toggle();
@@ -97,6 +103,7 @@ export function ListenActions({
       <MotionPressable
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityValue={{ text: detail }}
         accessibilityHint={another ? "Keeps the current audio guide playing." : "Opens the audio guide player."}
         accessibilityState={{
           busy: preparing || pending,
@@ -104,11 +111,11 @@ export function ListenActions({
         }}
         disabled={pending || (another && queued)}
         onPress={another ? enqueue : listen}
-        style={styles.listen}
+        style={[styles.listen, stacked && styles.stacked]}
       >
-        <View style={[styles.play, another && queued && styles.queued, pending && styles.pending]}>
+        <View style={[styles.play, pending && styles.pending]}>
           {preparing ? (
-            <LoadingRing color={Gallery.surface} size={24} accessible={false} />
+            <LoadingRing color={Gallery.accent} size={24} accessible={false} />
           ) : (
             <AudioIcon
               name={
@@ -122,33 +129,38 @@ export function ListenActions({
                       ? "waveform"
                       : "play.fill"
               }
-              size={20}
-              color={another && queued ? Gallery.ink : Gallery.surface}
+              size={22}
+              color={Gallery.accent}
               popOn={another && queued}
             />
           )}
         </View>
-        <View style={styles.copy}>
-          <ThemedText variant="button" style={{ color: Gallery.accent }}>
+        <View style={stacked ? styles.stackedCopy : styles.copy}>
+          <ThemedText variant="button" style={styles.label}>
             {label}
           </ThemedText>
-          <ThemedText variant="metadata" themeColor="textSecondary">
-            {preparing
-              ? "Tap to view progress"
-              : `${duration ? `${duration}${resume ? " left" : ""} · ` : ""}AI-generated voice`}
+          <ThemedText variant="metadata" style={styles.caption}>
+            {detail}
           </ThemedText>
         </View>
+        {showWave && (
+          <View accessibilityElementsHidden style={styles.wave}>
+            {[6, 13, 20, 12, 28, 22, 12, 18, 8, 16, 25, 15, 9].map((height, index) => (
+              <View key={index} style={[styles.bar, { height }]} />
+            ))}
+          </View>
+        )}
       </MotionPressable>
       {!preparing && (
         <AudioIconButton
           name={another ? "play.fill" : queuedHere ? "checkmark" : "text.badge.plus"}
           label={another ? "Listen now" : inPlayer ? "Already in player" : queued ? "Added to queue" : "Add to queue"}
-          color={Gallery.accent}
+          color={Gallery.surface}
           size={20}
           popOn={!another && queuedHere}
           disabled={pending || (!another && queuedHere)}
           onPress={another ? listen : enqueue}
-          style={styles.queue}
+          style={[styles.queue, stacked && styles.stackedQueue]}
         />
       )}
     </View>
@@ -160,33 +172,36 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    paddingVertical: Spacing.three,
-    marginVertical: Spacing.two,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.separator,
+    padding: Spacing.two,
+    marginTop: 10,
+    marginHorizontal: -Spacing.one,
+    marginBottom: -Spacing.one,
+    backgroundColor: Gallery.accent,
+    borderRadius: 19,
   },
   listen: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.compact,
-    minHeight: 48,
+    gap: 9,
+    minHeight: 46,
   },
   play: {
-    width: 48,
-    height: 48,
+    width: 46,
+    height: 46,
     borderRadius: Radius.full,
-    backgroundColor: Gallery.accent,
+    backgroundColor: Gallery.surface,
     alignItems: "center",
     justifyContent: "center",
   },
-  queued: { backgroundColor: Gallery.highlight },
   pending: { opacity: 0.5 },
-  copy: { flex: 1, gap: Spacing.one },
-  queue: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Gallery.softBorder,
-    borderRadius: Radius.button,
-  },
+  copy: { flex: 1, gap: Spacing.half },
+  label: { color: Gallery.surface, fontSize: 15, lineHeight: 20 },
+  caption: { color: Gallery.surface, lineHeight: 16 },
+  wave: { flexDirection: "row", gap: 2, alignItems: "center", opacity: 0.5 },
+  bar: { width: 3, borderRadius: 2, backgroundColor: Gallery.surface },
+  queue: { backgroundColor: "#FFFFFF20", borderRadius: Radius.full },
+  stacked: { flexDirection: "column", alignItems: "flex-start" },
+  stackedCopy: { paddingHorizontal: Spacing.two, paddingBottom: Spacing.two, gap: Spacing.one },
+  stackedQueue: { position: "absolute", right: Spacing.two, top: Spacing.two },
 });

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react-native";
-import { Pressable, StyleSheet } from "react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { Dimensions, Pressable, StyleSheet } from "react-native";
 
 import { Gallery } from "@/constants/theme";
 import { playToggleHaptic } from "@/lib/ui/haptics";
@@ -78,6 +78,30 @@ it("renders a row without a tap target when it has no action", async () => {
 
   expect(screen.getByText("Blocked person")).toBeOnTheScreen();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("stacks the action below the name and handle when accessibility text needs the row width", async () => {
+  const window = Dimensions.get("window");
+  try {
+    Dimensions.set({ window: { ...window, fontScale: 1 } });
+    await render(
+      <ListRow
+        first
+        last
+        title="Ruth Asawa"
+        subtitle="@ruth"
+        trailing={<Pressable accessibilityRole="button" accessibilityLabel="Add" />}
+      />,
+    );
+    const layout = () => screen.getByRole("button", { name: "Add" }).parent!;
+    expect(layout()).toHaveStyle({ flexDirection: "row" });
+    await act(() => Dimensions.set({ window: { ...window, fontScale: 1.8 } }));
+    expect(layout()).toHaveStyle({ flexDirection: "column" });
+    expect(within(layout()).getByText("Ruth Asawa")).toBeOnTheScreen();
+    expect(within(layout()).getByText("@ruth")).toBeOnTheScreen();
+  } finally {
+    await act(() => Dimensions.set({ window }));
+  }
 });
 
 it("keeps buttons in a tappable row reachable on their own", async () => {

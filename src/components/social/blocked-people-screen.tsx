@@ -31,8 +31,15 @@ export function BlockedPeopleScreen() {
   );
   if (session.status !== "ready") {
     return (
-      <StateScreen grouped>
-        <SocialGate session={session} />
+      <StateScreen>
+        <SocialGate
+          session={session}
+          context="account"
+          signedOut={{
+            title: "Sign in to manage blocks.",
+            detail: "See who you’ve blocked and unblock people here.",
+          }}
+        />
       </StateScreen>
     );
   }
@@ -81,5 +88,5 @@ export function BlockedPeopleScreen() {
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingTop: Spacing.three },
-  inset: { paddingHorizontal: Spacing.content },
+  inset: { paddingHorizontal: Spacing.three },
 });

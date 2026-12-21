@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, View, useWindowDimensions } from "react-native"
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText } from "@/components/themed-text";
-import { Colors, PinnedFooterBorder, Spacing } from "@/constants/theme";
+import { Colors, GroupedPanel, Spacing } from "@/constants/theme";
 import { useFittedSheetHeight } from "@/hooks/use-fitted-sheet";
 import type { ResultCandidate } from "@/lib/result/state";
 
@@ -45,28 +45,38 @@ export function NotRightSheet({
     </View>
   );
   const footer = (
-    <View style={[styles.footer, !scrollAll && styles.pinnedFooter]} onLayout={fitted.onFooterLayout}>
-      <GalleryButton label="Scan the museum label" variant="filled" fullWidth onPress={onLabel} />
-      {onManual && (
+    <View style={styles.footer} onLayout={fitted.onFooterLayout}>
+      <View style={styles.actions}>
         <GalleryButton
-          label="Enter details manually"
+          icon="text.viewfinder"
+          label="Scan the museum label"
           variant="filled"
-          tone="neutral"
-          size="compact"
           fullWidth
-          onPress={onManual}
+          onPress={onLabel}
         />
-      )}
-      {onSavePhoto && (
-        <GalleryButton
-          label="Save photo only"
-          variant="filled"
-          tone="neutral"
-          size="compact"
-          fullWidth
-          onPress={onSavePhoto}
-        />
-      )}
+        {onManual && (
+          <GalleryButton
+            label="Enter details manually"
+            icon="pencil"
+            variant="filled"
+            tone="neutral"
+            size="compact"
+            fullWidth
+            onPress={onManual}
+          />
+        )}
+        {onSavePhoto && (
+          <GalleryButton
+            label="Save photo only"
+            icon="photo"
+            variant="filled"
+            tone="neutral"
+            size="compact"
+            fullWidth
+            onPress={onSavePhoto}
+          />
+        )}
+      </View>
     </View>
   );
   return (
@@ -108,20 +118,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.content,
+    paddingHorizontal: Spacing.three,
     paddingTop: Spacing.three,
     paddingBottom: Spacing.two,
   },
   title: { flex: 1 },
   content: {
     gap: Spacing.three,
-    paddingHorizontal: Spacing.content,
+    paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
   },
-  footer: {
-    gap: Spacing.two,
-    padding: Spacing.content,
-    paddingTop: Spacing.three,
-  },
-  pinnedFooter: PinnedFooterBorder,
+  footer: { paddingHorizontal: Spacing.three, paddingTop: Spacing.one, paddingBottom: Spacing.compact },
+  actions: { ...GroupedPanel, padding: Spacing.compact, gap: Spacing.two },
 });

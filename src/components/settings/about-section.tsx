@@ -4,13 +4,14 @@ import * as Linking from "expo-linking";
 import { View } from "react-native";
 
 import { introArtworks } from "@/components/guest/artwork-preview";
-import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
-import { Gallery, SettingsOutline } from "@/constants/theme";
+import { Gallery } from "@/constants/theme";
 import { openLegalPage } from "@/lib/legal-links";
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
+
+import { SettingsGroup, SettingsRow } from "./settings-group";
 
 const SPACE_GROTESK_LICENSE_URL = "https://github.com/google/fonts/blob/main/ofl/spacegrotesk/OFL.txt";
 
@@ -25,9 +26,9 @@ export function AboutSection() {
   }
   return (
     <SafeAreaScrollView
-      style={{ flex: 1, backgroundColor: Gallery.paper }}
+      style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 20, gap: 24 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 20, gap: 20 }}
     >
       <View style={{ gap: 6, paddingTop: 18 }}>
         <ThemedText variant="wordmark" style={{ fontSize: 48, lineHeight: 62 }} accessibilityRole="header">
@@ -81,45 +82,22 @@ export function AboutSection() {
           </View>
         ))}
       </View>
-      <View style={{ ...SettingsOutline, overflow: "hidden" }}>
-        {[
-          {
-            label: "Open source licenses",
-            icon: "doc.plaintext",
-            action: () => {
-              void openLegalPage("licenses");
-            },
-          },
-          {
-            label: "Space Grotesk font and license",
-            icon: "info.circle",
-            action: () => {
-              void open(SPACE_GROTESK_LICENSE_URL);
-            },
-          },
-        ].map(({ label, icon, action }, index) => (
-          <MotionPressable
-            key={label}
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            onPress={action}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 12,
-              padding: 16,
-              minHeight: 52,
-              backgroundColor: Gallery.surface,
-              borderTopWidth: index ? SettingsOutline.borderWidth : 0,
-              borderTopColor: SettingsOutline.borderColor,
-            }}
-          >
-            <Image source={`sf:${icon}`} tintColor={Gallery.ink} style={{ width: 18, height: 18 }} />
-            <ThemedText style={{ flex: 1, fontSize: 15 }}>{label}</ThemedText>
-            <Image source="sf:chevron.right" tintColor={Gallery.muted} style={{ width: 10, height: 12 }} />
-          </MotionPressable>
-        ))}
-      </View>
+      <SettingsGroup>
+        <SettingsRow
+          label="Open source licenses"
+          icon="doc.plaintext"
+          tone="lilac"
+          external
+          onPress={() => void openLegalPage("licenses")}
+        />
+        <SettingsRow
+          label="Space Grotesk font and license"
+          icon="info.circle"
+          tone="lilac"
+          external
+          onPress={() => void open(SPACE_GROTESK_LICENSE_URL)}
+        />
+      </SettingsGroup>
       <ThemedText type="small" themeColor="textSecondary">
         Space Grotesk by Florian Karsten. Copyright 2020 The Space Grotesk Project Authors. Licensed under the SIL Open
         Font License, Version 1.1.

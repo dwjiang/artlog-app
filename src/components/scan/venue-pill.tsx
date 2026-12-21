@@ -37,7 +37,8 @@ export function venuePillLabel(
  * The camera's line about the museum scans match, until the visit band names it: at a museum where a visit can start,
  * or while one is in progress there. Opens the museum chooser.
  */
-export function VenuePill() {
+export function VenuePill({ light = false }: { light?: boolean }) {
+  const foreground = light ? "text" : "overlayText";
   const router = useRouter();
   const view = useVenue();
   const [location, , readLocation] = Location.useForegroundPermissions({ get: false });
@@ -52,7 +53,7 @@ export function VenuePill() {
   const label = venuePillLabel(view, location?.canAskAgain !== false);
   const locating = !venue && (status === "idle" || status === "locating");
   return (
-    <GlassSurface isInteractive style={styles.pill}>
+    <GlassSurface isInteractive tone={light ? "light" : "dark"} style={styles.pill}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -62,18 +63,18 @@ export function VenuePill() {
         onPress={() => router.push("/venue-picker")}
         style={({ pressed }) => [styles.content, pressed && styles.pressed]}
       >
-        <Image source="sf:building.columns" style={styles.icon} tintColor={Colors.light.overlayText} />
+        <Image source="sf:building.columns" style={styles.icon} tintColor={Colors.light[foreground]} />
         {locating ? (
-          <LoadingRing accessibilityLabel={label} color={Colors.light.overlayText} />
+          <LoadingRing accessibilityLabel={label} color={Colors.light[foreground]} />
         ) : (
-          <ThemedText type="smallBold" themeColor="overlayText" style={styles.label}>
+          <ThemedText type="smallBold" themeColor={foreground} style={styles.label}>
             {label}
           </ThemedText>
         )}
         <Image
           source="sf:chevron.down"
           style={styles.chevron}
-          tintColor={Colors.light.overlayText}
+          tintColor={Colors.light[foreground]}
           accessible={false}
         />
       </Pressable>

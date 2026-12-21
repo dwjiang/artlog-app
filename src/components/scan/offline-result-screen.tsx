@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { ThemedView } from "@/components/themed-view";
+import { Gallery } from "@/constants/theme";
 import type { PendingScan } from "@/db/schema";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
@@ -13,7 +14,7 @@ import { useSaveResult } from "@/lib/result/use-save-result";
 import type { OfflineResult } from "@/shared/offline/types";
 
 import { CaptureContextButton } from "./capture-context-button";
-import { CardHeader } from "./result/card-header";
+import { CardHeader, CardStatus } from "./result/card-header";
 import { NotRightSheet } from "./result/not-right-sheet";
 import { ResultCard } from "./result/result-card";
 import { ScanCropEditor } from "./scan-crop-editor";
@@ -84,7 +85,7 @@ export function OfflineResultScreen({
     return <ScanCropEditor capture={capture} onCancel={cancelCrop} />;
   }
   return (
-    <ThemedView style={{ flex: 1 }}>
+    <ThemedView style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}>
       <ResultCard
         key={cardKey}
         manual={manual}
@@ -93,10 +94,9 @@ export function OfflineResultScreen({
         savedId={saved.savedId}
         saveError={saved.error}
         captureInput={{ capture, view }}
-        header={
-          <CardHeader
-            cropUri={cropUri}
-            artworkTitle={view.primary?.title}
+        header={<CardHeader cropUri={cropUri} artworkTitle={view.primary?.title} />}
+        status={
+          <CardStatus
             kind={view.kind}
             probability={view.primary?.probability}
             picked={view.picked}
@@ -118,7 +118,7 @@ export function OfflineResultScreen({
         onOpenMatch={openMatch}
         onDraftChange={edits.onDraftChange}
         onAdjustCrop={!saved.saving && !saved.savedId ? adjustCrop : undefined}
-        savePhotoOnly={manual && !hasEdits}
+        photoOnlyIfUnedited={manual}
         onSave={(draft) => {
           void saved.save({ capture, view, draft });
         }}
