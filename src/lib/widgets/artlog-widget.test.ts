@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -12,15 +13,25 @@ jest.mock("expo-widgets", () => ({
   createWidget: jest.fn(() => ({ reload: jest.fn() })),
 }));
 
+// Expo builds this bundle during the Xcode build. A clean npm install only has its sources.
+function buildWidgetRuntime() {
+  const build = require.resolve("expo-widgets/scripts/build-bundle.mjs");
+  fs.mkdirSync(".context/tmp", { recursive: true });
+  const directory = fs.mkdtempSync(".context/tmp/widget-");
+  const bundle = path.resolve(directory, "ExpoWidgets.bundle");
+  try {
+    execFileSync(process.execPath, [build, process.cwd(), "ios", bundle]);
+    return fs.readFileSync(bundle, "utf8");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 it("renders the serialized component in the actual isolated widget runtime", () => {
   const layout = jest.mocked(createWidget).mock.calls[0][1] as unknown as string;
   expect(typeof layout).toBe("string");
   const runtime = vm.createContext({});
-  const bundle = path.join(
-    path.dirname(require.resolve("expo-widgets/package.json")),
-    "bundle/build/ExpoWidgets.bundle",
-  );
-  vm.runInContext(fs.readFileSync(bundle, "utf8"), runtime);
+  vm.runInContext(buildWidgetRuntime(), runtime);
   runtime.__expoWidgetLayout = vm.runInContext(`(${layout})`, runtime);
   const props = widgetPresentation(
     {
