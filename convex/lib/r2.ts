@@ -8,6 +8,7 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { env } from "../_generated/server";
+import { captureR2Diagnostics } from "./r2Diagnostics";
 
 export const UPLOAD_LIFETIME_SECONDS = 15 * 60;
 
@@ -86,7 +87,11 @@ export const r2 = {
   async get(key: string): Promise<Blob | null> {
     const response = await fetch(await r2.downloadUrl(key));
     if (response.status === 404) return null;
-    if (!response.ok) throw storageError(`R2 download failed (${response.status})`, `http_${response.status}`);
+    if (!response.ok) {
+      const error = storageError(`R2 download failed (${response.status})`, `http_${response.status}`);
+      await captureR2Diagnostics(error, response);
+      throw error;
+    }
     return response.blob();
   },
   async remove(key: string): Promise<void> {
