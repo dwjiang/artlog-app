@@ -4,7 +4,6 @@ import { env } from "../_generated/server";
 import { fetchText, userAgent } from "./politeFetch";
 import { tokenFactoryDiagnostics } from "./tokenFactoryDiagnostics";
 
-const BASE_URL = "https://api.tokenfactory.nebius.com/v1";
 const DEFAULT_TIMEOUT_MS = 8000;
 const MAX_RETRY_DELAY_MS = 5000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -92,8 +91,26 @@ function parseCompletion<T>(
   return parsed;
 }
 
+// Every task runs without reasoning; with a strict schema it is faster and no less grounded. Each provider has its
+// own switch for it.
+function providerFor(model: string) {
+  if (model.startsWith("deepseek/")) {
+    return {
+      url: "https://ai-gateway.vercel.sh/v1/chat/completions",
+      apiKey: env.AI_GATEWAY_API_KEY,
+      // Never add `order` or `only`: naming providers skips the team's Token Pass and bills credits instead.
+      options: { reasoning_effort: "none", providerOptions: { gateway: { zeroDataRetention: true } } },
+    };
+  }
+  return {
+    url: "https://api.tokenfactory.nebius.com/v1/chat/completions",
+    apiKey: env.NEBIUS_API_KEY,
+    options: { chat_template_kwargs: { enable_thinking: false } },
+  };
+}
+
 export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJsonResponse<T>> {
-  const apiKey = env.NEBIUS_API_KEY;
+  const { url, apiKey, options } = providerFor(request.model);
   if (!apiKey) throw new ConvexError({ code: "model_unconfigured", calls: 0 });
   const init: RequestInit = {
     method: "POST",
@@ -119,8 +136,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
       },
       temperature: 0,
       max_tokens: request.maxTokens,
-      // Every task runs without reasoning; with a strict schema it is faster and no less grounded.
-      chat_template_kwargs: { enable_thinking: false },
+      ...options,
     }),
   };
   let calls = 0;
@@ -139,7 +155,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
     });
     let page;
     try {
-      page = await fetchText(`${BASE_URL}/chat/completions`, init, {
+      page = await fetchText(url, init, {
         timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBytes: MAX_RESPONSE_BYTES,
       });

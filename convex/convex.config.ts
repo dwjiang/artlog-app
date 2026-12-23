@@ -8,6 +8,7 @@ const optional = v.optional(v.string());
 // Optional because deploys validate declared vars and each deployment sets only some; callers own defaults.
 const app = defineApp({
   env: {
+    AI_GATEWAY_API_KEY: optional,
     APP_ATTEST_ALLOW_DEV: optional,
     APP_ATTEST_APP_ID: optional,
     APP_ATTEST_REQUIRED: optional,

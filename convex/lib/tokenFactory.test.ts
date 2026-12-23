@@ -34,7 +34,7 @@ const request = {
   parse,
 };
 
-describe("Token Factory chatJson", () => {
+describe("chatJson", () => {
   it("sends a strict json_schema request with thinking disabled and parses the JSON content", async () => {
     fetchMock.mockResolvedValueOnce(completion({ ok: true }));
     await expect(chatJson(request)).resolves.toEqual({
@@ -64,6 +64,33 @@ describe("Token Factory chatJson", () => {
       temperature: 0,
       max_tokens: 64,
       chat_template_kwargs: { enable_thinking: false },
+    });
+  });
+
+  it("sends DeepSeek requests to Vercel AI Gateway without retention, leaving the provider open for Token Pass", async () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-key");
+    fetchMock.mockResolvedValueOnce(completion({ ok: true }));
+    await expect(chatJson({ ...request, model: "deepseek/deepseek-v4.1-flash-1214" })).resolves.toEqual({
+      value: { ok: true },
+      calls: 1,
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://ai-gateway.vercel.sh/v1/chat/completions");
+    expect(init).toMatchObject({ method: "POST", headers: { Authorization: "Bearer gateway-key" } });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: "deepseek/deepseek-v4.1-flash-1214",
+      messages: [
+        { role: "system", content: "sys" },
+        { role: "user", content: "usr" },
+      ],
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: "probe", strict: true, schema: request.schema },
+      },
+      temperature: 0,
+      max_tokens: 64,
+      reasoning_effort: "none",
+      providerOptions: { gateway: { zeroDataRetention: true } },
     });
   });
 
@@ -147,13 +174,19 @@ describe("Token Factory chatJson", () => {
     });
   });
 
-  it("fails fast without a key and on network errors", async () => {
-    vi.stubEnv("NEBIUS_API_KEY", "");
-    await expect(chatJson(request)).rejects.toMatchObject({
-      data: { code: "model_unconfigured" },
+  it.each([
+    ["nvidia/Nemotron-3_5-Lightning", "NEBIUS_API_KEY", "AI_GATEWAY_API_KEY"],
+    ["deepseek/deepseek-v4.1-flash-1214", "AI_GATEWAY_API_KEY", "NEBIUS_API_KEY"],
+  ])("fails fast for %s without %s, never sending another provider's key", async (model, missing, other) => {
+    vi.stubEnv(missing, "");
+    vi.stubEnv(other, "other-key");
+    await expect(chatJson({ ...request, model })).rejects.toMatchObject({
+      data: { code: "model_unconfigured", calls: 0 },
     });
     expect(fetchMock).not.toHaveBeenCalled();
-    vi.stubEnv("NEBIUS_API_KEY", "k");
+  });
+
+  it("reports network errors with the attempt counted", async () => {
     fetchMock.mockRejectedValueOnce(new Error("aborted"));
     await expect(chatJson(request)).rejects.toMatchObject({
       data: { code: "model_error", reason: "fetch_failed", calls: 1, diagnostics: { stage: "fetch", calls: 1 } },
@@ -217,6 +250,7 @@ it("retains only the final attempt's usage and counts both requests", async () =
 
 it("carries truncation diagnostics through the backend Sentry envelope", async () => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  vi.stubEnv("AI_GATEWAY_API_KEY", "test-key");
   fetchMock
     .mockResolvedValueOnce(
       jsonResponse({
@@ -227,7 +261,7 @@ it("carries truncation diagnostics through the backend Sentry envelope", async (
     .mockResolvedValueOnce(new Response("{}", { status: 200 }));
   const failure = await chatJson({
     ...request,
-    model: "nvidia/Nemotron-3.5-Super-VL",
+    model: "deepseek/deepseek-v4.1-flash-1214",
     maxTokens: 12000,
     user: "private input",
   }).catch((error) => error);
@@ -235,7 +269,7 @@ it("carries truncation diagnostics through the backend Sentry envelope", async (
   const body = String(fetchMock.mock.calls[1][1]?.body);
   const event = JSON.parse(body.split("\n")[2]);
   expect(event.contexts.token_factory).toMatchObject({
-    model: "nvidia/Nemotron-3.5-Super-VL",
+    model: "deepseek/deepseek-v4.1-flash-1214",
     maxTokens: 12000,
     promptTokens: 800,
     completionTokens: 12000,
