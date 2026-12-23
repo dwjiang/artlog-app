@@ -56,8 +56,8 @@ what you saw.
    writes the short story using only those facts. The result is saved for everyone after.
 4. **Write and speak the audio guide.** When you tap Listen, Nemotron writes a short guide from
    the same research: what to look at, the strongest story, and a takeaway. Every sentence must
-   point to the evidence it came from, and the backend checks that evidence word for word. An
-   OpenAI voice reads the guide, and the player says the voice is AI-generated.
+   point to the evidence it came from, and the backend checks that evidence word for word. A
+   Speechify voice reads the guide, and the player says the voice is AI-generated.
 5. **Keep shared content clean.** Nemotron screens label text and contributions before they
    reach a screen or the shared catalog. Comments, visit reflections and bios are checked by
    OpenAI's moderation before others see them.
@@ -210,8 +210,8 @@ The [technical overview](docs/technical-overview.md#privacy-details) has the ful
 
 Museum images are used only to build the catalog and are deleted afterwards. The app shows
 thumbnails from the museums' own sites rather than copies. WikiArt is not used, because its
-license allows only non-commercial research. Nebius Token Factory, Tavily, OpenAI, Convex,
-Cloudflare R2 and Pinecone are used under their API terms. The
+license allows only non-commercial research. Nebius Token Factory, Tavily, OpenAI, Speechify,
+Convex, Cloudflare R2 and Pinecone are used under their API terms. The
 [technical overview](docs/technical-overview.md#data-source-handling) describes how each source
 is handled.
 

@@ -6,7 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { CLAIM_MS, docentStatusOf } from "./docent";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
-import { speechMp3 } from "./lib/hls.fixtures";
+import { speechChunk, speechEvent, speechMp3, speechResponse } from "./lib/hls.fixtures";
 import { completion, jsonResponse } from "./lib/labelFixtures";
 import { labelField } from "./lib/labelVerify";
 import { limiter } from "./lib/rateLimits";
@@ -1000,7 +1000,7 @@ it("shares a single research pass between independent docent and audio scripts",
   models([...facts, { text: asylum, sourceUrl: PAGE }]);
   await ensure();
   const researched = await artwork();
-  vi.stubEnv("OPENAI_API_KEY", "speech-test");
+  vi.stubEnv("SPEECHIFY_API_KEY", "speech-test");
   routes.unshift((url) =>
     url.href === TOKEN_FACTORY
       ? completion(
@@ -1019,10 +1019,8 @@ it("shares a single research pass between independent docent and audio scripts",
       : undefined,
   );
   routes.push((url) =>
-    url.href.includes("api.openai.com")
-      ? new Response(speechMp3(100), {
-          headers: { "Content-Type": "audio/mpeg" },
-        })
+    url.href.includes("api.speechify.ai")
+      ? speechResponse(speechChunk(speechMp3(100)) + speechEvent("speech.done"))
       : undefined,
   );
   const { as } = await seedDevice(t);

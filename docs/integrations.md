@@ -20,8 +20,8 @@ adapters and configured model IDs are the implementation source of truth.
   are [label.ts](../convex/label.ts), [docentSources.ts](../convex/lib/docentSources.ts)
   and [exhibitionRefresh.ts](../convex/exhibitionRefresh.ts). Search results propose
   evidence; an image URL alone does not establish artwork identity or rights.
-- OpenAI supplies narration speech and shared-text moderation. The privacy policy
-  describes both as AI services without naming OpenAI. Provider failures must preserve
+- Speechify supplies narration speech and OpenAI shared-text moderation. The privacy
+  policy describes both as AI services without naming them. Provider failures must preserve
   retry and moderation behavior without exposing content or credentials in diagnostics.
 
 Changes to providers, models, endpoints, environment variables, or request paths

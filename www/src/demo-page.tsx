@@ -122,7 +122,7 @@ export function DemoPage() {
               <b>Listen.</b> Turn your sound on and tap Play audio guide. The audio plays from this page.{" "}
               <span className="quiet">
                 Nemotron 3.5 Super VL writes the guide, the backend checks each sentence&rsquo;s evidence word for word,
-                and an OpenAI voice reads it.
+                and a Speechify voice reads it.
               </span>
             </p>
           </li>

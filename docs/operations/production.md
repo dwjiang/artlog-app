@@ -27,9 +27,9 @@ Without them, deletion still completes and Sentry reports `apple_unconfigured`
 under `accounts.revoke_apple`.
 
 Authentication uses independent `JWT_PRIVATE_KEY` and `JWKS`. Runtime providers
-require `NEBIUS_API_KEY`, `TAVILY_API_KEY`, and `OPENAI_API_KEY`. Without the OpenAI
-key, narration reports `narration_not_configured`; shared-text moderation uses
-its local fallback. Configure provider call/credit caps for the deployment.
+require `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `SPEECHIFY_API_KEY`, and `OPENAI_API_KEY`.
+Without the Speechify key, narration reports `narration_not_configured`; without the
+OpenAI key, shared-text moderation uses its local fallback. Configure provider call/credit caps for the deployment.
 
 Search requires `PINECONE_API_KEY` and `PINECONE_INDEX_HOST`; private file storage
 requires `R2_BUCKET`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, and

@@ -7,7 +7,7 @@ import { api, internal } from "./_generated/api";
 import * as docent from "./docent";
 import { patchArtworkContent } from "./lib/artworkContent";
 import { fileStorage } from "./lib/fileStorage";
-import { FRAME_BYTES, speechMp3 } from "./lib/hls.fixtures";
+import { FRAME_BYTES, speechChunk, speechEvent, speechMp3, speechResponse } from "./lib/hls.fixtures";
 import { completion as chat, jsonResponse } from "./lib/labelFixtures";
 import { r2 } from "./lib/r2";
 import { readSpend, seedArtworkWithObject, seedDevice } from "./lib/testFactories";
@@ -33,9 +33,10 @@ const script = guideBodyFixture.map(({ sentence, factIds }) => ({
 }));
 // Six seconds of speech: segments of 2.016, 2.016 and 1.968 seconds.
 const spokenBytes = speechMp3(250);
-const speech = (body: BodyInit = spokenBytes) => new Response(body, { headers: { "Content-Type": "audio/mpeg" } });
+const speech = () => speechResponse(speechChunk(spokenBytes) + speechEvent("speech.done"));
+const encoder = new TextEncoder();
 // Speech that pauses after its first segment until released, then finishes or drops the connection.
-function heldSpeech(ending: "finish" | "fail" = "finish", firstFrames = 100) {
+function heldSpeech(ending: "finish" | "fail" | "truncated" | "provider error" = "finish", firstFrames = 100) {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   let pulls = 0;
@@ -44,7 +45,9 @@ function heldSpeech(ending: "finish" | "fail" = "finish", firstFrames = 100) {
     cancel,
     async pull(controller) {
       if (pulls++ === 0) {
-        controller.enqueue(spokenBytes.subarray(0, firstFrames * FRAME_BYTES));
+        const first = encoder.encode(speechChunk(spokenBytes.subarray(0, firstFrames * FRAME_BYTES)));
+        controller.enqueue(first.subarray(0, 100));
+        controller.enqueue(first.subarray(100));
         return;
       }
       await held;
@@ -52,11 +55,17 @@ function heldSpeech(ending: "finish" | "fail" = "finish", firstFrames = 100) {
         controller.error(new Error("Connection reset"));
         return;
       }
-      controller.enqueue(spokenBytes.subarray(firstFrames * FRAME_BYTES));
+      if (ending === "finish") {
+        const audio = speechChunk(spokenBytes.subarray(firstFrames * FRAME_BYTES));
+        const marks = speechEvent("speech.chunk", { speech_marks: [{ type: "word", value: "lilies" }] });
+        controller.enqueue(encoder.encode(audio + marks + speechEvent("speech.done")));
+      } else if (ending === "provider error") {
+        controller.enqueue(encoder.encode(speechEvent("speech.error", { error: { code: "upstream_failure" } })));
+      }
       controller.close();
     },
   });
-  return { response: speech(body), release, cancel };
+  return { response: speechResponse(body), release, cancel };
 }
 const path = (uri: string) => new URL(uri).pathname + new URL(uri).search;
 const completion = (value = script) =>
@@ -86,7 +95,7 @@ async function setup({ researched = true } = {}) {
     ),
   );
   vi.stubEnv("CONVEX_SITE_URL", "https://test.convex.site");
-  vi.stubEnv("OPENAI_API_KEY", "test-only-secret");
+  vi.stubEnv("SPEECHIFY_API_KEY", "test-only-secret");
   vi.stubEnv("NEBIUS_API_KEY", "test-nebius-secret");
   const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) =>
     url.includes("tokenfactory") ? completion() : speech(),
@@ -335,7 +344,7 @@ it("tells a first play there is no guide when its research finds nothing to cite
   expect((await as.query(api.artworks.enrichment, args))?.narrationAvailable).toBe(false);
 });
 
-it("streams Shimmer with the museum instructions as a live playlist, then shares the stored file across devices", async () => {
+it("streams Harper with the name pronunciations as a live playlist, then shares the stored file across devices", async () => {
   const { t, as, args, artworkId, fetcher, rows, files } = await setup();
   const held = heldSpeech();
   fetcher.mockResolvedValueOnce(completion());
@@ -371,12 +380,13 @@ it("streams Shimmer with the museum instructions as a live playlist, then shares
   expect(fetcher).toHaveBeenCalledTimes(2);
   const options = (fetcher.mock.calls[1] as unknown as [string, RequestInit])[1];
   expect(JSON.parse(options.body as string)).toMatchObject({
-    voice: "shimmer",
-    model: "gpt-4o-mini-tts-2025-12-15",
+    voice_id: "harper_32",
+    model: "simba-3.5",
     input: guideFixture.map((line) => line.sentence).join(" "),
-    response_format: "mp3",
+    output_format: "mp3_24000_128",
   });
-  expect(JSON.parse(options.body as string).instructions).toContain("museum guide");
+  expect(fetcher.mock.calls[1][0]).toBe("https://api.speechify.ai/v1/audio/stream/with-timestamps");
+  expect(JSON.parse(options.body as string).pronunciations).toContainEqual({ text: "Gauguin", ipa: "ɡ oʊ ɡ ˈæ n" });
   const authoring = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
   expect(authoring.model).toBe(GUIDE_MODEL);
   // Source names and URLs never reach the writer.
@@ -627,10 +637,10 @@ it.each(["first byte", "stream idle"])("reports a speech %s timeout and releases
         init?.signal?.addEventListener("abort", () => reject(aborted()));
       });
     }
-    return speech(
+    return speechResponse(
       new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(spokenBytes.subarray(0, 100 * FRAME_BYTES));
+          controller.enqueue(encoder.encode(speechChunk(spokenBytes.subarray(0, 100 * FRAME_BYTES))));
           init?.signal?.addEventListener("abort", () => controller.error(aborted()));
         },
       }),
@@ -713,6 +723,34 @@ it("settles pending uploads before releasing a failed speech stream's claim", as
   }
   expect((await rows())[0].claim).toBeUndefined();
   expect((await rows())[0].segments).toBeUndefined();
+});
+
+it.each([
+  ["truncated", "truncated"],
+  ["provider error", "bad_response"],
+] as const)("discards a %s stream and retries only speech", async (ending, reason) => {
+  const { t, as, args, fetcher, rows, render } = await setup();
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  const held = heldSpeech(ending);
+  fetcher
+    .mockResolvedValueOnce(completion())
+    .mockResolvedValueOnce(held.response)
+    .mockResolvedValueOnce(new Response("{}"));
+  const live = await as.action(api.narration.render, args);
+  held.release();
+  await t.finishInProgressScheduledFunctions();
+  const [entry] = await rows();
+  expect(entry.storageId).toBeUndefined();
+  expect(entry.claim).toBeUndefined();
+  expect((await t.fetch(path(live.uri))).status).toBe(404);
+  const report = fetcher.mock.calls.find(([url]) => url.includes("ingest.sentry.io"));
+  expect(JSON.parse(String(report?.[1]?.body).split("\n")[2]).tags).toMatchObject({
+    operation: "narration.speak",
+    error_code: "narration_provider_failed",
+    reason,
+  });
+  expect((await render()).renderId).not.toBe(live.renderId);
+  expect(fetcher.mock.calls.filter(([url]) => url.includes("tokenfactory"))).toHaveLength(1);
 });
 
 it("keeps cut-off speech private for a day, then deletes unreported segments", async () => {
@@ -1054,7 +1092,7 @@ it("keeps counting failed scripts for the same research across a play whose writ
 
 it("reports a missing speech key to Sentry and releases the claim before spending", async () => {
   const { as, args, fetcher, rows } = await setup();
-  vi.stubEnv("OPENAI_API_KEY", "");
+  vi.stubEnv("SPEECHIFY_API_KEY", "");
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "narration_not_configured" },

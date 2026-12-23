@@ -12,7 +12,7 @@ export const GUIDE_SECTION_TITLES: Record<GuideSection, string> = {
 // with a pause after each spoken stop.
 const PAUSE_WEIGHT = 14;
 // Estimated weighted characters per second, including pauses, while the audio's duration is unknown.
-const WEIGHT_PER_SECOND = 16.2;
+const WEIGHT_PER_SECOND = 19;
 const SPOKEN_STOP = /[.!?…]+["'”’)]*(?=\s|$)/g;
 
 export type GuideTimeline = {
