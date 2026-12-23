@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionCtx } from "../_generated/server";
 import { articDescription } from "./artic";
@@ -221,6 +221,117 @@ it("searches the verified owner's sites and accepts its artwork even outside the
   expect(sourceScore("https://museum.example.evil.test/work/1", ["museum.example"])).toBeNull();
 });
 
+describe("a museum's own audio guide", () => {
+  const script = "Look at the lively brushwork, which conveys the rush of the wind and the heat of the afternoon.";
+  const short = "Look at the luminous sky above the wheat field.";
+  const label = "Cypresses gained ground in his work by late June, when he gave them a series of their own. ";
+  const page = (overview: string) =>
+    `## Overview\n\n${overview}\n\n## Audio\n\n# 133. Painting\n\n${short}\n\n${script}\n\n## More Artwork\n\n${"Other works in the collection. ".repeat(60)}`;
+  const read = async (overview: string) => {
+    vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_429" }));
+    vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [found(pageUrl, page(overview))] });
+    return (await gatherSources({} as ActionCtx, input)).sources[0].text;
+  };
+
+  it("is not retold when the rest of the research says enough", async () => {
+    const text = await read(label.repeat(20));
+    expect(text).toContain("Cypresses gained ground");
+    expect(text).not.toContain(script);
+    expect(text).not.toContain(short);
+    expect(text).not.toContain("133. Painting");
+    expect(text).toContain("More Artwork");
+  });
+
+  it("is used when it is all there is, so the work still gets a story", async () => {
+    const text = await read("Oil on canvas.");
+    expect(text).toContain(script);
+    expect(text).toContain(short);
+  });
+
+  it.each(["Audio", "\n  Audio <em>Guide</em>\n", "<div>Audio Guide</div>"])(
+    "recognizes the audio heading %s in directly fetched HTML and preserves the following section",
+    async (title) => {
+      vi.mocked(fetchVenuePage).mockResolvedValue({
+        url: pageUrl,
+        html: `<main><h2>Overview</h2><p>${label.repeat(20)}</p><h2>${title}</h2><p>${short}</p><p>${script}</p><h2>Provenance</h2></main>`,
+      });
+      vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
+      const { sources } = await gatherSources({} as ActionCtx, input);
+      expect(sources[0].text).toBe(`Overview\n${label.repeat(20).trim()}\nProvenance`);
+    },
+  );
+
+  it.each([script, script.replace("brushwork", "BRUSHWORK").replace("the rush", "the   rush")])(
+    "removes only long copies on a different page: %s",
+    async (copy) => {
+      vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
+      const essay = "https://www.metmuseum.org/essays/painting";
+      vi.mocked(searchWithCredit).mockResolvedValue({
+        images: [],
+        results: [found(pageUrl, page(label.repeat(20))), found(essay, `[Painting](${pageUrl})\n${short}\n${copy}`)],
+      });
+      const { sources } = await gatherSources({} as ActionCtx, input);
+      expect(sources.find(({ url }) => url === essay)?.text).toBe(`Painting\n${short}`);
+    },
+  );
+
+  it.each([`[Painting](${pageUrl})`, "Painting by Artist. Accession 1987.1."])(
+    "does not count a catalogue essay whose only identifying evidence is in the recording: %s",
+    async (evidence) => {
+      const essay = "https://www.metmuseum.org/essays/other";
+      vi.mocked(fetchVenuePage).mockResolvedValue({ url: pageUrl, html: `<main>${label.repeat(20)}</main>` });
+      vi.mocked(searchWithCredit).mockResolvedValue({
+        images: [],
+        results: [found(essay, `${"This essay describes a different painting. ".repeat(40)}\n\n## Audio\n${evidence}`)],
+      });
+      const { sources } = await gatherSources({} as ActionCtx, { ...input, accession: "1987.1" });
+      expect(sources.map(({ url }) => url)).toEqual([pageUrl]);
+    },
+  );
+
+  it("rechecks links in copied lines before counting an essay toward the cutoff", async () => {
+    const essay = "https://www.metmuseum.org/essays/other";
+    vi.mocked(fetchVenuePage).mockResolvedValue({
+      url: pageUrl,
+      html: `<main><p>Oil on canvas.</p><h2>Audio</h2><p>${script}</p></main>`,
+    });
+    vi.mocked(searchWithCredit).mockResolvedValue({
+      images: [],
+      results: [found(essay, `${label.repeat(20)}\n[${script}](${pageUrl})`)],
+    });
+    const { sources } = await gatherSources({} as ActionCtx, input);
+    expect(sources.find(({ url }) => url === pageUrl)?.text).toContain(script);
+  });
+
+  it.each(["unrelated", "shorter copy"])("ignores a transcript on a discarded %s result", async (kind) => {
+    const html = `<main><p>${label.repeat(20)}</p><p>${script}</p></main>`;
+    vi.mocked(fetchVenuePage).mockResolvedValue({ url: pageUrl, html });
+    const url = kind === "unrelated" ? "https://www.tate.org.uk/art/1" : pageUrl;
+    vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [found(url, `## Audio\n${script}`)] });
+    const { sources } = await gatherSources({} as ActionCtx, input);
+    expect(sources).toHaveLength(1);
+    expect(sources[0].text).toContain(script);
+  });
+
+  it("keeps the guide when only a pending reference has enough prose", async () => {
+    const url = "https://auction.example/lot/1";
+    vi.mocked(getEntity).mockResolvedValue({
+      id: "Q1",
+      claims: { P170: [{ references: [{ snaks: { P854: [{ datavalue: { value: url } }] } }] }] },
+    });
+    vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
+    vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [found(pageUrl, page("Oil on canvas."))] });
+    vi.mocked(extractWithCredit).mockResolvedValueOnce({
+      results: [{ url, text: "Another work sold at auction. ".repeat(50) }],
+      failures: 0,
+    });
+    const artwork = { ...input.artwork, wikidataId: "Q1" };
+    const { sources } = await gatherSources({} as ActionCtx, { ...input, artwork });
+    expect(referenceReviewInput(sources, artwork).references).toHaveLength(1);
+    expect(sources.find(({ url }) => url === pageUrl)?.text).toContain(script);
+  });
+});
+
 it("makes one accession fallback for thin research and accepts an owner essay without a hyperlink", async () => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   const url = "https://www.sfmoma.org/essay/harbor";
@@ -274,6 +385,25 @@ it("retains accepted evidence when the optional fallback is capped or unavailabl
 
 const webUrl = "https://art.example/reviews/harbor";
 const webInput = { artwork: { title: "Harbor", artist: "Jane Painter", date: "1994" }, owner: null, webUrl };
+
+it.each([false, true])(
+  "rechecks a label page whose only matching caption is in the guide (other evidence=%s)",
+  async (other) => {
+    const caption = "Jane Painter, Harbor, 1994.";
+    const url = "https://www.moma.org/collection/works/1";
+    const otherUrl = "https://www.tate.org.uk/art/1";
+    const unrelated = "The other painting depicts the hills in southern France. ".repeat(30);
+    const matching = `${caption}\n${"Fishing boats are tied to the pier. ".repeat(40)}`;
+    vi.mocked(searchWithCredit).mockResolvedValue({
+      images: [],
+      results: [found(url, `${unrelated}\n## Audio\n${caption}`), ...(other ? [found(otherUrl, matching)] : [])],
+    });
+    const { sources } = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
+    expect(sources).toHaveLength(1);
+    expect(sources[0].text).toContain(caption);
+    expect(sources[0].url).toBe(other ? otherUrl : url);
+  },
+);
 
 it("keeps the actual collection record when the label URL lists the work only as related", async () => {
   const other = "https://www.artic.edu/artworks/123";

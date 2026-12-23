@@ -1,7 +1,9 @@
 import { ConvexError } from "convex/values";
 
-import { env } from "../_generated/server";
+import { internal } from "../_generated/api";
+import { type ActionCtx, env } from "../_generated/server";
 import { fetchText, userAgent } from "./politeFetch";
+import { reserveSpend } from "./spend";
 import { tokenFactoryDiagnostics } from "./tokenFactoryDiagnostics";
 
 const BASE_URL = "https://api.tokenfactory.nebius.com/v1";
@@ -12,12 +14,17 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 export type ChatJsonRequest<T> = {
   model: string;
   system: string;
+  /** Finished exchanges shown as earlier turns, for work the model learns better from than from rules. */
+  examples?: readonly { user: string; assistant: string }[];
   user: string;
   schemaName: string;
   schema: Record<string, unknown>;
   maxTokens: number;
   parse: (value: unknown) => T | null;
   timeoutMs?: number;
+  signal?: AbortSignal;
+  /** Zero unless the caller wants drafts that differ from one another. */
+  temperature?: number;
 };
 
 export type TokenUsage = { promptTokens: number; completionTokens: number };
@@ -25,6 +32,20 @@ export type TokenUsage = { promptTokens: number; completionTokens: number };
 // `calls` counts every request sent, including the retry, for spend reconciliation; `usage` is what
 // the provider reported for the request that answered.
 export type ChatJsonResponse<T> = { value: T; calls: number; usage?: TokenUsage };
+
+// Each request may retry once. Count on dispatch so a cancelled round still pays for in-flight work.
+export async function reserveChat(ctx: ActionCtx, requests: number) {
+  const reserved = 2 * requests;
+  const day = await reserveSpend(ctx, "tokenFactory", reserved);
+  let actual = 0;
+  return {
+    async ask<T>(request: ChatJsonRequest<T>): Promise<T> {
+      const response = await chatJson(request, () => actual++);
+      return response.value;
+    },
+    reconcile: () => ctx.runMutation(internal.spend.reconcile, { kind: "tokenFactory", day, reserved, actual }),
+  };
+}
 
 export function retryDelayMs(retryAfter: string | null, now = Date.now()): number {
   if (retryAfter) {
@@ -38,6 +59,19 @@ export function retryDelayMs(retryAfter: string | null, now = Date.now()): numbe
     }
   }
   return 1000;
+}
+
+async function waitForRetry(delay: number, signal?: AbortSignal) {
+  if (signal?.aborted) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(finish, delay);
+    function finish() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal?.addEventListener("abort", finish);
+  });
 }
 
 // `schema` names the call that failed, so a report tells a fact sheet from a review or a guide.
@@ -92,11 +126,20 @@ function parseCompletion<T>(
   return parsed;
 }
 
-export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJsonResponse<T>> {
+export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () => void): Promise<ChatJsonResponse<T>> {
   const apiKey = env.NEBIUS_API_KEY;
   if (!apiKey) throw new ConvexError({ code: "model_unconfigured", calls: 0 });
+  const messages = [
+    { role: "system", content: request.system },
+    ...(request.examples ?? []).flatMap(({ user, assistant }) => [
+      { role: "user", content: user },
+      { role: "assistant", content: assistant },
+    ]),
+    { role: "user", content: request.user },
+  ];
   const init: RequestInit = {
     method: "POST",
+    signal: request.signal,
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -105,10 +148,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
     },
     body: JSON.stringify({
       model: request.model,
-      messages: [
-        { role: "system", content: request.system },
-        { role: "user", content: request.user },
-      ],
+      messages,
       response_format: {
         type: "json_schema",
         json_schema: {
@@ -117,7 +157,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
           schema: request.schema,
         },
       },
-      temperature: 0,
+      temperature: request.temperature ?? 0,
       max_tokens: request.maxTokens,
       // Every task runs without reasoning; with a strict schema it is faster and no less grounded.
       chat_template_kwargs: { enable_thinking: false },
@@ -126,12 +166,14 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
   let calls = 0;
   let previousHttpStatus: number | undefined;
   for (;;) {
+    if (request.signal?.aborted) throw new Error("Model request cancelled");
+    onAttempt?.();
     calls++;
     const started = Date.now();
     const diagnostics = (stage: string) => ({
       model: request.model,
       maxTokens: request.maxTokens,
-      inputChars: request.system.length + request.user.length,
+      inputChars: messages.reduce((total, { content }) => total + content.length, 0),
       timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       elapsedMs: Date.now() - started,
       stage,
@@ -152,7 +194,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJson
     if (page.status === 429 || page.status >= 500) {
       if (calls < 2) {
         previousHttpStatus = page.status;
-        await new Promise((resolve) => setTimeout(resolve, retryDelayMs(page.headers.get("retry-after"))));
+        await waitForRetry(retryDelayMs(page.headers.get("retry-after")), request.signal);
         continue;
       }
       throw modelError(`http_${page.status}`, calls, request.schemaName, diagnostics("http"));

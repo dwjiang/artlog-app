@@ -1,12 +1,8 @@
 import {
   citeQuotedFacts,
-  fitWordCap,
   guideBodyProblems,
   guideOpening,
-  GUIDE_SECTIONS,
   guideResearch,
-  guideSchema,
-  guideShape,
   guideWordFloor,
   narratable,
   normalizePassage,
@@ -397,6 +393,14 @@ it("narrates only research with two prose facts and twenty-five words of them", 
     ]),
   ).toBe(true);
   expect(narratable([fact("A short caption of six words."), fact("Another short caption of six words.")])).toBe(false);
+  // What the picture shows is no substitute for knowing something about the picture.
+  const own = fact("Seascene with boat listing amidst wild waves, 3 figures on the deck.");
+  const story = {
+    text: "The ship left Liverpool in October and was never seen again by anyone ashore.",
+    background: true,
+  };
+  expect(narratable([own, story, story])).toBe(false);
+  expect(narratable([own, own, own, story])).toBe(true);
 });
 
 it("never speaks a Wikidata id as a title or artist", () => {
@@ -469,24 +473,6 @@ it.each(["", "        ", "\t \n\r"])("rejects a guide containing a blank sentenc
   const lines = parseGuideLines(sectionedGuide(script))!;
   const body = lines.map(({ sentence, fact_ids, section }) => ({ sentence, factIds: fact_ids, section }));
   expect(validateGuide([guideFixture[0], ...body], ids, openingFixture)).toBeNull();
-});
-
-it("fits an overlong stop to the word cap by dropping its last story, then look, sentences down to each minimum", () => {
-  const line = (section: "hook" | "look" | "story" | "takeaway", words = 20) => ({
-    sentence: `${"word ".repeat(words - 1)}end.`,
-    section,
-  });
-  const lines = (looks: number, stories: number, words = 20) => [
-    line("hook", words),
-    ...Array.from({ length: looks }, () => line("look", words)),
-    ...Array.from({ length: stories }, () => line("story", words)),
-    line("takeaway", words),
-  ];
-  // Fifteen facts ask for the full shape: at least two look and six story sentences.
-  expect(fitWordCap(lines(3, 7), 15)).toEqual(lines(3, 6));
-  expect(fitWordCap(lines(4, 6), 15)).toEqual(lines(3, 6));
-  expect(fitWordCap(lines(2, 6), 15)).toEqual(lines(2, 6));
-  expect(fitWordCap(lines(2, 6, 30), 15)).toEqual(lines(2, 6, 30));
 });
 
 it("gives the guide only prose research, never catalogue lines", () => {
@@ -574,51 +560,4 @@ it("keeps an editor's insertion inside a quote but not a citation", () => {
   expect(validateGuideBody(quoted("He called it ‘my [most] beautiful canvas.’"), richIds)).toHaveLength(7);
   expect(validateGuideBody(quoted("The garden [f1] appears twice."), richIds)).toBeNull();
   expect(validateGuideBody(quoted("The garden [citation needed] appears twice."), richIds)).toBeNull();
-});
-
-it("shapes the stop to its research: about two sentences a fact, the full shape from eight facts", () => {
-  const sizes = (factCount: number) => {
-    const shape = guideShape(factCount);
-    return GUIDE_SECTIONS.map((section) => shape[section]);
-  };
-  expect(sizes(2)).toEqual([
-    [1, 1],
-    [1, 2],
-    [1, 2],
-    [1, 1],
-  ]);
-  expect(sizes(4)).toEqual([
-    [1, 2],
-    [2, 4],
-    [2, 4],
-    [1, 2],
-  ]);
-  expect(sizes(7)).toEqual([
-    [1, 2],
-    [2, 4],
-    [5, 7],
-    [1, 2],
-  ]);
-  expect(sizes(8)).toEqual([
-    [1, 2],
-    [2, 4],
-    [6, 7],
-    [1, 2],
-  ]);
-});
-
-it("asks for the thread and quote first, then short hook, look, story and takeaway sentences citing real facts", () => {
-  const full = guideSchema([...richIds]);
-  const thin = guideSchema([...ids]);
-  expect(Object.keys(full.properties)).toEqual(["thread", "quote", "hook", "look", "story", "takeaway"]);
-  expect(full.required).toEqual(["thread", "quote", "hook", "look", "story", "takeaway"]);
-  expect(full.properties.story.minItems).toBe(6);
-  expect([thin.properties.story.minItems, thin.properties.story.maxItems]).toEqual([1, 2]);
-  expect(thin.properties.story.items.properties.fact_ids.items.enum).toEqual(["f1", "f2"]);
-  expect(thin.properties.quote.anyOf[0].properties?.fact_id.enum).toEqual(["f1", "f2"]);
-  const relaxed = guideSchema([...richIds], { relaxed: true });
-  expect(GUIDE_SECTIONS.map((section) => relaxed.properties[section].minItems)).toEqual([1, 1, 1, 1]);
-  expect(relaxed.properties.story.maxItems).toBe(full.properties.story.maxItems);
-  expect(full.properties.look.items.properties.sentence.maxLength).toBe(140);
-  expect(full.properties.hook.items.properties.sentence.maxLength).toBe(170);
 });

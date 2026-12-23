@@ -41,12 +41,16 @@ export async function fetchText(
   options: { timeoutMs: number; maxBytes: number },
 ): Promise<FetchedText> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) abort();
+  else init.signal?.addEventListener("abort", abort);
+  const timer = setTimeout(abort, options.timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     const body = await readBody(response, options.maxBytes);
     return { status: response.status, headers: response.headers, body };
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener("abort", abort);
   }
 }

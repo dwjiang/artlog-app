@@ -196,13 +196,19 @@ const BLOCKS = new Set([
 
 // Inline tags join without a space so a quoted sentence reads as it does on the page, and each block, such as a
 // label-value row, stays on its own line. The parser decodes every entity.
-function readable(nodes: HtmlNode[], lines: string[]): void {
+function readable(nodes: HtmlNode[], lines: string[], markHeadings: boolean): void {
   for (const node of nodes) {
     if (node.nodeName === "#text") lines[lines.length - 1] += (node as DefaultTreeAdapterTypes.TextNode).value;
     if (!("tagName" in node) || SKIPPED.has(node.tagName)) continue;
+    if (markHeadings && /^h[1-6]$/.test(node.tagName)) {
+      const title = [""];
+      readable(node.childNodes, title, false);
+      lines.push("#".repeat(Number(node.tagName[1])) + " " + title.join(" "), "");
+      continue;
+    }
     const block = BLOCKS.has(node.tagName);
     if (block) lines.push("");
-    readable(node.tagName === "template" ? [] : node.childNodes, lines);
+    readable(node.tagName === "template" ? [] : node.childNodes, lines, markHeadings);
     if (block) lines.push("");
   }
 }
@@ -218,11 +224,11 @@ function find(nodes: HtmlNode[], tags: readonly string[]): DefaultTreeAdapterTyp
 }
 
 // Readable page text for the fact-sheet model: the main content region without site chrome.
-export function pageText(html: string, maxChars = 6000): string {
+export function pageText(html: string, maxChars = 6000, markHeadings = false): string {
   const document = parse(html);
   const region = find(document.childNodes, ["main", "article"]) ?? find(document.childNodes, ["body"]);
   const lines = [""];
-  readable(region ? region.childNodes : document.childNodes, lines);
+  readable(region ? region.childNodes : document.childNodes, lines, markHeadings);
   return lines
     .map((line) => line.replaceAll(/\s+/g, " ").trim())
     .filter(Boolean)

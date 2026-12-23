@@ -54,10 +54,11 @@ what you saw.
 3. **Research the work once.** The first time anyone opens a painting, Tavily finds the museum's
    page and other sources, and Nemotron pulls out facts with quotes. A second Nemotron model
    writes the short story using only those facts. The result is saved for everyone after.
-4. **Write and speak the audio guide.** When you tap Listen, Nemotron writes a short guide from
-   the same research: what to look at, the strongest story, and a takeaway. Every sentence must
-   point to the evidence it came from, and the backend checks that evidence word for word. A
-   Speechify voice reads the guide, and the player says the voice is AI-generated.
+4. **Write and speak the audio guide.** When you tap Listen, Nemotron writes several short drafts
+   from the same research: what to look at, the strongest story, and a takeaway. Every passage must
+   point to the evidence it came from, and the backend checks that evidence word for word. Nemotron
+   then checks each draft against the research, unsupported sentences are dropped, and the best
+   draft is kept. A Speechify voice reads it, and the player says the voice is AI-generated.
 5. **Keep shared content clean.** Nemotron screens label text and contributions before they
    reach a screen or the shared catalog. Comments, visit reflections and bios are checked by
    OpenAI's moderation before others see them.
@@ -91,8 +92,8 @@ against fingerprints taken on a real iPhone.
   listings and for writing the audio guide, and Lightning for quick writing and screening.
   Moving a job to another model means changing one model ID.
 - **Answers the app can check.** Strict JSON-schema output means every answer arrives in a fixed
-  shape. Artlog drops any story sentence that doesn't cite a real fact and retries an audio guide
-  whose evidence doesn't match the research.
+  shape. Artlog drops any story sentence that doesn't cite a real fact and discards an audio-guide
+  draft whose evidence doesn't match the research.
 - **Comparing models side by side.** The same test sets ran against several candidate models
   through one endpoint ([model comparisons](scripts/evals/token-factory/README.md)). On 25 real
   wall labels, Nemotron 3.5 Super VL got both title and artist right on 22. Two misses came from

@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 from html import unescape
-from typing import NotRequired, TypedDict
+from typing import NamedTuple, NotRequired, TypedDict
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
 import httpx
@@ -140,6 +140,92 @@ def links_to_artwork(text: str, page_url: str, anchors: set[str]) -> bool:
     return False
 
 
+# Mirrors AUDIO_HEADING in convex/lib/textMatch.ts.
+AUDIO_HEADING = re.compile(r"^#{1,6}[ \t]+audio(?:[ \t]+(?:guide|tour))?[ \t]*$", re.IGNORECASE)
+RECORDING_SUBTITLE = re.compile(
+    r"^##[ \t]+(?:Gallery[ \t]+\d+\b|.+,[ \t]+(?:ca\.?[ \t]+)?\d{3,4}\b)", re.IGNORECASE
+)
+
+
+def split_audio_guide(text: str) -> tuple[str, str]:
+    script, rest, audio_level = [], [], 0
+    after_recording_title = False
+    for line in text.splitlines():
+        # The Met nests a numbered h1 and sometimes a gallery or artist/date h2 inside Audio.
+        if heading := re.match(r"^(#{1,6})[ \t]+(#?\d+\.)?", line):
+            level = len(heading[1])
+            if AUDIO_HEADING.match(line):
+                audio_level = level
+            elif (
+                level <= audio_level
+                and not heading[2]
+                and not (after_recording_title and RECORDING_SUBTITLE.match(line))
+            ):
+                audio_level = 0
+        if line.strip():
+            after_recording_title = bool(heading and heading[2])
+        (script if audio_level else rest).append(line)
+    return "\n".join(script), "\n".join(rest)
+
+
+def before_related_works(text: str) -> str:
+    return re.split(
+        r"\b(?:related|more)\s+(?:artworks?|works?|objects?)\b",
+        text,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+
+
+class AudioSection(NamedTuple):
+    script: str
+    rest: str
+
+
+def drop_museum_script(
+    sources: list[SourceDoc],
+    audio: dict[str, AudioSection],
+    recheck: Callable[[str, str], bool] | None = None,
+) -> list[SourceDoc]:
+    """The sources without the museum's script, unless too little is left (convex/lib/docentSources.ts)."""
+    if not audio:
+        return sources
+    retained = [
+        source
+        for source in sources
+        if not recheck
+        or not (section := audio.get(source["url"]))
+        or recheck(source["url"], section.rest)
+    ]
+    copies = {
+        key
+        for source in retained
+        if not source.get("referenceUrl") or source.get("firstParty")
+        if (section := audio.get(source["url"]))
+        for line in section.script.split("\n")
+        if len(key := source_passage(line)) >= MIN_PASSAGE_CHARS
+    }
+    without = []
+    for source in retained:
+        section = audio.get(source["url"])
+        body = section.rest if section else source["text"]
+        text = "\n".join(line for line in body.split("\n") if source_passage(line) not in copies)
+        if text != body and recheck and not recheck(source["url"], text):
+            continue
+        without.append({**source, "text": text})
+    # A pending reference may describe a different work and disappear during review.
+    own = [
+        {**s, "text": before_related_works(s["text"])}
+        for s in without
+        if not s.get("referenceUrl") or s.get("firstParty")
+    ]
+    return sources if thin_research(own) else without
+
+
+def strip_headings(text: str) -> str:
+    return re.sub(r"^#{1,6}[ \t]+", "", text, flags=re.MULTILINE)
+
+
 # Search and reference pages as plain prose so verbatim copies match (convex/lib/docentSources.ts).
 def plain_markdown(text: str) -> str:
     # Footnote markers ("1916.[[1]](…#cite_note-1)", "[2]", "[citation needed]") sit inside sentences
@@ -152,7 +238,7 @@ def plain_markdown(text: str) -> str:
     )
     text = re.sub(r"!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)", "", text)
     text = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)
-    text = re.sub(r"^#{1,6}[ \t]+", "", text, flags=re.MULTILINE)
+    text = strip_headings(text)
     text = re.sub(r"(\*{1,3})(?=\S)([^*\n]+?)(?<=\S)\1", r"\2", text)
     text = re.sub(r"(?<![\w_])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\w_])", r"\2", text)
     return re.sub(r"\n{3,}", "\n\n", text)
@@ -294,7 +380,7 @@ BLOCKS = [
 ]
 
 
-def page_text(html: str) -> str:
+def page_text(html: str, *, mark_headings=False) -> str:
     soup = BeautifulSoup(html, "html.parser")
     # Site chrome, scripts and footnote markers ("Water Lilies<sup>3</sup>") are not readable text.
     for element in soup.select(
@@ -304,7 +390,11 @@ def page_text(html: str) -> str:
     body = soup.find("main") or soup.find("article") or soup.find("body") or soup
     for br in body.find_all("br"):
         br.replace_with("\n")
-    for block in body.find_all(BLOCKS):
+    # Process nested blocks before collapsing a heading replaces its children.
+    for block in reversed(body.find_all(BLOCKS)):
+        if mark_headings and re.fullmatch("h[1-6]", block.name):
+            title = " ".join(block.get_text().split())
+            block.string = "#" * int(block.name[1]) + " " + title
         block.insert_before("\n")
         block.insert_after("\n")
     # Inline tags join without a space so a quoted sentence reads as it does on the page.
@@ -492,7 +582,23 @@ class SourceGatherer:
         references = []
         commons_file = None
 
-        def add(url, label, text, score=None, *, first_party=False):
+        audio: dict[str, AudioSection] = {}
+        linked_lines: dict[str, set[str]] = {}
+
+        def read_page(raw, *, title="", html=False):
+            content = page_text(raw, mark_headings=True) if html else raw
+            clean = strip_headings if html else plain_markdown
+            plain = clean(content)
+            text = f"{title}\n{plain}".strip()[:MAX_CHARS].rstrip()
+            script, rest = split_audio_guide(content)
+            section = (
+                AudioSection(clean(script), f"{title}\n{clean(rest)}".strip()[:MAX_CHARS])
+                if script
+                else None
+            )
+            return plain, text, section, rest
+
+        def add(url, label, text, score=None, *, first_party=False, section=None, links=None):
             score = source_score(url, owner_hosts) if score is None else score
             # One source per page, whatever language or tracking parameter search found it under.
             key = source_identity(url)
@@ -511,6 +617,15 @@ class SourceGatherer:
                 )
                 if first_party or (previous and previous.get("firstParty")):
                     sources[key]["firstParty"] = True
+                kept_url = sources[key]["url"]
+                if section:
+                    audio[kept_url] = section
+                else:
+                    audio.pop(kept_url, None)
+                if links is not None:
+                    linked_lines[kept_url] = links
+                else:
+                    linked_lines.pop(kept_url, None)
 
         owner_object = collection_object(page_url) if page_url else None
         qid = artwork.get("wikidataId")
@@ -540,12 +655,14 @@ class SourceGatherer:
                 hosts = frozenset(owner_hosts)
                 response = self.http.get(page_url, allowed_hosts=hosts)
                 response.raise_for_status()
+                _, text, section, _ = read_page(response.text, html=True)
                 add(
                     str(response.url),
                     owner["name"],
-                    page_text(response.text),
+                    text,
                     score=1.0,
                     first_party=True,
+                    section=section,
                 )
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
                 # Museum bot protection (403, or 429 at the Met) refuses our fetcher but not the
@@ -642,6 +759,19 @@ class SourceGatherer:
                 unavailable(error)
                 log.warning("Art Institute API unavailable: %s", error)
 
+        def identified(url, text):
+            return identifies_owner_work(
+                text, url, artwork, context.get("accession"), titles, owner_hosts
+            )
+
+        def recheck(url, text):
+            links = linked_lines.get(url)
+            return (
+                links is None
+                or any(line.strip() in links for line in text.splitlines())
+                or identified(url, text)
+            )
+
         def search_sources(query, fallback=False):
             for result in self.search(query, admissible_domains(owner_hosts)):
                 url, content = result.get("url"), result.get("raw_content") or result.get("content")
@@ -663,22 +793,22 @@ class SourceGatherer:
                     and any(re.fullmatch(collection, anchor) for anchor in anchors)
                 ):
                     continue
-                plain = plain_markdown(content)
-                if (
-                    (anchors or fallback)
-                    and identity not in anchors
-                    and not (
-                        about_work(url, result.get("title") or "", titles, artwork["artist"])
-                        and (
-                            links_to_artwork(content, url, anchors)
-                            or identifies_owner_work(
-                                plain, url, artwork, context.get("accession"), titles, owner_hosts
-                            )
-                        )
-                    )
-                ):
-                    continue
-                add(url, host(url), f"{result.get('title', '')}\n{plain}")
+                title = result.get("title") or ""
+                plain, text, section, rest = read_page(content, title=title)
+                links = None
+                if (anchors or fallback) and identity not in anchors:
+                    if not about_work(url, title, titles, artwork["artist"]):
+                        continue
+                    if not links_to_artwork(content, url, anchors) and not identified(url, plain):
+                        continue
+                    # Markdown cleanup removes URLs. Only links in surviving lines still count.
+                    links = {
+                        plain_markdown(line).strip()
+                        for line in rest.splitlines()
+                        if links_to_artwork(line, url, anchors)
+                    }
+                    links.discard("")
+                add(url, host(url), text, section=section, links=links)
 
         def quoted(value):
             return '"' + value.replace('"', "") + '"'
@@ -718,9 +848,18 @@ class SourceGatherer:
                     unavailable(blocked_owner_page)
                 for result in results:
                     text = result.get("raw_content")
-                    text = plain_markdown(text).strip() if isinstance(text, str) else ""
+                    if not isinstance(text, str):
+                        continue
+                    _, text, section, _ = read_page(text)
                     if len(text) >= 80:
-                        add(blocked_owner_page, owner["name"], text, score=1.0, first_party=True)
+                        add(
+                            blocked_owner_page,
+                            owner["name"],
+                            text,
+                            score=1.0,
+                            first_party=True,
+                            section=section,
+                        )
             except (httpx.HTTPError, RuntimeError, ValueError) as error:
                 unavailable(error)
                 log.warning("Owner page extraction unavailable: %s", error)
@@ -752,7 +891,9 @@ class SourceGatherer:
                 for result in results:
                     reference = selected.get(result.get("url"))
                     text = result.get("raw_content")
-                    text = plain_markdown(text).strip() if isinstance(text, str) else ""
+                    if not isinstance(text, str):
+                        continue
+                    _, text, section, _ = read_page(text)
                     if reference and len(text) >= 80:
                         cited = SCORES["domains"]["wikidata.org"]
                         own = source_score(reference["url"], owner_hosts)
@@ -762,12 +903,15 @@ class SourceGatherer:
                             # A citation vouches for identity, not for quality: a cited auction
                             # listing keeps its own low score.
                             "score": min(cited, cited if own is None else own),
-                            "text": text[:MAX_CHARS],
+                            "text": text,
                         }
+                        if section:
+                            audio[reference["url"]] = section
             except (httpx.HTTPError, RuntimeError, ValueError) as error:
                 unavailable(error)
                 log.warning("Reference extraction unavailable: %s", error)
         ordered = sorted(sources.values(), key=lambda s: -s["score"])
+        ordered = drop_museum_script(ordered, audio, recheck)
         # References retain their per-page limit until review without consuming catalogue space.
         catalogue = trim_sources([s for s in ordered if not s.get("referenceUrl")])
         return sorted(

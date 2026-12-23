@@ -1,6 +1,6 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
-import { isCatalogueLine } from "../shared/audio/guide";
+import { guideResearch, narratable, THIN_RESEARCH_FACTS } from "../shared/audio/guide";
 import { matchingWebUrl } from "../shared/label/web-page";
 import referenceReview from "../shared/sources/reference-review.json";
 import { internal } from "./_generated/api";
@@ -10,6 +10,8 @@ import { internalMutation, mutation } from "./functions";
 import { patchArtworkContent, readArtworkContent, type ArtworkContentFields } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
 import {
+  BACKGROUND_PROMPT,
+  BACKGROUND_SCHEMA,
   DOCENT_MAX_TOKENS,
   DOCENT_PROMPT,
   docentSchema,
@@ -20,12 +22,17 @@ import {
   factSheetSchema,
   factSheetUser,
   factsPerSource,
+  parseBackground,
   parseDocent,
   parseFactSheet,
+  parseSubjects,
+  SUBJECT_PROMPT,
+  SUBJECT_SCHEMA,
+  withBackground,
   writtenInEnglish,
   type SourceDoc,
 } from "./lib/docentPrompts";
-import { gatherSources, trimSources } from "./lib/docentSources";
+import { gatherSources, subjectArticle, trimSources } from "./lib/docentSources";
 import { validateDocent } from "./lib/docentValidator";
 import { clearNarration } from "./lib/narrationEvidence";
 import { readObjectDetails } from "./lib/objectDetails";
@@ -33,8 +40,7 @@ import { reportBackendError } from "./lib/observability";
 import { limitDevice } from "./lib/rateLimits";
 import { isLiveObject } from "./lib/recognitionEligibility";
 import { applyReferenceReview, referenceReviewInput, referenceReviewSchema } from "./lib/referenceReview";
-import { reserveSpend } from "./lib/spend";
-import { chatJson, type ChatJsonResponse } from "./lib/tokenFactory";
+import { reserveChat } from "./lib/tokenFactory";
 import {
   docentSentence,
   factSheetEntry,
@@ -60,6 +66,9 @@ const NO_SOURCES_RETRY_MS = 30 * 24 * 60 * 60 * 1000;
 // Each chatJson call is retried at most once; linked references add one review call.
 // Owner pages add several thousand input tokens, so the timeout allows for longer research inputs.
 const MODEL_TIMEOUT_MS = 20_000;
+// The scan card waits 60s from identification. Leave one full prose call plus time to save and display it.
+const BACKGROUND_CUTOFF_MS = 60_000 - MODEL_TIMEOUT_MS - 5_000;
+const BACKGROUND_TIMEOUT_MS = 15_000;
 
 export async function clearDocent(
   ctx: MutationCtx,
@@ -373,6 +382,8 @@ type DocentContext = {
   webUrl?: string;
   accession?: string;
   owner: Doc<"museums"> | null;
+  // Catalogued works get an audio guide; a private scan's details never do.
+  backgroundDeadline?: number;
 };
 type Generated = {
   docentEn: DocentSentence[];
@@ -395,6 +406,70 @@ async function reportUnwritten(
 ) {
   if (reason === "no_sources" || reason === "no_prose") return;
   await reportBackendError(new ConvexError({ code: "research_failed", reason }), operation, { artworkId, diagnostics });
+}
+
+const MAX_SUBJECTS = SUBJECT_SCHEMA.maxItems;
+
+// What the work shows, from that subject's own article, for a sheet too thin to tell a story. Extra by nature:
+// a failure is reported and leaves the work's own facts as they are.
+async function addBackground(
+  ctx: ActionCtx,
+  model: string,
+  artwork: DocentTarget,
+  factSheet: FactSheetEntry[],
+  deadline: number,
+): Promise<FactSheetEntry[]> {
+  const remaining = Math.min(BACKGROUND_TIMEOUT_MS, deadline - Date.now());
+  if (remaining <= 0) return factSheet;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), remaining);
+  let budget: Awaited<ReturnType<typeof reserveChat>> | undefined;
+  try {
+    budget = await reserveChat(ctx, 1 + MAX_SUBJECTS);
+    const workFacts = guideResearch(factSheet).map(({ text }) => text);
+    const subjects = await budget.ask({
+      model,
+      system: SUBJECT_PROMPT,
+      user: JSON.stringify({
+        title: artwork.title,
+        artist: artwork.artist,
+        facts: workFacts,
+      }),
+      schemaName: "guideSubject",
+      schema: SUBJECT_SCHEMA,
+      maxTokens: 300,
+      parse: parseSubjects,
+      timeoutMs: MODEL_TIMEOUT_MS,
+      signal,
+    });
+    for (const subject of subjects.slice(0, MAX_SUBJECTS)) {
+      if (signal.aborted) break;
+      const article = await subjectArticle(subject, signal);
+      if (!article) continue;
+      const facts = await budget.ask({
+        model,
+        system: BACKGROUND_PROMPT,
+        user: factSheetUser(article, artwork, workFacts),
+        schemaName: "guideBackground",
+        schema: BACKGROUND_SCHEMA,
+        maxTokens: FACT_SHEET_MAX_TOKENS,
+        parse: parseBackground,
+        timeoutMs: MODEL_TIMEOUT_MS,
+        signal,
+      });
+      if (signal.aborted) break;
+      if (facts.length === 0) continue;
+      const extended = withBackground(factSheet, buildFactSheet([facts], [article]));
+      if (extended.length > factSheet.length) return extended;
+    }
+  } catch (error) {
+    if (!signal.aborted && !skipped(error)) await reportBackendError(error, "docent.background");
+  } finally {
+    clearTimeout(timer);
+    await budget?.reconcile().catch((error) => reportBackendError(error, "docent.background"));
+  }
+  return factSheet;
 }
 
 // Only successful empty research is permanent; source failures and rejected model output stay retryable.
@@ -430,37 +505,22 @@ async function generate(
   const sources = gathered?.sources ?? [];
   let sourcesUnavailable = (gathered?.failures ?? 0) > 0;
   const reviewed = sources.filter((source) => source.referenceUrl);
-  // A fact-sheet call per source, the docent and any reference review; chatJson may send each request twice.
-  const reserved = 2 * (cached ? 1 : sources.length + (reviewed.length > 0 ? 2 : 1));
-  const day = await reserveSpend(ctx, "tokenFactory", reserved);
-  const reservations = [{ day, reserved, actual: 0 }];
-  // Counts every request sent, including those of a call that failed.
-  const counted = async <T>(request: Promise<ChatJsonResponse<T>>, reservation = reservations[0]): Promise<T> => {
-    try {
-      const response = await request;
-      reservation.actual += response.calls;
-      return response.value;
-    } catch (error) {
-      if (error instanceof ConvexError && typeof error.data.calls === "number") reservation.actual += error.data.calls;
-      throw error;
-    }
-  };
+  // Reserve the work's own research and prose first. Optional background has a separate budget.
+  const budget = await reserveChat(ctx, cached ? 1 : sources.length + (reviewed.length > 0 ? 2 : 1));
   const maxFacts = factsPerSource(sources);
   const extract = (read: SourceDoc[]) =>
     Promise.allSettled(
       read.map((source) =>
-        counted(
-          chatJson({
-            model: models.factSheet,
-            system: FACT_SHEET_PROMPT,
-            user: factSheetUser(source, artwork),
-            schemaName: "factSheet",
-            schema: factSheetSchema(maxFacts),
-            maxTokens: FACT_SHEET_MAX_TOKENS,
-            parse: parseFactSheet,
-            timeoutMs: MODEL_TIMEOUT_MS,
-          }),
-        ),
+        budget.ask({
+          model: models.factSheet,
+          system: FACT_SHEET_PROMPT,
+          user: factSheetUser(source, artwork),
+          schemaName: "factSheet",
+          schema: factSheetSchema(maxFacts),
+          maxTokens: FACT_SHEET_MAX_TOKENS,
+          parse: parseFactSheet,
+          timeoutMs: MODEL_TIMEOUT_MS,
+        }),
       ),
     );
   try {
@@ -472,18 +532,16 @@ async function generate(
       let accepted: SourceDoc[] = [];
       if (reviewed.length > 0) {
         try {
-          const review = await counted(
-            chatJson({
-              model: models.factSheet,
-              system: referenceReview.prompt,
-              user: JSON.stringify({ input: referenceReviewInput(sources, artwork) }),
-              schemaName: "referenceReview",
-              schema: referenceReviewSchema(sources),
-              maxTokens: 2048,
-              parse: (value) => applyReferenceReview(value, sources, artwork),
-              timeoutMs: MODEL_TIMEOUT_MS,
-            }),
-          );
+          const review = await budget.ask({
+            model: models.factSheet,
+            system: referenceReview.prompt,
+            user: JSON.stringify({ input: referenceReviewInput(sources, artwork) }),
+            schemaName: "referenceReview",
+            schema: referenceReviewSchema(sources),
+            maxTokens: 2048,
+            parse: (value) => applyReferenceReview(value, sources, artwork),
+            timeoutMs: MODEL_TIMEOUT_MS,
+          });
           if (review.incomplete) {
             sourcesUnavailable = true;
             await reportBackendError(
@@ -536,54 +594,61 @@ async function generate(
       );
     }
     if (factSheet.length === 0) return { unwritten: "no_facts" };
-    const hasProse = factSheet.some((fact) => !isCatalogueLine(fact.text));
+    const aboutWork = factSheet.filter((fact) => !fact.background);
+    const research = guideResearch(aboutWork);
     // Caching only label rows after an outage would prevent the next attempt from reading the missing sources.
-    if (!hasProse && sourcesUnavailable) {
+    if (research.length === 0 && sourcesUnavailable) {
       return {
         unwritten: "sources_unavailable",
         diagnostics: { stage: "catalogue", sourceCount: sources.length, gatherFailures: gathered?.failures ?? 0 },
       };
     }
+    if (
+      !cached
+      && context.backgroundDeadline !== undefined
+      && research.length < THIN_RESEARCH_FACTS
+      && narratable(research)
+    ) {
+      factSheet = await addBackground(ctx, models.factSheet, artwork, factSheet, context.backgroundDeadline);
+    }
     // Validated research survives an independent prose failure and can already feed the audio guide.
     if (!cached && !(await saveResearch(factSheet))) return null;
     // Catalogue lines alone make a label, not a story; the work goes without one rather than show filler.
-    if (!hasProse) return { unwritten: "no_prose" };
-    const factIds = factSheet.map((fact) => fact.id);
-    const write = async (previousAttemptProblems?: string) => {
-      let reservation = reservations[0];
-      if (previousAttemptProblems) {
-        reservation = { day: await reserveSpend(ctx, "tokenFactory", 2), reserved: 2, actual: 0 };
-        reservations.push(reservation);
-      }
-      const prose = await counted(
-        chatJson({
-          model: models.docent,
-          system: DOCENT_PROMPT,
-          user: docentUser(factSheet, previousAttemptProblems),
-          schemaName: "docent",
-          schema: docentSchema(factIds),
-          maxTokens: DOCENT_MAX_TOKENS,
-          parse: parseDocent,
-          timeoutMs: MODEL_TIMEOUT_MS,
-        }),
-        reservation,
-      );
+    if (research.length === 0) return { unwritten: "no_prose" };
+    const factIds = aboutWork.map((fact) => fact.id);
+    const write = async (reservation: typeof budget, previousAttemptProblems?: string) => {
+      const prose = await reservation.ask({
+        model: models.docent,
+        system: DOCENT_PROMPT,
+        user: docentUser(aboutWork, previousAttemptProblems),
+        schemaName: "docent",
+        schema: docentSchema(factIds),
+        maxTokens: DOCENT_MAX_TOKENS,
+        parse: parseDocent,
+        timeoutMs: MODEL_TIMEOUT_MS,
+      });
       return validateDocent(
         prose.map(({ sentence, fact_ids }) => ({ sentence, factIds: fact_ids })),
         new Set(factIds),
       );
     };
-    let docentEn = await write();
+    let docentEn = await write(budget);
     // Facts copied from another language's page pull a small model into that language.
     if (docentEn.length > 0 && !writtenInEnglish(docentEn.map(({ sentence }) => sentence).join(" "))) {
-      docentEn = await write("The sentences were not in English. Write them in English, translating the facts.");
+      const retry = await reserveChat(ctx, 1);
+      try {
+        docentEn = await write(
+          retry,
+          "The sentences were not in English. Write them in English, translating the facts.",
+        );
+      } finally {
+        await retry.reconcile();
+      }
       if (!writtenInEnglish(docentEn.map(({ sentence }) => sentence).join(" "))) return { unwritten: "prose_rejected" };
     }
     return docentEn.length > 0 ? { docentEn } : { unwritten: "prose_rejected" };
   } finally {
-    for (const reservation of reservations) {
-      await ctx.runMutation(internal.spend.reconcile, { kind: "tokenFactory", ...reservation });
-    }
+    await budget.reconcile();
   }
 }
 
@@ -624,6 +689,7 @@ export async function researchArtwork(
         pageUrl: context.pageUrl,
         accession: context.accession,
         owner: context.owner,
+        backgroundDeadline: (context.artwork.enrichClaimedAt ?? Date.now()) + BACKGROUND_CUTOFF_MS,
       },
       (factSheet) => ctx.runMutation(internal.docent.saveResearch, { artworkId, generation, factSheet }),
     );
