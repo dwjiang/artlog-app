@@ -7,6 +7,13 @@ from convex import ConvexError
 
 log = logging.getLogger(__name__)
 
+MODEL = "deepseek/deepseek-v4.1-flash-1214"
+# Standard USD per million tokens from https://ai-gateway.vercel.sh/v1/models.
+# These estimate list cost before Token Pass coverage and provider-specific charges.
+INPUT_USD = 0.25
+CACHED_INPUT_USD = 0.005
+OUTPUT_USD = 1.00
+
 
 class SpendCap(RuntimeError):
     pass
@@ -18,6 +25,7 @@ class TruncatedResponse(ValueError):
 
 @dataclass
 class Usage:
+    # Convex and the batch reports share this counter for model calls across providers.
     token_factory_calls: int = 0
     tavily_credits: float = 0
     prompt_tokens: int = 0
@@ -132,11 +140,6 @@ class Providers:
         max_tokens: int,
         previous_attempt_problems: str | None = None,
     ):
-        model = (
-            self.settings.fact_sheet_model
-            if stage in {"factSheet", "referenceReview"}
-            else self.settings.docent_model
-        )
         while True:
             fallback = stage == "factSheet" and self.fact_sheet_json_object
             request_schema = (
@@ -155,12 +158,12 @@ class Providers:
                 else system
             )
             body = {
-                "model": model,
+                "model": MODEL,
                 "temperature": 0,
                 "max_tokens": max_tokens,
-                "chat_template_kwargs": {"thinking": False}
-                if "kimi" in model.lower()
-                else {"enable_thinking": False},
+                "reasoning_effort": "none",
+                # As in Convex, leave provider selection open for Token Pass.
+                "providerOptions": {"gateway": {"zeroDataRetention": True}},
                 "messages": [
                     {"role": "system", "content": prompt},
                     {
@@ -191,8 +194,8 @@ class Providers:
             self._reserve("tokenFactory")
             self.usage.token_factory_calls += 1
             response = self.http.post(
-                "https://api.tokenfactory.nebius.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.settings.nebius_api_key}"},
+                "https://ai-gateway.vercel.sh/v1/chat/completions",
+                headers={"Authorization": f"Bearer {self.settings.ai_gateway_api_key}"},
                 json=body,
             )
             if (
@@ -204,7 +207,7 @@ class Providers:
                 self.fact_sheet_json_object = True
                 self.schema_fallbacks += 1
                 log.warning(
-                    "Super rejected json_schema; using json_object with strict local validation"
+                    "Model rejected json_schema. Using json_object with strict local validation."
                 )
                 continue
             response.raise_for_status()
@@ -214,12 +217,12 @@ class Providers:
             completion_tokens = int(usage.get("completion_tokens", 0))
             self.usage.prompt_tokens += prompt_tokens
             self.usage.completion_tokens += completion_tokens
-            # Estimated model cost, excluding Tavily and unreported usage.
-            input_rate, output_rate = (
-                (0.30, 0.90) if stage in {"factSheet", "referenceReview"} else (0.06, 0.24)
-            )
+            details = usage.get("prompt_tokens_details") or {}
+            cached = int(details.get("cached_tokens") or 0)
             self.usage.estimated_model_usd += (
-                prompt_tokens * input_rate + completion_tokens * output_rate
+                (prompt_tokens - cached) * INPUT_USD
+                + cached * CACHED_INPUT_USD
+                + completion_tokens * OUTPUT_USD
             ) / 1e6
             self.model_responses += 1
             try:

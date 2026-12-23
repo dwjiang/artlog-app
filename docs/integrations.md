@@ -13,10 +13,13 @@ adapters and configured model IDs are the implementation source of truth.
 - Apple Vision reads wall labels on the iPhone. Label text goes to DeepSeek
   through Vercel AI Gateway; label photographs remain on the phone.
 - Vercel AI Gateway serves the DeepSeek model used for label sorting, artwork fact
-  sheets, and exhibition listings; Nebius Token Factory serves the Nemotron models used
-  for docent prose, audio guides, and moderation. The shared adapter,
-  [tokenFactory.ts](../convex/lib/tokenFactory.ts), picks the provider from the model ID.
-  The batch enrichment job calls Token Factory only.
+  sheets, docent prose, audio guides, label and contribution moderation, and exhibition
+  listings. The shared adapter,
+  [tokenFactory.ts](../convex/lib/tokenFactory.ts), picks the provider from the model ID
+  and sends any other model to Nebius Token Factory.
+  The [Python batch job](../scripts/data/pipeline/enrich/providers.py) uses DeepSeek
+  through the same gateway for reference review, fact sheets and stories. Both
+  clients require zero data retention and leave provider selection open for Token Pass.
 - Tavily supplies search evidence for label verification and artwork research,
   and reads exhibition listings the backend's own fetch cannot. The runtime paths
   are [label.ts](../convex/label.ts), [docentSources.ts](../convex/lib/docentSources.ts)

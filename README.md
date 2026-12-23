@@ -48,11 +48,11 @@ what you saw.
    Artlog compares the fingerprint with its catalog, double-checks the fine details, and then
    says it's a match, a possible match, or that it doesn't know.
 2. **Read the label when needed.** Apple's on-device text recognition reads the wall label, and
-   only the text is sent. DeepSeek V4.1 Flash sorts the lines into title, artist, date and medium.
+   only the text is sent. NVIDIA Nemotron sorts the lines into title, artist, date and medium.
    Artlog confirms the result with the museum's records or Wikidata, and if that fails, searches
    the web with Tavily when there’s enough detail to check a result.
 3. **Research the work once.** The first time anyone opens a painting, Tavily finds the museum's
-   page and other sources, and DeepSeek pulls out facts with quotes. NVIDIA Nemotron
+   page and other sources, and Nemotron pulls out facts with quotes. A second Nemotron model
    writes the short story using only those facts. The result is saved for everyone after.
 4. **Write and speak the audio guide.** When you tap Listen, Nemotron writes a short guide from
    the same research: what to look at, the strongest story, and a takeaway. Every sentence must
@@ -63,24 +63,22 @@ what you saw.
    OpenAI's moderation before others see them.
 6. **Keep exhibitions current.** Every day, Artlog reads the exhibition pages of museums that are
    due for a check, skipping sites that ask not to be read. When a page only loads in a browser or
-   comes back nearly empty, Tavily reads it instead. DeepSeek lists each show's title, venue and
+   comes back nearly empty, Tavily reads it instead. Nemotron lists each show's title, venue and
    dates, quoting the page, and Artlog keeps a show only if those quotes and dates are on the page.
-   DeepSeek also writes short descriptions from those pages. When a listing is unchanged,
+   Nemotron also writes short descriptions from those pages. When a listing is unchanged,
    Artlog can reuse the verified dates and retry just the descriptions that failed.
 
 ## Built with NVIDIA and Nebius
 
-| What it does                           | NVIDIA model                                                 | Where it runs                 |
-| -------------------------------------- | ------------------------------------------------------------ | ----------------------------- |
-| Recognize the painting from the camera | **C-RADIOv3-B**                                              | On the iPhone's Neural Engine |
-| Write the short "About this work"      | **Nemotron 3.5 Lightning** (`nvidia/Nemotron-3_5-Lightning`) | Nebius Token Factory          |
-| Write the audio guide                  | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
-| Screen label text and contributions    | **Nemotron 3.5 Lightning** (`nvidia/Nemotron-3_5-Lightning`) | Nebius Token Factory          |
-
-DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1214`) sorts wall-label text, pulls cited facts
-from museum pages and lists current exhibitions. Artlog requires Vercel AI Gateway’s
-[zero data retention policy](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr),
-which allows temporary prompt caching.
+| What it does                                  | NVIDIA model                                                 | Where it runs                 |
+| --------------------------------------------- | ------------------------------------------------------------ | ----------------------------- |
+| Recognize the painting from the camera        | **C-RADIOv3-B**                                              | On the iPhone's Neural Engine |
+| Sort wall-label text into fields              | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
+| Pull cited facts from museum pages and others | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
+| Write the short "About this work"             | **Nemotron 3.5 Lightning** (`nvidia/Nemotron-3_5-Lightning`) | Nebius Token Factory          |
+| Write the audio guide                         | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
+| Screen label text and contributions           | **Nemotron 3.5 Lightning** (`nvidia/Nemotron-3_5-Lightning`) | Nebius Token Factory          |
+| List museums' current exhibitions             | **Nemotron 3.5 Super VL** (`nvidia/Nemotron-3.5-Super-VL`)   | Nebius Token Factory          |
 
 C-RADIOv3-B takes about 67 ms per painting on an iPhone 16 Pro. The catalog's fingerprints were
 made on a Mac with the same model weights the phone runs, and every catalog build is checked
@@ -89,8 +87,8 @@ against fingerprints taken on a real iPhone.
 ### Where Token Factory helped
 
 - **The right model size for each job.** Token Factory serves every Nemotron size behind one
-  OpenAI-compatible API. Artlog uses Super VL for writing the audio guide, and Lightning for
-  quick writing and screening.
+  OpenAI-compatible API. Artlog uses Super VL for reading labels, research pages and exhibition
+  listings and for writing the audio guide, and Lightning for quick writing and screening.
   Moving a job to another model means changing one model ID.
 - **Answers the app can check.** Strict JSON-schema output means every answer arrives in a fixed
   shape. Artlog drops any story sentence that doesn't cite a real fact and retries an audio guide
@@ -115,7 +113,7 @@ Artlog's backend calls Tavily at runtime in three places:
   reads the reference pages its Wikidata record cites. If those sources say too little, Artlog
   can also use the page found during the label check. Facts include quotes and links back.
 - **Exhibitions.** When a museum's exhibition page only loads in a browser or comes back nearly
-  empty, Tavily reads it so DeepSeek can list the shows. Sites that refuse to be read are
+  empty, Tavily reads it so Nemotron can list the shows. Sites that refuse to be read are
   skipped, not sent to Tavily.
 
 Recognizing a painting doesn't depend on Tavily. A daily credit cap limits spending.
@@ -212,7 +210,7 @@ The [technical overview](docs/technical-overview.md#privacy-details) has the ful
 
 Museum images are used only to build the catalog and are deleted afterwards. The app shows
 thumbnails from the museums' own sites rather than copies. WikiArt is not used, because its
-license allows only non-commercial research. Nebius Token Factory, Vercel AI Gateway, Tavily, OpenAI, Speechify,
+license allows only non-commercial research. Nebius Token Factory, Tavily, OpenAI, Speechify,
 Convex, Cloudflare R2 and Pinecone are used under their API terms. The
 [technical overview](docs/technical-overview.md#data-source-handling) describes how each source
 is handled.

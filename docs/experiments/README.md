@@ -150,10 +150,9 @@ measurements; reconcile them before making cost claims.
 ## Batch infrastructure
 
 Corpus preparation runs locally using the phone-compatible recovered weights.
-Token Factory is the runtime Nebius integration. Experimental Serverless AI Jobs
-are not a production corpus-build or recognition path. Batch-service startup,
-resource quotas, and billing require a fresh operational check when using that
-service; a probe does not establish a production deployment contract.
+The batch enrichment job calls DeepSeek through Vercel AI Gateway. Experiments
+with Nebius Serverless AI Jobs are separate from corpus preparation and recognition.
+Check startup, resource quotas and billing before using that service.
 
 ## Calibration
 
