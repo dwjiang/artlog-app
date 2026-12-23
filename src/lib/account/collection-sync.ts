@@ -52,7 +52,7 @@ type Queue = {
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 15 * 60_000;
 
-function journalOpenFailureStorage(error: unknown): string | undefined {
+function sqliteOpenFailureStorage(error: unknown): string | undefined {
   try {
     if (Platform.OS !== "ios") return;
     for (let depth = 0; depth < 5 && error instanceof Error; depth++, error = error.cause) {
@@ -82,7 +82,10 @@ function reportQueueFailure(queue: Queue, error: unknown): void {
   const data = { stage: queue.stage, failures: queue.failures };
   if (!queue.reportedFailures.has(kind) || queue.failures === 5 || queue.failures === 20) {
     queue.reportedFailures.add(kind);
-    const freeStorage = queue.operation === "sync.journal" ? journalOpenFailureStorage(error) : undefined;
+    const freeStorage =
+      queue.operation === "sync.journal" || (queue.operation === "sync.photos" && queue.stage === "albums")
+        ? sqliteOpenFailureStorage(error)
+        : undefined;
     reportError(error, queue.operation, {
       data: freeStorage ? { ...data, freeStorage } : data,
       alwaysReport: queue.rejections,
@@ -200,7 +203,12 @@ const transfers: Queue = {
       },
       isCurrent,
     ).catch((error: unknown) => {
-      if (failure !== undefined) reportError(failure, "sync.photos", { data: { stage: "albums" } });
+      if (failure !== undefined) {
+        const freeStorage = sqliteOpenFailureStorage(failure);
+        reportError(failure, "sync.photos", {
+          data: { stage: "albums", ...(freeStorage ? { freeStorage } : {}) },
+        });
+      }
       failure = error;
       photosFailed = true;
     });

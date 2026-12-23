@@ -191,6 +191,64 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  [false, 0, "under-10-mib"],
+  [true, 12 * 1024 * 1024, "10-to-99-mib"],
+  [false, 130 * 1024 * 1024, "100-mib-or-more"],
+  [true, "throws", "unavailable"],
+])(
+  "reports bounded storage for album SQLite open failures (crop failure: %s, space: %s)",
+  async (cropFails, space, bucket) => {
+    jest.replaceProperty(Platform, "OS", "ios");
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    mockAvailableDiskSpace.mockImplementation(() => {
+      if (space === "throws") throw new Error("private diagnostic failure");
+      return space;
+    });
+    const nativeError = Object.assign(new Error("Error code 14: unable to open database file"), {
+      code: "ERR_INTERNAL_SQLITE_ERROR",
+    });
+    const failure = new Error("private query and parameters", { cause: nativeError });
+    mockAlbums.mockRejectedValueOnce(failure);
+    if (cropFails) mockPhotos.mockRejectedValueOnce(new Error("crop failure"));
+    await render(<CollectionSync />);
+    await tick();
+    await tick();
+    const albumReport = mockReportError.mock.calls.find(([error]) => error === failure);
+    expect(albumReport).toEqual([
+      failure,
+      "sync.photos",
+      cropFails
+        ? { data: { stage: "albums", freeStorage: bucket } }
+        : { data: { stage: "albums", failures: 1, freeStorage: bucket }, alwaysReport: undefined },
+    ]);
+    expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
+    expect(mockPhotos).toHaveBeenCalledTimes(1);
+    await act(() => jest.advanceTimersByTimeAsync(30_000));
+    expect(mockAlbums).toHaveBeenCalledTimes(2);
+    expect(mockPhotos).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  ["ios", "ERR_INTERNAL_SQLITE_ERROR", "Error code 140: unable to open database file"],
+  ["ios", "OTHER", "Error code 14: unable to open database file"],
+  ["web", "ERR_INTERNAL_SQLITE_ERROR", "Error code 14: unable to open database file"],
+] as const)("does not probe storage for nonmatching album failures (%s, %s, %s)", async (platform, code, message) => {
+  jest.replaceProperty(Platform, "OS", platform);
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const failure = Object.assign(new Error(message), { code });
+  mockAlbums.mockRejectedValueOnce(failure);
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockReportError).toHaveBeenCalledWith(failure, "sync.photos", {
+    data: { stage: "albums", failures: 1 },
+    alwaysReport: undefined,
+  });
+  expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
+});
+
 it("does not start crop transfers after the album request outlives its owner scope", async () => {
   let failAlbum!: (error: Error) => void;
   mockAlbums.mockImplementationOnce(
