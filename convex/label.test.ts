@@ -833,7 +833,7 @@ describe("verifyLabel", () => {
     });
   });
 
-  it("falls back to a museum-scoped web search, reserves one credit, and returns the object images", async () => {
+  it("falls back to one web search that finds the museum's own page, and returns the object images", async () => {
     const { user, scanId, spend } = await fixture();
     wikidata({ "Claude Monet": wikidataSearchMonet });
     tavily(tavilyMonet);
@@ -855,8 +855,7 @@ describe("verifyLabel", () => {
     ]);
     expect(JSON.parse(String(calls(TAVILY)[0][1]?.body))).toMatchObject({
       query: '"Water Lilies" Claude Monet',
-      include_domains: ["metmuseum.org"],
-      include_images: true,
+      include_raw_content: "markdown",
       max_results: 5,
     });
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
@@ -869,14 +868,7 @@ describe("verifyLabel", () => {
     });
     wikidata({ "Claude Monet": wikidataSearchMonet });
     const sourceUrl = "https://collection.example/objects/1";
-    routes.push((url, init) => {
-      if (url.href !== TAVILY) return undefined;
-      const body = JSON.parse(String(init?.body));
-      const results = body.include_domains.includes("collection.example")
-        ? [{ ...tavilyMonet.results[0], url: sourceUrl }]
-        : [];
-      return jsonResponse({ results, usage: { credits: 1 } });
-    });
+    tavily({ results: [{ ...tavilyMonet.results[0], url: sourceUrl }], usage: { credits: 1 } });
     page(sourceUrl, jsonLdPage);
     const result = await user.as.action(api.label.verifyLabel, {
       scanId,
@@ -889,11 +881,112 @@ describe("verifyLabel", () => {
         artist: { evidence: "tavily", locked: true },
       },
     });
-    expect(JSON.parse(String(calls(TAVILY)[0][1]?.body))).toMatchObject({
-      include_domains: ["museum.example", "collection.example"],
-      include_domains_mode: "filter",
-    });
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+  });
+
+  describe("when Wikidata can't confirm the work", () => {
+    const fields = { title: "Harbor Lights", artist: "Jane Painter", date: "1994" };
+    const review = {
+      url: "https://art.example/reviews/jane-painter",
+      title: "Jane Painter at the city gallery",
+      content: "Jane Painter is known for harbor scenes.",
+      raw_content: "The show opens with Jane Painter's Harbor Lights (1994), lent by a private collection.",
+      score: 0.6,
+    };
+    const found = (...results: unknown[]) => tavily({ results, usage: { credits: 1 } });
+
+    it("finds a page naming the work, clears the spelling warning, and leaves the reading unlocked", async () => {
+      const { user, scanId, stored, spend } = await fixture();
+      wikidata();
+      found(review);
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(result).toMatchObject({
+        webUrl: review.url,
+        evidence: [],
+        warnings: [],
+        fields: { title: { evidence: "ocr", locked: false }, artist: { evidence: "ocr", locked: false } },
+      });
+      expect(result.sourceUrl).toBeUndefined();
+      expect(result.imageUrls).toBeUndefined();
+      expect(await stored()).toEqual(result);
+      const request = JSON.parse(String(calls(TAVILY)[0][1]?.body));
+      expect(request.query).toBe('"Harbor Lights" Jane Painter');
+      expect(request.exclude_domains).toContain("pinterest.com");
+      expect(request).not.toHaveProperty("include_domains");
+      expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+      // The page came from the open web, so the server never requests it.
+      expect(calls("https://art.example")).toHaveLength(0);
+    });
+
+    it("keeps the page while the work's details stand and looks again once one changes", async () => {
+      const { user, scanId, spend } = await fixture();
+      wikidata();
+      found(review);
+      await user.as.action(api.label.verifyLabel, { scanId, fields });
+      const same = await user.as.action(api.label.verifyLabel, { scanId, fields: { ...fields, medium: "Oil" } });
+      expect(same.webUrl).toBe(review.url);
+      expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+      const redated = await user.as.action(api.label.verifyLabel, { scanId, fields: { ...fields, date: "1971" } });
+      expect(redated.webUrl).toBeUndefined();
+      expect(redated.warnings).toEqual(["artist_not_found"]);
+      expect(await spend()).toMatchObject({ tavilyCredits: 2 });
+    });
+
+    it("prefers the museum's own page to a better-scored page elsewhere", async () => {
+      const { user, scanId } = await fixture();
+      wikidata({ "Claude Monet": wikidataSearchMonet });
+      found(
+        {
+          url: "https://art.example/monet",
+          title: "Water Lilies",
+          content: "Water Lilies by Claude Monet, a longer look.",
+          score: 0.99,
+        },
+        tavilyMonet.results[0],
+      );
+      const result = await user.as.action(api.label.verifyLabel, {
+        scanId,
+        fields: { title: "Water Lilies", artist: "Claude Monet" },
+      });
+      expect(result).toMatchObject({
+        evidence: ["tavily"],
+        sourceUrl: "https://www.metmuseum.org/art/collection/search/437137",
+      });
+      expect(result.webUrl).toBeUndefined();
+    });
+
+    it("searches the open web for a label scanned outside any museum", async () => {
+      const { user, scanId, spend } = await fixture(null);
+      wikidata();
+      found(review);
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(result.webUrl).toBe(review.url);
+      expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+    });
+
+    it.each([{ title: "Untitled", date: "1994" }, { title: "Beach Scene" }])(
+      "skips a search outside a museum when $title cannot identify a page",
+      async (input) => {
+        const { user, scanId } = await fixture(null);
+        wikidata();
+        found();
+        const result = await user.as.action(api.label.verifyLabel, {
+          scanId,
+          fields: { ...input, artist: fields.artist },
+        });
+        expect(result.warnings).toEqual(["artist_not_found"]);
+        expect(calls(TAVILY)).toHaveLength(0);
+      },
+    );
+
+    it("still answers with the reading when the open search fails", async () => {
+      const { user, scanId } = await fixture();
+      wikidata();
+      routes.push((url) => (url.href === TAVILY ? new Response("down", { status: 500 }) : undefined));
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(result.webUrl).toBeUndefined();
+      expect(result.fields.title).toMatchObject({ value: "Harbor Lights", evidence: "ocr" });
+    });
   });
 
   it("upgrades to tavily+image only after the phone confirms the embedding and the homography, without a second search", async () => {

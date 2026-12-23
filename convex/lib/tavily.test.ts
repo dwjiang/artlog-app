@@ -20,7 +20,6 @@ describe("Tavily search", () => {
     const response = await search({
       query: '"A Sunday on La Grande Jatte" Georges Seurat',
       includeDomains: ["artic.edu"],
-      includeImages: true,
       maxResults: 5,
     });
     const [url, init] = fetchMock.mock.calls[0];
@@ -36,7 +35,7 @@ describe("Tavily search", () => {
       topic: "general",
       include_domains: ["artic.edu"],
       include_domains_mode: "filter",
-      include_images: true,
+      include_images: false,
       max_results: 5,
       include_usage: true,
     });
@@ -50,6 +49,15 @@ describe("Tavily search", () => {
     expect(response.images[0]).toBe(
       "https://www.artic.edu/iiif/2/2d484387-2509-5e8e-2c43-22f9981972eb/full/843,/0/default.jpg",
     );
+  });
+
+  it("searches the open web without a domain filter mode, which Tavily rejects on its own", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ results: [] }));
+    await search({ query: "harbor", excludeDomains: ["pinterest.com"] });
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.exclude_domains).toEqual(["pinterest.com"]);
+    expect(body).not.toHaveProperty("include_domains");
+    expect(body).not.toHaveProperty("include_domains_mode");
   });
 
   it("adds news options only when requested and tolerates object-shaped images", () => {

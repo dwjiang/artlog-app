@@ -1,6 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
 import { isCatalogueLine } from "../shared/audio/guide";
+import { matchingWebUrl } from "../shared/label/web-page";
 import referenceReview from "../shared/sources/reference-review.json";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -369,6 +370,7 @@ type DocentTarget = Pick<Doc<"artworks">, "title" | "artist" | "date" | "wikidat
 type DocentContext = {
   cachedFactSheet?: FactSheetEntry[];
   pageUrl?: string;
+  webUrl?: string;
   accession?: string;
   owner: Doc<"museums"> | null;
 };
@@ -413,6 +415,7 @@ async function generate(
       artwork,
       owner: context.owner,
       pageUrl: context.pageUrl,
+      webUrl: context.webUrl,
       accession: context.accession,
     });
     if (gathered.sources.length === 0) {
@@ -723,6 +726,7 @@ export const claimScan = internalMutation({
       target: scanTarget,
       cachedFactSheet: v.optional(v.array(factSheetEntry)),
       pageUrl: v.optional(v.string()),
+      webUrl: v.optional(v.string()),
       accession: v.optional(v.string()),
       owner: v.union(schema.doc("museums"), v.null()),
     }),
@@ -738,7 +742,7 @@ export const claimScan = internalMutation({
     if (held === null) return null;
     const { fields } = confirmed;
     const flow = scan.labelFlow;
-    // The verifier's Wikidata item and museum page name the label it read, so edits to the work drop them.
+    // The verifier's Wikidata item and pages name the label it read, so edits to the work drop them.
     const verified =
       confirmed.source === "label"
       && flow?.stage === "verified"
@@ -756,6 +760,7 @@ export const claimScan = internalMutation({
       },
       cachedFactSheet: confirmed.factSheet,
       pageUrl: verified ? flow.sourceUrl : undefined,
+      webUrl: verified ? matchingWebUrl(flow, fields) : undefined,
       accession: fields.accession,
       owner,
     };

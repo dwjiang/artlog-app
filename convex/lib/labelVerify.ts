@@ -2,16 +2,21 @@ import { normalizeText } from "../../shared/catalog/text";
 import type { Doc } from "../_generated/dataModel";
 import { reportBackendError } from "./observability";
 import { extractPage, hasArtworkMetadata, type PageFields } from "./pageExtract";
+import { webPageScore } from "./sourceScores";
 import type { TavilySearchResponse } from "./tavily";
 import {
   TITLE_MATCH_THRESHOLD,
   artistMentioned,
+  beforeRelatedWorks,
   exactTitle,
   jaccard,
   mentions,
+  namesWork,
   personMatches,
+  plainMarkdown,
   titleMatches,
   titleQualifiersMatch,
+  type WorkLabel,
 } from "./textMatch";
 import type {
   ImageCheck,
@@ -195,7 +200,7 @@ export async function venueCountryMatch(
 }
 
 export type TavilyEvidence = { sourceUrl: string; imageUrls: string[] };
-export type TavilyPair = { title: string; artist: string; accession?: string };
+export type TavilyPair = Pick<WorkLabel, "title" | "artist" | "accession">;
 
 const OBJECT_PATH = /\/(?:art|artworks?|objects?|collections?|works?|paintings?)(?:\/|$)/i;
 const NON_OBJECT =
@@ -237,7 +242,7 @@ export async function selectTavilyEvidence(
         return [];
       }
       if (url.protocol !== "https:" || !hostAllowed(url, hosts)) return [];
-      const content = result.content.split(/\b(?:related|more)\s+(?:artworks?|works?|objects?)\b/i)[0];
+      const content = beforeRelatedWorks(result.content);
       const haystack = `${result.title}\n${content}`;
       const titleInTitle = titleMatches(pair.title, result.title);
       if (!titleInTitle && !mentions(content, pair.title)) return [];
@@ -279,4 +284,24 @@ export async function selectTavilyEvidence(
     return evidence;
   }
   return null;
+}
+
+/** The best page outside the museum's own hosts that names the label's work. */
+export function selectWebPage(response: TavilySearchResponse, label: WorkLabel, hosts: string[]): string | null {
+  const ranked = response.results
+    .flatMap((result) => {
+      const score = webPageScore(result.url);
+      if (score === null) return [];
+      const url = new URL(result.url);
+      if (url.protocol !== "https:" || hostAllowed(url, hosts)) return [];
+      // A snippet may repeat a caption from the page's related works without its heading.
+      const raw = plainMarkdown(result.rawContent ?? "");
+      const main = beforeRelatedWorks(raw);
+      const snippet = main === raw ? beforeRelatedWorks(plainMarkdown(result.content)) : "";
+      const text = [result.title, snippet, main].filter(Boolean).join("\n");
+      if (!namesWork(text, label)) return [];
+      return [{ url: url.href, key: [score, Number(mentions(result.title, label.title)), result.score] }];
+    })
+    .sort((a, b) => compareKeys(a.key, b.key));
+  return ranked[0]?.url ?? null;
 }

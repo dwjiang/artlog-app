@@ -8,11 +8,15 @@ const PLACEHOLDER_ARTISTS = new Set([
   "unidentified artist",
 ]);
 
-export function normalizeText(value: string): string {
+export function foldText(value: string): string {
   return value
     .normalize("NFKD")
     .replaceAll(/[̀-ͯ]/g, "")
-    .toLowerCase()
+    .toLowerCase();
+}
+
+export function normalizeText(value: string): string {
+  return foldText(value)
     .replaceAll(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }

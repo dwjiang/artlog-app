@@ -35,7 +35,17 @@
     "wikiart.org",
     "fineartamerica.com",
     "ebay.com",
-    "etsy.com"
+    "etsy.com",
+    "amazon.com",
+    "linkedin.com",
+    "youtube.com",
+    "tiktok.com",
+    "twitter.com",
+    "x.com",
+    "scribd.com",
+    "flickr.com",
+    "change.org",
+    "grokipedia.com"
   ],
   "default": 0.3,
   "threshold": 0.5

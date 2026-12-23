@@ -11,6 +11,7 @@ import { completion, jsonResponse } from "./lib/labelFixtures";
 import { labelField } from "./lib/labelVerify";
 import { limiter } from "./lib/rateLimits";
 import { readSpend, seedArtworkWithObject, seedDevice, seedMuseum, seedScan } from "./lib/testFactories";
+import type { ConfirmedFields } from "./lib/validators";
 import { harness, type Harness } from "./test.helpers";
 
 const TOKEN_FACTORY = "https://api.tokenfactory.nebius.com/v1/chat/completions";
@@ -1498,7 +1499,7 @@ describe("docent for confirmed scan details", () => {
         },
       }),
     );
-    const confirm = (source: "label" | "manual", fields: { title: string; artist?: string; date?: string }) =>
+    const confirm = (source: "label" | "manual", fields: ConfirmedFields) =>
       user.as.mutation(api.scans.confirm, { scanId, source, fields });
     const view = () => user.as.query(api.scans.get, { scanId });
     const settle = async () => {
@@ -1642,6 +1643,45 @@ describe("docent for confirmed scan details", () => {
     vi.useRealTimers();
     expect((await t.run((ctx) => ctx.db.get("scans", scanId)))?.confirmed?.generation).toBe(generation);
     expect((await view())?.docent).toHaveLength(2);
+  });
+
+  it("researches from the page found online only while the confirmed work is the one it names", async () => {
+    const { t, scanId, confirm } = await confirmedFixture();
+    const webUrl = "https://art.example/reviews/wheat-field";
+    const work = {
+      title: "Wheat Field with Cypresses",
+      artist: "Vincent van Gogh",
+      date: "1889",
+      accession: "1993.132",
+    };
+    await t.run(async (ctx) => {
+      const flow = (await ctx.db.get("scans", scanId))!.labelFlow!;
+      await ctx.db.patch("scans", scanId, {
+        labelFlow: {
+          ...flow,
+          sourceUrl: undefined,
+          wikidataId: undefined,
+          evidence: [],
+          webUrl,
+          fields: {
+            title: labelField(work.title, "ocr"),
+            artist: labelField(work.artist, "ocr"),
+            date: labelField(work.date, "ocr"),
+            accession: labelField(work.accession, "ocr"),
+          },
+        },
+      });
+    });
+    const claimed = async (edits: Partial<typeof work>) => {
+      await confirm("label", { ...work, ...edits });
+      const { generation, docentClaimedAt: claimedAt } = (await t.run((ctx) => ctx.db.get("scans", scanId)))!
+        .confirmed!;
+      return t.mutation(internal.docent.claimScan, { scanId, generation, claimedAt });
+    };
+    expect(await claimed({})).toMatchObject({ webUrl });
+    expect(await claimed({ title: "Cypresses" })).not.toHaveProperty("webUrl");
+    expect(await claimed({ date: "1890" })).not.toHaveProperty("webUrl");
+    expect(await claimed({ accession: undefined })).not.toHaveProperty("webUrl");
   });
 
   it("ignores a run's late write once newer details were confirmed", async () => {
