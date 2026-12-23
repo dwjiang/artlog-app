@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { guideShape } from "../shared/audio/guide";
 import { guideBodyFixture, guideFixture, researchFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
 import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
 import { api, internal } from "./_generated/api";
@@ -79,7 +78,25 @@ const completion = (value = script) =>
       headers: { "Content-Type": "application/json" },
     },
   );
-
+type ModelRequest = {
+  model: string;
+  temperature: number;
+  reasoning_effort: string;
+  messages: { role: string; content: string }[];
+  response_format: { json_schema: { name: string } };
+};
+const modelRequest = (init?: RequestInit): ModelRequest => JSON.parse(String(init?.body));
+const asked = (request: ModelRequest) => JSON.parse(request.messages.at(-1)!.content);
+// The fact check's answer: every sentence is supported except the one flagged.
+const verdicts = (request: ModelRequest, flagged?: string) =>
+  chat({
+    sentences: asked(request).sentences.map(({ n, sentence }: { n: number; sentence: string }) => ({
+      n,
+      notes_say: "The notes describe the pond.",
+      verdict: sentence === flagged ? "unsupported" : "ok",
+    })),
+  });
+const DRAFTS = 6;
 async function setup({ researched = true } = {}) {
   const t = harness();
   const device = await seedDevice(t);
@@ -101,9 +118,16 @@ async function setup({ researched = true } = {}) {
   vi.stubEnv("SPEECHIFY_API_KEY", "test-only-secret");
   vi.stubEnv("NEBIUS_API_KEY", "");
   vi.stubEnv("AI_GATEWAY_API_KEY", "test-gateway-secret");
-  const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) =>
-    url === AI_GATEWAY ? completion() : speech(),
-  );
+  // Drafts, their fact checks and the speech overlap, so each has its own answers.
+  const write = vi.fn<(request: ModelRequest) => Promise<Response>>(async () => completion());
+  const check = vi.fn<(request: ModelRequest) => Promise<Response>>(async (request) => verdicts(request));
+  const say = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => speech());
+  const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
+    if (url.includes("sentry.io")) return jsonResponse({});
+    if (url !== AI_GATEWAY) return say(url, init);
+    const request = modelRequest(init);
+    return request.response_format.json_schema.name === "audioGuideCheck" ? check(request) : write(request);
+  });
   vi.stubGlobal("fetch", fetcher);
   const rows = () => t.run((ctx) => ctx.db.query("narrationAudio").take(10));
   const { archiveId } = (await t.run((ctx) => ctx.db.get("vectors", vectorId)))!;
@@ -117,7 +141,7 @@ async function setup({ researched = true } = {}) {
     await t.finishInProgressScheduledFunctions();
     return audio;
   };
-  return { t, ...device, artworkId, fetcher, rows, files, render, args: { artworkId } };
+  return { t, ...device, artworkId, fetcher, write, check, say, rows, files, render, args: { artworkId } };
 }
 // Module loads and hashing finish outside the fake clock, so time must keep advancing until a play settles.
 async function settle<T>(playing: Promise<T>): Promise<T> {
@@ -161,10 +185,11 @@ function answerResearch(
   vi.stubEnv("TAVILY_API_KEY", "test-tavily");
   vi.stubEnv("FACT_SHEET_MODEL", DEEPSEEK);
   vi.stubEnv("DOCENT_MODEL", DEEPSEEK);
+  const answer = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url, init) => {
     if (url.includes("tavily")) return jsonResponse({ results, usage: { credits: 1 } });
     const task = modelTask(url, init);
-    if (!task) return speech();
+    if (task === "guideSubject") return chat([]);
     if (task === "factSheet") {
       return chat(researchFixture.map(({ text }) => ({ text })));
     }
@@ -174,7 +199,7 @@ function answerResearch(
         { sentence: "He returned to the garden again and again to study its changing light.", fact_ids: ["f2"] },
       ]);
     }
-    return completion();
+    return answer(url, init);
   });
 }
 const searches = (fetcher: { mock: { calls: unknown[][] } }) =>
@@ -262,7 +287,7 @@ it("starts writing the guide once the research is saved, while the written docen
       drafting = false;
     }
     if (task === "audioGuide") {
-      guideWhileDrafting = drafting;
+      guideWhileDrafting ||= drafting;
       releaseDocent();
     }
     return answer(url, init);
@@ -349,10 +374,9 @@ it("tells a first play there is no guide when its research finds nothing to cite
 });
 
 it("streams Harper with the name pronunciations as a live playlist, then shares the stored file across devices", async () => {
-  const { t, as, args, artworkId, fetcher, rows, files } = await setup();
+  const { t, as, args, artworkId, fetcher, write, say, rows, files } = await setup();
   const held = heldSpeech();
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   const first = await as.action(api.narration.render, args);
   expect(first).toEqual({
     uri: `https://test.convex.site/narration-playlist?artworkId=${artworkId}&render=${first.renderId}`,
@@ -381,32 +405,29 @@ it("streams Harper with the name pronunciations as a live playlist, then shares 
   const whole = await t.run(async (ctx) => (await fileStorage.get(ctx, storageId!))!.arrayBuffer());
   expect(new Uint8Array(whole)).toEqual(spokenBytes);
   expect(await files()).toHaveLength(4);
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  const options = (fetcher.mock.calls[1] as unknown as [string, RequestInit])[1];
-  expect(JSON.parse(options.body as string)).toMatchObject({
+  expect(say).toHaveBeenCalledOnce();
+  const [url, options] = say.mock.calls[0];
+  expect(url).toBe("https://api.speechify.ai/v1/audio/stream/with-timestamps");
+  const spoken = JSON.parse(String(options?.body));
+  expect(spoken).toMatchObject({
     voice_id: "harper_32",
     model: "simba-3.5",
     input: guideFixture.map((line) => line.sentence).join(" "),
     output_format: "mp3_24000_128",
   });
-  expect(fetcher.mock.calls[1][0]).toBe("https://api.speechify.ai/v1/audio/stream/with-timestamps");
-  expect(JSON.parse(options.body as string).pronunciations).toContainEqual({ text: "Gauguin", ipa: "ɡ oʊ ɡ ˈæ n" });
-  const authoring = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+  expect(spoken.pronunciations).toContainEqual({ text: "Gauguin", ipa: "ɡ oʊ ɡ ˈæ n" });
+  const [authoring] = write.mock.calls[0];
   expect(authoring.model).toBe(DEEPSEEK);
   expect(fetcher.mock.calls[0][0]).toBe(AI_GATEWAY);
   // Source names and URLs never reach the writer.
-  expect(JSON.parse(authoring.messages[1].content).research).toEqual(
-    researchFixture.map(({ id, text }) => ({ id, text })),
-  );
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(1);
+  expect(asked(authoring).research).toEqual(researchFixture.map(({ id, text }) => ({ id, text })));
   expect(JSON.stringify(first)).not.toContain("test-only-secret");
 });
 
 it("lets a second device join the playlist while the first is still being spoken", async () => {
-  const { t, as, args, fetcher } = await setup();
+  const { t, as, args, write, say } = await setup();
   const held = heldSpeech();
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   const first = await as.action(api.narration.render, args);
   const other = await seedDevice(t);
   expect(await other.as.action(api.narration.render, args)).toEqual(first);
@@ -415,7 +436,8 @@ it("lets a second device join the playlist while the first is still being spoken
   expect(open.match(/#EXTINF/g)).toHaveLength(1);
   held.release();
   await t.finishInProgressScheduledFunctions();
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
+  expect(say).toHaveBeenCalledOnce();
 });
 
 it("drops the live segments an hour after the whole file is stored", async () => {
@@ -485,7 +507,7 @@ it("rejects facts under review, catalogue-only research and retired artworks bef
 });
 
 it("is independent of the written docent and re-renders only when the research is rewritten", async () => {
-  const { t, artworkId, fetcher, rows, files, render } = await setup();
+  const { t, artworkId, fetcher, write, say, rows, files, render } = await setup();
   await t.run((ctx) => patchArtworkContent(ctx, { _id: artworkId }, { docent: undefined }));
   const first = await render();
   await t.run((ctx) =>
@@ -511,10 +533,9 @@ it("is independent of the written docent and re-renders only when the research i
   });
   const updated = await render();
   expect(updated.renderId).not.toBe(first.renderId);
-  expect(
-    JSON.parse((fetcher.mock.calls[2] as unknown as [string, RequestInit])[1].body as string).messages[1].content,
-  ).toContain("Corrected evidence.");
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(JSON.stringify(asked(write.mock.lastCall![0]).research)).toContain("Corrected evidence.");
+  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
+  expect(say).toHaveBeenCalledTimes(2);
   expect(fetcher.mock.calls.every(([url]) => !url.includes("tavily"))).toBe(true);
   expect(await rows()).toHaveLength(1);
   const remaining = new Set((await files()).map((file) => file._id));
@@ -522,7 +543,7 @@ it("is independent of the written docent and re-renders only when the research i
 });
 
 it("re-renders from corrected artwork metadata even when the research is unchanged", async () => {
-  const { t, as, artworkId, fetcher, render } = await setup();
+  const { t, as, artworkId, say, render } = await setup();
   const first = await render();
   await t.run((ctx) =>
     ctx.db.patch("artworks", artworkId, {
@@ -536,13 +557,14 @@ it("re-renders from corrected artwork metadata even when the research is unchang
   const updated = await render();
   expect(updated.renderId).not.toBe(first.renderId);
   expect(updated.sentences).toEqual([{ sentence: opening, factIds: [], section: "hook" }, ...guideBodyFixture]);
-  expect(fetcher).toHaveBeenCalledTimes(4);
-  const speech = JSON.parse((fetcher.mock.calls[3] as unknown as [string, RequestInit])[1].body as string);
-  expect(speech.input.startsWith(`${opening} ${guideBodyFixture[0].sentence}`)).toBe(true);
+  expect(say).toHaveBeenCalledTimes(2);
+  expect(
+    JSON.parse(String(say.mock.calls[1][1]?.body)).input.startsWith(`${opening} ${guideBodyFixture[0].sentence}`),
+  ).toBe(true);
 });
 
 it("speaks the kept script again for a new voice and rewrites it only for a new guide model", async () => {
-  const { t, fetcher, rows, render } = await setup();
+  const { t, write, say, rows, render } = await setup();
   const first = await render();
   const entry = (await rows())[0];
   await t.run((ctx) => ctx.db.patch("narrationAudio", entry._id, { voice: "previous-voice" }));
@@ -550,21 +572,21 @@ it("speaks the kept script again for a new voice and rewrites it only for a new 
   expect(respoken.renderId).not.toBe(first.renderId);
   expect(respoken.sentences).toEqual(first.sentences);
   // Speech only: the voice change costs no model call.
-  expect(fetcher).toHaveBeenCalledTimes(3);
-  expect(fetcher.mock.calls.filter(([url]) => url === AI_GATEWAY)).toHaveLength(1);
+  expect(say).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
   await t.run(async (ctx) => {
     const row = (await ctx.db.query("narrationAudio").take(1))[0];
     await ctx.db.patch("narrationAudio", row._id, { guideModel: "previous-model" });
   });
   await render();
-  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
+  expect(say).toHaveBeenCalledTimes(3);
 });
 
 it("tells the client which render is current only once its file is stored and while it is fresh", async () => {
-  const { t, as, args, artworkId, fetcher } = await setup();
+  const { t, as, args, artworkId, say } = await setup();
   const held = heldSpeech();
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   const current = async () => (await as.query(api.artworks.enrichment, { artworkId }))?.narrationRenderId;
   expect(await current()).toBeUndefined();
   const first = await as.action(api.narration.render, args);
@@ -577,21 +599,21 @@ it("tells the client which render is current only once its file is stored and wh
 });
 
 it("clears every rendering and its audio so the next play renders again", async () => {
-  const { t, fetcher, rows, files, render } = await setup();
+  const { t, write, say, rows, files, render } = await setup();
   const first = await render();
   expect(await t.mutation(internal.narration.clear, {})).toBe(1);
   expect(await rows()).toHaveLength(0);
   expect(await files()).toEqual([]);
   expect((await render()).renderId).not.toBe(first.renderId);
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
+  expect(say).toHaveBeenCalledTimes(2);
 });
 
 it.each([true, false])(
   "keeps the script and retries speech with the author provider configured=%s",
   async (configured) => {
-    const { t, as, args, fetcher, rows, render } = await setup();
-    fetcher.mockResolvedValueOnce(completion());
-    fetcher.mockResolvedValueOnce(new Response("Sensitive provider error", { status: 429 }));
+    const { as, args, write, say, rows, render, t } = await setup();
+    say.mockResolvedValueOnce(new Response("Sensitive provider error", { status: 429 }));
     const failure = await as.action(api.narration.render, args).catch((error: unknown) => error);
     expect(failure).toMatchObject({ data: { code: "narration_provider_failed" } });
     expect(JSON.stringify(failure)).not.toContain("Sensitive");
@@ -603,16 +625,15 @@ it.each([true, false])(
     vi.stubEnv("AI_GATEWAY_API_KEY", configured ? "test-gateway-secret" : "");
     expect((await render()).uri).toBeTruthy();
     // The retry paid for speech only.
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    expect((await readSpend(t))?.tokenFactoryCalls).toBe(1);
+    expect(say).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(DRAFTS);
   },
 );
 
 it("cancels speech after a segment upload fails and keeps its script for retry", async () => {
-  const { t, as, args, fetcher, rows, render } = await setup();
+  const { t, as, args, write, say, rows, render } = await setup();
   const held = heldSpeech();
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   vi.mocked(r2.put).mockRejectedValueOnce(new Error("Storage unavailable"));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "narration_provider_failed" },
@@ -622,7 +643,7 @@ it("cancels speech after a segment upload fails and keeps its script for retry",
   expect(held.cancel).toHaveBeenCalledOnce();
   expect((await rows())[0].sentences).toEqual(guideFixture);
   expect((await render()).sentences).toEqual(guideFixture);
-  expect(fetcher.mock.calls.filter(([url]) => url === AI_GATEWAY)).toHaveLength(1);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
 });
 
 it.each(["first byte", "stream idle"])("reports a speech %s timeout and releases its claim", async (stage) => {
@@ -669,9 +690,9 @@ it.each(["first byte", "stream idle"])("reports a speech %s timeout and releases
 });
 
 it("cancels speech immediately when a later upload fails before an earlier upload finishes", async () => {
-  const { t, as, args, fetcher, rows, files } = await setup();
+  const { t, as, args, say, rows, files } = await setup();
   const held = heldSpeech("finish", 200);
-  fetcher.mockResolvedValueOnce(completion()).mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   let release!: () => void;
   const first = new Promise<void>((resolve) => {
     release = resolve;
@@ -695,9 +716,9 @@ it("cancels speech immediately when a later upload fails before an earlier uploa
 });
 
 it("settles pending uploads before releasing a failed speech stream's claim", async () => {
-  const { t, as, args, fetcher, rows } = await setup();
+  const { t, as, args, say, rows } = await setup();
   const held = heldSpeech("fail");
-  fetcher.mockResolvedValueOnce(completion()).mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   let release!: () => void;
   let uploading!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -718,7 +739,7 @@ it("settles pending uploads before releasing a failed speech stream's claim", as
     finished = true;
   });
   try {
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(finished).toBe(false);
   } finally {
@@ -734,13 +755,10 @@ it.each([
   ["truncated", "truncated"],
   ["provider error", "bad_response"],
 ] as const)("discards a %s stream and retries only speech", async (ending, reason) => {
-  const { t, as, args, fetcher, rows, render } = await setup();
+  const { t, as, args, fetcher, write, say, rows, render } = await setup();
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   const held = heldSpeech(ending);
-  fetcher
-    .mockResolvedValueOnce(completion())
-    .mockResolvedValueOnce(held.response)
-    .mockResolvedValueOnce(new Response("{}"));
+  say.mockResolvedValueOnce(held.response);
   const live = await as.action(api.narration.render, args);
   held.release();
   await t.finishInProgressScheduledFunctions();
@@ -755,14 +773,13 @@ it.each([
     reason,
   });
   expect((await render()).renderId).not.toBe(live.renderId);
-  expect(fetcher.mock.calls.filter(([url]) => url === AI_GATEWAY)).toHaveLength(1);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
 });
 
 it("keeps cut-off speech private for a day, then deletes unreported segments", async () => {
-  const { t, as, args, fetcher, rows, files } = await setup();
+  const { t, as, args, say, rows, files } = await setup();
   const held = heldSpeech("fail");
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   const live = await as.action(api.narration.render, args);
   expect(await files()).toHaveLength(1);
   held.release();
@@ -817,7 +834,7 @@ it("allows only one generation claim and rejects a late completion after a stale
 
 it("takes over a shared generation once its owner releases it instead of waiting out the poll", async () => {
   vi.useFakeTimers();
-  const { t, as, args, fetcher } = await setup();
+  const { t, as, args, fetcher, say } = await setup();
   expect((await as.mutation(internal.narration.claim, { ...args, claim: "failing" })).owned).toBe(true);
   const waiting = as.action(api.narration.render, args);
   await vi.advanceTimersByTimeAsync(3000);
@@ -825,7 +842,7 @@ it("takes over a shared generation once its owner releases it instead of waiting
   await t.mutation(internal.narration.finish, { ...args, claim: "failing" });
   await vi.advanceTimersByTimeAsync(2000);
   expect((await settle(waiting)).sentences).toEqual(guideFixture);
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(say).toHaveBeenCalledOnce();
 });
 
 it("stops showing a crashed render's transcript as being written once its lease ends, unless renewed", async () => {
@@ -949,10 +966,9 @@ it("reports a listener left waiting behind a generation that keeps its claim wit
 });
 
 it("deletes its speech when the research changes while it is being spoken", async () => {
-  const { t, as, args, artworkId, fetcher, rows, files } = await setup();
+  const { t, as, args, artworkId, say, rows, files } = await setup();
   const held = heldSpeech();
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   const live = await as.action(api.narration.render, args);
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
   held.release();
@@ -962,137 +978,182 @@ it("deletes its speech when the research changes while it is being spoken", asyn
   expect((await t.fetch(path(live.uri))).status).toBe(404);
 });
 
-it("retries once naming the sentence whose evidence span is not verbatim, then speaks the fixed script", async () => {
-  const { t, fetcher, render } = await setup();
-  const invented = [
-    ...script.slice(0, 9),
-    {
-      sentence: "The lilies float serenely in the evening light of Giverny.",
-      fact_ids: ["f1"],
-      support: "lilies float serenely",
-    },
-  ];
-  fetcher.mockResolvedValueOnce(completion(invented));
+// Each draft as the writer's answer; a request past the last one gets the last again.
+const drafts = (...scripts: (typeof script)[]) => {
+  let next = 0;
+  return async () => completion(scripts[Math.min(next++, scripts.length - 1)]);
+};
+const announced = (line: string) => [
+  ...script.slice(0, 9),
+  { sentence: line, fact_ids: ["f1"], support: supportFor.f1 },
+];
+const inventedCitation = [{ sentence: "An unsupported story.", fact_ids: ["invented"], support: "unsupported" }];
+const tiny = script.slice(0, 1);
+
+it("writes several different drafts from the same request and speaks the one that sounds most like a person", async () => {
+  const { t, write, check, say, render } = await setup();
+  const stiff = announced("That's the surprise: it isn't just a pond, it is a testament to the garden around it.");
+  write.mockImplementation(drafts(stiff, stiff, script, stiff));
   expect((await render()).sentences).toEqual(guideFixture);
-  expect(fetcher).toHaveBeenCalledTimes(3);
-  const request = (call: number) =>
-    JSON.parse((fetcher.mock.calls[call] as unknown as [string, RequestInit])[1].body as string);
-  const retry = request(1);
-  expect(retry.messages[1].content).toContain("lilies float serenely");
-  expect(retry.messages[1].content).toContain("not verbatim");
-  // Neither call reasons; two facts ask for the short stop's story.
-  expect(request(0).reasoning_effort).toBe("none");
-  expect(retry.reasoning_effort).toBe("none");
-  expect(retry.response_format.json_schema.schema.properties.story.minItems).toBe(guideShape(2).story[0]);
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(2);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
+  expect(check).toHaveBeenCalledTimes(DRAFTS);
+  expect(say).toHaveBeenCalledOnce();
+  const [draft] = write.mock.calls[0];
+  // Without some temperature every draft would be the same one.
+  expect(draft.reasoning_effort).toBe("none");
+  expect(check.mock.calls[0][0].reasoning_effort).toBe("none");
+  expect(draft.temperature).toBeGreaterThan(0);
+  expect(draft.messages.map(({ role }) => role)).toEqual([
+    "system",
+    ...Array.from({ length: 3 }, () => ["user", "assistant"]).flat(),
+    "user",
+  ]);
+  expect(check.mock.calls[0][0].temperature).toBe(0);
+  expect((await readSpend(t))?.tokenFactoryCalls).toBe(2 * DRAFTS);
 });
 
-it("speaks an overlong script without its last story sentences instead of paying for a rewrite", async () => {
-  const { t, fetcher, render } = await setup();
-  const extra = (word: string) => ({
-    sentence: `Look ${word} at the lilies resting on the pond and the reflections of the garden around them today.`,
-    fact_ids: ["f1"],
-    support: supportFor.f1,
-  });
-  const extras = ["again", "closely", "slowly"].map(extra);
-  // The fixture's 172 words and three 19-word story sentences run past the 225-word cap; one sentence goes.
-  const sections = { ...sectionedGuide(script), story: [...script.slice(3, 9), ...extras] };
-  fetcher.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(sections) } }] }));
-  const takeaway = guideFixture.at(-1)!;
-  const kept = extras.slice(0, 2).map(({ sentence, fact_ids }) => ({ sentence, factIds: fact_ids, section: "story" }));
-  expect((await render()).sentences).toEqual([...guideFixture.slice(0, -1), ...kept, takeaway]);
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(1);
+it("never speaks a sentence the fact check could not find in the research", async () => {
+  const { check, render } = await setup();
+  const [flagged] = guideFixture.slice(-2);
+  check.mockImplementation(async (request) => verdicts(request, flagged.sentence));
+  expect((await render()).sentences).toEqual(guideFixture.filter((line) => line !== flagged));
 });
 
-it("retries a script that stalled at the token cap with sections that may end after one sentence", async () => {
-  const { t, fetcher, render } = await setup();
-  fetcher.mockResolvedValueOnce(
-    new Response(
-      JSON.stringify({ choices: [{ message: { content: '{"story": [\n \n \n' }, finish_reason: "length" }] }),
-    ),
-  );
+it("prefers a draft the fact check left whole over one it cut", async () => {
+  const { write, check, render } = await setup();
+  const invented = "He painted it in the evening, and the light of Giverny was fading on the pond by then.";
+  const changed = script.with(4, { ...script[4], sentence: invented });
+  write.mockImplementation(drafts(changed, script));
+  check.mockImplementation(async (request) => verdicts(request, invented));
   expect((await render()).sentences).toEqual(guideFixture);
-  const request = (call: number) =>
-    JSON.parse((fetcher.mock.calls[call] as unknown as [string, RequestInit])[1].body as string);
-  const retry = request(1);
-  const { properties } = retry.response_format.json_schema.schema;
-  expect(["hook", "look", "story", "takeaway"].map((section) => properties[section].minItems)).toEqual([1, 1, 1, 1]);
-  expect(properties.story.maxItems).toBe(guideShape(2).story[1]);
-  expect(JSON.parse(retry.messages[1].content)).not.toHaveProperty("previousAttemptProblems");
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(2);
 });
 
-it("asks for the thin-research length, not the full one, when a script from thin research is too short", async () => {
-  const { as, args, fetcher } = await setup();
-  fetcher.mockResolvedValueOnce(completion(script.slice(0, 2)));
-  expect((await as.action(api.narration.render, args)).sentences).toEqual(guideFixture);
-  const retry = JSON.parse(
-    JSON.parse((fetcher.mock.calls[1] as unknown as [string, RequestInit])[1].body as string).messages[1].content,
-  );
-  expect(retry.previousAttemptProblems).toContain("words after the opening; it needs 40 to 225");
+it("discards a draft whose evidence is not copied from the research without checking it", async () => {
+  const { t, write, check, render } = await setup();
+  const invented = script.map((line) => ({ ...line, support: "lilies float serenely" }));
+  write.mockImplementation(drafts(invented, invented, script));
+  expect((await render()).sentences).toEqual(guideFixture);
+  expect(check).toHaveBeenCalledTimes(DRAFTS - 2);
+  expect((await readSpend(t))?.tokenFactoryCalls).toBe(2 * DRAFTS - 2);
+});
+
+it("counts in-flight retries and stops late checks and retries when speech starts", async () => {
+  vi.useFakeTimers();
+  const { t, as, args, write, check, fetcher } = await setup();
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const late = async () => {
+    await held;
+    return completion();
+  };
+  const busy = (seconds: string) => new Response("busy", { status: 429, headers: { "retry-after": seconds } });
+  write
+    .mockImplementationOnce(late)
+    .mockResolvedValueOnce(busy("0"))
+    .mockResolvedValueOnce(busy("5"))
+    .mockResolvedValueOnce(completion())
+    .mockResolvedValueOnce(completion())
+    .mockResolvedValueOnce(completion())
+    .mockImplementationOnce(late);
+  const started = Date.now();
+  expect((await settle(as.action(api.narration.render, args))).sentences).toEqual(guideFixture);
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(fetcher.mock.calls.filter(([url, init]) => url === AI_GATEWAY && init?.signal?.aborted)).toHaveLength(2);
+  release();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(write).toHaveBeenCalledTimes(DRAFTS + 1);
+  expect(check).toHaveBeenCalledTimes(3);
+  expect((await readSpend(t))?.tokenFactoryCalls).toBe(write.mock.calls.length + check.mock.calls.length);
+  expect(fetcher.mock.calls.some(([url]) => url.includes("sentry.io"))).toBe(false);
+});
+
+it("reports one unexpected failure while still speaking a good draft", async () => {
+  const { fetcher, write, render } = await setup();
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  write
+    .mockResolvedValueOnce(completion(tiny))
+    .mockRejectedValueOnce(new Error("private upstream details"))
+    .mockRejectedValueOnce(new Error("disconnected"));
+  expect((await render()).sentences).toEqual(guideFixture);
+  const reports = fetcher.mock.calls.filter(([url]) => url.includes("sentry.io"));
+  expect(reports).toHaveLength(1);
+  expect(reports[0][1]?.body).toContain('"reason":"fetch_failed"');
+  expect(reports[0][1]?.body).not.toContain("private upstream details");
+});
+
+it("writes a second round when no draft of the first is usable", async () => {
+  const { t, write, render } = await setup();
+  write.mockImplementation(drafts(...Array.from({ length: DRAFTS }, () => tiny), script));
+  expect((await render()).sentences).toEqual(guideFixture);
+  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
+  // Too short to speak only shows once a draft has been checked.
+  expect((await readSpend(t))?.tokenFactoryCalls).toBe(4 * DRAFTS);
+});
+
+it("writes again when every draft stalled at the token cap", async () => {
+  const { t, write, render } = await setup();
+  for (let draft = 0; draft < DRAFTS; draft++) write.mockResolvedValueOnce(chat({ story: [] }, "length"));
+  expect((await render()).sentences).toEqual(guideFixture);
+  expect((await readSpend(t))?.tokenFactoryCalls).toBe(3 * DRAFTS);
 });
 
 it("rejects invented citations before generating speech and lets one more play try again", async () => {
-  const { as, args, fetcher, rows } = await setup();
-  fetcher.mockResolvedValueOnce(
-    completion([
-      {
-        sentence: "An unsupported story.",
-        fact_ids: ["invented"],
-        support: "unsupported",
-      },
-    ]),
-  );
-  fetcher.mockResolvedValueOnce(
-    completion([
-      {
-        sentence: "An unsupported story.",
-        fact_ids: ["invented"],
-        support: "unsupported",
-      },
-    ]),
-  );
+  const { as, args, write, say, rows } = await setup();
+  write.mockImplementation(drafts(inventedCitation));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "model_error" },
   });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
+  expect(say).not.toHaveBeenCalled();
   expect((await rows()).map((row) => [row.claim, row.scriptFailures])).toEqual([[undefined, 1]]);
+  write.mockImplementation(drafts(script));
   expect((await as.action(api.narration.render, args)).sentences).toEqual(guideFixture);
 });
 
 it("stops paying for a script that failed on two plays of the same research until the research changes", async () => {
-  const { t, as, args, artworkId, fetcher, rows } = await setup();
-  const tiny = () => completion(script.slice(0, 1));
+  const { t, as, args, artworkId, write, rows } = await setup();
+  write.mockImplementation(drafts(tiny));
   for (let play = 0; play < 2; play++) {
-    fetcher.mockResolvedValueOnce(tiny()).mockResolvedValueOnce(tiny());
     await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
   }
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(write).toHaveBeenCalledTimes(4 * DRAFTS);
   expect((await rows())[0].scriptFailures).toBe(2);
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "narration_unavailable" },
   });
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(write).toHaveBeenCalledTimes(4 * DRAFTS);
   expect(await as.query(api.artworks.enrichment, args)).toMatchObject({ narrationAvailable: false });
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
   expect(await as.query(api.artworks.enrichment, args)).toMatchObject({ narrationAvailable: true });
+  write.mockImplementation(drafts(script));
   expect((await as.action(api.narration.render, args)).sentences).toEqual(guideFixture);
 });
 
 it("keeps counting failed scripts for the same research across a play whose writer failed another way", async () => {
-  const { as, args, fetcher, rows } = await setup();
-  const tiny = () => completion(script.slice(0, 1));
-  fetcher.mockResolvedValueOnce(tiny()).mockResolvedValueOnce(tiny());
+  const { as, args, write, rows } = await setup();
+  write.mockImplementation(drafts(tiny));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
-  fetcher.mockResolvedValueOnce(new Response("unavailable", { status: 400 }));
+  write.mockImplementation(async () => new Response("unavailable", { status: 400 }));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
+  // A provider that refuses every request would refuse a second round too.
+  expect(write).toHaveBeenCalledTimes(3 * DRAFTS);
   expect((await rows()).map((row) => [row.claim, row.scriptFailures])).toEqual([[undefined, 1]]);
-  fetcher.mockResolvedValueOnce(tiny()).mockResolvedValueOnce(tiny());
+  write.mockImplementation(drafts(tiny));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "narration_unavailable" },
   });
-  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(write).toHaveBeenCalledTimes(5 * DRAFTS);
+});
+
+it("speaks a good draft even when the provider refused the others", async () => {
+  const { write, render } = await setup();
+  for (let draft = 1; draft < DRAFTS; draft++) {
+    write.mockResolvedValueOnce(new Response("unavailable", { status: 400 }));
+  }
+  expect((await render()).sentences).toEqual(guideFixture);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
 });
 
 it.each(["SPEECHIFY_API_KEY", "AI_GATEWAY_API_KEY"])(
@@ -1124,13 +1185,12 @@ it("observes the existing model spend cap before authoring or speaking", async (
 });
 
 it("refuses a tiny script instead of synthesizing another ten-second guide", async () => {
-  const { as, args, fetcher, rows } = await setup();
-  fetcher.mockResolvedValueOnce(completion(script.slice(0, 1)));
-  fetcher.mockResolvedValueOnce(completion(script.slice(0, 1)));
+  const { as, args, write, say, rows } = await setup();
+  write.mockImplementation(drafts(tiny));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "model_error" },
   });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(say).not.toHaveBeenCalled();
   expect((await rows()).map((row) => [row.sentences, row.segments, row.storageId])).toEqual([
     [undefined, undefined, undefined],
   ]);
@@ -1143,7 +1203,7 @@ it.each([
   ["audio", "mispronounced"],
   ["audio", "mismatch"],
 ] as const)("saves a %s report for %s while preserving the script and playable audio", async (kind, reason) => {
-  const { t, as, artworkId, fetcher, rows, files, render } = await setup();
+  const { t, as, artworkId, write, say, rows, files, render } = await setup();
   const first = await render();
   const beforeRows = await rows();
   const beforeFiles = await files();
@@ -1174,16 +1234,16 @@ it.each([
   const next = await render();
   expect(next.renderId).toBe(first.renderId);
   expect(next.sentences).toEqual(first.sentences);
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(DRAFTS);
+  expect(say).toHaveBeenCalledOnce();
 });
 
 it.each(["docent", "transcript", "audio"] as const)(
   "revokes playing audio and cancels its generation when a %s report is removed",
   async (kind) => {
-    const { t, as, artworkId, args, fetcher, rows } = await setup();
+    const { t, as, artworkId, args, say, rows } = await setup();
     const held = heldSpeech();
-    fetcher.mockResolvedValueOnce(completion());
-    fetcher.mockResolvedValueOnce(held.response);
+    say.mockResolvedValueOnce(held.response);
     const live = await as.action(api.narration.render, args);
     const [entry] = await rows();
     const segmentId = entry.segments![0].storageId;
@@ -1235,10 +1295,9 @@ it("retains reported audio and transcript through cache replacement and clearing
 });
 
 it("reports the failed render after another listener retries and retains its evidence past expiry", async () => {
-  const { t, as, artworkId, args, fetcher, render } = await setup();
+  const { t, as, artworkId, args, say, render } = await setup();
   const held = heldSpeech("fail");
-  fetcher.mockResolvedValueOnce(completion());
-  fetcher.mockResolvedValueOnce(held.response);
+  say.mockResolvedValueOnce(held.response);
   const live = await as.action(api.narration.render, args);
   held.release();
   await t.finishInProgressScheduledFunctions();

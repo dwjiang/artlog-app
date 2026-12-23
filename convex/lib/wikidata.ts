@@ -39,14 +39,14 @@ export type WikidataEntity = {
 
 export type SearchHit = { id: string; label?: string; description?: string };
 
-async function call(params: Record<string, string>, api = API): Promise<unknown> {
+async function call(params: Record<string, string>, api = API, signal?: AbortSignal): Promise<unknown> {
   try {
     const url = `${api}?${new URLSearchParams({ ...params, format: "json" })}`;
     let page;
     try {
       page = await fetchText(
         url,
-        { headers: { "User-Agent": userAgent(), Accept: "application/json" } },
+        { headers: { "User-Agent": userAgent(), Accept: "application/json" }, signal },
         {
           timeoutMs: TIMEOUT_MS,
           maxBytes: MAX_BYTES,
@@ -159,7 +159,7 @@ function wikipediaApi(language: string): string {
 }
 
 // Plain text keeps the article's sentences quotable; empty when there is no such article.
-export async function wikipediaArticle(title: string, language = "en"): Promise<string> {
+export async function wikipediaArticle(title: string, language = "en", signal?: AbortSignal): Promise<string> {
   const json = (await call(
     {
       action: "query",
@@ -171,6 +171,7 @@ export async function wikipediaArticle(title: string, language = "en"): Promise<
       formatversion: "2",
     },
     wikipediaApi(language),
+    signal,
   )) as { query?: { pages?: { extract?: unknown }[] } };
   const extract = json.query?.pages?.[0]?.extract;
   return typeof extract === "string" ? extract.trim() : "";

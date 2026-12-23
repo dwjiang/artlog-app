@@ -8,7 +8,7 @@ import httpx
 import pytest
 from convex import ConvexError
 
-from pipeline.enrich import docent, factsheet, prompts
+from pipeline.enrich import docent, factsheet, prompts, sources
 from pipeline.enrich.providers import Providers, SpendCap
 from pipeline.model_version import REPO_ROOT
 
@@ -369,6 +369,12 @@ def test_mirrored_word_lists_and_patterns_match_their_typescript_sources():
     assert catalogue == factsheet.CATALOGUE_LINE.pattern
     assert f"const MIN_PROSE_WORDS = {factsheet.MIN_PROSE_WORDS};" in guide
     assert f"const MAX_CAPTION_WORDS = {factsheet.MAX_CAPTION_WORDS};" in guide
+    text_match = (REPO_ROOT / "convex/lib/textMatch.ts").read_text()
+    for name in ("AUDIO_HEADING", "RECORDING_SUBTITLE"):
+        assert (
+            re.search(rf"const {name} =\s*/(.*)/i;", text_match)[1]
+            == getattr(sources, name).pattern
+        )
     artwork_references = (REPO_ROOT / "convex/lib/artworkReferences.ts").read_text()
     namespace = re.search(r"const WIKI_NAMESPACE =\s*/(.*)/i;", artwork_references)[1]
     assert namespace.replace("\\/", "/") == references.WIKI_NAMESPACE.pattern

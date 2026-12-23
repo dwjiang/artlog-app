@@ -6,13 +6,16 @@ import pytest
 from pipeline.enrich.providers import SpendCap
 from pipeline.enrich.references import review_references
 from pipeline.enrich.sources import (
+    AudioSection,
     SourceGatherer,
     about_work,
+    drop_museum_script,
     links_to_artwork,
     page_text,
     plain_markdown,
     source_identity,
     source_score,
+    split_audio_guide,
     trim_sources,
     wikipedia_lead,
 )
@@ -1021,6 +1024,162 @@ def test_footnote_markers_leave_search_text_so_a_copied_sentence_still_matches()
     assert plain_markdown(text) == (
         "He painted it in 1916. It hangs in Paris. Its owner lent it in 1920. See the museum."
     )
+
+
+@pytest.mark.parametrize("heading", ["## Audio", "### Audio Guide", "## AUDIO TOUR"])
+def test_a_museums_own_audio_guide_is_found_on_its_page(heading):
+    page = (
+        f"## Overview\n\nHe painted his room.\n\n{heading}\n\n# 6331. The Bedroom\n\n"
+        "NARRATOR: Step closer.\n\n## Provenance\n\nThe artist's brother."
+    )
+    script, rest = split_audio_guide(page)
+    assert "NARRATOR: Step closer." in script
+    assert "Step closer" not in rest and "brother" in rest
+    assert "He painted" not in script and "brother" not in script
+    assert split_audio_guide(page.replace(heading, "## Audio equipment in art"))[0] == ""
+
+
+def test_nested_guide_ends_before_a_sibling_essay():
+    guide = "### Audio Guide\n# 123. The Bedroom\n#### Transcript\nStep closer."
+    essay = "### Catalogue Essay\nHe painted his own room."
+    assert split_audio_guide(f"{guide}\n{essay}") == (guide, essay)
+
+
+@pytest.mark.parametrize("subtitle", ["Velázquez, 1650", "Jan van Eyck, 1440-41", "Gallery 812"])
+def test_recording_subtitle_does_not_end_the_transcript(subtitle):
+    guide = f"## Audio\n# 5180. Juan de Pareja\n\n## {subtitle}\nShow Transcript\nStep closer."
+    next_section = "## More Artwork\nAnother painting."
+    assert split_audio_guide(f"{guide}\n{next_section}") == (guide, next_section)
+
+
+@pytest.mark.parametrize("title", ["Audio <em>Guide</em>", "<div>Audio Guide</div>"])
+def test_indented_html_headings_keep_their_section_boundaries(title):
+    html = f"""<main><h2>
+        {title}
+    </h2><p>Step closer.</p><h2>
+        Provenance
+    </h2><p>The artist's son.</p></main>"""
+    assert split_audio_guide(page_text(html, mark_headings=True)) == (
+        "## Audio Guide\nStep closer.",
+        "## Provenance\nThe artist's son.",
+    )
+
+
+@pytest.mark.parametrize(
+    "evidence", ["[Painting](/artwork/1)", "Painting by Artist. Accession 1987.1."]
+)
+def test_a_catalogue_essay_loses_its_only_link_or_accession_with_the_recording(evidence):
+    url = "https://www.sfmoma.org/artwork/1"
+    overview = "Cypresses gained ground in his work by late June. " * 30
+    html = f"<main><p>{overview}</p></main>"
+    essay = "This article describes a different painting. " * 40
+    hits = [
+        {"url": "https://www.sfmoma.org/essay/other", "content": f"{essay}\n\n## Audio\n{evidence}"}
+    ]
+    with PoliteClient(
+        user_agent="test",
+        robots=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=html)),
+    ) as http:
+        sources = SourceGatherer(
+            http, Mock(return_value=hits), extract=Mock(return_value=[])
+        ).gather(
+            {"title": "Painting", "artist": "Artist"},
+            {
+                "pageUrl": url,
+                "accession": "1987.1",
+                "owner": {"name": "Museum", "website": "https://www.sfmoma.org"},
+            },
+        )
+    assert [source["url"] for source in sources] == [url]
+
+
+@pytest.mark.parametrize("discarded", ["unrelated", "shorter copy"])
+def test_only_retained_pages_can_identify_transcript_copies(discarded):
+    url = "https://www.sfmoma.org/artwork/1"
+    label = "Look at the lively brushwork, which conveys the rush of the wind and the heat of the afternoon."
+    overview = "Cypresses gained ground in his work by late June. " * 30
+    html = f"<main><p>{overview}</p><p>{label}</p></main>"
+    hit = url if discarded == "shorter copy" else "https://www.tate.org.uk/art/1"
+    search = Mock(return_value=[{"url": hit, "content": f"## Audio\n{label}"}])
+    with PoliteClient(
+        user_agent="test",
+        robots=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=html)),
+    ) as http:
+        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
+            {"title": "Painting", "artist": "Artist"},
+            {"pageUrl": url, "owner": {"name": "Museum", "website": "https://www.sfmoma.org"}},
+        )
+    assert len(sources) == 1
+    assert label in sources[0]["text"]
+
+
+def test_a_museums_own_audio_guide_is_research_only_when_little_else_is():
+    script = "Look at the lively brushwork, which conveys the rush of the wind and the heat."
+    furniture = "More Artwork\n" + "Other works in the collection. " * 60
+
+    def text(overview):
+        source = {
+            "url": "https://www.metmuseum.org/art/collection/search/1",
+            "label": "Museum",
+            "score": 1.0,
+            "text": f"{overview}\n{script}\n{furniture}",
+        }
+        audio = {source["url"]: AudioSection(script, f"{overview}\n{furniture}")}
+        return drop_museum_script([source], audio)[0]["text"]
+
+    assert script not in text("Cypresses gained ground in his work by late June. " * 30)
+    assert script in text("Oil on canvas.")
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_full_audio_section_is_removed_only_on_its_own_page(direct):
+    url = "https://www.sfmoma.org/artwork/1"
+    essay = "https://www.sfmoma.org/essay/painting"
+    short = "Look at the luminous sky above the wheat field."
+    script = "Look at the lively brushwork, which conveys the rush of the wind and the heat of the afternoon."
+    overview = "Cypresses gained ground in his work by late June. " * 30
+    html = f"<main><p>{overview}</p><h2>Audio</h2><p>{short}</p><p>{script}</p><h2>Provenance</h2></main>"
+    copy = script.replace("the rush", "the   rush").upper() if direct else script
+    hits = [{"url": essay, "content": f"[Painting]({url})\n{short}\n{copy}"}]
+    if not direct:
+        content = f"{overview}\n## Audio\n{short}\n{script}\n## Provenance"
+        hits.append({"url": url, "content": content})
+    with PoliteClient(
+        user_agent="test",
+        robots=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200 if direct else 403, text=html)),
+    ) as http:
+        sources = SourceGatherer(
+            http, Mock(return_value=hits), extract=Mock(return_value=[])
+        ).gather(
+            {"title": "Painting", "artist": "Artist"},
+            {"pageUrl": url, "owner": {"name": "Museum", "website": "https://www.sfmoma.org"}},
+        )
+    pages = {source["url"]: source["text"] for source in sources}
+    assert short not in pages[url] and script not in pages[url]
+    assert pages[url].endswith("Provenance")
+    assert pages[essay] == f"Painting\n{short}"
+
+
+def test_pending_references_cannot_displace_the_only_museum_prose():
+    script = "Look at the lively brushwork, which conveys the rush of the wind and the heat of the afternoon."
+    owner = {
+        "url": "https://www.sfmoma.org/artwork/1",
+        "label": "Museum",
+        "score": 1.0,
+        "text": f"Oil on canvas.\n{script}",
+    }
+    pending = {
+        "url": "https://auction.example/lot/1",
+        "label": "Auction",
+        "score": 0.8,
+        "referenceUrl": "https://www.wikidata.org/wiki/Q1",
+        "text": "Another work sold at auction. " * 50,
+    }
+    audio = {owner["url"]: AudioSection(script, "Oil on canvas.")}
+    assert drop_museum_script([owner, pending], audio)[0] == owner
 
 
 def test_a_citation_vouches_for_identity_not_quality():

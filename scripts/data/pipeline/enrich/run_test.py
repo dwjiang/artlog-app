@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
+from pipeline.enrich.docent import generate
 from pipeline.enrich.providers import SpendCap, Usage
 from pipeline.enrich.run import EnrichmentSettings, run
 
@@ -253,6 +254,21 @@ def test_cached_sheet_rewrite_needs_no_search_budget(rig):
     assert all(c.kwargs == {"cached": True} for c in rig.provider.check_budget.call_args_list)
     assert "factSheet" not in rig.calls("docent:writeEnrichment")[0]
     assert rig.outputs[0]["factSheet"] == [{**FACT, "id": "cached-fact"}]
+
+
+def test_cached_rewrite_preserves_audio_background_but_cannot_cite_it(rig, monkeypatch):
+    sheet = [FACT, {"id": "f2", "text": "The harbor is a major trading port.", "background": True}]
+    rig.contents["id0"] = {"factSheet": sheet}
+    monkeypatch.setattr("pipeline.enrich.run.docent.generate", generate)
+    rig.provider.chat.return_value = [
+        {"sentence": fact["text"], "fact_ids": [fact["id"]]} for fact in sheet
+    ]
+    assert execute(rig, artwork_key="art:0").written == 1
+    assert rig.provider.chat.call_args.kwargs["inputs"] == [FACT]
+    write = rig.calls("docent:writeEnrichment")[0]
+    assert write["docentEn"] == [{"sentence": FACT["text"], "factIds": ["f1"]}]
+    assert "factSheet" not in write
+    assert rig.outputs[0]["factSheet"] == sheet
 
 
 def test_cached_sheet_without_content_is_rebuilt(rig):

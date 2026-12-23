@@ -104,6 +104,8 @@ export const factSheetEntry = v.object({
   sourceUrl: v.string(),
   sourceLabel: v.string(),
   sourceScore: v.number(),
+  // About what the work shows rather than the work itself: only the audio guide may use it.
+  background: v.optional(v.boolean()),
 });
 export type FactSheetEntry = Infer<typeof factSheetEntry>;
 

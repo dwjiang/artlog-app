@@ -67,6 +67,19 @@ describe("chatJson", () => {
     });
   });
 
+  it("shows examples as finished turns between the instructions and the request, at the caller's temperature", async () => {
+    fetchMock.mockResolvedValueOnce(completion({ ok: true }));
+    await chatJson({ ...request, examples: [{ user: "earlier", assistant: '{"ok":false}' }], temperature: 0.7 });
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.temperature).toBe(0.7);
+    expect(body.messages).toEqual([
+      { role: "system", content: "sys" },
+      { role: "user", content: "earlier" },
+      { role: "assistant", content: '{"ok":false}' },
+      { role: "user", content: "usr" },
+    ]);
+  });
+
   it("sends DeepSeek requests to Vercel AI Gateway without retention, leaving the provider open for Token Pass", async () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-key");
     fetchMock.mockResolvedValueOnce(completion({ ok: true }));
@@ -129,6 +142,18 @@ describe("chatJson", () => {
     expect(retryDelayMs(null)).toBe(1000);
     expect(retryDelayMs("2")).toBe(2000);
     expect(retryDelayMs(new Date(Date.now() + 3000).toUTCString(), Date.now())).toBeLessThanOrEqual(3000);
+  });
+
+  it("stops waiting for a retry when the caller cancels", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce(new Response("busy", { status: 429, headers: { "retry-after": "5" } }));
+    const controller = new AbortController();
+    const pending = chatJson({ ...request, signal: controller.signal }).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await pending).toBeInstanceOf(Error);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("gives up after the second 5xx with the call count attached", async () => {

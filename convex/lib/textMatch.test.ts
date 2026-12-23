@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   artistMentioned,
+  splitAudioGuide,
   exactTitle,
   jaccard,
   mentions,
@@ -127,5 +128,48 @@ describe("text matching", () => {
     ["Water Lilies", ""],
   ])('does not use "%s" to establish the full artist name "%s"', (text, artist) => {
     expect(artistMentioned(text, artist)).toBe(false);
+  });
+});
+
+describe("splitAudioGuide", () => {
+  const page = (heading: string) =>
+    `# The Bedroom\n\n## Overview\n\nHe painted his room.\n\n${heading}\n\n# 6331. The Bedroom\n\nNARRATOR: Step closer.\n\n## Provenance\n\nThe artist's brother.`;
+
+  it.each(["## Audio", "### Audio Guide", "## AUDIO TOUR"])(
+    "finds a museum's own guide, recordings and all, and nothing else on its page: %s",
+    (heading) => {
+      const { script, rest } = splitAudioGuide(page(heading));
+      expect(rest).toContain("The artist's brother.");
+      expect(rest).not.toContain("Step closer");
+      expect(script).toContain("NARRATOR: Step closer.");
+      expect(script).toContain("6331");
+      expect(script).not.toContain("He painted his room.");
+      expect(script).not.toContain("The artist's brother.");
+    },
+  );
+
+  it("finds none on a page that only mentions audio", () => {
+    expect(splitAudioGuide(page("## Audio equipment in art")).script).toBe("");
+  });
+
+  it("ends a nested audio section at its sibling, keeping the numbered recording and its subheadings", () => {
+    const recording = "### Audio Guide\n# 123. The Bedroom\n#### Transcript\nStep closer.";
+    const essay = "### Catalogue Essay\nHe painted his own room.";
+    expect(splitAudioGuide(`${recording}\n${essay}`)).toEqual({ script: recording, rest: essay });
+  });
+
+  it.each(["Velázquez, 1650", "Jan van Eyck, 1440-41", "Gallery 812"])(
+    "keeps the recording subtitle %s and transcript together",
+    (subtitle) => {
+      const recording = `## Audio\n# 5180. Juan de Pareja\n\n## ${subtitle}\nShow Transcript\nStep closer.`;
+      const next = "## More Artwork\nAnother painting.";
+      expect(splitAudioGuide(`${recording}\n${next}`)).toEqual({ script: recording, rest: next });
+    },
+  );
+
+  it("keeps an immediate sibling after a recording without a subtitle", () => {
+    const recording = "## Audio\n# 5180. Juan de Pareja";
+    const next = "## Provenance\nThe artist's son.";
+    expect(splitAudioGuide(`${recording}\n${next}`)).toEqual({ script: recording, rest: next });
   });
 });

@@ -185,7 +185,8 @@ def run(
                     if not facts and not conflicts and not unwritten:
                         raise ValueError("No grounded facts; leaving artwork retryable")
                     # Catalogue lines alone make a label, not a story, so the work goes without one.
-                    if not conflicts and all(is_catalogue_line(f["text"]) for f in facts):
+                    about_work = [fact for fact in facts if not fact.get("background")]
+                    if not conflicts and all(is_catalogue_line(f["text"]) for f in about_work):
                         unwritten = unwritten or "no_prose"
                     # As in the app, research only settles as having found nothing when every source
                     # and model call answered.
@@ -193,7 +194,7 @@ def run(
                         raise ValueError("Sources unavailable; leaving artwork retryable")
                     settled = bool(unwritten)
                     sentences, generated = (
-                        ([], 0) if conflicts or unwritten else docent.generate(provider, facts)
+                        ([], 0) if conflicts or unwritten else docent.generate(provider, about_work)
                     )
                     summary.generated_sentences += generated
                     summary.kept_sentences += len(sentences)

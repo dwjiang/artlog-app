@@ -1,19 +1,15 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
+import { GUIDE_MODEL, guideOpening, guideResearch, narratable, validateGuide } from "../shared/audio/guide";
 import {
-  citeQuotedFacts,
-  fitWordCap,
-  GUIDE_MODEL,
-  GUIDE_PROMPT,
-  guideBodyProblems,
-  guideOpening,
-  guideResearch,
+  checkedDraft,
+  clearedSentences,
+  guideCheckRequest,
+  guideMessages,
   guideSchema,
-  narratable,
-  parseGuideLines,
-  unsupportedLines,
-  validateGuide,
-} from "../shared/audio/guide";
+  parseGuideDraft,
+  type GuideDraft,
+} from "../shared/audio/guide-writing";
 import { pronunciationsFor } from "../shared/audio/pronunciations";
 import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
 import { internal } from "./_generated/api";
@@ -46,8 +42,7 @@ import { audioEvidenceOf, clearNarration, releaseNarrationFiles } from "./lib/na
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { limitDevice, limitKey } from "./lib/rateLimits";
 import { createSpeechStream } from "./lib/speechify";
-import { reserveSpend } from "./lib/spend";
-import { chatJson, isModelConfigured } from "./lib/tokenFactory";
+import { isModelConfigured, reserveChat, type ChatJsonRequest } from "./lib/tokenFactory";
 import {
   factChip,
   factSheetEntry,
@@ -428,104 +423,90 @@ export const clear = internalMutation({
   },
 });
 
-// Writes the stop from the research and returns the whole script, opening first. `renew` keeps the claim
-// from lapsing while a retry is written.
+const GUIDE_DRAFTS = 6;
+const GUIDE_ROUNDS = 2;
+// One slow draft must not hold up the listener: once this many are ready, the rest get a moment to finish.
+const ENOUGH_DRAFTS = 3;
+const STRAGGLER_MS = 1500;
+// A finished draft runs to about 700 tokens; the cap ends one that stalls on whitespace.
+const DRAFT_MAX_TOKENS = 1200;
+const CHECK_MAX_TOKENS = 2500;
+const GUIDE_TIMEOUT_MS = 30_000;
+
+// Output that failed validation, as opposed to a request that failed on the way.
+const badOutput = (error: unknown) =>
+  error instanceof ConvexError
+  && error.data.code === "model_error"
+  && (error.data.reason === "schema" || error.data.reason === "truncated");
+
+// Writes several drafts of the stop side by side, fact-checks each against the research, and returns the best
+// one as the whole script, opening first. Drafts cost the listener no extra wait, where a rewrite would.
+// `renew` keeps the claim from lapsing while a second round is written.
 async function authorScript(
   ctx: ActionCtx,
   facts: FactSheetEntry[],
   opening: string,
   renew: () => Promise<unknown>,
 ): Promise<GuideSentence[]> {
-  const day = await reserveSpend(ctx, "tokenFactory", 2);
-  let calls = 0;
-  const ids = facts.map((fact) => fact.id);
-  const factIds = new Set(ids);
-  const texts = new Map(facts.map((fact) => [fact.id, fact.text]));
-  let problems: string[] = [];
-  const parse = (value: unknown) => {
-    problems = [];
-    const parsed = parseGuideLines(value);
-    if (!parsed) {
-      problems.push(
-        "The response was not a thread, a quote and hook, look, story and takeaway lists of sentence, fact_ids and support.",
-      );
-      return null;
-    }
-    const lines = citeQuotedFacts(parsed, facts);
-    // The writer sees which words it cited, so a retry can copy them exactly or drop the sentence.
-    problems = unsupportedLines(lines, facts).map(
-      (line) =>
-        `The support "${line.support}" for "${line.sentence}" is not verbatim in its cited facts: ${line.fact_ids
-          .map((id) => `${id} "${texts.get(id) ?? ""}"`)
-          .join(", ")}. Copy the words exactly or cut the sentence.`,
-    );
-    if (problems.length > 0) return null;
-    const body = fitWordCap(lines, ids.length).map(({ sentence, fact_ids, section }) => ({
-      sentence,
-      factIds: fact_ids,
-      section,
-    }));
-    problems = guideBodyProblems(body, factIds);
-    if (problems.length > 0) return null;
-    const guide = validateGuide([{ sentence: opening, factIds: [], section: "hook" }, ...body], factIds, opening);
-    if (!guide) problems.push("The script repeats the opening or runs past 4000 characters.");
-    return guide;
-  };
-  // Reasoning is disabled to keep guide generation within the playback latency and token budgets.
-  const write = (schema: ReturnType<typeof guideSchema>, previousAttemptProblems?: string) =>
-    chatJson({
-      model: GUIDE_MODEL,
-      system: GUIDE_PROMPT,
-      // The prompt carries the schema as well as the grammar so the model can follow the length rules.
-      user: JSON.stringify({
-        task: "Write the continuation of this audio guide stop from the research. Do not repeat the opening.",
-        ...(previousAttemptProblems ? { previousAttemptProblems } : {}),
-        opening,
-        // Source names and URLs stay out: the writer must never say where a fact came from.
-        research: facts.map(({ id, text }) => ({ id, text })),
+  const messages = guideMessages(opening, facts);
+  const schema = guideSchema(facts);
+  const factIds = new Set(facts.map((fact) => fact.id));
+  for (let round = 1; ; round++) {
+    const roundBudget = await reserveChat(ctx, 2 * GUIDE_DRAFTS);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ask = <T>(request: Omit<ChatJsonRequest<T>, "model" | "timeoutMs" | "signal">) =>
+      roundBudget.ask({ ...request, model: GUIDE_MODEL, timeoutMs: GUIDE_TIMEOUT_MS, signal });
+    const draft = async (): Promise<GuideDraft> => {
+      const sentences = await ask({
+        ...messages,
+        schemaName: "audioGuide",
         schema,
-      }),
-      schemaName: "audioGuide",
-      schema,
-      // The token cap bounds stalled generation while allowing a complete guide script.
-      maxTokens: 3000,
-      timeoutMs: 60_000,
-      parse,
+        temperature: 0.7,
+        maxTokens: DRAFT_MAX_TOKENS,
+        parse: (value) => parseGuideDraft(value, facts, opening),
+      });
+      return ask({
+        ...guideCheckRequest(opening, facts, sentences),
+        schemaName: "audioGuideCheck",
+        maxTokens: CHECK_MAX_TOKENS,
+        parse: (value) => {
+          const cleared = clearedSentences(value, sentences);
+          return cleared && checkedDraft(sentences, cleared, facts);
+        },
+      });
+    };
+    const ready: GuideDraft[] = [];
+    const failures: unknown[] = [];
+    let stragglers: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((resolve) => {
+      const drafts = Array.from({ length: GUIDE_DRAFTS }, async () => {
+        try {
+          const result = await draft();
+          if (!signal.aborted && ready.push(result) === ENOUGH_DRAFTS) stragglers = setTimeout(resolve, STRAGGLER_MS);
+        } catch (error) {
+          if (!signal.aborted) failures.push(error);
+        }
+      });
+      void Promise.all(drafts).then(() => resolve());
     });
-  try {
-    let script;
-    try {
-      script = await write(guideSchema(ids));
-    } catch (error) {
-      if (!(error instanceof ConvexError && (error.data.reason === "schema" || error.data.reason === "truncated"))) {
-        throw error;
+    clearTimeout(stragglers);
+    // Stop outstanding writers and retries before returning unused calls to the daily budget.
+    controller.abort();
+    await roundBudget.reconcile();
+    const undelivered = failures.find((error) => !badOutput(error));
+    for (const { body } of ready.toSorted((a, b) => a.cost - b.cost)) {
+      const guide = validateGuide([{ sentence: opening, factIds: [], section: "hook" }, ...body], factIds, opening);
+      if (guide) {
+        if (undelivered) await reportBackendError(undelivered, "narration.draft");
+        return guide;
       }
-      calls += error.data.calls;
-      await renew();
-      // Thin research can stall at a section's minimum, so truncation retries relax the lengths.
-      // Format rejections instead retry with the specific validation problems.
-      script =
-        error.data.reason === "truncated"
-          ? await write(guideSchema(ids, { relaxed: true }))
-          : await write(
-              guideSchema(ids),
-              `Your previous script was rejected. ${problems.join(" ")} Fix these and return the whole script again.`,
-            );
     }
-    calls += script.calls;
-    return script.value;
-  } catch (error) {
-    if (error instanceof ConvexError && typeof error.data.calls === "number") {
-      calls += error.data.calls;
+    if (undelivered) throw undelivered;
+    if (round === GUIDE_ROUNDS) {
+      throw failures[0] ?? new ConvexError({ code: "model_error", reason: "schema", schema: "audioGuide" });
     }
-    throw error;
-  } finally {
-    await ctx.runMutation(internal.spend.reconcile, {
-      kind: "tokenFactory",
-      day,
-      reserved: 2,
-      actual: calls,
-    });
+    await renew();
   }
 }
 
@@ -578,11 +559,8 @@ async function renderResearched(ctx: ActionCtx, artworkId: Id<"artworks">): Prom
     }
   } catch (error) {
     await reportBackendError(error, "narration.render", { artworkId });
-    // Output that failed validation twice will fail the same way for this research; anything else may not.
-    const scriptFailed =
-      error instanceof ConvexError
-      && error.data.code === "model_error"
-      && (error.data.reason === "schema" || error.data.reason === "truncated");
+    // Drafts that all failed validation twice will fail the same way for this research; anything else may not.
+    const scriptFailed = badOutput(error);
     await ctx.runMutation(internal.narration.finish, {
       artworkId,
       claim: claimId,

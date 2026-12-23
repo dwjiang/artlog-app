@@ -11,7 +11,15 @@ import { reportBackendError } from "./observability";
 import { pageText } from "./pageExtract";
 import { admissibleDomains, sourceScore, webPageScore } from "./sourceScores";
 import { extractWithCredit, searchWithCredit } from "./tavilySpend";
-import { accessionPattern, beforeRelatedWorks, namesWork, plainMarkdown } from "./textMatch";
+import {
+  accessionPattern,
+  beforeRelatedWorks,
+  HEADING_MARKER,
+  namesWork,
+  plainMarkdown,
+  splitAudioGuide,
+  type WorkLabel,
+} from "./textMatch";
 import { fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 import {
   commonsFileHtml,
@@ -138,6 +146,14 @@ function collectionObject(url: string): { property: string; id: string } | null 
 const wikipediaUrl = (title: string, language: string) =>
   `https://${language}.wikipedia.org/wiki/${encodeURIComponent(title.replaceAll(" ", "_"))}`;
 
+/** The English article about what a work shows, or null when there is none by that title. */
+export async function subjectArticle(title: string, signal?: AbortSignal): Promise<SourceDoc | null> {
+  const text = await wikipediaArticle(title, "en", signal);
+  if (text.length < MIN_PAGE_CHARS) return null;
+  const url = wikipediaUrl(title, "en");
+  return { url, label: "Wikipedia", score: sourceScore(url) ?? 0, text: text.slice(0, MAX_SOURCE_CHARS) };
+}
+
 function sourceIdentity(value: string): string {
   const url = new URL(value);
   if (bareHost(value) === "artic.edu") {
@@ -241,6 +257,59 @@ function thinResearch(sources: SourceDoc[]): boolean {
   );
 }
 
+type Page = {
+  text: string;
+  audio?: { script: string; rest: string };
+  recheck?: (text: string) => boolean;
+};
+
+function readPage(
+  raw: string,
+  { title = "", html = false, web }: { title?: string; html?: boolean; web?: WorkLabel } = {},
+) {
+  const content = html ? pageText(raw, MAX_SOURCE_CHARS, true) : raw;
+  const clean = (text: string) => (html ? text.replaceAll(HEADING_MARKER, "") : plainMarkdown(text));
+  const prepare = (body: string) => {
+    const text = `${title}\n${body}`.trim().slice(0, MAX_SOURCE_CHARS);
+    return web ? beforeRelatedWorks(text) : text;
+  };
+  const plain = clean(content);
+  const { script, rest } = splitAudioGuide(content);
+  const audio = script ? { script: clean(script), rest: prepare(clean(rest)) } : undefined;
+  const page: Page = { text: prepare(plain), audio, recheck: web ? (text) => namesWork(text, web) : undefined };
+  return { plain, rest, page };
+}
+
+// Only retained pages can identify copies elsewhere. A pending reference may describe a different work.
+function dropMuseumScript(sources: (SourceDoc & Page)[]): SourceDoc[] {
+  const originals = () => sources.map(({ audio, recheck, ...source }) => source);
+  if (!sources.some((source) => source.audio)) return originals();
+  const retained = sources.filter(({ audio, recheck }) => !audio || !recheck || recheck(audio.rest));
+  const copies = new Set<string>();
+  for (const source of retained) {
+    if (!source.audio || (source.referenceUrl && !source.firstParty)) continue;
+    for (const line of source.audio.script.split("\n")) {
+      const key = normalizePassage(line);
+      if (key.length >= MIN_PASSAGE_CHARS) copies.add(key);
+    }
+  }
+  const without: SourceDoc[] = [];
+  for (const { audio, recheck, ...source } of retained) {
+    const body = audio?.rest ?? source.text;
+    const text = body
+      .split("\n")
+      .filter((line) => !copies.has(normalizePassage(line)))
+      .join("\n");
+    if (text !== body && recheck && !recheck(text)) continue;
+    without.push({ ...source, text });
+  }
+  // Keep the original evidence if too little remains above the related works.
+  const catalogue = without
+    .filter((source) => !source.referenceUrl || source.firstParty)
+    .map((source) => ({ ...source, text: beforeRelatedWorks(source.text) }));
+  return thinResearch(catalogue) ? originals() : without;
+}
+
 // Sources arrive best first. A passage stays only in the first source that carries it, and the text
 // sent stops at the budget; a fact is checked against the text the model saw, so cuts are safe.
 export function trimSources(sources: SourceDoc[]): SourceDoc[] {
@@ -266,7 +335,7 @@ export function trimSources(sources: SourceDoc[]): SourceDoc[] {
 // The owner's collection page, Chicago's API text, Wikidata, linked Wikipedia articles, and
 // score-filtered search results. Fetch errors are counted so the caller can retry later instead of caching an empty sheet.
 export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise<GatheredSources> {
-  const sources: SourceDoc[] = [];
+  const sources: (SourceDoc & Page)[] = [];
   const references: ArtworkReference[] = [];
   let commonsFile: string | undefined;
   let failures = 0;
@@ -274,9 +343,9 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
   const work = { ...input.artwork, accession: input.accession };
   const titles = new Set([input.artwork.title]);
   let blockedOwnerPage: string | undefined;
-  const readOwnerPage = (url: string, text: string) => {
-    if (!input.owner || text.length < MIN_PAGE_CHARS) return;
-    sources.push({ url, label: input.owner.name, score: 1, text: text.slice(0, MAX_SOURCE_CHARS), firstParty: true });
+  const readOwnerPage = (url: string, page: Page) => {
+    if (!input.owner || page.text.length < MIN_PAGE_CHARS) return;
+    sources.push({ url, label: input.owner.name, score: 1, ...page, firstParty: true });
   };
   if (input.pageUrl && input.owner) {
     let pageUrl: URL | undefined;
@@ -284,7 +353,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       pageUrl = new URL(input.pageUrl);
       if (pageUrl.protocol === "http:") pageUrl.protocol = "https:";
       const page = await fetchVenuePage(pageUrl.href, ownerHosts);
-      readOwnerPage(page.url, pageText(page.html, MAX_SOURCE_CHARS));
+      readOwnerPage(page.url, readPage(page.html, { html: true }).page);
     } catch (error) {
       // The extractor is asked for a blocked page once the search has had its chance to return it.
       const blocked = isBlockedPage(error);
@@ -392,13 +461,13 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     const index = sources.findIndex((source) => sourceIdentity(source.url) === webIdentity);
     if (index !== -1) sources.splice(index, 1);
   }
-  function keepSource(url: string, score: number, text: string) {
+  function keepSource(url: string, score: number, page: Page) {
     const identity = sourceIdentity(url);
     const existing = sources.find((source) => sourceIdentity(source.url) === identity);
     if (!existing) {
-      sources.push({ url, label: bareHost(url), score, text });
-    } else if (text.length > existing.text.length) {
-      existing.text = text;
+      sources.push({ url, label: bareHost(url), score, ...page });
+    } else if (page.text.length > existing.text.length) {
+      Object.assign(existing, page);
     }
   }
   async function searchSources(query: string, fallback = false): Promise<boolean> {
@@ -424,28 +493,30 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       if (collection && !anchors.has(identity) && [...anchors].some((anchor) => collection.identity.test(anchor))) {
         continue;
       }
-      const plain = plainMarkdown(content);
-      let text = `${result.title}\n${plain}`.trim().slice(0, MAX_SOURCE_CHARS);
+      const { plain, rest, page } = readPage(content, { title: result.title, web: input.webUrl ? work : undefined });
       // A search hit is not a stable catalogue record. Check the passage even if the URL is unchanged.
       if (input.webUrl) {
         if (identity === webIdentity) {
           if (webPageRead) continue;
           if (raw) replaceWebSnippet();
         }
-        text = beforeRelatedWorks(text);
-        if (!namesWork(text, work)) continue;
-      } else if (
-        (anchors.size > 0 || fallback)
-        && !anchors.has(identity)
-        && !(
-          aboutWork(result.url, result.title, [...titles], input.artwork.artist)
-          && (linksToArtwork(content, result.url, anchors)
-            || identifiesOwnerWork(plain, result.url, input, [...titles], ownerHosts))
-        )
-      ) {
-        continue;
+        if (!namesWork(page.text, work)) continue;
+      } else if ((anchors.size > 0 || fallback) && !anchors.has(identity)) {
+        if (!aboutWork(result.url, result.title, [...titles], input.artwork.artist)) continue;
+        const identified = (text: string) => identifiesOwnerWork(text, result.url, input, [...titles], ownerHosts);
+        if (!linksToArtwork(content, result.url, anchors) && !identified(plain)) continue;
+        // Markdown cleanup removes the URLs. Keep the lines carrying links outside the recording
+        // so removing a copied passage cannot leave an unrelated essay in the research.
+        const linked = new Set(
+          rest
+            .split("\n")
+            .filter((line) => linksToArtwork(line, result.url, anchors))
+            .map((line) => plainMarkdown(line).trim())
+            .filter(Boolean),
+        );
+        page.recheck = (text) => text.split("\n").some((line) => linked.has(line.trim())) || identified(text);
       }
-      keepSource(result.url, score, text);
+      keepSource(result.url, score, page);
     }
     return true;
   }
@@ -454,15 +525,13 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     const score = webPageScore(url, ownerHosts);
     if (score === null || webPageRead) return;
     const extracted = await extractWithCredit(ctx, [url], "basic");
-    const page = plainMarkdown(extracted?.results[0]?.text ?? "")
-      .trim()
-      .slice(0, MAX_SOURCE_CHARS);
-    const text = beforeRelatedWorks(page);
-    if (page) replaceWebSnippet();
-    if (page.length < MIN_PAGE_CHARS) {
+    const { plain, page } = readPage(extracted?.results[0]?.text ?? "", { web: work });
+    const { length } = plain.trim();
+    if (length) replaceWebSnippet();
+    if (length < MIN_PAGE_CHARS) {
       failures++;
-    } else if (namesWork(text, work)) {
-      keepSource(url, score, text);
+    } else if (namesWork(page.text, work)) {
+      keepSource(url, score, page);
     }
   }
   const quote = (value: string) => `"${value.replaceAll('"', "")}"`;
@@ -492,7 +561,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
   if (blockedOwnerPage && !ownerPageFound) {
     const extracted = await extractWithCredit(ctx, [blockedOwnerPage]);
     const text = extracted?.results[0]?.text;
-    if (text) readOwnerPage(blockedOwnerPage, plainMarkdown(text).trim());
+    if (text) readOwnerPage(blockedOwnerPage, readPage(text).page);
     else failures++;
   }
   if (commonsFile) {
@@ -517,22 +586,23 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     failures += extracted?.failures ?? selected.length;
     for (const result of extracted?.results ?? []) {
       const reference = selected.find((reference) => reference.url === result.url);
-      const text = plainMarkdown(result.text).trim();
-      if (!reference || text.length < MIN_PAGE_CHARS) continue;
+      const { page } = readPage(result.text);
+      if (!reference || page.text.length < MIN_PAGE_CHARS) continue;
       sources.push({
         ...reference,
         label: bareHost(result.url),
         // A citation vouches for identity, not for quality: a cited auction listing keeps its own low score.
         score: Math.min(wikidataScore(), sourceScore(result.url, ownerHosts) ?? wikidataScore()),
-        text: text.slice(0, MAX_SOURCE_CHARS),
+        ...page,
       });
     }
   }
   sources.sort((a, b) => b.score - a.score);
+  const ordered = dropMuseumScript(sources);
   // References keep their per-page limit until review; rejected pages must not consume catalogue space.
-  const catalogue = trimSources(sources.filter((source) => !source.referenceUrl));
+  const catalogue = trimSources(ordered.filter((source) => !source.referenceUrl));
   return {
-    sources: [...catalogue, ...sources.filter((source) => source.referenceUrl)].sort((a, b) => b.score - a.score),
+    sources: [...catalogue, ...ordered.filter((source) => source.referenceUrl)].sort((a, b) => b.score - a.score),
     failures,
   };
 }

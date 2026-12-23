@@ -153,6 +153,8 @@ export function artistMentioned(text: string, artist: string): boolean {
   );
 }
 
+export const HEADING_MARKER = /^#{1,6}[ \t]+/gm;
+
 // Search and extracted reference pages arrive as markdown; search links can identify the artwork. The
 // model gets plain prose: quotes must be copied verbatim, and a copy that drops `*` or `[text](url)`
 // would not match.
@@ -166,7 +168,7 @@ export function plainMarkdown(text: string): string {
       )
       .replaceAll(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, "")
       .replaceAll(/\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
-      .replaceAll(/^#{1,6}[ \t]+/gm, "")
+      .replaceAll(HEADING_MARKER, "")
       .replaceAll(/(\*{1,3})(?=\S)([^*\n]+?)(?<=\S)\1/g, "$2")
       .replaceAll(/(?<![\w_])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\w_])/g, "$2")
       .replaceAll(/\n{3,}/g, "\n\n")
@@ -202,6 +204,31 @@ const ENTRY_BREAK = /[;!?]|\n\s*\n|(?<!\bca|\bno|\binv|\b\p{L})\.\s+/u;
 const METADATA = /\b(?:acquired|acquisition|purchased?|bought|gift|bequest|accession|inventory|inv|object number)\b/;
 const YEAR = /(?<!\d[./-])\b(?:1\d{3}|20\d{2})(?:[–—/-](?:\d{4}|\d{2}))?\b(?![./-]\d)/g;
 const NUMBERED_VARIANT = /^[ \t(:–—-]*(?:,?\s*(?:no\.?|number|version|part|edition|series|#)\s*)?(?:\d{1,3}|[ivx]+)\b/;
+
+const AUDIO_HEADING = /^#{1,6}[ \t]+audio(?:[ \t]+(?:guide|tour))?[ \t]*$/i;
+const RECORDING_SUBTITLE = /^##[ \t]+(?:Gallery[ \t]+\d+\b|.+,[ \t]+(?:ca\.?[ \t]+)?\d{3,4}\b)/i;
+
+export function splitAudioGuide(markdown: string): { script: string; rest: string } {
+  const script: string[] = [];
+  const rest: string[] = [];
+  let audioLevel = 0;
+  let afterRecordingTitle = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    // The Met nests a numbered h1 and sometimes a gallery or artist/date h2 inside Audio.
+    const heading = /^(#{1,6})[ \t]+(#?\d+\.)?/.exec(line);
+    if (heading) {
+      const level = heading[1].length;
+      if (AUDIO_HEADING.test(line)) {
+        audioLevel = level;
+      } else if (level <= audioLevel && !heading[2] && !(afterRecordingTitle && RECORDING_SUBTITLE.test(line))) {
+        audioLevel = 0;
+      }
+    }
+    if (line.trim()) afterRecordingTitle = !!heading?.[2];
+    (audioLevel ? script : rest).push(line);
+  }
+  return { script: script.join("\n"), rest: rest.join("\n") };
+}
 
 export function beforeRelatedWorks(text: string): string {
   return text.split(/\b(?:related|more)\s+(?:artworks?|works?|objects?)\b/i, 1)[0];

@@ -151,6 +151,14 @@ const facts: MockFact[] = [
   { text: "It hung in a Paris salon.", sourceUrl: "https://invented.example/salon" },
   { text: "The painting was acquired in 1993.", sourceUrl: PAGE },
 ];
+const narratableFacts = [
+  {
+    text: "Van Gogh painted this wheat field with cypresses in late June 1889 while at the asylum in Saint-Rémy.",
+    sourceUrl: PAGE,
+  },
+  { text: "The lively brushwork conveys wind through the wheat field.", sourceUrl: SEARCH_HIT },
+  facts[2],
+];
 const prose = [
   {
     sentence: "Vincent van Gogh painted this wheat field in 1889.",
@@ -218,15 +226,17 @@ function models(sheet: MockFact[] = facts, sentences: unknown = prose) {
     if (url.href !== TOKEN_FACTORY) return undefined;
     const body = JSON.parse(String(init?.body));
     if (body.model !== FACT_SHEET_MODEL) return completion(sentences);
+    // Nothing specific is shown, so the research borrows no background.
+    if (body.response_format.json_schema.name === "guideSubject") return completion([]);
     const { source } = JSON.parse(body.messages[1].content).input as { source: { url: string } };
     return completion(sheet.filter(({ sourceUrl }) => sourceUrl === source.url).map(({ text }) => ({ text })));
   });
 }
-function everything() {
+function everything(sheet = facts) {
   page(PAGE, ownerPage);
   wikidata();
   tavily();
-  models();
+  models(sheet);
 }
 const calls = (prefix: string) => fetchMock.mock.calls.filter(([url]) => String(url).startsWith(prefix));
 const bodies = (prefix: string) => calls(prefix).map(([, init]) => JSON.parse(String(init?.body)));
@@ -390,6 +400,7 @@ describe("docent.ensure", () => {
     expect(stored?.factSheetUpdatedAt).toEqual(expect.any(Number));
     expect(stored?.docentUpdatedAt).toEqual(expect.any(Number));
     expect(stored?.enrichClaimedAt).toBeUndefined();
+    expect(modelCalls("guideSubject")).toHaveLength(0);
     expect(await spend()).toMatchObject({
       tokenFactoryCalls: 4,
       tavilyCredits: 2,
@@ -995,31 +1006,32 @@ it("shares a single research pass between independent docent and audio scripts",
   page(PAGE, ownerPage);
   wikidata();
   tavily();
-  // Enough prose for a short stop: the guide needs two facts and twenty-five words of them.
-  const asylum =
-    "Van Gogh painted this wheat field with cypresses in late June 1889 while at the asylum in Saint-Rémy.";
-  models([...facts, { text: asylum, sourceUrl: PAGE }]);
+  models(narratableFacts);
   await ensure();
   const researched = await artwork();
   vi.stubEnv("SPEECHIFY_API_KEY", "speech-test");
   vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test");
-  routes.unshift((url) =>
-    url.href === AI_GATEWAY
-      ? completion(
-          sectionedGuide(
-            guideBodyFixture.map(({ sentence, factIds }) => ({
-              sentence,
-              fact_ids: factIds,
-              support: researched!
-                .factSheet!.find((fact) => fact.id === factIds[0])!
-                .text.split(" ")
-                .slice(0, 5)
-                .join(" "),
-            })),
-          ),
-        )
-      : undefined,
-  );
+  routes.unshift((url, init) => {
+    if (url.href !== AI_GATEWAY) return undefined;
+    const { messages, response_format } = JSON.parse(String(init?.body));
+    if (response_format.json_schema.name === "audioGuideCheck") {
+      const { sentences } = JSON.parse(messages.at(-1).content);
+      return completion({ sentences: sentences.map(({ n }: { n: number }) => ({ n, notes_say: "", verdict: "ok" })) });
+    }
+    return completion(
+      sectionedGuide(
+        guideBodyFixture.map(({ sentence, factIds }) => ({
+          sentence,
+          fact_ids: factIds,
+          support: researched!
+            .factSheet!.find((fact) => fact.id === factIds[0])!
+            .text.split(" ")
+            .slice(0, 5)
+            .join(" "),
+        })),
+      ),
+    );
+  });
   routes.push((url) =>
     url.href.includes("api.speechify.ai")
       ? speechResponse(speechChunk(speechMp3(100)) + speechEvent("speech.done"))
@@ -1035,8 +1047,224 @@ it("shares a single research pass between independent docent and audio scripts",
   ]);
   expect((await artwork())?.docent).toEqual(researched?.docent);
   expect(calls(TAVILY)).toHaveLength(2);
-  expect(JSON.parse(bodies(AI_GATEWAY)[0].messages[1].content).research).toEqual(
+  expect(JSON.parse(bodies(AI_GATEWAY)[0].messages.at(-1).content).research).toEqual(
     guideResearch(researched!.factSheet!).map(({ id, text }) => ({ id, text })),
+  );
+});
+
+describe("background for the audio guide", () => {
+  const WIKIPEDIA = "https://en.wikipedia.org/w/api.php";
+  const story =
+    "Saint George was a soldier. He killed a dragon that was terrorising a town. He refused to give up his faith and was beheaded.";
+  const told = ["He killed a dragon that was terrorising a town.", "He refused to give up his faith and was beheaded."];
+  const island = "Saint George is an island in the Azores with a population of about nine thousand people.";
+  // Answers the naming of what the work shows, then each article by its title.
+  function subjects(titles: string[], articles: Record<string, string>, copied = told) {
+    routes.unshift((url, init) => {
+      if (`${url.origin}${url.pathname}` === WIKIPEDIA) {
+        const title = url.searchParams.get("titles") ?? "";
+        return jsonResponse({ query: { pages: [{ title, extract: articles[title] ?? "" }] } });
+      }
+      if (url.href !== TOKEN_FACTORY) return undefined;
+      const { name } = JSON.parse(String(init?.body)).response_format.json_schema;
+      if (name === "guideSubject") return completion(titles);
+      if (name === "guideBackground") {
+        const { source } = JSON.parse(JSON.parse(String(init?.body)).messages[1].content).input;
+        if (source.text === island) {
+          return completion({
+            matches_subject: false,
+            story: "This article describes an island.",
+            facts: [{ text: island }],
+          });
+        }
+        return completion({
+          matches_subject: true,
+          story: "A soldier kills a dragon.",
+          facts: copied.map((text) => ({ text })),
+        });
+      }
+      return undefined;
+    });
+  }
+  const background = (sheet: { text: string; background?: boolean }[] | undefined) =>
+    sheet?.filter((fact) => fact.background).map(({ text }) => text);
+
+  it("adds what a thinly researched work shows, from that subject's own article, for the guide alone", async () => {
+    const { artwork, spend, ensure } = await fixture();
+    everything(narratableFacts);
+    subjects(["Saint George"], { "Saint George": story });
+    await ensure();
+    const stored = await artwork();
+    expect(background(stored?.factSheet)).toEqual(told);
+    expect(stored?.factSheet?.map(({ id }) => id)).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+    expect(stored?.factSheet?.at(-1)).toMatchObject({
+      sourceUrl: "https://en.wikipedia.org/wiki/Saint_George",
+      sourceLabel: "Wikipedia",
+    });
+    // The written docent is about the work, so it never sees them.
+    expect(stored?.docent?.en).toHaveLength(2);
+    expect(JSON.stringify(modelCalls("docent"))).not.toContain("dragon");
+    expect((await spend())?.tokenFactoryCalls).toBe(6);
+  });
+
+  it("tries the next subject when an article is missing or is about something else of the same name", async () => {
+    const { t, work, artwork, ensure } = await fixture({ wikidataId: null });
+    await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { title: "A Soldier" }));
+    const details = [
+      "The soldier in the painting is Saint George, a Christian martyr and the patron saint of England.",
+      "The artist showed him on a horse with a dragon at his feet.",
+    ];
+    page(PAGE, `<main>${details.join(" ")}</main>`);
+    wikidata();
+    tavily({ results: [], usage: { credits: 1 } });
+    models(details.map((text) => ({ text, sourceUrl: PAGE })));
+    subjects(["Missing", "Saint George (island)", "Saint George"], {
+      "Saint George (island)": island,
+      "Saint George": story,
+    });
+    await ensure();
+    expect(background((await artwork())?.factSheet)).toEqual(told);
+    expect(modelCalls("guideBackground")).toHaveLength(2);
+    for (const call of modelCalls("guideBackground")) {
+      expect(JSON.parse(call.messages[1].content).input.target.facts).toEqual(details);
+    }
+  });
+
+  it("skips an article that adds only an existing fact", async () => {
+    const { artwork, ensure } = await fixture();
+    everything(narratableFacts);
+    const duplicate = narratableFacts[0].text;
+    subjects(["First", "Second"], { First: duplicate, Second: story }, [duplicate, ...told]);
+    await ensure();
+    expect(background((await artwork())?.factSheet)).toEqual(told);
+    expect(modelCalls("guideBackground")).toHaveLength(2);
+  });
+
+  it("keeps a narratable sheet and its story when only the core calls fit the budget", async () => {
+    const { artwork, ensure, spend } = await fixture();
+    vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "10");
+    everything(narratableFacts);
+    await ensure();
+    const stored = await artwork();
+    expect(stored?.docent?.en).toHaveLength(2);
+    expect(stored?.factSheet).toHaveLength(3);
+    expect(modelCalls("guideSubject")).toHaveLength(0);
+    expect((await spend())?.tokenFactoryCalls).toBe(4);
+  });
+
+  it.each(["model", "article"])("stops slow background %s calls in time for the scan card", async (slow) => {
+    const { artwork, ensure, spend } = await fixture();
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    everything(narratableFacts);
+    subjects(["First", "Second", "Third"], { First: story, Second: story, Third: story }, []);
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      const name = String(url) === TOKEN_FACTORY && JSON.parse(String(init?.body)).response_format.json_schema.name;
+      const delay =
+        name === "guideSubject"
+          ? 12_000
+          : name === "guideBackground" && slow === "model"
+            ? 16_000
+            : String(url).startsWith(WIKIPEDIA) && slow === "article"
+              ? 7_000
+              : 0;
+      if (delay) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, delay);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("Cancelled", "AbortError"));
+          });
+        });
+      }
+      return respond(url, init);
+    });
+    vi.useFakeTimers();
+    try {
+      const writing = ensure();
+      await vi.waitFor(() => expect(modelCalls("guideSubject")).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(20_000);
+      const stored = await artwork();
+      await vi.advanceTimersByTimeAsync(45_000);
+      await writing;
+      expect(stored?.factSheet).toHaveLength(3);
+      expect(stored?.docent?.en).toHaveLength(2);
+      expect(calls(WIKIPEDIA)).toHaveLength(1);
+      expect((await spend())?.tokenFactoryCalls).toBe(slow === "model" ? 6 : 5);
+      expect(calls("https://example.ingest.sentry.io")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips optional research if the claim has already used most of the scan card's wait", async () => {
+    const {
+      t,
+      deviceId,
+      work: { artworkId },
+      artwork,
+    } = await fixture();
+    everything(narratableFacts);
+    vi.useFakeTimers();
+    try {
+      const generation = await t.mutation(internal.docent.claim, { artworkId });
+      await vi.advanceTimersByTimeAsync(40_000);
+      await t.action(internal.docent.ensure, { artworkId, deviceId, generation: generation! });
+      expect(modelCalls("guideSubject")).toHaveLength(0);
+      expect((await artwork())?.docent?.en).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps only sentences copied from the article", async () => {
+    const { artwork, ensure } = await fixture();
+    everything(narratableFacts);
+    subjects(["Saint George"], { "Saint George": story }, [told[0], "He is shown here on a white horse."]);
+    await ensure();
+    expect(background((await artwork())?.factSheet)).toEqual([told[0]]);
+  });
+
+  it("looks for none when the research already has enough to tell", async () => {
+    const { artwork, ensure } = await fixture();
+    vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "10");
+    const sentences = Array.from(
+      { length: 8 },
+      (_, index) => `Van Gogh painted the cypresses ${index + 2} times that summer.`,
+    );
+    page(PAGE, ownerPage.replace("</main>", `<p>${sentences.join(" ")}</p></main>`));
+    wikidata();
+    tavily();
+    models([...facts, ...sentences.map((text) => ({ text, sourceUrl: PAGE }))]);
+    await ensure();
+    expect((await artwork())?.factSheet?.length).toBeGreaterThan(8);
+    expect(modelCalls("guideSubject")).toHaveLength(0);
+  });
+
+  it.each(["naming the subject", "reading its article"])(
+    "keeps the work's own research when %s fails",
+    async (step) => {
+      const { artwork, ensure } = await fixture();
+      vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+      everything(narratableFacts);
+      subjects(["Saint George"], { "Saint George": story });
+      routes.unshift((url, init) => {
+        if (url.href.includes("sentry.io")) return jsonResponse({});
+        if (step === "reading its article") {
+          return `${url.origin}${url.pathname}` === WIKIPEDIA ? new Response("no", { status: 404 }) : undefined;
+        }
+        const naming = url.href === TOKEN_FACTORY && String(init?.body).includes("guideSubject");
+        return naming ? new Response("no", { status: 400 }) : undefined;
+      });
+      await ensure();
+      const stored = await artwork();
+      expect(stored?.factSheet).toHaveLength(3);
+      expect(stored?.docent?.en).toHaveLength(2);
+      expect(stored).not.toHaveProperty("docentFailedAt");
+      const [report] = calls("https://example.ingest.sentry.io");
+      expect(String(report[1]?.body)).toContain('"operation":"docent.background"');
+      expect(String(report[1]?.body)).not.toContain("Saint George");
+    },
   );
 });
 
@@ -1403,6 +1631,7 @@ it("turns an accepted direct reference into grounded narration research with its
     sourceUrl: citation,
     referenceUrl: "https://www.wikidata.org/wiki/Q1",
   });
+  expect(modelCalls("guideSubject")).toHaveLength(0);
   expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 3, tavilyCredits: 3 });
 });
 
