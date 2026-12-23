@@ -2,7 +2,7 @@ import { applyHomography, solveHomography, type Point } from "@/shared/orb/homog
 
 import type { CropContentBounds } from "../../../modules/vision-rect/src";
 import { isUsableQuad } from "./rectangle";
-import type { Quad } from "./stages";
+import type { PreparedPainting, Quad } from "./stages";
 
 /** Normalized distance a snapped corner may overshoot the photo and still be clamped onto its edge. */
 export const SNAP_EDGE_TOLERANCE = 0.01;
@@ -59,6 +59,26 @@ export function snapToReference({
     return [clampToPhoto(photoX), clampToPhoto(photoY)];
   }) as Quad;
   return isUsableQuad(snapped) ? snapped : null;
+}
+
+/** Where another crop's letterboxed square lies in this crop, in crop pixels; null when it has no finite place there. */
+export function squareInCrop(other: PreparedPainting, crop: PreparedPainting): Point[] | null {
+  const toPhoto = solveHomography(unitSquare, other.corners);
+  const toCrop = solveHomography(crop.corners, unitSquare);
+  if (!toPhoto || !toCrop) return null;
+  const square = unitSquare.map(([x, y]): Point => {
+    const [photoX, photoY] = applyHomography(
+      toPhoto,
+      (x * other.cropSize - other.contentBounds.x) / other.contentBounds.width,
+      (y * other.cropSize - other.contentBounds.y) / other.contentBounds.height,
+    );
+    const [cropX, cropY] = applyHomography(toCrop, photoX, photoY);
+    return [
+      crop.contentBounds.x + cropX * crop.contentBounds.width,
+      crop.contentBounds.y + cropY * crop.contentBounds.height,
+    ];
+  });
+  return square.flat().every(Number.isFinite) ? square : null;
 }
 
 function clampToPhoto(value: number): number {

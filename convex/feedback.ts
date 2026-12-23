@@ -17,7 +17,7 @@ import { FLAG_MIN_REJECTIONS, FLAG_REJECT_RATIO, PENALTY_STEP } from "./lib/reje
 import { personMatches } from "./lib/textMatch";
 import type { LabelFlow } from "./lib/validators";
 import { proposePlacementFromScan } from "./placements";
-import { queueMultiView } from "./promotion";
+import { closeMultiView, queueMultiView } from "./promotion";
 import { insertExpiringEmbedding, requireEmbedding } from "./scanEmbeddings";
 import schema from "./schema";
 
@@ -144,6 +144,9 @@ export const resolveRejection = mutation({
         throw new ConvexError({ code: "invalid_resolution" });
       }
       await ctx.db.patch("feedback", feedbackId, { resolution });
+      if (scan.alternateOnlyObjectIds?.includes(resolution.objectId)) {
+        await closeMultiView(ctx, feedbackId, "alternate_crop");
+      }
       await queueMultiView(ctx, [{ resolution, venueId: feedback.venueId }]);
       if (scan.venueId) {
         await proposePlacementFromScan(ctx, {

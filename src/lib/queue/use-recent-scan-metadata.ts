@@ -2,14 +2,14 @@ import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect } from "react";
 
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
-import type { PendingScan } from "@/db/schema";
+import type { RecentScan } from "@/db/repos/pending-scans";
 import type { PhotoSessionDraft } from "@/lib/capture/photo-draft";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { reportError } from "@/lib/observability";
 import { selectResultCandidates } from "@/lib/result/state";
 import { useScan } from "@/lib/result/use-scan";
 
-export function useRecentScanMetadata(item: PendingScan, session: PhotoSessionDraft) {
+export function useRecentScanMetadata(item: RecentScan, session: PhotoSessionDraft) {
   const { data, updatedAt, error } = useLiveQuery(offlineResultQuery(item.localId, item.owner), [
     item.localId,
     item.owner,

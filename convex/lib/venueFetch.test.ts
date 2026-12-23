@@ -1,6 +1,7 @@
+import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { allowedVenueUrl, fetchVenuePage, hostAllowed, venueHosts } from "./venueFetch";
+import { allowedVenueUrl, fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 
 const fetchMock = vi.fn<typeof fetch>();
 beforeEach(() => {
@@ -95,6 +96,25 @@ describe("venue-scoped fetching", () => {
     await expect(fetchVenuePage("https://museum.example/q", ["museum.example"])).rejects.toMatchObject({
       data: { reason: "http_404" },
     });
+  });
+
+  it.each([
+    ["a bot check's 202", new Response("<title></title><script></script>", { status: 202 }), "http_202"],
+    ["an empty page", new Response(" \n"), "empty_page"],
+  ])("refuses %s as blocked instead of returning it as the page", async (_case, response, reason) => {
+    fetchMock.mockResolvedValueOnce(response);
+    const error: unknown = await fetchVenuePage("https://museum.example/art/1", ["museum.example"]).catch((e) => e);
+    expect(error).toMatchObject({ data: { code: "page_unavailable", reason } });
+    expect(isBlockedPage(error)).toBe(true);
+  });
+
+  it.each([
+    ["http_403", true],
+    ["http_429", true],
+    ["http_404", false],
+    ["fetch_failed", false],
+  ])("counts %s as blocked: %s", (reason, blocked) => {
+    expect(isBlockedPage(new ConvexError({ code: "page_unavailable", reason }))).toBe(blocked);
   });
 
   it("times out after eight seconds and caps the body at one megabyte", async () => {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import {
@@ -141,7 +141,17 @@ export async function retryPendingLabel(localId: string, owner = getLocalOwner()
 /** Viewing a scan does not save it. Album tombstones keep previously saved captures out too. */
 export function pendingScansQuery(owner = getLocalOwner()) {
   return db
-    .select(getTableColumns(pendingScans))
+    .select({
+      owner: pendingScans.owner,
+      localId: pendingScans.localId,
+      scanId: pendingScans.scanId,
+      photoPath: pendingScans.photoPath,
+      cropPath: pendingScans.cropPath,
+      capturedAt: pendingScans.capturedAt,
+      status: pendingScans.status,
+      labelPhotoPath: pendingScans.labelPhotoPath,
+      qrUrl: pendingScans.qrUrl,
+    })
     .from(pendingScans)
     .leftJoin(
       artworkPhotos,
@@ -153,6 +163,8 @@ export function pendingScansQuery(owner = getLocalOwner()) {
     .where(and(eq(pendingScans.owner, owner), isNull(artworkPhotos.localId)))
     .orderBy(desc(pendingScans.capturedAt), desc(pendingScans.localId));
 }
+
+export type RecentScan = Awaited<ReturnType<typeof pendingScansQuery>>[number];
 
 /** Rows the flusher should send, oldest first; a model update gives failed rows another run. */
 export async function listFlushable(modelVersion: string, owner = getLocalOwner()): Promise<PendingScan[]> {
@@ -185,7 +197,7 @@ export async function markIdentifying(localId: string, owner = getLocalOwner()):
 export async function markIdentified(localId: string, scanId: Id<"scans">, owner = getLocalOwner()): Promise<void> {
   await db
     .update(pendingScans)
-    .set({ status: "identified", scanId, attempts: 0, lastError: null })
+    .set({ status: "identified", scanId, attempts: 0, lastError: null, alternates: null })
     .where(and(eq(pendingScans.owner, owner), eq(pendingScans.localId, localId)));
 }
 
@@ -270,6 +282,8 @@ export async function updateFeatures(
     .update(pendingScans)
     .set({
       ...features,
+      // The other crops' files are gone, so they cannot be read again with the new model.
+      alternates: null,
       attemptModelVersion: features.modelVersion,
       status: "queued",
       attempts: 0,

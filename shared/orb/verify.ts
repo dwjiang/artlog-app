@@ -1,8 +1,14 @@
-import type { OrbFeatures } from "./features";
+import { DESCRIPTOR_BYTES, KEYPOINT_FLOATS, type OrbFeatures } from "./features";
 import { applyHomography, type Point, ransacHomography, type RansacOptions } from "./homography";
 import { matchDescriptors, type MatchOptions } from "./match";
 
-export type VerifyOptions = MatchOptions & RansacOptions & { minInliers?: number; inputSize: number };
+export type VerifyOptions = MatchOptions
+  & RansacOptions & {
+    minInliers?: number;
+    inputSize: number;
+    /** At least one geometric inlier must fall in this region of the query. */
+    inlierInRegion?: (x: number, y: number) => boolean;
+  };
 
 export type VerifyResult = {
   matchCount: number;
@@ -17,6 +23,10 @@ const MIN_DETERMINANT = 1e-6;
 const MIN_AREA_RATIO = 0.05;
 const MAX_AREA_RATIO = 20;
 
+export function hasEnoughOrbFeatures({ descriptors }: { descriptors: ArrayBuffer | Uint8Array }): boolean {
+  return descriptors.byteLength >= MIN_INLIERS * DESCRIPTOR_BYTES;
+}
+
 export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOptions): VerifyResult {
   const minInliers = opts.minInliers ?? MIN_INLIERS;
   if (query.count < 4 || ref.count < 4) {
@@ -29,7 +39,7 @@ export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOpti
     };
   }
   const matches = matchDescriptors(query, ref, opts);
-  const { H, inlierCount } = ransacHomography(matches, query, ref, opts);
+  const { H, inlierCount, inlierMask } = ransacHomography(matches, query, ref, opts);
   if (H === null) {
     return {
       matchCount: matches.length,
@@ -46,12 +56,20 @@ export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOpti
     applyHomography(H, size, size),
     applyHomography(H, 0, size),
   ];
+  const { inlierInRegion } = opts;
   return {
     matchCount: matches.length,
     inlierCount,
     homography: Array.from(H),
     corners,
-    verified: inlierCount >= minInliers && isSaneQuad(H, corners, size),
+    verified:
+      inlierCount >= minInliers
+      && isSaneQuad(H, corners, size)
+      && (!inlierInRegion
+        || matches.some(({ queryIdx }, i) => {
+          const offset = queryIdx * KEYPOINT_FLOATS;
+          return inlierMask[i] && inlierInRegion(query.keypoints[offset], query.keypoints[offset + 1]);
+        })),
   };
 }
 

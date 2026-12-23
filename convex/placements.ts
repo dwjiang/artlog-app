@@ -85,7 +85,8 @@ async function isValidEvidence(
   const resolved = feedback.some((row) => row.resolution.kind === "runner_up" && row.resolution.objectId === objectId);
   const confident = scan.outcome === "confident" && scan.best?.objectId === objectId;
   if (feedback.length > 32 || rejected || !(confident || resolved)) return false;
-  return !needsVector || (await getEmbedding(ctx, scan.embeddingId)) !== null;
+  if (!needsVector) return true;
+  return !scan.alternateOnlyObjectIds?.includes(objectId) && (await getEmbedding(ctx, scan.embeddingId)) !== null;
 }
 
 async function loadValidEvidence(

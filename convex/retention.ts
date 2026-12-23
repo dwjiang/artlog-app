@@ -33,9 +33,13 @@ export const expireBatch = internalMutation({
       .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
       .take(BATCH);
     for (const row of scans) {
+      const retained = row.alternateOnlyObjectIds?.filter(
+        (id) => id === row.best?.objectId || id === row.linked?.objectId,
+      );
       await ctx.db.patch("scans", row._id, {
         candidateSignals: undefined,
         runnerUps: undefined,
+        alternateOnlyObjectIds: retained?.length ? retained : undefined,
         labelFlow: row.labelFlow ? { ...row.labelFlow, rawOcr: undefined } : undefined,
         expiresAt: undefined,
       });

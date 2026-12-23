@@ -9,6 +9,7 @@ import type {
   CaptureInput,
   CapturePayload,
   IdentifyResponse,
+  PreparedCrops,
   PreparedPainting,
   VenueContext,
 } from "./stages";
@@ -48,7 +49,7 @@ const response = {
 function dependencies() {
   return {
     warper: {
-      warpCandidates: jest.fn(async (): Promise<PreparedPainting[]> => [painting]),
+      warpCandidates: jest.fn(async (): Promise<PreparedCrops> => ({ candidates: [painting] })),
     },
     triage: { check: jest.fn(async () => ({ ok: true as const })) },
     embedder: {
@@ -85,7 +86,7 @@ it("warps, checks, embeds, extracts and stores the capture before sending rounde
   const deps = dependencies();
   const result = await runCapture(input, deps, options);
   expect(result).toMatchObject({ kind: "sent", scanId: "scan-id", response });
-  expect(deps.warper.warpCandidates).toHaveBeenCalledWith(input.photoUri, null, 512, true, 1, input.view);
+  expect(deps.warper.warpCandidates).toHaveBeenCalledWith(input.photoUri, null, 512, 1, input.view);
   expect(deps.triage.check).toHaveBeenCalledWith("file:///crop.jpg");
   expect(deps.embedder.embed).toHaveBeenCalledWith("file:///crop.jpg");
   expect(deps.orb.extract).toHaveBeenCalledWith("file:///crop.jpg");
@@ -182,7 +183,7 @@ describe("while the venue lookup is running", () => {
 
   it("crops and embeds the photo, then ranks and identifies at the venue it finds", async () => {
     const deps = dependencies();
-    deps.warper.warpCandidates.mockResolvedValue([painting, inner]);
+    deps.warper.warpCandidates.mockResolvedValue({ candidates: [painting, inner] });
     const { context, settle } = lookup();
     const pending = runCapture({ ...input, context }, deps, options);
     await new Promise(setImmediate);
@@ -197,7 +198,7 @@ describe("while the venue lookup is running", () => {
 
   it("asks for a retake without waiting for it", async () => {
     const deps = dependencies();
-    deps.warper.warpCandidates.mockResolvedValue([]);
+    deps.warper.warpCandidates.mockResolvedValue({ candidates: [] });
     const { context, fail } = lookup();
     expect(await runCapture({ ...input, context }, deps, options)).toMatchObject({ kind: "retake" });
     fail(new Error("Journal owner changed"));
@@ -422,7 +423,7 @@ it("keeps a capture made before registration when the same installation becomes 
 
 it("requires a still boundary before quality checks, recognition, or persistence", async () => {
   const deps = dependencies();
-  deps.warper.warpCandidates.mockResolvedValue([]);
+  deps.warper.warpCandidates.mockResolvedValue({ candidates: [] });
   expect(await runCapture({ ...input, source: "camera" }, deps, options)).toMatchObject({
     kind: "retake",
     reason: "boundary",
@@ -525,7 +526,7 @@ describe("a painting inside a larger boundary, such as a phone screen", () => {
 
   it("identifies the nested crop the server ranks best and discards the outer one", async () => {
     const deps = dependencies();
-    deps.warper.warpCandidates.mockResolvedValue([painting, inner]);
+    deps.warper.warpCandidates.mockResolvedValue({ candidates: [painting, inner] });
     deps.rankCrops.mockResolvedValue(1);
     const onPrepared = jest.fn(async () => {});
     const venueId = "museum-1" as VenueContext["venueId"];
@@ -545,17 +546,42 @@ describe("a painting inside a larger boundary, such as a phone screen", () => {
     expect(deps.triage.check).toHaveBeenCalledWith(inner.cropUri);
     expect(onPrepared).toHaveBeenCalledWith(inner);
     expect(deps.orb.extract).toHaveBeenCalledWith(inner.cropUri);
-    expect(deps.identify).toHaveBeenCalledWith(expect.objectContaining({ cropUri: inner.cropUri }));
+    expect(deps.identify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cropUri: inner.cropUri,
+        alternates: [expect.objectContaining({ vector: [0.12346, -0.98765], descriptors: expect.any(ArrayBuffer) })],
+      }),
+    );
     expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
   });
 
-  it("asks for nested crops only when it can rank them", async () => {
-    const offline = dependencies();
-    offline.isOnline.mockReturnValue(false);
-    await runCapture(input, offline, options);
-    expect(offline.warper.warpCandidates).toHaveBeenCalledWith(input.photoUri, null, 512, false, 1, input.view);
-    const { rankCrops: _rankCrops, ...unranked } = dependencies();
-    await runCapture(input, unranked, options);
-    expect(unranked.warper.warpCandidates).toHaveBeenCalledWith(input.photoUri, null, 512, false, 1, input.view);
+  it("queues the primary crop offline when embedding a nested crop fails", async () => {
+    const deps = dependencies();
+    deps.isOnline.mockReturnValue(false);
+    deps.warper.warpCandidates.mockResolvedValue({ candidates: [painting, inner] });
+    deps.embedder.embed
+      .mockResolvedValueOnce(new Float32Array([1]))
+      .mockRejectedValueOnce(new Error("Unreadable crop"));
+    await expect(runCapture(input, deps, options)).resolves.toMatchObject({ kind: "queued" });
+    expect(deps.store.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ cropUri: painting.cropUri, vector: [1], alternates: [] }),
+      "queued",
+    );
+    expect(mockRemove.mock.calls).toEqual([[inner.cropUri]]);
+  });
+
+  it("queues every crop offline, for the search that runs once the scan is sent", async () => {
+    const deps = dependencies();
+    deps.isOnline.mockReturnValue(false);
+    deps.warper.warpCandidates.mockResolvedValue({ candidates: [painting, inner] });
+    await runCapture(input, deps, options);
+    expect(deps.rankCrops).not.toHaveBeenCalled();
+    expect(deps.store.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cropUri: painting.cropUri,
+        alternates: [expect.objectContaining({ vector: [0.12346, -0.98765] })],
+      }),
+      "queued",
+    );
   });
 });

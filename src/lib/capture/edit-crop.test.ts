@@ -126,6 +126,7 @@ async function seedScan(savedPhotoLocalId?: string) {
     capturedAt: 1,
     createdAt: 1,
     ...features,
+    alternates: [{ ...features, square: [] }],
     modelVersion: "old-model",
     attemptModelVersion: "old-model",
     status: "identified",
@@ -226,6 +227,8 @@ it("recomputes scan features, preserves draft photos and context, and isolates l
   const next = await getPendingScan(nextId);
   expect(next).toMatchObject({
     ...features,
+    // The edited boundary is the owner's choice, so the photo's other crops no longer compete with it.
+    alternates: null,
     cropCorners: crop.corners,
     status: "queued",
     scanId: null,
