@@ -27,7 +27,11 @@ Without them, deletion still completes and Sentry reports `apple_unconfigured`
 under `accounts.revoke_apple`.
 
 Authentication uses independent `JWT_PRIVATE_KEY` and `JWKS`. Runtime providers
-require `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `SPEECHIFY_API_KEY`, and `OPENAI_API_KEY`.
+require `NEBIUS_API_KEY`, `AI_GATEWAY_API_KEY`, `TAVILY_API_KEY`, `SPEECHIFY_API_KEY`, and
+`OPENAI_API_KEY`. Use a standard AI Gateway key and keep credits available so DeepSeek
+requests can fall back to credits when the team's [Token Pass](https://vercel.com/docs/ai-gateway/token-pass)
+runs out. A key restricted to Token Pass returns HTTP 429 at the five-hour limit or HTTP 403
+at the monthly limit, even with credits available.
 Without the Speechify key, narration reports `narration_not_configured`; without the
 OpenAI key, shared-text moderation uses its local fallback. Configure provider call/credit caps for the deployment.
 

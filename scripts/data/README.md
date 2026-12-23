@@ -287,8 +287,9 @@ nothing waits 30 days, as it does for scans. Run the bounded batch below after
 changing source coverage to fill those gaps.
 
 Set `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `FACT_SHEET_MODEL`, and `DOCENT_MODEL`
-alongside the Convex credentials. Use the same model settings as the backend;
-see [`.env.example`](../../.env.example).
+alongside the Convex credentials. The batch calls Token Factory only, so its
+`FACT_SHEET_MODEL` is a Token Factory model ID, unlike the backend's; see
+[`.env.example`](../../.env.example).
 
 ```sh
 uv run python -m pipeline.enrich.run --artwork met:436535 --dry-run

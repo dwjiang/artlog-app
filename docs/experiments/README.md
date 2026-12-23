@@ -81,7 +81,7 @@ scans, and the set omits unindexed works, so neither rate is an app-wide accurac
 
 ## Token Factory models
 
-On-device Apple Vision OCR sends text to Nemotron for label-field sorting.
+The label-sorting experiment tested Nemotron on text from Apple Vision OCR.
 On a 25-label Mac harness using the app's prompt, Nemotron 3.5 Super VL got both
 title and artist correct on 22 labels (24 correct titles and 23 artists); Nemotron
 3 Super, which it replaced, got 21 (24 and 22). Two of Super VL's joint misses came
