@@ -25,12 +25,10 @@ log = logging.getLogger(__name__)
 class EnrichmentSettings(Settings):
     model_config = SettingsConfigDict(hide_input_in_errors=True)
 
-    nebius_api_key: str
+    ai_gateway_api_key: str
     tavily_api_key: str
-    fact_sheet_model: str
-    docent_model: str
 
-    @field_validator("nebius_api_key", "tavily_api_key", "fact_sheet_model", "docent_model")
+    @field_validator("ai_gateway_api_key", "tavily_api_key")
     @classmethod
     def nonempty(cls, value: str) -> str:
         if not value.strip():

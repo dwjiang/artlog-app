@@ -2,9 +2,9 @@
 
 - `factsheet-schema.json` and `docent-schema.json` — the response contracts the
   enrichment job and the Token Factory evaluations share. Enrichment tests compare
-  the current Python schemas with them; the live fact-sheet schema additionally
-  sets `maxItems` from the sources sent, and the live docent schema limits
-  `fact_ids` to the sheet's ids with an `enum`.
+  the current Python schemas with them. The batch sets `maxItems` from the
+  sources sent for fact sheets and caps stories at four sentences. Each story
+  can cite only the sheet's `fact_ids`.
 
 - `met-sample.csv`, `met-images-sample.json`, `aic-sample.json`, and
   `wikidata-artworks-sample.json` — synthetic corpus metadata using

@@ -2,7 +2,7 @@ import type { FactSheetEntry, GuideSection, GuideSentence } from "../../convex/l
 import { expandYearEnd } from "../catalog/dates";
 import { separateUnspacedCharacters } from "../docent/word-boundaries";
 
-export const GUIDE_MODEL = "nvidia/Nemotron-3.5-Super-VL";
+export const GUIDE_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 export const GUIDE_PROMPT = `You write the spoken script for one stop of a museum audio guide. One visitor is standing in front of this artwork with earphones in. Say what a good gallery guide standing beside them would say, using only the supplied research.
 
 The supplied opening names the artist, title and date the way a label does and is spoken first. Write only the continuation; do not repeat or rephrase it, and do not add a welcome.

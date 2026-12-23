@@ -109,6 +109,10 @@ function providerFor(model: string) {
   };
 }
 
+export function isModelConfigured(model: string): boolean {
+  return !!providerFor(model).apiKey;
+}
+
 export async function chatJson<T>(request: ChatJsonRequest<T>): Promise<ChatJsonResponse<T>> {
   const { url, apiKey, options } = providerFor(request.model);
   if (!apiKey) throw new ConvexError({ code: "model_unconfigured", calls: 0 });

@@ -3,7 +3,7 @@ import math
 import unicodedata
 from urllib.parse import urlsplit
 
-from .validator import source_passage
+from .validator import MAX_DOCENT_SENTENCES, source_passage
 
 PROMPT_VERSION = "docent-v7"
 FACT_SHEET_MAX_TOKENS = 4000
@@ -52,12 +52,12 @@ def facts_per_source(sources: list[dict]) -> int:
     return max(MAX_FACTS_PER_SOURCE, math.ceil(MAX_FACTS / max(prose, 1)))
 
 
-# Citations name only the sheet's facts, so the grammar cannot produce a sentence the validator drops
-# for its ids.
+# Extra sentences count toward the batch's validator drop rate even when their citations are valid.
 def docent_schema(fact_ids: list[str]) -> dict:
     return {
         "type": "array",
         "minItems": 1,
+        "maxItems": MAX_DOCENT_SENTENCES,
         "items": {
             "type": "object",
             "properties": {

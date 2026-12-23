@@ -1,6 +1,8 @@
 import re
 import unicodedata
 
+MAX_DOCENT_SENTENCES = 4
+
 # Match ECMAScript whitespace and UTF-16 length, including non-BMP characters.
 WHITESPACE = re.compile(
     "[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+"
@@ -47,7 +49,7 @@ def validate(sentences: list[dict], fact_ids_on_sheet: set[str]) -> list[dict]:
     kept = []
     seen = set()
     for candidate in sentences:
-        if len(kept) == 4:
+        if len(kept) == MAX_DOCENT_SENTENCES:
             break
         sentence = normalize(candidate["sentence"])
         fact_ids = list(dict.fromkeys(candidate["factIds"]))
