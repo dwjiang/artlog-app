@@ -13,6 +13,7 @@ import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
 import { tokenFactoryDiagnostics } from "./tokenFactoryDiagnostics";
+import { wikidataDiagnostics } from "./wikidataDiagnostics";
 
 const expectedCodes = new Set([
   "spend_cap",
@@ -310,6 +311,8 @@ export async function reportBackendError(
       },
       fingerprint: ["convex", operation, safeCode ?? "{{ default }}"],
     };
+    const upstreamDiagnostics = wikidataDiagnostics(error);
+    if (upstreamDiagnostics) event.contexts = { ...event.contexts, upstream: upstreamDiagnostics };
     const result = await transport.send(createEnvelope({ event_id: eventId }, [[{ type: "event" }, event]]));
     return result.statusCode && result.statusCode >= 200 && result.statusCode < 300 ? eventId : null;
   } catch {

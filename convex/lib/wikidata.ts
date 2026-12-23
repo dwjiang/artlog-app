@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 
 import { fetchText, ResponseTooLargeError, userAgent } from "./politeFetch";
+import { rememberWikidataFailure } from "./wikidataDiagnostics";
 
 const API = "https://www.wikidata.org/w/api.php";
 const TIMEOUT_MS = 8000;
@@ -39,45 +40,50 @@ export type WikidataEntity = {
 export type SearchHit = { id: string; label?: string; description?: string };
 
 async function call(params: Record<string, string>, api = API): Promise<unknown> {
-  const url = `${api}?${new URLSearchParams({ ...params, format: "json" })}`;
-  let page;
   try {
-    page = await fetchText(
-      url,
-      { headers: { "User-Agent": userAgent(), Accept: "application/json" } },
-      {
-        timeoutMs: TIMEOUT_MS,
-        maxBytes: MAX_BYTES,
-      },
-    );
+    const url = `${api}?${new URLSearchParams({ ...params, format: "json" })}`;
+    let page;
+    try {
+      page = await fetchText(
+        url,
+        { headers: { "User-Agent": userAgent(), Accept: "application/json" } },
+        {
+          timeoutMs: TIMEOUT_MS,
+          maxBytes: MAX_BYTES,
+        },
+      );
+    } catch (error) {
+      const reason =
+        error instanceof ResponseTooLargeError
+          ? "size"
+          : error instanceof Error && error.name === "AbortError"
+            ? "timeout"
+            : "fetch_failed";
+      throw new ConvexError({ code: "wikidata_error", reason });
+    }
+    if (page.status !== 200) {
+      throw new ConvexError({
+        code: "wikidata_error",
+        reason: `http_${page.status}`,
+      });
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(page.body);
+    } catch {
+      throw new ConvexError({ code: "wikidata_error", reason: "bad_json" });
+    }
+    if (!json || typeof json !== "object" || Array.isArray(json)) {
+      throw new ConvexError({ code: "wikidata_error", reason: "bad_response" });
+    }
+    if ("error" in json || "errors" in json) {
+      throw new ConvexError({ code: "wikidata_error", reason: "api_error" });
+    }
+    return json;
   } catch (error) {
-    const reason =
-      error instanceof ResponseTooLargeError
-        ? "size"
-        : error instanceof Error && error.name === "AbortError"
-          ? "timeout"
-          : "fetch_failed";
-    throw new ConvexError({ code: "wikidata_error", reason });
+    if (error instanceof ConvexError) rememberWikidataFailure(error, api, params);
+    throw error;
   }
-  if (page.status !== 200) {
-    throw new ConvexError({
-      code: "wikidata_error",
-      reason: `http_${page.status}`,
-    });
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(page.body);
-  } catch {
-    throw new ConvexError({ code: "wikidata_error", reason: "bad_json" });
-  }
-  if (!json || typeof json !== "object" || Array.isArray(json)) {
-    throw new ConvexError({ code: "wikidata_error", reason: "bad_response" });
-  }
-  if ("error" in json || "errors" in json) {
-    throw new ConvexError({ code: "wikidata_error", reason: "api_error" });
-  }
-  return json;
 }
 
 export async function searchEntities(term: string, limit = 10): Promise<SearchHit[]> {
