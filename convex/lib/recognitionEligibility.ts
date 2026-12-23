@@ -126,6 +126,7 @@ export function isLinkedView(vector: Doc<"vectors">): boolean {
 
 export async function eligibleLinkedScan(ctx: QueryCtx, scan: Doc<"scans">): Promise<boolean> {
   if (scan.linked?.source !== "label") return false;
+  if (scan.alternateOnlyObjectIds?.includes(scan.linked.objectId)) return false;
   if (!scan.venueId) return true;
   const venue = await ctx.db.get("museums", scan.venueId);
   return !!venue && !(await isVenueOptedOut(ctx, venue));

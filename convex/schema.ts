@@ -588,6 +588,7 @@ export default defineSchema({
     multiViewClosedReason: v.optional(
       v.union(
         v.literal("object_ineligible"),
+        v.literal("alternate_crop"),
         v.literal("taken_down"),
         v.literal("venue_opted_out"),
         v.literal("device_banned"),
@@ -743,6 +744,8 @@ export default defineSchema({
       ),
     ),
     candidateSignals: v.optional(v.array(candidateSignal)),
+    // Only the primary vector is archived. These matches cannot lend it to the index.
+    alternateOnlyObjectIds: v.optional(v.array(v.id("objects"))),
     rightNow: v.optional(rightNowCard),
     labelFlow: v.optional(labelFlow),
     confirmed: v.optional(confirmedDetails),

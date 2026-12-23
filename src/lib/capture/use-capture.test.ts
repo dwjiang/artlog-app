@@ -151,6 +151,7 @@ it.each([
   expect(mockIdentify).toHaveBeenCalledWith({
     localId: "capture-uuid",
     scope: "test-scope",
+    contentBounds: painting.contentBounds,
   });
 });
 

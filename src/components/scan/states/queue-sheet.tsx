@@ -10,7 +10,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText } from "@/components/themed-text";
 import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import type { PendingScan } from "@/db/schema";
+import type { RecentScan } from "@/db/repos/pending-scans";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { discardCapture } from "@/lib/capture/discard-capture";
@@ -51,7 +51,7 @@ function QueueContent() {
     setRowOperations(new Map(operations.current));
   };
 
-  const discard = (item: PendingScan) => {
+  const discard = (item: RecentScan) => {
     Alert.alert("Discard this scan?", "Its unsaved photos will be removed from this device.", [
       { text: "Keep Scan", style: "cancel" },
       {
@@ -71,12 +71,12 @@ function QueueContent() {
     ]);
   };
 
-  function open(item: PendingScan) {
+  function open(item: RecentScan) {
     router.dismiss();
     router.push(queueResultHref(item));
   }
 
-  const retry = (item: PendingScan) => {
+  const retry = (item: RecentScan) => {
     if (!startOperation(item.localId, "retrying")) return;
     setRetryError(undefined);
     void retryPendingScan(item.localId)

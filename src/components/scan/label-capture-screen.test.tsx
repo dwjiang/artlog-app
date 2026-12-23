@@ -166,6 +166,7 @@ const capture = {
   vector: [0.1],
   descriptors: new ArrayBuffer(4),
   keypoints: new ArrayBuffer(4),
+  alternates: null,
   modelVersion: "m",
   attemptModelVersion: "m",
   venueId: "museum-1" as Id<"museums">,

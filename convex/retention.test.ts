@@ -25,6 +25,33 @@ it("expires challenges and trims old scan evidence while preserving the result a
   expect(await t.run((ctx) => ctx.db.get("scans", recent))).toHaveProperty("candidateSignals");
 });
 
+it("keeps alternate-only restrictions only for the best and linked works when runner-ups expire", async () => {
+  vi.useFakeTimers();
+  const t = harness();
+  const { deviceId } = await seedDevice(t);
+  const { scanId, retained } = await t.run(async (ctx) => {
+    const best = await seedArtworkWithObject(ctx);
+    const linked = await seedArtworkWithObject(ctx);
+    const runner = await seedArtworkWithObject(ctx);
+    const scanId = await seedScan(ctx, {
+      deviceId,
+      best: { identityStatus: "established", objectId: best.objectId, artworkId: best.artworkId, probability: 0.99 },
+      linked: { source: "label", objectId: linked.objectId, artworkId: linked.artworkId, linkedAt: Date.now() },
+      runnerUps: [
+        { identityStatus: "established", objectId: linked.objectId, artworkId: linked.artworkId, probability: 0.6 },
+        { identityStatus: "established", objectId: runner.objectId, artworkId: runner.artworkId, probability: 0.5 },
+      ],
+      alternateOnlyObjectIds: [best.objectId, linked.objectId, runner.objectId],
+    });
+    return { scanId, retained: [best.objectId, linked.objectId] };
+  });
+  vi.setSystemTime(Date.now() + EVIDENCE_RETENTION_MS + 1);
+  await t.action(internal.retention.expire, {});
+  const scan = await t.run((ctx) => ctx.db.get("scans", scanId));
+  expect(scan?.runnerUps).toBeUndefined();
+  expect(scan?.alternateOnlyObjectIds).toEqual(retained);
+});
+
 it("expires feedback, its vector and evidence, and rebuilds reputation from surviving events", async () => {
   vi.useFakeTimers();
   const t = harness();

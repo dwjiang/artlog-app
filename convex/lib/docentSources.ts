@@ -12,7 +12,7 @@ import { pageText } from "./pageExtract";
 import { admissibleDomains, sourceScore, webPageScore } from "./sourceScores";
 import { extractWithCredit, searchWithCredit } from "./tavilySpend";
 import { accessionPattern, beforeRelatedWorks, namesWork, plainMarkdown } from "./textMatch";
-import { fetchVenuePage, hostAllowed, venueHosts } from "./venueFetch";
+import { fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 import {
   commonsFileHtml,
   entityLabel,
@@ -286,12 +286,8 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       const page = await fetchVenuePage(pageUrl.href, ownerHosts);
       readOwnerPage(page.url, pageText(page.html, MAX_SOURCE_CHARS));
     } catch (error) {
-      // Museum bot protection (403, or 429 at the Met) refuses our fetcher but not the extractor, which is
-      // asked once the search has had its chance to return the same page.
-      const blocked =
-        error instanceof ConvexError
-        && error.data.code === "page_unavailable"
-        && (error.data.reason === "http_403" || error.data.reason === "http_429");
+      // The extractor is asked for a blocked page once the search has had its chance to return it.
+      const blocked = isBlockedPage(error);
       if (blocked && pageUrl) blockedOwnerPage = pageUrl.href;
       else if (!(error instanceof ConvexError && error.data.code === "qr_host_not_allowed")) failures++;
       if (!blocked) await reportBackendError(error, "docent.ownerPage");

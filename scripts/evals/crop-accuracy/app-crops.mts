@@ -35,14 +35,14 @@ function select(analysis: Analysis) {
   };
   const rows: { photo: string; method: string; quad: Quad | null }[] = [
     // Shutter without a tracked outline, steady capture and photo imports.
-    { photo: analysis.file, method: "unguided", quad: cropQuads(null, still, false)[0] ?? null },
+    { photo: analysis.file, method: "unguided", quad: cropQuads(null, still).candidates[0] ?? null },
   ];
   // Auto-capture locks onto the outermost rectangle around where the phone is aimed.
   const aimed = still.rectangles
     .map((r) => toQuad(r.corners))
     .filter((quad) => isUsableQuad(quad) && containsPoint(quad, [0.5, 0.5]))
     .sort((a, b) => quadArea(b) - quadArea(a))[0];
-  if (aimed) rows.push({ photo: analysis.file, method: "auto", quad: cropQuads(aimed, still, false)[0] ?? null });
+  if (aimed) rows.push({ photo: analysis.file, method: "auto", quad: cropQuads(aimed, still).candidates[0] ?? null });
   return rows;
 }
 

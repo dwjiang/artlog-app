@@ -62,7 +62,7 @@ it("uses search evidence when a museum blocks the optional owner page without re
   expect(extractWithCredit).not.toHaveBeenCalled();
 });
 
-it.each(["http_403", "http_429"])(
+it.each(["http_202", "http_403", "http_429", "empty_page"])(
   "reads an owner page the museum blocks (%s) through the extractor when search misses it",
   async (reason) => {
     vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason }));

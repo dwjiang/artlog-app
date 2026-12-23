@@ -13,11 +13,14 @@ export type PreparedPainting = {
   cropSize: number;
 };
 
+/** The crops of one photo. Only `candidates`, likeliest first, may stand for the scan; `wholeFrame` is only searched. */
+export type PreparedCrops = { candidates: PreparedPainting[]; wholeFrame?: PreparedPainting };
+
 export type Warper = {
   /**
    * Warps the likeliest crop first: the painting boundary, or the whole frame when an unguided photo's boundary is
-   * missing or small. With `ranked`, also the alternatives recognition may prefer, such as a painting shown on a phone.
-   * Empty when a guided capture's boundary is not on the still.
+   * missing or small. Then the alternatives recognition may prefer, such as a painting shown on a phone.
+   * No candidates when a guided capture's boundary is not on the still.
    * Finds boundaries in preview coordinates and warps them from the upright photo; `turns` are clockwise
    * quarter turns from the preview, where `quad` was detected, to the upright photo.
    */
@@ -25,10 +28,9 @@ export type Warper = {
     photoUri: string,
     quad: Quad | null,
     size: number,
-    ranked: boolean,
     turns?: number,
     view?: { width: number; height: number },
-  ): Promise<PreparedPainting[]>;
+  ): Promise<PreparedCrops>;
 };
 
 /** Index of the crop to identify among the candidates' vectors, the likeliest boundary first. */
@@ -61,6 +63,8 @@ export type CapturePayload = Omit<FunctionArgs<typeof api.identify.identify>, "s
   contentBounds: CropContentBounds;
   visitLocalId?: string;
 };
+/** Another crop of the photo, searched and verified alongside the scan's own. */
+export type AlternateCrop = NonNullable<CapturePayload["alternates"]>[number];
 export type VenueContext = Pick<CapturePayload, "venueId" | "visitId" | "visitLocalId">;
 export type CaptureInput = Pick<CapturePayload, "capturedAt"> & {
   photoUri: string;
@@ -74,7 +78,7 @@ export type CaptureInput = Pick<CapturePayload, "capturedAt"> & {
   context?: Promise<VenueContext>;
 };
 export type CaptureTimings = Partial<
-  Record<"warp" | "embed" | "rank" | "triage" | "orb" | "identify" | "enqueue", number>
+  Record<"warp" | "embed" | "rank" | "alternates" | "triage" | "orb" | "identify" | "enqueue", number>
 > & {
   total: number;
 };

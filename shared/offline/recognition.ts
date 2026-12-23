@@ -1,5 +1,12 @@
 import type { Id } from "../../convex/_generated/dataModel";
-import { MAX_CANDIDATES, runPipeline } from "../../convex/lib/identifyPipeline";
+import {
+  type AlternateCrop,
+  type ContentBounds,
+  MAX_CANDIDATES,
+  mergeCropScores,
+  runPipeline,
+  selectCropCandidates,
+} from "../../convex/lib/identifyPipeline";
 import model from "../model/model-version.json";
 import { decodeOrbFeatures } from "../orb/features";
 import type { MuseumEntry, OfflineResult } from "./types";
@@ -18,32 +25,40 @@ export function similarity(a: number[], b: number[]): number {
   }
   return aa && bb ? dot / Math.sqrt(aa * bb) : -1;
 }
-export function rankEntries(vector: number[], entries: MuseumEntry[], previous: MuseumEntry[] = []): MuseumEntry[] {
+/** Scores each entry by the closest of the scan's crops, whose vectors these are. */
+export function rankEntries(vectors: number[][], entries: MuseumEntry[], previous: MuseumEntry[] = []): MuseumEntry[] {
   const matches = new Map(previous.map((entry) => [entry.candidate.object._id, entry]));
   for (const entry of entries) {
-    const score = Math.max(...entry.vectors.map((reference) => similarity(vector, reference)));
-    const previous = matches.get(entry.candidate.object._id);
-    if (!previous || score > previous.candidate.similarity) {
-      matches.set(entry.candidate.object._id, {
-        vectors: [],
-        candidate: { ...entry.candidate, similarity: score },
-      });
-    }
+    const scores = vectors.map((vector) =>
+      Math.max(...entry.vectors.map((reference) => similarity(vector, reference))),
+    );
+    const id = entry.candidate.object._id;
+    const current = matches.get(id)?.candidate;
+    const ranked = mergeCropScores(scores, current?.cropScores);
+    const candidate = current && current.similarity >= ranked.similarity ? current : entry.candidate;
+    matches.set(id, { vectors: [], candidate: { ...candidate, ...ranked } });
   }
-  return [...matches.values()].sort((a, b) => b.candidate.similarity - a.candidate.similarity).slice(0, MAX_CANDIDATES);
+  return selectCropCandidates([...matches.values()], MAX_CANDIDATES, (entry) => entry.candidate);
 }
 export function recognizeEntries(
   payload: {
     modelVersion: string;
+    contentBounds?: ContentBounds;
     descriptors: ArrayBuffer;
     keypoints: ArrayBuffer;
+    alternates?: { descriptors: ArrayBuffer; keypoints: ArrayBuffer; square: number[][] }[];
     venueId?: Id<"museums">;
   },
   entries: MuseumEntry[],
 ): OfflineResult | undefined {
   if (payload.modelVersion !== model.modelVersion || entries.length === 0) return;
   const { decision } = runPipeline({
+    contentBounds: payload.contentBounds,
     query: decodeOrbFeatures(payload.descriptors, payload.keypoints),
+    alternates: payload.alternates?.map(({ descriptors, keypoints, square }): AlternateCrop => ({
+      features: decodeOrbFeatures(descriptors, keypoints),
+      square: square.map(([x, y]) => [x, y]),
+    })),
     candidates: entries.map((entry) => entry.candidate),
     venueId: payload.venueId,
     capturedAt: Date.now(),
