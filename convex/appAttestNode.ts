@@ -4,8 +4,8 @@ import { v } from "convex/values";
 import { verifyAttestation as verifyAppleAttestation } from "node-app-attest";
 
 import { internalAction, env } from "./_generated/server";
-import { base64ToBytes } from "./lib/appAttest";
 import { attestationFailureReason } from "./lib/attestationFailure";
+import { base64ToBytes } from "./lib/base64";
 
 function pemToBase64(pem: string): string {
   return pem.replaceAll(/-----[A-Z ]+-----/g, "").replaceAll(/\s+/g, "");

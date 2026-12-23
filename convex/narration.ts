@@ -14,7 +14,8 @@ import {
   unsupportedLines,
   validateGuide,
 } from "../shared/audio/guide";
-import { SPEECH_INSTRUCTIONS, SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
+import { pronunciationsFor } from "../shared/audio/pronunciations";
+import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -44,6 +45,7 @@ import {
 import { audioEvidenceOf, clearNarration, releaseNarrationFiles } from "./lib/narrationEvidence";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { limitDevice, limitKey } from "./lib/rateLimits";
+import { createSpeechStream } from "./lib/speechify";
 import { reserveSpend } from "./lib/spend";
 import { chatJson } from "./lib/tokenFactory";
 import {
@@ -566,7 +568,7 @@ async function renderResearched(ctx: ActionCtx, artworkId: Id<"artworks">): Prom
   const research = { facts: facts.map(toFactChip), researchUpdatedAt };
   if (audio) return { ...audio, ...research };
   try {
-    if (!env.OPENAI_API_KEY || (!cached && !env.NEBIUS_API_KEY)) {
+    if (!env.SPEECHIFY_API_KEY || (!cached && !env.NEBIUS_API_KEY)) {
       throw new ConvexError({ code: "narration_not_configured" });
     }
     const renew = () => ctx.runMutation(internal.narration.renewClaim, { artworkId, claim: claimId });
@@ -631,24 +633,25 @@ export const speak = internalAction({
       return false;
     };
     try {
-      const response = await fetch("https://api.openai.com/v1/audio/speech", {
+      const response = await fetch("https://api.speechify.ai/v1/audio/stream/with-timestamps", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+          Authorization: `Bearer ${env.SPEECHIFY_API_KEY}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           model: SPEECH_MODEL,
-          voice: SPEECH_VOICE,
-          instructions: SPEECH_INSTRUCTIONS,
+          voice_id: SPEECH_VOICE,
+          language: "en-US",
           input,
-          response_format: "mp3",
+          pronunciations: pronunciationsFor(input),
+          output_format: "mp3_24000_128",
         }),
         signal: abort.signal,
       });
       progressed();
       reader = response.body?.getReader();
-      if (!response.ok || !reader || !response.headers.get("content-type")?.startsWith("audio/")) {
+      if (!response.ok || !reader || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
         console.warn("Narration provider request failed", {
           status: response.status,
         });
@@ -682,10 +685,13 @@ export const speak = internalAction({
           })
           .catch(failedUpload);
       };
+      const stream = createSpeechStream((bytes) => {
+        chunks.push(bytes);
+        for (const next of segmenter.push(bytes)) append(next);
+      });
       for (let read = await reader.read(); !read.done; read = await reader.read()) {
         progressed();
-        chunks.push(new Uint8Array(read.value));
-        for (const next of segmenter.push(read.value)) append(next);
+        stream.push(read.value);
         // Replaced or cleared while speaking: stop paying for speech nobody will hear.
         if (replaced) {
           await listed;
@@ -693,6 +699,7 @@ export const speak = internalAction({
         }
       }
       clearTimeout(stall);
+      stream.end();
       const last = segmenter.end();
       if (last) append(last);
       if (!(await listed)) {

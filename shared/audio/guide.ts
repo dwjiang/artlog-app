@@ -388,7 +388,7 @@ export function guideBodyProblems(value: unknown, factIds: ReadonlySet<string>):
   const text = kept.join(" ");
   const words = text.split(/\s+/).length;
   const floor = guideWordFloor(factIds.size);
-  // Shimmer reads 143–162 words a minute with these instructions: 100–225 words is about 40 to 95 seconds.
+  // Harper reads about 155–165 words a minute: 100–225 words is about 35 to 90 seconds.
   if (words < floor || words > GUIDE_MAX_WORDS) {
     problems.push(`The script has ${words} words after the opening; it needs ${floor} to ${GUIDE_MAX_WORDS}.`);
   }

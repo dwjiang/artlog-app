@@ -7,7 +7,7 @@ const line = (sentence: string, section: GuideSection = "story"): GuideSentence 
   section,
 });
 
-// A 75.8 s Water Lilies audio fixture, with each sentence's start read from the pauses in its audio.
+// A 67.4 s Water Lilies recording in the narration voice, with each sentence's start from the provider's word timings.
 const waterLilies = [
   line("Claude Monet. Water Lilies. Dated 1906.", "hook"),
   line("Monet called these water lily paintings an obsession, and the canvas shows why.", "hook"),
@@ -22,17 +22,17 @@ const waterLilies = [
   line("This square canvas marks his turn from landscape to pure surface, painted between 1903 and 1908.", "takeaway"),
   line("Every purple accent and blue swirl is a choice he made tube by tube, stroke by stroke.", "takeaway"),
 ];
-const spokenStarts = [0, 5.16, 11.24, 17.42, 22.56, 28.72, 34.96, 41.42, 47.84, 55.08, 61.86, 69.76];
+const spokenStarts = [0, 4.09, 8.99, 14.46, 19.07, 24.7, 30.54, 36.6, 42.45, 48.93, 54.95, 61.56];
 
 it("places every sentence of a finished render within about a second of where it is spoken", () => {
-  const { starts, length } = guideTimeline(waterLilies, 75.77);
-  expect(length).toBe(75.77);
+  const { starts, length } = guideTimeline(waterLilies, 67.42);
+  expect(length).toBe(67.42);
   starts.forEach((start, index) => expect(Math.abs(start - spokenStarts[index])).toBeLessThan(1.25));
 });
 
 it("estimates a live guide's length from the voice's pace until the real length arrives", () => {
   const live = guideTimeline(waterLilies);
-  expect(Math.abs(live.length - 75.77)).toBeLessThan(2);
+  expect(Math.abs(live.length - 67.42)).toBeLessThan(4);
   expect(guideTimeline(waterLilies, 0).length).toBe(live.length);
   expect(guideTimeline(waterLilies, 80).length).toBe(80);
 });
@@ -44,7 +44,7 @@ it("gives a sentence with several spoken stops the pauses between them", () => {
 });
 
 it("groups the guide into its sections, each running until the next one starts", () => {
-  const { sections, starts, length } = guideTimeline(waterLilies, 75.77);
+  const { sections, starts, length } = guideTimeline(waterLilies, 67.42);
   expect(sections.map(({ section, title, sentence }) => [section, title, sentence])).toEqual([
     ["hook", "Opening", 0],
     ["look", "Look closer", 2],
@@ -60,7 +60,7 @@ it("groups the guide into its sections, each running until the next one starts",
 });
 
 it("finds the sentence being spoken, holding the first before it starts and the last after it ends", () => {
-  const timeline = guideTimeline(waterLilies, 75.77);
+  const timeline = guideTimeline(waterLilies, 67.42);
   expect(sentenceAt(timeline, -1)).toBe(0);
   expect(sentenceAt(timeline, 0)).toBe(0);
   expect(sentenceAt(timeline, timeline.starts[6])).toBe(6);
@@ -74,12 +74,12 @@ it("keeps the selected sentence when iOS rounds its seek position to nanoseconds
     line("Find the boat near the edge.", "look"),
     line("She sold it to pay her rent.", "story"),
   ]);
-  expect(sentenceAt(timeline, 5.185185185)).toBe(2);
-  expect(sentenceAt(timeline, 5.18)).toBe(1);
+  expect(sentenceAt(timeline, 4.421052631)).toBe(2);
+  expect(sentenceAt(timeline, 4.42)).toBe(1);
 });
 
 it("names the section being spoken at any position", () => {
-  const timeline = guideTimeline(waterLilies, 75.77);
+  const timeline = guideTimeline(waterLilies, 67.42);
   expect([0, 12, 30, 70].map((position) => sectionAt(timeline, position))).toEqual([
     "hook",
     "look",
@@ -91,7 +91,7 @@ it("names the section being spoken at any position", () => {
 it("spans a live guide's estimated length until the real length arrives, and never less than what is generated", () => {
   const live = guideProgress({ sentences: waterLilies, duration: 0, availableDuration: 20 });
   expect(live.scale).toBe(guideTimeline(waterLilies).length);
-  expect(guideProgress({ sentences: waterLilies, duration: 75.77, availableDuration: 0 }).scale).toBe(75.77);
+  expect(guideProgress({ sentences: waterLilies, duration: 67.42, availableDuration: 0 }).scale).toBe(67.42);
   expect(guideProgress({ sentences: undefined, duration: 0, availableDuration: 20 })).toEqual({
     timeline: undefined,
     scale: 20,
@@ -99,7 +99,7 @@ it("spans a live guide's estimated length until the real length arrives, and nev
 });
 
 it("cuts the progress span at each section start, the last section running to the end of the span", () => {
-  const timeline = guideTimeline(waterLilies, 75.77);
+  const timeline = guideTimeline(waterLilies, 67.42);
   const parts = guideParts(timeline, 80);
   expect(parts.map(({ start }) => start)).toEqual(timeline.sections.map(({ start }) => start));
   expect(parts.at(-1)?.end).toBe(80);

@@ -1,4 +1,5 @@
-import { bytesToBase64, concat, sha256 } from "./appAttest";
+import { concat, sha256 } from "./appAttest";
+import { bytesToBase64 } from "./base64";
 
 // Definite-length CBOR, the layout Apple uses for `{ signature, authenticatorData }`.
 function cborBytes(bytes: Uint8Array): Uint8Array {
