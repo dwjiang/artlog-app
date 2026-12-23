@@ -254,6 +254,9 @@ export const labelFlow = v.object({
   promptVersion: v.optional(v.string()),
   rawOcr: v.optional(labelReading),
   sourceUrl: v.optional(v.string()),
+  // A page outside the museum that names the same work. It backs up the reading but is not the museum's word, so
+  // the fields keep their own evidence.
+  webUrl: v.optional(v.string()),
   wikidataId: v.optional(v.string()),
   imageUrls: v.optional(v.array(v.string())),
   updatedAt: v.number(),

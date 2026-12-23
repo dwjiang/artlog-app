@@ -22,7 +22,7 @@ import { useLocalOwner } from "@/lib/account/owner-store";
 import { useQrScanner } from "@/lib/capture/use-qr-scanner";
 import { persistLabelPhoto } from "@/lib/files/photos";
 import { removeFile } from "@/lib/label/crop";
-import { setFieldValue } from "@/lib/label/fields";
+import { setFieldValue, toVerifyInput } from "@/lib/label/fields";
 import { LabelFlowError, type LabelStage } from "@/lib/label/flow";
 import { runLabelFlowForScan, type LabelSource } from "@/lib/label/label-deps";
 import { useLabelCapture } from "@/lib/label/use-label-capture";
@@ -36,6 +36,7 @@ import { localScanStage } from "@/lib/result/local-scan-stage";
 import { useScan } from "@/lib/result/use-scan";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
+import { matchingWebUrl } from "@/shared/label/web-page";
 import model from "@/shared/model/model-version.json";
 
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -473,6 +474,8 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   }
 
   if (phase.kind === "review" && form) {
+    const { sourceUrl, warnings, updatedAt } = phase.flow;
+    const webUrl = matchingWebUrl(phase.flow, toVerifyInput(form));
     return (
       <ConfirmDetailsReview
         scanId={remoteScanId}
@@ -480,11 +483,15 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
         capture={capture}
         form={form}
         source={{
-          label: phase.flow.sourceUrl ? "Read from the museum page" : "Read from your photo",
-          url: phase.flow.sourceUrl,
+          label: sourceUrl ? "Read from the museum page" : "Read from your photo",
+          page: sourceUrl
+            ? { label: "Museum page", url: sourceUrl }
+            : webUrl
+              ? { label: "Found online", url: webUrl }
+              : undefined,
         }}
-        warnings={phase.flow.warnings}
-        formKey={phase.flow.updatedAt}
+        warnings={warnings}
+        formKey={updatedAt}
         onChange={onChange}
       />
     );

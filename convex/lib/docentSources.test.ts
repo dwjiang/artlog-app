@@ -272,6 +272,112 @@ it("retains accepted evidence when the optional fallback is capped or unavailabl
   expect(searchWithCredit).toHaveBeenCalledTimes(2);
 });
 
+const webUrl = "https://art.example/reviews/harbor";
+const webInput = { artwork: { title: "Harbor", artist: "Jane Painter", date: "1994" }, owner: null, webUrl };
+
+it("keeps the actual collection record when the label URL lists the work only as related", async () => {
+  const other = "https://www.artic.edu/artworks/123";
+  const actual = "https://www.artic.edu/artworks/124";
+  const caption = "Jane Painter, Harbor, 1994.";
+  const text = "Sunset shows the boats sailing out across the bay in the evening. Related works: " + caption;
+  vi.mocked(searchWithCredit).mockResolvedValue({
+    images: [],
+    results: [found(other, text), found(actual, caption)],
+  });
+  vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url: other, text }], failures: 0 });
+  const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: other });
+  expect(result.sources.map((source) => source.url)).toEqual([actual]);
+});
+
+it("replaces a matching search snippet with the full label page without duplicating it", async () => {
+  const url = "https://www.moma.org/collection/works/1";
+  const caption = "Jane Painter, Harbor, 1994.";
+  const text = caption + " The boats near the pier are reflected in the water below a vast stretch of sky.";
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [found(url, caption)] });
+  vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url, text }], failures: 0 });
+  const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
+  expect(result.sources).toEqual([expect.objectContaining({ url, text })]);
+});
+
+it("discards a related-work snippet even when the fallback repeats it after extraction", async () => {
+  const url = "https://www.moma.org/collection/works/1";
+  const actual = "https://www.moma.org/collection/works/2";
+  const caption = "Jane Painter, Harbor, 1994.";
+  const text = "Sunset shows the boats sailing out across the bay in the evening. Related works: " + caption;
+  vi.mocked(searchWithCredit)
+    .mockResolvedValueOnce({ images: [], results: [found(url, caption)] })
+    .mockResolvedValue({ images: [], results: [found(url + "?utm_source=search", caption), found(actual, caption)] });
+  vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url, text }], failures: 0 });
+  const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
+  expect(result.sources.map((source) => source.url)).toEqual([actual]);
+  expect(result.failures).toBe(0);
+});
+
+it("does not spend another credit extracting full page content already returned by search", async () => {
+  const url = "https://www.moma.org/collection/works/1";
+  const rawContent = "Jane Painter, Harbor, 1994. A ship sails across the water as the evening light fades.";
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [{ ...found(url, "Harbor"), rawContent }] });
+  const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
+  expect(result.sources).toEqual([expect.objectContaining({ url, text: rawContent })]);
+  expect(extractWithCredit).not.toHaveBeenCalled();
+});
+
+it("reads the label's web page instead of approved pages about other works", async () => {
+  vi.mocked(searchWithCredit).mockResolvedValue({
+    images: [],
+    results: [
+      found("https://www.moma.org/collection/works/2", "John Marin painted the harbor at Stonington. ".repeat(60)),
+    ],
+  });
+  const text = "Jane Painter finished Harbor in 1994 after a winter spent drawing the fishing boats at night.";
+  vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url: webUrl, text }], failures: 0 });
+  const result = await gatherSources({} as ActionCtx, webInput);
+  expect(result).toEqual({
+    failures: 0,
+    sources: [{ url: webUrl, label: "art.example", score: expect.any(Number), text }],
+  });
+  expect(result.sources[0].score).toBeLessThan(sourceScore("https://en.wikipedia.org/wiki/Harbor")!);
+  expect(extractWithCredit).toHaveBeenCalledWith(expect.anything(), [webUrl], "basic");
+  expect(fetchVenuePage).not.toHaveBeenCalled();
+});
+
+it.each(["extract", "search"])(
+  "continues to the fallback when %s returns unrelated text at the label URL",
+  async (via) => {
+    const url = "https://www.moma.org/collection/works/1";
+    const fallback = "https://www.moma.org/collection/works/2";
+    const other = "Mary Smith painted her garden at night. ".repeat(60);
+    vi.mocked(searchWithCredit)
+      .mockResolvedValueOnce({ images: [], results: via === "search" ? [found(url, other)] : [] })
+      .mockResolvedValue({ images: [], results: [found(fallback, "Jane Painter, Harbor, 1994. Painted at dusk.")] });
+    vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url, text: other }], failures: 0 });
+    const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
+    expect(result.sources.map((source) => source.url)).toEqual([fallback]);
+    expect(searchWithCredit).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("leaves the label's web page alone when approved sources already say enough", async () => {
+  vi.mocked(searchWithCredit).mockResolvedValue({
+    images: [],
+    results: [
+      found(
+        "https://www.moma.org/collection/works/1",
+        "Jane Painter, Harbor, 1994. Painted from the pier. ".repeat(60),
+      ),
+    ],
+  });
+  const result = await gatherSources({} as ActionCtx, webInput);
+  expect(result.sources.map((source) => source.url)).toEqual(["https://www.moma.org/collection/works/1"]);
+  expect(extractWithCredit).not.toHaveBeenCalled();
+});
+
+it("keeps the sheet retryable when the label's web page can't be read", async () => {
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
+  vi.mocked(extractWithCredit).mockResolvedValue(null);
+  expect(await gatherSources({} as ActionCtx, webInput)).toEqual({ sources: [], failures: 1 });
+});
+
 it("does not retry a failed first search or accept unbound results from the fallback", async () => {
   vi.mocked(searchWithCredit).mockResolvedValue(null);
   const bare = { artwork: { title: "Harbor", artist: "Jane Painter" }, owner: null };
@@ -526,7 +632,7 @@ it("reads known-item citations as plain prose without expanding search domains o
     },
   ]);
   expect(
-    vi.mocked(searchWithCredit).mock.calls.every(([, request]) => !request.includeDomains.includes("auction.example")),
+    vi.mocked(searchWithCredit).mock.calls.every(([, request]) => !request.includeDomains!.includes("auction.example")),
   ).toBe(true);
 });
 
