@@ -12,6 +12,7 @@ import { ConvexError } from "convex/values";
 
 import type { Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
+import { r2Diagnostics } from "./r2Diagnostics";
 import { tokenFactoryDiagnostics } from "./tokenFactoryDiagnostics";
 
 const expectedCodes = new Set([
@@ -255,6 +256,7 @@ export async function reportBackendError(
     const { code, reason, schema, diagnostics } = errorData(error);
     const modelDiagnostics = code === "model_error" ? tokenFactoryDiagnostics(diagnostics) : undefined;
     const operationDiagnostics = safeDiagnostics(context.diagnostics);
+    const storageDiagnostics = r2Diagnostics(error);
     if ((code && expectedCodes.has(code)) || (error instanceof Error && error.name === "AbortError")) {
       return null;
     }
@@ -291,11 +293,12 @@ export async function reportBackendError(
         ...(schema && /^[A-Za-z]{1,40}$/.test(schema) ? { model_schema: schema } : {}),
         ...(context.artworkId ? { artwork_id: context.artworkId } : {}),
       },
-      ...(modelDiagnostics || operationDiagnostics
+      ...(modelDiagnostics || operationDiagnostics || storageDiagnostics
         ? {
             contexts: {
               ...(modelDiagnostics ? { token_factory: modelDiagnostics } : {}),
               ...(operationDiagnostics ? { operation: operationDiagnostics } : {}),
+              ...(storageDiagnostics ? { storage: storageDiagnostics } : {}),
             },
           }
         : {}),
