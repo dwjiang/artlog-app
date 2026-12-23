@@ -43,6 +43,9 @@ what you saw.
 
 ## How it works
 
+The model names below describe the hackathon build. The [technical overview](docs/technical-overview.md#models-and-where-they-run)
+lists the production models, including DeepSeek for audio guides.
+
 1. **Recognize, on the phone.** NVIDIA's C-RADIOv3-B vision model runs on the iPhone and turns
    the painting into a compact fingerprint. The scan sends only that fingerprint, not the photo.
    Artlog compares the fingerprint with its catalog, double-checks the fine details, and then
@@ -54,11 +57,11 @@ what you saw.
 3. **Research the work once.** The first time anyone opens a painting, Tavily finds the museum's
    page and other sources, and Nemotron pulls out facts with quotes. A second Nemotron model
    writes the short story using only those facts. The result is saved for everyone after.
-4. **Write and speak the audio guide.** When you tap Listen, Nemotron writes several short drafts
-   from the same research: what to look at, the strongest story, and a takeaway. Every passage must
-   point to the evidence it came from, and the backend checks that evidence word for word. Nemotron
-   then checks each draft against the research, unsupported sentences are dropped, and the best
-   draft is kept. A Speechify voice reads it, and the player says the voice is AI-generated.
+4. **Write and speak the audio guide.** When you tap Listen, Artlog uses the same research to
+   draft several short guides about what to look at and the story behind it. The backend verifies
+   each passage's quoted evidence word for word. A second model call checks each sentence against
+   the research. Artlog drops unsupported sentences and picks the best remaining draft.
+   A Speechify voice reads it, and the player says the voice is AI-generated.
 5. **Keep shared content clean.** Nemotron screens label text and contributions before they
    reach a screen or the shared catalog. Comments, visit reflections and bios are checked by
    OpenAI's moderation before others see them.

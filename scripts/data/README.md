@@ -263,7 +263,7 @@ policy under `shared/sources/`.
 Research also reads up to five distinct public HTTPS references from the artwork's
 Wikidata statements and the Source/References cells of its first linked Commons
 file. Tavily advanced Extract reads those pages without a publisher allowlist; links on
-those pages are not followed. A shared Super review rejects unrelated or uncertain
+those pages are not followed. DeepSeek rejects unrelated or uncertain
 objects. Artist/date conflicts save their exact evidence, hold enrichment and
 narration, and appear in `review:listResearchConflicts`; `review:replaceFactSheet`
 clears the hold after deliberate review. The conflict query returns `{ rows, cursor }`;
@@ -286,9 +286,13 @@ the app marks it: failed attempts remain retryable, and research that found
 nothing waits 30 days, as it does for scans. Run the bounded batch below after
 changing source coverage to fill those gaps.
 
-Set `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `FACT_SHEET_MODEL`, and `DOCENT_MODEL`
-alongside the Convex credentials. Use the same model settings as the backend;
-see [`.env.example`](../../.env.example).
+Set `AI_GATEWAY_API_KEY` and `TAVILY_API_KEY` alongside the Convex credentials in
+the root `.env.local` or process environment. Use a standard key from the
+[Vercel AI Gateway dashboard](https://vercel.com/d/ai-gateway) on a team eligible
+for [zero data retention](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr).
+The batch uses DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1214`) for
+reference review, fact extraction and stories. The `FACT_SHEET_MODEL` and
+`DOCENT_MODEL` settings apply only to Convex.
 
 ```sh
 uv run python -m pipeline.enrich.run --artwork met:436535 --dry-run
@@ -298,7 +302,10 @@ uv run python -m pipeline.enrich.run --budget 200 --batch 20
 **Enrichment dry runs spend provider usage and record it in Convex**, while
 leaving artwork content and claims untouched. `--budget` limits attempted
 artworks, including failures. Daily provider caps still apply. Review JSON Lines
-on stdout and the summary on stderr before another run.
+on stdout and the summary on stderr before another run. The `token_factory_calls`
+counter includes DeepSeek calls under the same daily limit as the app.
+`estimated_model_usd` estimates list cost from reported tokens, including cached
+input. Token Pass coverage and provider pricing can change the amount billed.
 
 ## Calibrator training
 

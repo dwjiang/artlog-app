@@ -15,6 +15,7 @@ import type { ConfirmedFields } from "./lib/validators";
 import { harness, type Harness } from "./test.helpers";
 
 const TOKEN_FACTORY = "https://api.tokenfactory.nebius.com/v1/chat/completions";
+const AI_GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
 const TAVILY = "https://api.tavily.com/search";
 const WIKIDATA = "https://www.wikidata.org/w/api.php";
 const PAGE = "https://www.metmuseum.org/art/collection/search/436535";
@@ -1009,8 +1010,9 @@ it("shares a single research pass between independent docent and audio scripts",
   await ensure();
   const researched = await artwork();
   vi.stubEnv("SPEECHIFY_API_KEY", "speech-test");
+  vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test");
   routes.unshift((url, init) => {
-    if (url.href !== TOKEN_FACTORY) return undefined;
+    if (url.href !== AI_GATEWAY) return undefined;
     const { messages, response_format } = JSON.parse(String(init?.body));
     if (response_format.json_schema.name === "audioGuideCheck") {
       const { sentences } = JSON.parse(messages.at(-1).content);
@@ -1045,7 +1047,7 @@ it("shares a single research pass between independent docent and audio scripts",
   ]);
   expect((await artwork())?.docent).toEqual(researched?.docent);
   expect(calls(TAVILY)).toHaveLength(2);
-  expect(JSON.parse(modelCalls("audioGuide")[0].messages.at(-1).content).research).toEqual(
+  expect(JSON.parse(bodies(AI_GATEWAY)[0].messages.at(-1).content).research).toEqual(
     guideResearch(researched!.factSheet!).map(({ id, text }) => ({ id, text })),
   );
 });

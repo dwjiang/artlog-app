@@ -222,9 +222,12 @@ def test_no_grounded_facts_stays_retryable(rig, monkeypatch):
     assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]
 
 
-def test_required_models_have_no_defaults():
-    with pytest.raises(ValueError):
-        EnrichmentSettings(_env_file=None, nebius_api_key="key", tavily_api_key="key")
+def test_enrichment_needs_only_gateway_and_search_provider_keys(monkeypatch):
+    for name in ("NEBIUS_API_KEY", "FACT_SHEET_MODEL", "DOCENT_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", " gateway-key ")
+    settings = EnrichmentSettings(_env_file=None, tavily_api_key="search-key")
+    assert settings.ai_gateway_api_key == "gateway-key"
 
 
 def test_release_failure_does_not_abandon_remaining_claims(rig):
@@ -276,11 +279,14 @@ def test_cached_sheet_without_content_is_rebuilt(rig):
     assert rig.calls("docent:writeEnrichment")[0]["factSheet"]
 
 
-def test_missing_setting_error_does_not_print_provider_keys():
-    with pytest.raises(ValueError) as error:
-        EnrichmentSettings(
-            _env_file=None, nebius_api_key="private-test-secret", tavily_api_key="key"
-        )
+@pytest.mark.parametrize("key", [None, "   "])
+def test_missing_gateway_key_fails_without_printing_other_keys(monkeypatch, key):
+    monkeypatch.delenv("AI_GATEWAY_API_KEY", raising=False)
+    if key is not None:
+        monkeypatch.setenv("AI_GATEWAY_API_KEY", key)
+    monkeypatch.setenv("NEBIUS_API_KEY", "old-test-key")
+    with pytest.raises(ValueError, match="ai_gateway_api_key") as error:
+        EnrichmentSettings(_env_file=None, tavily_api_key="private-test-secret")
     assert "private-test-secret" not in str(error.value)
 
 

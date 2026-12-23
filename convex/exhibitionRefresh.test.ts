@@ -11,7 +11,7 @@ import { harness, runScheduled, type Harness } from "./test.helpers";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-10-09T19:00:00Z");
-const MODEL = "https://api.tokenfactory.nebius.com/v1/chat/completions";
+const MODEL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 const TAVILY = "https://api.tavily.com/extract";
 const WIKIDATA = "https://www.wikidata.org/w/api.php";
 const BAY_AREA = "San Francisco Bay Area";
@@ -98,7 +98,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   vi.stubEnv("FLAG_EXHIBITION_REFRESH", "on");
-  vi.stubEnv("NEBIUS_API_KEY", "nebius-test");
+  vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test");
   vi.stubEnv("TAVILY_API_KEY", "tvly-test");
   web = {};
   tavilyPages = {};

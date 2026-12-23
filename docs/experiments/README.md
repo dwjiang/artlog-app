@@ -81,7 +81,7 @@ scans, and the set omits unindexed works, so neither rate is an app-wide accurac
 
 ## Token Factory models
 
-On-device Apple Vision OCR sends text to Nemotron for label-field sorting.
+The label-sorting experiment tested Nemotron on text from Apple Vision OCR.
 On a 25-label Mac harness using the app's prompt, Nemotron 3.5 Super VL got both
 title and artist correct on 22 labels (24 correct titles and 23 artists); Nemotron
 3 Super, which it replaced, got 21 (24 and 22). Two of Super VL's joint misses came
@@ -150,10 +150,9 @@ measurements; reconcile them before making cost claims.
 ## Batch infrastructure
 
 Corpus preparation runs locally using the phone-compatible recovered weights.
-Token Factory is the runtime Nebius integration. Experimental Serverless AI Jobs
-are not a production corpus-build or recognition path. Batch-service startup,
-resource quotas, and billing require a fresh operational check when using that
-service; a probe does not establish a production deployment contract.
+The batch enrichment job calls DeepSeek through Vercel AI Gateway. Experiments
+with Nebius Serverless AI Jobs are separate from corpus preparation and recognition.
+Check startup, resource quotas and billing before using that service.
 
 ## Calibration
 

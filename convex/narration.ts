@@ -42,7 +42,7 @@ import { audioEvidenceOf, clearNarration, releaseNarrationFiles } from "./lib/na
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { limitDevice, limitKey } from "./lib/rateLimits";
 import { createSpeechStream } from "./lib/speechify";
-import { reserveChat, type ChatJsonRequest } from "./lib/tokenFactory";
+import { isModelConfigured, reserveChat, type ChatJsonRequest } from "./lib/tokenFactory";
 import {
   factChip,
   factSheetEntry,
@@ -549,7 +549,7 @@ async function renderResearched(ctx: ActionCtx, artworkId: Id<"artworks">): Prom
   const research = { facts: facts.map(toFactChip), researchUpdatedAt };
   if (audio) return { ...audio, ...research };
   try {
-    if (!env.SPEECHIFY_API_KEY || (!cached && !env.NEBIUS_API_KEY)) {
+    if (!env.SPEECHIFY_API_KEY || (!cached && !isModelConfigured(GUIDE_MODEL))) {
       throw new ConvexError({ code: "narration_not_configured" });
     }
     const renew = () => ctx.runMutation(internal.narration.renewClaim, { artworkId, claim: claimId });

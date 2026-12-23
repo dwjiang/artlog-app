@@ -23,12 +23,7 @@ def factory():
         writer = Mock()
         writer.mutation.return_value = "2026-09-11"
         writer.query.return_value = {"spent": 0, "cap": 20}
-        settings = SimpleNamespace(
-            nebius_api_key="key",
-            tavily_api_key="key",
-            fact_sheet_model="fact-test",
-            docent_model="docent-test",
-        )
+        settings = SimpleNamespace(ai_gateway_api_key="gateway-key", tavily_api_key="tavily-key")
         return Providers(writer, http, settings)
 
     yield build
@@ -44,6 +39,24 @@ def completion(value, finish="stop"):
             "usage": {"prompt_tokens": 100, "completion_tokens": 50},
         },
     )
+
+
+@pytest.mark.parametrize("stage", ["referenceReview", "factSheet", "docent"])
+def test_batch_uses_deepseek_with_zero_retention_and_open_routing(factory, stage):
+    def respond(request):
+        assert request.url == "https://ai-gateway.vercel.sh/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer gateway-key"
+        body = json.loads(request.content)
+        assert body["model"] == "deepseek/deepseek-v4.1-flash-1214"
+        assert body["reasoning_effort"] == "none"
+        assert body["providerOptions"] == {"gateway": {"zeroDataRetention": True}}
+        assert "chat_template_kwargs" not in body
+        assert body["response_format"]["json_schema"]["name"] == stage
+        return completion([])
+
+    provider = factory(respond)
+    assert provider.chat(stage=stage, system="Test", inputs=[], schema={}, max_tokens=10) == []
+    assert provider.usage.estimated_model_usd == pytest.approx(0.000075)
 
 
 def test_docent_json_request_validation_and_token_accounting(factory):
@@ -67,11 +80,9 @@ def test_docent_json_request_validation_and_token_accounting(factory):
     body = requests[0]
     assert body["temperature"] == 0
     assert body["response_format"]["json_schema"]["strict"]
-    assert body["chat_template_kwargs"] == {"enable_thinking": False}
     # The grammar carries the schema; the prompt carries only the data.
     assert json.loads(body["messages"][1]["content"]) == {"input": facts}
     assert provider.usage.prompt_tokens == 100 and provider.usage.completion_tokens == 50
-    assert provider.usage.estimated_model_usd == pytest.approx(0.000018)
     assert provider.writer.mock_calls == [
         call.query("spend:assertCap", {"kind": "tokenFactory", "amount": 1}),
         call.mutation("spend:add", {"kind": "tokenFactory", "amount": 1}),
@@ -87,6 +98,17 @@ def test_malformed_or_truncated_output_is_rejected_without_retry(factory, value,
         docent.generate(provider, [{"id": "f1"}])
     assert provider.usage.token_factory_calls == 1
     assert provider.parse_failures == 1
+
+
+def test_estimate_discounts_cached_input_tokens(factory):
+    def respond(_):
+        data = completion([]).json()
+        data["usage"]["prompt_tokens_details"] = {"cached_tokens": 80}
+        return httpx.Response(200, json=data)
+
+    provider = factory(respond)
+    provider.chat(stage="factSheet", system="Test", inputs=[], schema={}, max_tokens=10)
+    assert provider.usage.estimated_model_usd == pytest.approx(0.0000554)
 
 
 def test_fact_schema_rejection_falls_back_and_validates(factory):
@@ -122,6 +144,8 @@ def test_fact_schema_rejection_falls_back_and_validates(factory):
     assert requests[0]["response_format"]["json_schema"]["schema"] == prompts.fact_sheet_schema(20)
     # Without a grammar the fallback prompt has to carry the wrapped schema itself.
     assert requests[1]["response_format"] == {"type": "json_object"}
+    assert requests[1]["providerOptions"] == {"gateway": {"zeroDataRetention": True}}
+    assert requests[1]["model"] == requests[0]["model"]
     assert "schema" in json.loads(requests[1]["messages"][1]["content"])
     assert result[0]["sourceUrl"] == source["url"]
     assert result[0]["sourceLabel"] == "Met" and result[0]["sourceScore"] == 1
@@ -257,11 +281,12 @@ def test_versioned_system_prompts_match_convex():
 )
 def test_schemas_match_the_evaluated_model_contract(schema, filename):
     retained = json.loads((REPO_ROOT / f"scripts/data/fixtures/{filename}-schema.json").read_text())
-    # The retained contracts leave per-call bounds open: the live fact-sheet schema caps the facts
-    # from the sources sent, and the live docent schema names the sheet's own ids.
+    # The retained contracts leave the batch's array bounds and allowed fact ids open.
     live = copy.deepcopy(schema)
-    live.pop("maxItems", None)
-    if filename == "docent":
+    if filename == "factsheet":
+        assert live.pop("maxItems") == 8
+    else:
+        assert live.pop("maxItems") == 4
         assert live["items"]["properties"]["fact_ids"]["items"].pop("enum") == ["f1", "f2"]
     assert live == retained
 

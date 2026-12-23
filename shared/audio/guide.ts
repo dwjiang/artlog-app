@@ -2,7 +2,7 @@ import type { FactSheetEntry, GuideSection, GuideSentence } from "../../convex/l
 import { expandYearEnd } from "../catalog/dates";
 import { separateUnspacedCharacters } from "../docent/word-boundaries";
 
-export const GUIDE_MODEL = "nvidia/Nemotron-3.5-Super-VL";
+export const GUIDE_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 export const GUIDE_SECTIONS = ["hook", "look", "story", "takeaway"] as const satisfies readonly GuideSection[];
 
 // Wikidata summary lines and museum label-value rows restate the opening or read as a catalogue, and so

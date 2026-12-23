@@ -62,7 +62,7 @@ import { entityNames, getEntities } from "./lib/wikidata";
 // A read still leased after this long is taken to have died, so its museum can be picked again.
 const LEASE_MS = 15 * 60 * 1000;
 const BATCH_SIZE = 20;
-// Starting one batch this often keeps model reads under the project's Token Factory tokens-per-minute limit.
+// Starting one batch this often keeps model reads under the provider's rate limits.
 const BATCH_GAP_MS = 24_000;
 // Background reads stop at this share of each daily cap, leaving the rest to people's own scans.
 const BACKGROUND_SHARE = 0.5;

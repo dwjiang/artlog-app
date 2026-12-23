@@ -7,8 +7,8 @@ const fetchMock = vi.fn<typeof fetch>();
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
-  vi.stubEnv("NEBIUS_API_KEY", "k");
-  vi.stubEnv("MODERATION_MODEL", "nvidia/Nemotron-3_5-Lightning");
+  vi.stubEnv("AI_GATEWAY_API_KEY", "k");
+  vi.stubEnv("MODERATION_MODEL", "deepseek/deepseek-v4.1-flash-1214");
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -25,8 +25,9 @@ describe("text moderation", () => {
       method: "model",
       calls: 1,
     });
+    expect(fetchMock.mock.calls[0][0]).toBe("https://ai-gateway.vercel.sh/v1/chat/completions");
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(body.model).toBe("nvidia/Nemotron-3_5-Lightning");
+    expect(body.model).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(JSON.parse(body.messages[1].content)).toMatchObject({
       input: "Title\nGift of Someone",
     });

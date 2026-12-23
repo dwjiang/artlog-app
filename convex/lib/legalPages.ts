@@ -17,7 +17,7 @@ const CONTACT = `Questions or requests: email ${EMAIL}, or open Settings → Sen
 // Every statement here describes current app and backend behavior; update it with any change to what leaves the phone.
 const privacy: LegalDocument = {
   title: "Privacy Policy",
-  updated: "December 14, 2026",
+  updated: "December 23, 2026",
   intro: [
     "This policy explains what Artlog collects, how it’s used and shared, and the choices you have. Artlog is made by Daniel Jiang (“we”, “us”).",
     "Artlog doesn’t show ads, sell your information or track you across other companies’ apps and websites.",
@@ -90,7 +90,7 @@ const privacy: LegalDocument = {
       heading: "Service providers",
       paragraphs: [
         "These providers run parts of Artlog for us. They use your information only to provide their service and must give it the same or equal protection as this policy does:",
-        "Convex hosts Artlog’s servers and database. Cloudflare stores backed-up photos, profile photos, shared index crops, fingerprints and audio. Pinecone searches artwork fingerprints. Nebius runs the AI models that read label text and write guides. Tavily searches the web for artwork information. An AI speech service turns guides into narration, and an AI moderation service checks comments, visit notes and profile bios for harmful content. Sentry receives crash reports. Expo delivers push notifications. Apple provides Sign in with Apple, App Attest and Maps search. Google provides Google sign-in.",
+        "Convex hosts Artlog’s servers and database. Cloudflare stores backed-up photos, profile photos, shared index crops, fingerprints and audio. Pinecone searches artwork fingerprints. Vercel sends label text, contributed artwork details and artwork research only to AI providers that meet its zero data retention policy. Their models read and check label text and write stories and guides. That policy allows providers to temporarily cache parts of a request to process repeated text faster. Tavily searches the web for artwork information. An AI speech service turns guides into narration, and an AI moderation service checks comments, visit notes and profile bios for harmful content. Sentry receives crash reports. Expo delivers push notifications. Apple provides Sign in with Apple, App Attest and Maps search. Google provides Google sign-in.",
         "To look up artworks, our servers also send label details such as the title and artist, but nothing about you, to Wikidata, Wikipedia, Wikimedia Commons, the Art Institute of Chicago and museum websites. The app also loads artwork images and information directly from museums, Wikimedia and other public sources, which see your iPhone’s IP address as any website would.",
         "We may disclose information when the law requires it or to protect Artlog and its users. If Artlog changes ownership, this policy continues to apply to your information.",
       ],

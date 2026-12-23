@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { GUIDE_MODEL } from "../shared/audio/guide";
 import { guideBodyFixture, guideFixture, researchFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
 import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
 import { api, internal } from "./_generated/api";
@@ -13,6 +12,8 @@ import { r2 } from "./lib/r2";
 import { readSpend, seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
 
+const AI_GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
+const DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214";
 const sentences = [{ sentence: "A short written docent.", factIds: ["f1"] }];
 // Catalogue lines stay in the written docent research but never reach the guide.
 const catalogueFact = {
@@ -80,6 +81,7 @@ const completion = (value = script) =>
 type ModelRequest = {
   model: string;
   temperature: number;
+  reasoning_effort: string;
   messages: { role: string; content: string }[];
   response_format: { json_schema: { name: string } };
 };
@@ -114,14 +116,15 @@ async function setup({ researched = true } = {}) {
   );
   vi.stubEnv("CONVEX_SITE_URL", "https://test.convex.site");
   vi.stubEnv("SPEECHIFY_API_KEY", "test-only-secret");
-  vi.stubEnv("NEBIUS_API_KEY", "test-nebius-secret");
+  vi.stubEnv("NEBIUS_API_KEY", "");
+  vi.stubEnv("AI_GATEWAY_API_KEY", "test-gateway-secret");
   // Drafts, their fact checks and the speech overlap, so each has its own answers.
   const write = vi.fn<(request: ModelRequest) => Promise<Response>>(async () => completion());
   const check = vi.fn<(request: ModelRequest) => Promise<Response>>(async (request) => verdicts(request));
   const say = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => speech());
   const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
     if (url.includes("sentry.io")) return jsonResponse({});
-    if (!url.includes("tokenfactory")) return say(url, init);
+    if (url !== AI_GATEWAY) return say(url, init);
     const request = modelRequest(init);
     return request.response_format.json_schema.name === "audioGuideCheck" ? check(request) : write(request);
   });
@@ -164,8 +167,8 @@ afterEach(() => {
 });
 
 const ARTICLE = "https://en.wikipedia.org/wiki/Water_Lilies_(Monet_series)";
-const FACT_SHEET_MODEL = "test-fact-sheet-model";
-const DOCENT_MODEL = "test-docent-model";
+const modelTask = (url: string, init?: RequestInit): string | undefined =>
+  url === AI_GATEWAY ? JSON.parse(String(init?.body)).response_format.json_schema.name : undefined;
 // Answers a first play's research with one article holding the shared research, so the guide fixture fits it.
 function answerResearch(
   fetcher: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>,
@@ -180,19 +183,17 @@ function answerResearch(
   ],
 ) {
   vi.stubEnv("TAVILY_API_KEY", "test-tavily");
-  vi.stubEnv("FACT_SHEET_MODEL", FACT_SHEET_MODEL);
-  vi.stubEnv("DOCENT_MODEL", DOCENT_MODEL);
+  vi.stubEnv("FACT_SHEET_MODEL", DEEPSEEK);
+  vi.stubEnv("DOCENT_MODEL", DEEPSEEK);
   const answer = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url, init) => {
     if (url.includes("tavily")) return jsonResponse({ results, usage: { credits: 1 } });
-    if (!url.includes("tokenfactory")) return answer(url, init);
-    const { model, response_format } = modelRequest(init);
-    if (model === FACT_SHEET_MODEL) {
-      // Nothing specific is shown, so the research borrows no background.
-      if (response_format.json_schema.name === "guideSubject") return chat([]);
+    const task = modelTask(url, init);
+    if (task === "guideSubject") return chat([]);
+    if (task === "factSheet") {
       return chat(researchFixture.map(({ text }) => ({ text })));
     }
-    if (model === DOCENT_MODEL) {
+    if (task === "docent") {
       return chat([
         { sentence: "Monet painted the lilies and their reflections across the pond.", fact_ids: ["f1"] },
         { sentence: "He returned to the garden again and again to study its changing light.", fact_ids: ["f2"] },
@@ -229,7 +230,7 @@ it.each(["rejected", "provider failure"])(
     answerResearch(fetcher);
     const answer = fetcher.getMockImplementation()!;
     fetcher.mockImplementation(async (url, init) => {
-      if (url.includes("tokenfactory") && JSON.parse(String(init?.body)).model === DOCENT_MODEL) {
+      if (modelTask(url, init) === "docent") {
         return failure === "provider failure"
           ? new Response("unavailable", { status: 400 })
           : chat([{ sentence: "This sentence cites an unknown fact.", fact_ids: ["missing"] }]);
@@ -254,7 +255,7 @@ it.each(["invalidated", "held for review"])(
     answerResearch(fetcher);
     const answer = fetcher.getMockImplementation()!;
     fetcher.mockImplementation(async (url, init) => {
-      if (url.includes("tokenfactory") && JSON.parse(String(init?.body)).model === DOCENT_MODEL) {
+      if (modelTask(url, init) === "docent") {
         if (change === "invalidated") {
           await t.mutation(internal.docent.invalidateDocent, { ...args, includeResearch: true });
         } else {
@@ -279,13 +280,13 @@ it("starts writing the guide once the research is saved, while the written docen
   let guideWhileDrafting = false;
   let drafting = false;
   fetcher.mockImplementation(async (url, init) => {
-    const model = url.includes("tokenfactory") ? JSON.parse(String(init?.body)).model : undefined;
-    if (model === DOCENT_MODEL) {
+    const task = modelTask(url, init);
+    if (task === "docent") {
       drafting = true;
       await docentHeld;
       drafting = false;
     }
-    if (model === GUIDE_MODEL) {
+    if (task === "audioGuide") {
       guideWhileDrafting ||= drafting;
       releaseDocent();
     }
@@ -368,12 +369,12 @@ it("tells a first play there is no guide when its research finds nothing to cite
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "narration_unavailable" },
   });
-  expect(fetcher.mock.calls.some(([url]) => url.includes("tokenfactory"))).toBe(false);
+  expect(fetcher.mock.calls.some(([url]) => url === AI_GATEWAY)).toBe(false);
   expect((await as.query(api.artworks.enrichment, args))?.narrationAvailable).toBe(false);
 });
 
 it("streams Harper with the name pronunciations as a live playlist, then shares the stored file across devices", async () => {
-  const { t, as, args, artworkId, write, say, rows, files } = await setup();
+  const { t, as, args, artworkId, fetcher, write, say, rows, files } = await setup();
   const held = heldSpeech();
   say.mockResolvedValueOnce(held.response);
   const first = await as.action(api.narration.render, args);
@@ -416,7 +417,8 @@ it("streams Harper with the name pronunciations as a live playlist, then shares 
   });
   expect(spoken.pronunciations).toContainEqual({ text: "Gauguin", ipa: "ɡ oʊ ɡ ˈæ n" });
   const [authoring] = write.mock.calls[0];
-  expect(authoring.model).toBe(GUIDE_MODEL);
+  expect(authoring.model).toBe(DEEPSEEK);
+  expect(fetcher.mock.calls[0][0]).toBe(AI_GATEWAY);
   // Source names and URLs never reach the writer.
   expect(asked(authoring).research).toEqual(researchFixture.map(({ id, text }) => ({ id, text })));
   expect(JSON.stringify(first)).not.toContain("test-only-secret");
@@ -569,7 +571,7 @@ it("speaks the kept script again for a new voice and rewrites it only for a new 
   const respoken = await render();
   expect(respoken.renderId).not.toBe(first.renderId);
   expect(respoken.sentences).toEqual(first.sentences);
-  // Speech only: the voice change costs no Token Factory call.
+  // Speech only: the voice change costs no model call.
   expect(say).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenCalledTimes(DRAFTS);
   await t.run(async (ctx) => {
@@ -620,7 +622,7 @@ it.each([true, false])(
     expect(kept).toMatchObject({ sentences: guideFixture });
     expect(kept).not.toHaveProperty("claim");
     expect(kept).not.toHaveProperty("segments");
-    vi.stubEnv("NEBIUS_API_KEY", configured ? "test-nebius-secret" : "");
+    vi.stubEnv("AI_GATEWAY_API_KEY", configured ? "test-gateway-secret" : "");
     expect((await render()).uri).toBeTruthy();
     // The retry paid for speech only.
     expect(say).toHaveBeenCalledTimes(2);
@@ -998,6 +1000,8 @@ it("writes several different drafts from the same request and speaks the one tha
   expect(say).toHaveBeenCalledOnce();
   const [draft] = write.mock.calls[0];
   // Without some temperature every draft would be the same one.
+  expect(draft.reasoning_effort).toBe("none");
+  expect(check.mock.calls[0][0].reasoning_effort).toBe("none");
   expect(draft.temperature).toBeGreaterThan(0);
   expect(draft.messages.map(({ role }) => role)).toEqual([
     "system",
@@ -1055,9 +1059,7 @@ it("counts in-flight retries and stops late checks and retries when speech start
   const started = Date.now();
   expect((await settle(as.action(api.narration.render, args))).sentences).toEqual(guideFixture);
   expect(Date.now() - started).toBeLessThan(5000);
-  expect(
-    fetcher.mock.calls.filter(([url, init]) => url.includes("tokenfactory") && init?.signal?.aborted),
-  ).toHaveLength(2);
+  expect(fetcher.mock.calls.filter(([url, init]) => url === AI_GATEWAY && init?.signal?.aborted)).toHaveLength(2);
   release();
   await vi.advanceTimersByTimeAsync(6000);
   expect(write).toHaveBeenCalledTimes(DRAFTS + 1);
@@ -1154,22 +1156,26 @@ it("speaks a good draft even when the provider refused the others", async () => 
   expect(write).toHaveBeenCalledTimes(DRAFTS);
 });
 
-it("reports a missing speech key to Sentry and releases the claim before spending", async () => {
-  const { as, args, fetcher, rows } = await setup();
-  vi.stubEnv("SPEECHIFY_API_KEY", "");
-  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_not_configured" },
-  });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
-  expect(url).toContain("ingest.sentry.io");
-  expect(String(init.body)).toContain('"operation":"narration.render"');
-  expect(String(init.body)).toContain('"value":"narration_not_configured"');
-  expect(await rows()).toHaveLength(0);
-});
+it.each(["SPEECHIFY_API_KEY", "AI_GATEWAY_API_KEY"])(
+  "reports missing %s to Sentry and releases the claim before spending",
+  async (key) => {
+    const { as, args, fetcher, rows } = await setup();
+    vi.stubEnv("NEBIUS_API_KEY", "test-nebius-secret");
+    vi.stubEnv(key, "");
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
+      data: { code: "narration_not_configured" },
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("ingest.sentry.io");
+    expect(String(init.body)).toContain('"operation":"narration.render"');
+    expect(String(init.body)).toContain('"value":"narration_not_configured"');
+    expect(await rows()).toHaveLength(0);
+  },
+);
 
-it("observes the existing Token Factory spend cap before authoring or speaking", async () => {
+it("observes the existing model spend cap before authoring or speaking", async () => {
   const { as, args, fetcher } = await setup();
   vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "0");
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
