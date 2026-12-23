@@ -3,8 +3,7 @@ import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { addDatabaseChangeListener } from "expo-sqlite";
 import { useEffect, useReducer } from "react";
 
-import { pendingScansQuery } from "@/db/repos/pending-scans";
-import type { PendingScan } from "@/db/schema";
+import { pendingScansQuery, type RecentScan } from "@/db/repos/pending-scans";
 import { useLocalOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { startPendingShareFlusher } from "@/lib/label/share-saved-label";
 import { reportError } from "@/lib/observability";
@@ -13,7 +12,7 @@ import { startQueueFlusher } from "./queue";
 
 export type QueueState = {
   pending: number;
-  items: PendingScan[];
+  items: RecentScan[];
   loading: boolean;
   error?: Error;
 };

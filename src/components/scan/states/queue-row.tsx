@@ -10,7 +10,8 @@ import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText } from "@/components/themed-text";
 import { Colors, Gallery, Radius, Spacing } from "@/constants/theme";
-import type { PendingScan, PendingScanStatus } from "@/db/schema";
+import type { RecentScan } from "@/db/repos/pending-scans";
+import type { PendingScanStatus } from "@/db/schema";
 import { readPhotoSession } from "@/lib/capture/photo-draft";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { formatRelativeTime } from "@/lib/queue/relative-time";
@@ -19,7 +20,7 @@ import { useRecentScanMetadata } from "@/lib/queue/use-recent-scan-metadata";
 export const RETRY_ROW = "Retry Scan";
 
 /** Where a row leads: the scan's local result. */
-export const queueResultHref = (item: Pick<PendingScan, "localId">) =>
+export const queueResultHref = (item: Pick<RecentScan, "localId">) =>
   ({ pathname: "/result/[scanId]", params: { scanId: `local-${item.localId}` } }) as const;
 
 type RowAction = {
@@ -43,12 +44,12 @@ export function queueStatusText(status: PendingScanStatus): string {
 }
 
 export type QueueRowProps = {
-  item: PendingScan;
+  item: RecentScan;
   now?: number;
-  onOpen: (item: PendingScan) => void;
-  onRetry: (item: PendingScan) => void;
+  onOpen: (item: RecentScan) => void;
+  onRetry: (item: RecentScan) => void;
   retrying?: boolean;
-  onDiscard: (item: PendingScan) => void;
+  onDiscard: (item: RecentScan) => void;
   discarding?: boolean;
 };
 

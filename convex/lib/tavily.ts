@@ -9,11 +9,12 @@ const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 export type TavilySearchRequest = {
   query: string;
-  includeDomains: string[];
+  /** Without these the search covers the open web. */
+  includeDomains?: string[];
+  excludeDomains?: string[];
   topic?: "general" | "news";
   timeRange?: "day" | "week" | "month" | "year";
   includeAnswer?: "basic" | "advanced";
-  includeImages?: boolean;
   includeRawContent?: boolean;
   maxResults?: number;
 };
@@ -73,16 +74,17 @@ export function parseSearchResponse(json: unknown): TavilySearchResponse {
   };
 }
 
-// Keep search cost and source scope predictable: basic depth, auto parameters off, domain filtering.
+// Keep search cost and source scope predictable: basic depth, auto parameters off, domain filtering. Tavily
+// rejects a filter mode sent without domains.
 export async function search(request: TavilySearchRequest): Promise<TavilySearchResponse> {
   const body = {
     query: request.query,
     search_depth: "basic",
     auto_parameters: false,
     topic: request.topic ?? "general",
-    include_domains: request.includeDomains,
-    include_domains_mode: "filter",
-    include_images: request.includeImages ?? false,
+    ...(request.includeDomains ? { include_domains: request.includeDomains, include_domains_mode: "filter" } : {}),
+    ...(request.excludeDomains ? { exclude_domains: request.excludeDomains } : {}),
+    include_images: false,
     max_results: request.maxResults ?? 5,
     include_usage: true,
     ...(request.includeRawContent ? { include_raw_content: "markdown" } : {}),

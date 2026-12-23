@@ -16,11 +16,12 @@ import {
   imageCheckPasses,
   labelField,
   selectTavilyEvidence,
+  selectWebPage,
   trimInput,
   venueCountryMatch,
   verifyAccession,
 } from "./labelVerify";
-import { parseSearchResponse } from "./tavily";
+import { parseSearchResponse, type TavilyResult } from "./tavily";
 
 const fetchMock = vi.fn<typeof fetch>();
 beforeEach(() => {
@@ -32,6 +33,166 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("open-web page selection", () => {
+  const found = (content: string, { url = "https://art.example/review", title = "Review", score = 0.5 } = {}) => ({
+    url,
+    title,
+    content,
+    score,
+    images: [],
+  });
+  const pick = (label: Parameters<typeof selectWebPage>[1], ...results: TavilyResult[]) =>
+    selectWebPage({ images: [], results }, label, ["museum.example"]);
+  const booster = { title: "Booster", artist: "Robert Rauschenberg", date: "1967" };
+  const harbor = { title: "Harbor Lights", artist: "Jane Painter", date: "1994" };
+  const range = { title: "Night at Sea", artist: "Jane Painter", date: "1917/19" };
+  const untitled = { title: "Untitled", artist: "Jane Painter", accession: "1987.1" };
+  const portrait = { ...harbor, title: "Portrait of Jane Painter" };
+  const numbered = { ...untitled, accession: "123", date: "1994" };
+  const dated = { ...harbor, title: "Night in Paris", date: "1994." };
+
+  it.each([
+    [booster, "Robert Rauschenberg, Booster, 1967, lithograph and screenprint"],
+    [booster, "Robert Rauschenberg\nBooster\n1967"],
+    [harbor, "In 1994 Jane Painter finished Harbor Lights after a winter on the pier."],
+    [harbor, "Jane Painter\nHarbor Lights, 1994. Oil on canvas."],
+    [harbor, "Jane Painter (1940–2010), “Harbor Lights”, 1994."],
+    [harbor, "Jane Painter, ‘Harbor Lights’, 1994."],
+    [harbor, "Jane Painter, Harbor Lights (1994–1996)."],
+    [harbor, "Harbor Lights, 1994–1996, Jane Painter."],
+    [portrait, "Portrait of Jane Painter by Jane Painter, 1994."],
+    [numbered, "Jane Painter\nUntitled\nAccession No. 123"],
+    [numbered, "Jane Painter, Untitled, Inventory: 123."],
+    [dated, "Jane Painter, Night in Paris, 1994."],
+    [range, "Jane Painter, Night at Sea, 1918."],
+    [range, "Jane Painter, Night at Sea, 1917/19."],
+    [untitled, "Jane Painter\nUntitled\nAccession 1987.1"],
+    [{ ...harbor, title: "Harbor Lights II" }, "Jane Painter, Harbor Lights II, 1994."],
+    [
+      { title: "Nicolaas II and Alexandra", artist: "Natasja Kensmil", date: "2008" },
+      "Natasja Kensmil, Nicolaas II and Alexandra, oil on canvas, 260 x 140 cm, 2008",
+    ],
+    [
+      { title: "Untitled", artist: "Jane Painter", date: "1973", accession: "1998.325" },
+      "Jane Painter, Untitled, 1973, accession 1998.325",
+    ],
+    [{ title: "Love Me in My Batik", artist: "Joseph Tan" }, "Joseph Tan's Love Me in My Batik joins two traditions."],
+  ])("accepts a page that names the label's work: %j", (label, content) => {
+    expect(pick(label, found(content))).toBe("https://art.example/review");
+  });
+
+  it.each([
+    ["another year's version", booster, "Robert Rauschenberg, Booster, 1971"],
+    ["a number that starts with the year", booster, "Robert Rauschenberg, Booster, 19670"],
+    ["another artist", booster, "Jane Painter, Booster, 1967"],
+    ["a sitter mistaken for the artist", portrait, "Mary Smith, Portrait of Jane Painter, 1994."],
+    ["a dimension mistaken for an accession", numbered, "Jane Painter, Untitled, 1971, oil on canvas, 123 x 64 cm."],
+    ["a conflicting year after a punctuated label date", dated, "Jane Painter, Night in Paris, 1971."],
+    ["an unparsed label date", { ...dated, date: "ca. 900" }, "Jane Painter, Night in Paris, 1971."],
+    ["the artist's lifespan", { ...harbor, date: "1840" }, "Jane Painter (1840–1926), Harbor Lights."],
+    ["life dates after the title", { ...harbor, date: "1840" }, "Harbor Lights by Jane Painter (1840–1926)."],
+    ["unbracketed life dates", { ...harbor, date: "1840" }, "Jane Painter, 1840–1926, Harbor Lights."],
+    ["a birth annotation", harbor, "Jane Painter (b. 1994), Harbor Lights."],
+    ["a compact birth annotation", harbor, "Jane Painter (b.1994), Harbor Lights."],
+    ["a title spanning entries", harbor, "Jane Painter, Harbor.\n\nLights, 1994."],
+    ["a title spanning sentences", harbor, "Jane Painter, Harbor. Lights, 1994."],
+    ["a longer quoted title", harbor, "Jane Painter, ‘Harbor Lights at Dusk’, 1994."],
+    ["the end of a quoted title", harbor, 'Jane Painter, "Evening Harbor Lights", 1994.'],
+    ["the middle of a quoted title", harbor, "Jane Painter, “Evening Harbor Lights at Dusk”, 1994."],
+    ["a longer title in a caption", harbor, "Jane Painter, Harbor Lights at Dusk, 1994."],
+    ["a trailing qualifier", harbor, "Jane Painter, Harbor Lights (Study), 1994"],
+    ["a numbered variation", harbor, "Jane Painter, Harbor Lights II, 1994."],
+    ["a series number", harbor, "Jane Painter, Harbor Lights No. 2, 1994."],
+    ["a different edition", harbor, "Jane Painter, Harbor Lights (Version 2), 1994."],
+    ["a year outside a slash range", range, "Jane Painter, Night at Sea, 1994."],
+    ["a purchase date alone", harbor, "Jane Painter, Harbor Lights, purchased in 1994."],
+    ["a hyphenated inventory number", harbor, "Jane Painter, Harbor Lights, accession 1994-123."],
+    ["an acquisition after a slash date", harbor, "Jane Painter, Harbor Lights, 1917/19, acquired 1994."],
+    ["the next artist", harbor, "Mary Smith, Harbor Lights, 1994.\nJane Painter, Sunset, 1971."],
+    ["the previous artist", harbor, "Jane Painter, Sunset, 1971\nMary Smith, Harbor Lights, 1994"],
+    ["the next accession", untitled, "Jane Painter, Untitled, 1971.\nMary Smith, Sunset, 1987.1."],
+    ["a related caption", harbor, "Sunset\nRelated works: Jane Painter, Harbor Lights, 1994."],
+    ["the next caption's year", harbor, "Jane Painter, Harbor Lights, 1971.\nMary Smith, Sunset, 1994."],
+    ["the next entry on one line", harbor, "Jane Painter, Harbor Lights, 1971. Sunset, 1994."],
+    ["an acquisition year", harbor, "Jane Painter, Harbor Lights, 1971, acquired in 1994."],
+    ["a year inside an accession", harbor, "Jane Painter, Harbor Lights, accession 1994.1.2."],
+    [
+      "a long undated title with the wrong accession",
+      { title: "Night in Paris", artist: "Jane Painter", accession: "A.123" },
+      "Jane Painter, Night in Paris, accession B.456",
+    ],
+    [
+      "a partial accession",
+      { title: "Untitled", artist: "Jane Painter", accession: "1987.1" },
+      "Jane Painter, Untitled, accession 1987.1.2",
+    ],
+    [
+      "a one-word title used as an ordinary word",
+      { title: "Space", artist: "Robert Rauschenberg", date: "1969" },
+      "In 1969 the program turned to space exploration, and at the Kennedy Space Center Rauschenberg watched a launch.",
+    ],
+    [
+      "an untitled work from the same year",
+      { title: "Untitled", artist: "Robert Rauschenberg", date: "1973" },
+      "Robert Rauschenberg, Untitled, 1973",
+    ],
+    [
+      "a short title with no date to check",
+      { title: "Beach Scene", artist: "Jane Painter" },
+      "Jane Painter, Beach Scene",
+    ],
+    [
+      "a study for the work",
+      { title: "Harbor Lights", artist: "Jane Painter", date: "1994" },
+      "Jane Painter, Study for Harbor Lights, 1994",
+    ],
+    [
+      "an artist named far from the title",
+      { title: "Harbor Lights", artist: "Jane Painter", date: "1994" },
+      `Harbor Lights, 1994. ${"Other works on view. ".repeat(20)} Jane Painter`,
+    ],
+  ])("rejects %s", (_case, label, content) => {
+    expect(pick(label, found(content))).toBeNull();
+  });
+
+  it("matches visible link text but ignores Markdown destinations", () => {
+    const result = found("Jane Painter");
+    const link = "(https://art.example/harbor-lights-1994)";
+    expect(pick(harbor, { ...result, rawContent: `[View other works]${link}` })).toBeNull();
+    expect(pick(harbor, { ...result, rawContent: `[Harbor Lights, 1994]${link}` })).toBe(result.url);
+  });
+
+  it("keeps the search headline and snippet from forming a title together", () => {
+    expect(pick(harbor, found("Lights, 1994.", { title: "Jane Painter, Harbor" }))).toBeNull();
+  });
+
+  it("ignores a snippet copied from the page's related artwork list", () => {
+    const result = found("Jane Painter, Harbor Lights, 1994.", { title: "Sunset" });
+    expect(pick(harbor, { ...result, rawContent: "Sunset\n## More artworks\n" + result.content })).toBeNull();
+  });
+
+  it("skips shops, social posts, insecure pages and the museum's own site", () => {
+    const content = "Robert Rauschenberg, Booster, 1967";
+    for (const url of [
+      "https://www.instagram.com/p/1",
+      "https://shop.art.example/booster",
+      "http://art.example/review",
+      "https://www.museum.example/news",
+    ]) {
+      expect(pick(booster, found(content, { url }))).toBeNull();
+    }
+  });
+
+  it("prefers a listed source, then a page titled for the work", () => {
+    const content = "Robert Rauschenberg, Booster, 1967";
+    const passing = found(content, { url: "https://a.example/list", score: 0.9 });
+    const titled = found(content, { url: "https://b.example/booster", title: "Booster", score: 0.4 });
+    const listed = found(content, { url: "https://www.moma.org/collection/works/1", score: 0.1 });
+    expect(pick(booster, passing, titled)).toBe(titled.url);
+    expect(pick(booster, passing, titled, listed)).toBe(listed.url);
+  });
 });
 
 describe("Tavily evidence selection with recorded responses", () => {

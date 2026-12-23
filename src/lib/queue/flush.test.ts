@@ -24,6 +24,7 @@ function pendingScan(localId: string, overrides: Partial<PendingScan> = {}): Pen
     vector: [0.1],
     descriptors: new ArrayBuffer(4),
     keypoints: new ArrayBuffer(2),
+    alternates: null,
     modelVersion: "v1",
     venueId: null,
     visitId: null,
@@ -150,9 +151,12 @@ it("identifies queued rows oldest first and records each result", async () => {
     [1, 1],
     [0, 1],
   ];
+  const alternates = [
+    { vector: [0.2], descriptors: new ArrayBuffer(4), keypoints: new ArrayBuffer(2), square: cropCorners },
+  ];
   const { deps, store } = fakeDependencies([
     pendingScan("later", { capturedAt: 200 }),
-    pendingScan("earlier", { capturedAt: 100, cropCorners }),
+    pendingScan("earlier", { capturedAt: 100, cropCorners, alternates }),
   ]);
   await createFlusher(deps).start();
   expect(deps.identify.mock.calls.map(([args]) => args.localId)).toEqual(["earlier", "later"]);
@@ -161,6 +165,7 @@ it("identifies queued rows oldest first and records each result", async () => {
     vector: [0.1],
     descriptors: expect.any(ArrayBuffer),
     keypoints: expect.any(ArrayBuffer),
+    alternates,
     modelVersion: "v1",
     venueId: undefined,
     visitId: undefined,
@@ -208,7 +213,12 @@ it("retries recognition with the model geometry when the displayed crop has snap
     }),
   ]);
   await createFlusher(deps).start();
-  expect(deps.identify).toHaveBeenCalledWith(expect.objectContaining({ cropCorners: modelCorners }));
+  expect(deps.identify).toHaveBeenCalledWith(
+    expect.objectContaining({
+      cropCorners: modelCorners,
+      contentBounds: { x: 0, y: 0, width: 512, height: 512 },
+    }),
+  );
 });
 
 it("reports a failed queued task while retaining its retry state", async () => {
@@ -335,9 +345,10 @@ it("stops a queued label at the first failure another run would repeat", async (
   ]);
 });
 
-it("re-embeds crops from an older model before sending them", async () => {
+it("re-embeds crops from an older model before sending them, without the crops it can no longer read", async () => {
+  const alternates = [{ vector: [0.2], descriptors: new ArrayBuffer(4), keypoints: new ArrayBuffer(2), square: [] }];
   const { deps } = fakeDependencies([
-    pendingScan("old", { modelVersion: "v0", capturedAt: 1 }),
+    pendingScan("old", { modelVersion: "v0", capturedAt: 1, alternates }),
     pendingScan("new", { capturedAt: 2 }),
   ]);
   await createFlusher(deps).start();
@@ -351,6 +362,7 @@ it("re-embeds crops from an older model before sending them", async () => {
       modelVersion: "v1",
     }),
   );
+  expect(deps.identify.mock.calls[0][0]).not.toHaveProperty("alternates");
   expect(deps.identify).toHaveBeenCalledWith(expect.objectContaining({ localId: "new", vector: [0.1] }));
 });
 

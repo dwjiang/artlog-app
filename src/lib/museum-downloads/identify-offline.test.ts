@@ -1,4 +1,6 @@
 import type { MuseumEntry } from "@/shared/offline/types";
+import { encodeOrbFeatures } from "@/shared/orb/features";
+import { makeSyntheticPair } from "@/shared/orb/test-fixtures";
 
 import { identifyOffline } from "./identify-offline";
 import type { LocalPackage, MuseumDownload } from "./model";
@@ -87,4 +89,17 @@ it("ranks across every package built for the bundled model and skips the others"
   await identifyOffline(capture);
   expect(rankedIds()).toEqual(["obj-near", "obj-far"]);
   expect(mockRead).toHaveBeenCalledTimes(2);
+});
+
+it("ranks only crops with enough features to verify, keeping their scores aligned", async () => {
+  mockDownloads = { one: downloaded("one") };
+  mockRead.mockResolvedValue([entry("obj-half", [1, 1]), entry("obj-whole-photo", [0, 1])]);
+  const sparse = { vector: [1, 0], ...encodeOrbFeatures(makeSyntheticPair({ count: 10 }).query), square: [] };
+  const alternate = { vector: [0, 1], ...encodeOrbFeatures(makeSyntheticPair({ count: 120 }).query), square: [] };
+
+  await identifyOffline({ ...capture, alternates: [sparse, alternate] });
+  expect(rankedIds()).toEqual(["obj-whole-photo", "obj-half"]);
+  expect(mockRecognize.mock.calls[0][0].alternates).toHaveLength(1);
+  expect(mockRecognize.mock.calls[0][0].alternates?.[0]).toBe(alternate);
+  expect(mockRecognize.mock.calls[0][1][0].candidate.cropScores).toEqual([0, 1]);
 });

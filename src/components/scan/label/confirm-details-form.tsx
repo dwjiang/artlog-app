@@ -16,8 +16,8 @@ export const CONFIRM_BUTTON = "Confirm details";
 
 export type ConfirmDetailsFormProps = {
   form: LabelFormState;
-  /** Where a label reading came from; typed details have none. */
-  source?: { label: string; url?: string };
+  /** Where a label reading came from, and a page that backs it up; typed details have none. */
+  source?: { label: string; page?: { label: string; url: string } };
   warnings?: LabelWarning[];
   /** Remounts the fields when the reading behind them changes. */
   formKey?: string | number;
@@ -65,7 +65,7 @@ export function ConfirmDetailsForm({
         <ThemedText themeColor="textSecondary">
           {source ? "Edit anything that doesn’t look right." : "Add what you know about this work."}
         </ThemedText>
-        {source?.url && <SourceChip label="Museum page" url={source.url} />}
+        {source?.page && <SourceChip {...source.page} />}
         {matches}
         <VerifiedFieldsForm
           key={formKey}

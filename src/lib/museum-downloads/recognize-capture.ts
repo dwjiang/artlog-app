@@ -2,13 +2,10 @@ import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
 import { captureOwner } from "@/lib/account/owner-store";
 import type { CapturePayload } from "@/lib/capture/stages";
 
-import { identifyOffline } from "./identify-offline";
+import { identifyOffline, type OfflineCapture } from "./identify-offline";
 
 export async function recognizeOfflineCapture(
-  payload: Pick<
-    CapturePayload,
-    "owner" | "localId" | "vector" | "descriptors" | "keypoints" | "modelVersion" | "venueId"
-  >,
+  payload: OfflineCapture & Pick<CapturePayload, "owner" | "localId">,
 ): Promise<void> {
   const current = captureOwner();
   if (current.owner !== payload.owner) return;

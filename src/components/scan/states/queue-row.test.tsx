@@ -79,6 +79,7 @@ const row: PendingScan = {
   vector: [0.1],
   descriptors: new ArrayBuffer(0),
   keypoints: new ArrayBuffer(0),
+  alternates: null,
   modelVersion: "m",
   venueId: null,
   visitId: null,

@@ -19,6 +19,12 @@ const corners = [
   { x: 0.9, y: 0.8 },
   { x: 0.1, y: 0.8 },
 ];
+const whole = [
+  { x: 0, y: 0 },
+  { x: 1, y: 0 },
+  { x: 1, y: 1 },
+  { x: 0, y: 1 },
+];
 const quad = corners.map(({ x, y }) => [x, y]) as Quad;
 
 beforeEach(() => {
@@ -36,29 +42,22 @@ it("requires still-image evidence even when preview corners exist", async () => 
     rectangles: [],
     subjects: [],
   });
-  expect(await warper.warpCandidates("file:///photo.jpg", quad, 512, true)).toEqual([]);
+  expect(await warper.warpCandidates("file:///photo.jpg", quad, 512)).toEqual({ candidates: [] });
   expect(mockWarp).not.toHaveBeenCalled();
 });
 
 it("warps the whole photo when an import has no boundary", async () => {
-  const whole = [
-    { x: 0, y: 0 },
-    { x: 1, y: 0 },
-    { x: 1, y: 1 },
-    { x: 0, y: 1 },
-  ];
   mockStill.mockResolvedValue({ width: 1200, height: 1600, rectangles: [], subjects: [] });
   mockWarp.mockResolvedValue({ cropPath: "/crop.jpg", usedQuad: whole });
-  expect(await warper.warpCandidates("file:///photo.jpg", null, 512, true)).toMatchObject([
-    { cropUri: "file:///crop.jpg" },
-  ]);
-  expect(mockWarp).toHaveBeenCalledWith("/photo.jpg", whole, 512);
+  const crops = await warper.warpCandidates("file:///photo.jpg", null, 512);
+  expect(crops).toMatchObject({ candidates: [{ cropUri: "file:///crop.jpg" }], wholeFrame: undefined });
+  expect(mockWarp.mock.calls).toEqual([["/photo.jpg", whole, 512]]);
 });
 
 it("warps the part of a turned shutter photo that the preview showed when no boundary was found", async () => {
   mockStill.mockResolvedValue({ width: 3024, height: 4032, rectangles: [], subjects: [] });
   mockWarp.mockImplementation(async (_path: string, usedQuad: typeof corners) => ({ cropPath: "/crop.jpg", usedQuad }));
-  await warper.warpCandidates("file:///shutter.jpg", null, 512, false, 1, { width: 402, height: 874 });
+  await warper.warpCandidates("file:///shutter.jpg", null, 512, 1, { width: 402, height: 874 });
   // The visible strip of the portrait preview becomes a band across the landscape photo.
   const [band] = mockWarp.mock.calls.map(([, used]: [string, typeof corners]) =>
     used.map(({ x, y }) => [Number(x.toFixed(3)), Number(y.toFixed(3))]),
@@ -84,7 +83,7 @@ it("retains the exact model crop and exposes upright dimensions and native conte
     usedQuad: corners,
     contentBounds: bounds,
   });
-  expect(await warper.warpCandidates("file:///rotated.jpg", null, 512, true)).toEqual([
+  expect((await warper.warpCandidates("file:///rotated.jpg", null, 512)).candidates).toEqual([
     {
       cropUri: "file:///crop.jpg",
       corners: quad,
@@ -94,7 +93,6 @@ it("retains the exact model crop and exposes upright dimensions and native conte
     },
   ]);
   expect(mockWarp).toHaveBeenCalledWith("/rotated.jpg", corners, 512);
-  expect(mockWarp).toHaveBeenCalledTimes(1);
 });
 
 it("warps the boundary a shutter photo showed whole on the preview, not a larger one running off screen", async () => {
@@ -120,7 +118,7 @@ it("warps the boundary a shutter photo showed whole on the preview, not a larger
     subjects: [],
   });
   mockWarp.mockResolvedValue({ cropPath: "/crop.jpg", usedQuad: onScreen });
-  await warper.warpCandidates("file:///shutter.jpg", null, 512, true, 0, { width: 402, height: 874 });
+  await warper.warpCandidates("file:///shutter.jpg", null, 512, 0, { width: 402, height: 874 });
   // It covers under a third of what the preview showed, so the whole visible frame is tried first.
   expect(mockWarp).toHaveBeenLastCalledWith("/shutter.jpg", onScreen, 512);
   expect(mockWarp).not.toHaveBeenCalledWith("/shutter.jpg", offScreen, 512);
@@ -133,7 +131,7 @@ it("does not treat a prominent internal portrait subject as the canvas boundary"
     rectangles: [],
     subjects: [{ quad: corners, quadFill: 0.94, area: 0.4 }],
   });
-  expect(await warper.warpCandidates("file:///portrait.jpg", quad, 512, true)).toEqual([]);
+  expect(await warper.warpCandidates("file:///portrait.jpg", quad, 512)).toEqual({ candidates: [] });
 });
 
 it("warps the confirmed preview boundary when subject lifting selects an interior detail", async () => {
@@ -156,64 +154,62 @@ it("warps the confirmed preview boundary when subject lifting selects an interio
   });
   mockWarp.mockResolvedValue({ cropPath: "/crop.jpg", usedQuad: corners });
 
-  await warper.warpCandidates("file:///painting.jpg", quad, 512, false);
+  await warper.warpCandidates("file:///painting.jpg", quad, 512);
 
   expect(mockWarp).toHaveBeenCalledWith("/painting.jpg", corners, 512);
 });
 
-it.each([false, true])(
-  "warps a turned photo upright, including nested boundaries when requested: %s",
-  async (nested) => {
-    // Held turned left: the preview saw a wide painting on its side; the photo is upright and landscape.
-    const onItsSide = [
-      { x: 0.25, y: 0.125 },
-      { x: 0.625, y: 0.125 },
-      { x: 0.625, y: 0.75 },
-      { x: 0.25, y: 0.75 },
-    ];
-    const upright = [
-      { x: 0.125, y: 0.375 },
-      { x: 0.75, y: 0.375 },
-      { x: 0.75, y: 0.75 },
-      { x: 0.125, y: 0.75 },
-    ];
-    const innerOnItsSide = [
-      { x: 0.3125, y: 0.25 },
-      { x: 0.5625, y: 0.25 },
-      { x: 0.5625, y: 0.625 },
-      { x: 0.3125, y: 0.625 },
-    ];
-    const innerUpright = [
-      { x: 0.25, y: 0.4375 },
-      { x: 0.625, y: 0.4375 },
-      { x: 0.625, y: 0.6875 },
-      { x: 0.25, y: 0.6875 },
-    ];
-    mockStill.mockResolvedValue({
-      width: 1200,
-      height: 1600,
-      rectangles: [
-        { corners: onItsSide, confidence: 1 },
-        { corners: innerOnItsSide, confidence: 1 },
-      ],
-      subjects: [],
-    });
-    mockWarp.mockImplementation(async (_path: string, usedQuad: typeof corners) => ({
-      cropPath: "/crop.jpg",
-      usedQuad,
-      contentBounds: { x: 0, y: 0, width: 1, height: 1 },
-    }));
+it("warps a turned photo upright, including nested boundaries and the whole photo", async () => {
+  // Held turned left: the preview saw a wide painting on its side; the photo is upright and landscape.
+  const onItsSide = [
+    { x: 0.25, y: 0.125 },
+    { x: 0.625, y: 0.125 },
+    { x: 0.625, y: 0.75 },
+    { x: 0.25, y: 0.75 },
+  ];
+  const upright = [
+    { x: 0.125, y: 0.375 },
+    { x: 0.75, y: 0.375 },
+    { x: 0.75, y: 0.75 },
+    { x: 0.125, y: 0.75 },
+  ];
+  const innerOnItsSide = [
+    { x: 0.3125, y: 0.25 },
+    { x: 0.5625, y: 0.25 },
+    { x: 0.5625, y: 0.625 },
+    { x: 0.3125, y: 0.625 },
+  ];
+  const innerUpright = [
+    { x: 0.25, y: 0.4375 },
+    { x: 0.625, y: 0.4375 },
+    { x: 0.625, y: 0.6875 },
+    { x: 0.25, y: 0.6875 },
+  ];
+  mockStill.mockResolvedValue({
+    width: 1200,
+    height: 1600,
+    rectangles: [
+      { corners: onItsSide, confidence: 1 },
+      { corners: innerOnItsSide, confidence: 1 },
+    ],
+    subjects: [],
+  });
+  mockWarp.mockImplementation(async (_path: string, usedQuad: typeof corners) => ({
+    cropPath: "/crop.jpg",
+    usedQuad,
+    contentBounds: { x: 0, y: 0, width: 1, height: 1 },
+  }));
 
-    const prepared = await warper.warpCandidates("file:///turned.jpg", toQuad(onItsSide), 512, nested, 3);
-    const expected = nested ? [upright, innerUpright] : [upright];
+  const prepared = await warper.warpCandidates("file:///turned.jpg", toQuad(onItsSide), 512, 3);
+  const expected = [upright, innerUpright];
 
-    expect(mockStill).toHaveBeenCalledWith("/turned.jpg", 3);
-    expect(mockWarp.mock.calls).toEqual(expected.map((corners) => ["/turned.jpg", corners, 512]));
-    expect(prepared).toMatchObject(
-      expected.map((corners) => ({ corners: toQuad(corners), photoSize: { width: 1600, height: 1200 } })),
-    );
-  },
-);
+  expect(mockStill).toHaveBeenCalledWith("/turned.jpg", 3);
+  expect(mockWarp.mock.calls).toEqual([...expected, whole].map((corners) => ["/turned.jpg", corners, 512]));
+  expect(prepared.wholeFrame).toMatchObject({ corners: toQuad(whole), photoSize: { width: 1600, height: 1200 } });
+  expect(prepared.candidates).toMatchObject(
+    expected.map((corners) => ({ corners: toQuad(corners), photoSize: { width: 1600, height: 1200 } })),
+  );
+});
 
 describe("a painting shown on a phone", () => {
   const painting = [
@@ -233,27 +229,25 @@ describe("a painting shown on a phone", () => {
       subjects: [],
     });
     mockWarp.mockImplementation(async (_path: string, used: typeof corners) => ({
-      cropPath: used[0].x === corners[0].x ? "/phone.jpg" : "/painting.jpg",
+      cropPath: { [corners[0].x]: "/phone.jpg", [painting[0].x]: "/painting.jpg" }[used[0].x] ?? "/whole.jpg",
       usedQuad: used,
     }));
   });
 
-  it("warps the painting inside the phone after the phone itself", async () => {
-    const candidates = await warper.warpCandidates("file:///phone.jpg", null, 512, true);
+  it("warps the painting inside the phone after the phone itself, and the whole photo apart from them", async () => {
+    const { candidates, wholeFrame } = await warper.warpCandidates("file:///phone.jpg", null, 512);
     expect(candidates.map((candidate) => candidate.cropUri)).toEqual(["file:///phone.jpg", "file:///painting.jpg"]);
+    expect(wholeFrame).toMatchObject({ cropUri: "file:///whole.jpg", corners: toQuad(whole) });
   });
 
-  it("warps only the phone when nested crops are not wanted", async () => {
-    const candidates = await warper.warpCandidates("file:///phone.jpg", null, 512, false);
-    expect(candidates.map((candidate) => candidate.cropUri)).toEqual(["file:///phone.jpg"]);
-    expect(mockWarp).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the phone crop and reports the failure when the nested warp fails", async () => {
+  it("keeps the phone crop and reports the failures when the other warps fail", async () => {
     const failure = new Error("warp failed");
-    mockWarp.mockResolvedValueOnce({ cropPath: "/phone.jpg", usedQuad: corners }).mockRejectedValueOnce(failure);
-    const candidates = await warper.warpCandidates("file:///phone.jpg", null, 512, true);
+    mockWarp.mockResolvedValueOnce({ cropPath: "/phone.jpg", usedQuad: corners }).mockRejectedValue(failure);
+    const { candidates, wholeFrame } = await warper.warpCandidates("file:///phone.jpg", null, 512);
     expect(candidates.map((candidate) => candidate.cropUri)).toEqual(["file:///phone.jpg"]);
-    expect(mockReportError).toHaveBeenCalledWith(failure, "capture.warp_alternative", { level: "warning" });
+    expect(wholeFrame).toBeUndefined();
+    expect(mockReportError.mock.calls).toEqual(
+      Array(2).fill([failure, "capture.warp_alternative", { level: "warning" }]),
+    );
   });
 });

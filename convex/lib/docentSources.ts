@@ -9,9 +9,10 @@ import { boundedReferences, commonsReferences, wikidataReferences, type ArtworkR
 import { wikidataScore, type SourceDoc } from "./docentPrompts";
 import { reportBackendError } from "./observability";
 import { pageText } from "./pageExtract";
-import { admissibleDomains, sourceScore } from "./sourceScores";
+import { admissibleDomains, sourceScore, webPageScore } from "./sourceScores";
 import { extractWithCredit, searchWithCredit } from "./tavilySpend";
-import { fetchVenuePage, hostAllowed, venueHosts } from "./venueFetch";
+import { accessionPattern, beforeRelatedWorks, namesWork, plainMarkdown } from "./textMatch";
+import { fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 import {
   commonsFileHtml,
   entityLabel,
@@ -78,9 +79,11 @@ const COLLECTIONS = [
 ];
 
 export type SourceInput = {
-  artwork: Pick<Doc<"artworks">, "title" | "artist" | "wikidataId">;
+  artwork: Pick<Doc<"artworks">, "title" | "artist" | "date" | "wikidataId">;
   owner: Pick<Doc<"museums">, "name" | "website" | "collectionSiteUrl"> | null;
   pageUrl?: string;
+  /** A search hit from label verification, rechecked before use. */
+  webUrl?: string;
   accession?: string;
 };
 
@@ -195,26 +198,6 @@ function linksToArtwork(text: string, pageUrl: string, anchors: Set<string>): bo
   });
 }
 
-// Search and extracted reference pages arrive as markdown; search links can identify the artwork. The
-// model gets plain prose: quotes must be copied verbatim, and a copy that drops `*` or `[text](url)`
-// would not match.
-function plainMarkdown(text: string): string {
-  return (
-    text
-      // Footnote markers ("1916.[[1]](…#cite_note-1)", "[2]", "[citation needed]") sit inside sentences a copy drops them from.
-      .replaceAll(
-        /\[\[(?:\d+|[a-z])\]\]\((?:[^()]|\([^()]*\))*\)|\[(?:\d+|[a-z]|citation needed|note \d+)\](?!\()/gi,
-        "",
-      )
-      .replaceAll(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, "")
-      .replaceAll(/\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
-      .replaceAll(/^#{1,6}[ \t]+/gm, "")
-      .replaceAll(/(\*{1,3})(?=\S)([^*\n]+?)(?<=\S)\1/g, "$2")
-      .replaceAll(/(?<![\w_])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\w_])/g, "$2")
-      .replaceAll(/\n{3,}/g, "\n\n")
-  );
-}
-
 function identityText(value: string): string {
   return value
     .normalize("NFKD")
@@ -236,10 +219,7 @@ function identifiesOwnerWork(
   if (!input.accession || hosts.length === 0 || !hostAllowed(new URL(url), hosts)) {
     return false;
   }
-  const accession = new RegExp(
-    `(^|[^\\p{L}\\p{N}./-])${input.accession.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}]|[./-][\\p{L}\\p{N}])`,
-    "iu",
-  );
+  const accession = accessionPattern(input.accession);
   const artist = identityText(input.artwork.artist);
   if (!input.accession.trim() || !artist) return false;
   return text.split(/\n\s*\n/).some((paragraph) => {
@@ -291,6 +271,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
   let commonsFile: string | undefined;
   let failures = 0;
   const ownerHosts = input.owner ? venueHosts(input.owner) : [];
+  const work = { ...input.artwork, accession: input.accession };
   const titles = new Set([input.artwork.title]);
   let blockedOwnerPage: string | undefined;
   const readOwnerPage = (url: string, text: string) => {
@@ -305,12 +286,8 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       const page = await fetchVenuePage(pageUrl.href, ownerHosts);
       readOwnerPage(page.url, pageText(page.html, MAX_SOURCE_CHARS));
     } catch (error) {
-      // Museum bot protection (403, or 429 at the Met) refuses our fetcher but not the extractor, which is
-      // asked once the search has had its chance to return the same page.
-      const blocked =
-        error instanceof ConvexError
-        && error.data.code === "page_unavailable"
-        && (error.data.reason === "http_403" || error.data.reason === "http_429");
+      // The extractor is asked for a blocked page once the search has had its chance to return it.
+      const blocked = isBlockedPage(error);
       if (blocked && pageUrl) blockedOwnerPage = pageUrl.href;
       else if (!(error instanceof ConvexError && error.data.code === "qr_host_not_allowed")) failures++;
       if (!blocked) await reportBackendError(error, "docent.ownerPage");
@@ -407,6 +384,23 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       console.warn("Art Institute API unavailable for the fact sheet", error);
     }
   }
+  const webIdentity = input.webUrl && sourceIdentity(input.webUrl);
+  let webPageRead = false;
+  // Full text supersedes a provisional snippet even when it rules out the page.
+  function replaceWebSnippet() {
+    webPageRead = true;
+    const index = sources.findIndex((source) => sourceIdentity(source.url) === webIdentity);
+    if (index !== -1) sources.splice(index, 1);
+  }
+  function keepSource(url: string, score: number, text: string) {
+    const identity = sourceIdentity(url);
+    const existing = sources.find((source) => sourceIdentity(source.url) === identity);
+    if (!existing) {
+      sources.push({ url, label: bareHost(url), score, text });
+    } else if (text.length > existing.text.length) {
+      existing.text = text;
+    }
+  }
   async function searchSources(query: string, fallback = false): Promise<boolean> {
     const response = await searchWithCredit(ctx, {
       query,
@@ -420,7 +414,8 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     }
     for (const result of response.results) {
       const score = sourceScore(result.url, ownerHosts);
-      const content = result.rawContent?.trim() || result.content.trim();
+      const raw = result.rawContent?.trim();
+      const content = raw || result.content.trim();
       if (score === null || !content) continue;
       const identity = sourceIdentity(result.url);
       if (identity === wikidataPage || readArticles.has(identity)) continue;
@@ -430,7 +425,16 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
         continue;
       }
       const plain = plainMarkdown(content);
-      if (
+      let text = `${result.title}\n${plain}`.trim().slice(0, MAX_SOURCE_CHARS);
+      // A search hit is not a stable catalogue record. Check the passage even if the URL is unchanged.
+      if (input.webUrl) {
+        if (identity === webIdentity) {
+          if (webPageRead) continue;
+          if (raw) replaceWebSnippet();
+        }
+        text = beforeRelatedWorks(text);
+        if (!namesWork(text, work)) continue;
+      } else if (
         (anchors.size > 0 || fallback)
         && !anchors.has(identity)
         && !(
@@ -441,15 +445,25 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       ) {
         continue;
       }
-      const text = `${result.title}\n${plain}`.trim().slice(0, MAX_SOURCE_CHARS);
-      const existing = sources.find((source) => sourceIdentity(source.url) === identity);
-      if (!existing) {
-        sources.push({ url: result.url, label: bareHost(result.url), score, text });
-      } else if (text.length > existing.text.length) {
-        existing.text = text;
-      }
+      keepSource(result.url, score, text);
     }
     return true;
+  }
+  // Tavily reads the page, so our servers never fetch an address the open web supplied.
+  async function readWebPage(url: string) {
+    const score = webPageScore(url, ownerHosts);
+    if (score === null || webPageRead) return;
+    const extracted = await extractWithCredit(ctx, [url], "basic");
+    const page = plainMarkdown(extracted?.results[0]?.text ?? "")
+      .trim()
+      .slice(0, MAX_SOURCE_CHARS);
+    const text = beforeRelatedWorks(page);
+    if (page) replaceWebSnippet();
+    if (page.length < MIN_PAGE_CHARS) {
+      failures++;
+    } else if (namesWork(text, work)) {
+      keepSource(url, score, text);
+    }
   }
   const quote = (value: string) => `"${value.replaceAll('"', "")}"`;
   const searched = await searchSources(
@@ -459,6 +473,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     // Read at most one other linked article; its Wikidata sitelink establishes the work's identity.
     const otherArticle = articles.find((article) => article.language !== "en");
     if (otherArticle) await readArticle(otherArticle);
+    if (input.webUrl && thinResearch(sources)) await readWebPage(input.webUrl);
     // A failed/capped first call is not retried. Each successful search pass has its own credit reservation.
     if (searched && thinResearch(sources)) {
       const alternate = [...titles].find((title) => identityText(title) !== identityText(input.artwork.title));

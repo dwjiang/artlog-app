@@ -154,6 +154,7 @@ export async function saveEditedScanCrop(
         .values({
           ...original,
           ...features,
+          alternates: null,
           localId: nextId,
           savedPhotoLocalId: null,
           photoPath: photoPath!,

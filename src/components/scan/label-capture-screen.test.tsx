@@ -166,6 +166,7 @@ const capture = {
   vector: [0.1],
   descriptors: new ArrayBuffer(4),
   keypoints: new ArrayBuffer(4),
+  alternates: null,
   modelVersion: "m",
   attemptModelVersion: "m",
   venueId: "museum-1" as Id<"museums">,
@@ -357,6 +358,36 @@ it("reads a shot online, shows the stages, then locks the verified fields with t
   expect(screen.getByRole("link", { name: "Museum page" })).toBeOnTheScreen();
   expect(mockRemove).toHaveBeenCalledWith("file:///tmp/label.jpg");
   expect(playSuccessHaptic).toHaveBeenCalledTimes(1);
+});
+
+it("links a page found outside the museum without crediting the museum for the reading", async () => {
+  mockRun.mockResolvedValue({
+    ...verified,
+    sourceUrl: undefined,
+    webUrl: "https://art.example/reviews/water-lilies",
+    evidence: [],
+  });
+  await start();
+  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+  expect(await screen.findByRole("link", { name: "Found online" })).toBeOnTheScreen();
+  expect(screen.getByText("Read from your photo")).toBeOnTheScreen();
+  expect(screen.queryByRole("link", { name: "Museum page" })).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText("Medium"), "Oil");
+  expect(screen.getByRole("link", { name: "Found online" })).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByLabelText("Date"), "1917");
+  expect(screen.queryByRole("link", { name: "Found online" })).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText("Date"), " 1916 ");
+  expect(screen.getByRole("link", { name: "Found online" })).toBeOnTheScreen();
+});
+
+it("hides the original web page when reopening a corrected label", async () => {
+  mockScan = {
+    labelFlow: { ...verified, sourceUrl: undefined, webUrl: "https://art.example/reviews/water-lilies", evidence: [] },
+    confirmed: { source: "label", fields: { title: "The Japanese Footbridge", artist: "Claude Monet", date: "1916" } },
+  };
+  await start();
+  expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "The Japanese Footbridge");
+  expect(screen.queryByRole("link", { name: "Found online" })).toBeNull();
 });
 
 it("confirms the read details and returns to the scan's result page, which now names the work", async () => {

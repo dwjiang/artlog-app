@@ -238,7 +238,6 @@ export function useCapture({
           identify: ({
             cropUri: _cropUri,
             photoUri: _photoUri,
-            contentBounds: _contentBounds,
             visitLocalId: _visitLocalId,
             owner: _owner,
             scope,

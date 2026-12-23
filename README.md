@@ -50,7 +50,7 @@ what you saw.
 2. **Read the label when needed.** Apple's on-device text recognition reads the wall label, and
    only the text is sent. NVIDIA Nemotron sorts the lines into title, artist, date and medium.
    Artlog confirms the result with the museum's records or Wikidata, and if that fails, searches
-   the museum's own website with Tavily.
+   the web with Tavily when there’s enough detail to check a result.
 3. **Research the work once.** The first time anyone opens a painting, Tavily finds the museum's
    page and other sources, and Nemotron pulls out facts with quotes. A second Nemotron model
    writes the short story using only those facts. The result is saved for everyone after.
@@ -106,10 +106,12 @@ backend, never straight from the phone, with per-device limits and a daily call 
 Artlog's backend calls Tavily at runtime in three places:
 
 - **Label check.** When the museum's records and Wikidata can't confirm a wall label, Artlog
-  searches the museum's own website for the title and artist.
+  searches the web at most once for the title and artist. The museum's own page can confirm the
+  label. Artlog links other pages that name the same work using its date or accession number,
+  or a distinctive longer title when the label has neither.
 - **Research.** When a painting has no story yet, Tavily finds the museum's page about it and
-  reads the reference pages its Wikidata record cites. Facts are quoted from those pages, with
-  links back.
+  reads the reference pages its Wikidata record cites. If those sources say too little, Artlog
+  can also use the page found during the label check. Facts include quotes and links back.
 - **Exhibitions.** When a museum's exhibition page only loads in a browser or comes back nearly
   empty, Tavily reads it so Nemotron can list the shows. Sites that refuse to be read are
   skipped, not sent to Tavily.
@@ -203,7 +205,7 @@ The [technical overview](docs/technical-overview.md#privacy-details) has the ful
 | Finnish National Gallery             | Artwork records and images from the Ateneum and Sinebrychoff                                                 | CC0                                                         |
 | Wikidata and Wikimedia Commons       | Artwork records and images of public-domain works                                                            | Wikidata CC0; Commons per file, public-domain images only   |
 | Wikipedia                            | Quoted in research, with links back                                                                          | CC BY-SA 4.0                                                |
-| Museum websites and cited references | Read to confirm labels, research works and list exhibitions; quoted with links                               | Each site's own terms; museums can opt out                  |
+| Museum, cited and searched web pages | Read to confirm labels, research works and list exhibitions; quoted with links                               | Each site's own terms; museums can opt out                  |
 | Images bundled in the app            | Onboarding examples, and profile pictures redrawn in crayon by OpenAI `gpt-image-2` from public-domain works | Public domain or CC0; each folder's `credits.md` lists them |
 
 Museum images are used only to build the catalog and are deleted afterwards. The app shows

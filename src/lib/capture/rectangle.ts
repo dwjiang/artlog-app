@@ -421,17 +421,25 @@ export function visibleFrame(still: FrameSize, view?: FrameSize): Quad {
 }
 
 /**
- * Crops to identify, likeliest first; with `ranked`, also the alternatives recognition may prefer. Empty when a guided
- * capture's boundary is not on the still.
+ * Crops recognition may choose among, likeliest first, and the whole frame when it is not one of them: searched for a
+ * boundary cut inside or past the artwork, but too rough to stand for the scan. Empty when a guided capture's boundary
+ * is not on the still.
  *
  * A guided capture keeps the boundary it tracked. An unguided photo, from the shutter without a tracked boundary or an
  * import, tries the whole frame first when its boundary is missing or covers under WHOLE_FRAME_BELOW of the frame:
  * the artwork then usually fills the photo, and the small boundary is a detail inside it.
  */
-export function cropQuads(previewQuad: Quad | null, still: StillDetection, ranked: boolean, view?: FrameSize): Quad[] {
+export function cropQuads(
+  previewQuad: Quad | null,
+  still: StillDetection,
+  view?: FrameSize,
+): { candidates: Quad[]; wholeFrame?: Quad } {
   const selected = selectCaptureQuad(previewQuad, still, view);
   const frame = visibleFrame(still, view);
   const wholeFirst = !previewQuad && (!selected || quadArea(selected) < WHOLE_FRAME_BELOW * quadArea(frame));
   const quads = [...(wholeFirst ? [frame] : []), ...(selected ? [selected, ...nestedQuads(selected, still)] : [])];
-  return quads.slice(0, ranked ? MAX_CROP_CANDIDATES : 1);
+  return {
+    candidates: quads.slice(0, MAX_CROP_CANDIDATES),
+    wholeFrame: selected && !wholeFirst ? frame : undefined,
+  };
 }

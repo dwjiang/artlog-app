@@ -629,32 +629,34 @@ describe("cropQuads", () => {
   const detail = toQuad(box(0.4, 0.3, 0.7, 0.6));
 
   it("tries the whole photo when an unguided photo has no boundary", () => {
-    expect(cropQuads(null, still(), true)).toEqual([whole]);
+    expect(cropQuads(null, still())).toEqual({ candidates: [whole] });
   });
 
-  it("tries the whole photo before a boundary too small to be the artwork, and the boundary when ranked", () => {
-    expect(cropQuads(null, still([detail]), true)).toEqual([whole, detail]);
-    expect(cropQuads(null, still([detail]), false)).toEqual([whole]);
+  it("tries the whole photo before a boundary too small to be the artwork", () => {
+    expect(cropQuads(null, still([detail]))).toEqual({ candidates: [whole, detail] });
   });
 
-  it("keeps a boundary that covers enough of the photo", () => {
-    expect(cropQuads(null, still([painting]), true)).toEqual([painting]);
+  it("keeps a boundary that covers enough of the photo, leaving the whole photo to the search", () => {
+    expect(cropQuads(null, still([painting]))).toEqual({ candidates: [painting], wholeFrame: whole });
   });
 
   it("keeps a guided capture's tracked boundary however small, and nothing when the still lacks it", () => {
-    expect(cropQuads(detail, still([detail]), true)).toEqual([detail]);
-    expect(cropQuads(detail, still(), true)).toEqual([]);
+    expect(cropQuads(detail, still([detail]))).toEqual({ candidates: [detail], wholeFrame: whole });
+    expect(cropQuads(detail, still())).toEqual({ candidates: [] });
   });
 
   it("measures a shutter photo's boundary against the part of the still the preview showed", () => {
     // About a fifth of the still but a third of the strip the preview showed.
     const onScreen = toQuad(box(0.3, 0.3, 0.7, 0.8));
     const view = { width: 402, height: 874 };
-    expect(cropQuads(null, { ...still([onScreen]), width: 3024, height: 4032 }, true, view)).toEqual([onScreen]);
+    const visible = visibleFrame({ width: 3024, height: 4032 }, view);
+    expect(cropQuads(null, { ...still([onScreen]), width: 3024, height: 4032 }, view)).toEqual({
+      candidates: [onScreen],
+      wholeFrame: visible,
+    });
     const small = toQuad(box(0.35, 0.4, 0.65, 0.6));
-    expect(cropQuads(null, { ...still([small]), width: 3024, height: 4032 }, true, view)).toEqual([
-      visibleFrame({ width: 3024, height: 4032 }, view),
-      small,
-    ]);
+    expect(cropQuads(null, { ...still([small]), width: 3024, height: 4032 }, view)).toEqual({
+      candidates: [visible, small],
+    });
   });
 });

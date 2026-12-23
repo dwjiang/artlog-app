@@ -102,6 +102,27 @@ async function fixture(multiplicity: Doc<"artworks">["multiplicity"] = "unique")
   return { t, users, ...seeded, propose, proposal, ready };
 }
 
+it("excludes a match supported only by another crop from a new copy's indexed evidence", async () => {
+  const { t, users, venueId, objectId, artworkId, proposal } = await fixture("multiple");
+  await t.run(async (ctx) => {
+    const { deviceId } = users[0];
+    const id = await seedScan(ctx, {
+      deviceId,
+      venueId,
+      outcome: "confident",
+      best: { identityStatus: "established", objectId, artworkId, probability: 0.99 },
+      alternateOnlyObjectIds: [objectId],
+    });
+    await proposePlacementFromScan(ctx, {
+      scan: (await ctx.db.get("scans", id))!,
+      objectId,
+      proposedVenueId: venueId,
+      deviceId,
+    });
+  });
+  expect(await proposal()).toBeNull();
+});
+
 it("approves a new copy using its scan archives without external IO", async () => {
   const { t, ready } = await fixture("multiple");
   const pending = await ready();

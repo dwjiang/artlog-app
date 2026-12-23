@@ -90,21 +90,23 @@ export function createFlusher(deps: FlushDependencies): Flusher {
       await deps.resetAttemptsForModel(row.localId, deps.modelVersion);
       if (!isCurrent()) return;
     }
-    let features: ScanFeatures & { modelVersion: string } = {
+    let features: Omit<IdentifyArgs, "localId" | "capturedAt"> = {
       vector: row.vector,
       descriptors: row.descriptors,
       keypoints: row.keypoints,
+      alternates: row.alternates ?? undefined,
       modelVersion: row.modelVersion,
     };
     if (row.modelVersion !== deps.modelVersion) {
       step = "reembed";
-      features = {
+      const reembedded = {
         ...(await deps.reembed(row.cropPath)),
         modelVersion: deps.modelVersion,
       };
       if (!isCurrent()) return;
       step = "update_features";
-      await deps.updateFeatures(row.localId, features);
+      await deps.updateFeatures(row.localId, reembedded);
+      features = reembedded;
     }
     let visitId = row.visitId ?? undefined;
     step = "resolve_visit";
@@ -131,6 +133,7 @@ export function createFlusher(deps: FlushDependencies): Flusher {
       visitId,
       capturedAt: row.capturedAt,
       cropCorners: row.modelCropGeometry?.corners ?? row.cropCorners ?? undefined,
+      contentBounds: row.modelCropGeometry?.contentBounds,
     });
     if (!isCurrent()) return;
     step = "record_result";

@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 
 import { MAX_OCR_LINE_CHARS, MAX_OCR_LINES, type OcrLine } from "../shared/label/ocr-limits";
+import { matchingWebUrl } from "../shared/label/web-page";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalQuery, type ActionCtx, env } from "./_generated/server";
@@ -29,22 +30,23 @@ import {
   imageCheckPasses,
   labelField,
   selectTavilyEvidence,
+  selectWebPage,
   trimInput,
   venueCountryMatch,
   verifyAccession,
   withEvidence,
   type LabelInput,
   type TavilyEvidence,
-  type TavilyPair,
 } from "./lib/labelVerify";
 import { checkText } from "./lib/moderation";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { extractPage, hasArtworkMetadata } from "./lib/pageExtract";
 import { assessPlausibility } from "./lib/plausibility";
 import { limitDevice } from "./lib/rateLimits";
+import { excludedDomains } from "./lib/sourceScores";
 import { reserveSpend } from "./lib/spend";
 import { searchWithCredit } from "./lib/tavilySpend";
-import { personMatches } from "./lib/textMatch";
+import { personMatches, webMatchCriteria, type WorkLabel } from "./lib/textMatch";
 import { chatJson } from "./lib/tokenFactory";
 import {
   imageCheck,
@@ -281,14 +283,22 @@ export const readLabel = action({
     }),
 });
 
-async function searchMuseumSite(ctx: ActionCtx, hosts: string[], pair: TavilyPair): Promise<TavilyEvidence | null> {
+// One search covers the museum's own page and everyone else's; a page on the museum's hosts is museum evidence.
+async function searchForLabel(
+  ctx: ActionCtx,
+  hosts: string[],
+  label: WorkLabel,
+): Promise<{ museum?: TavilyEvidence; webUrl?: string }> {
+  if (hosts.length === 0 && !webMatchCriteria(label)) return {};
   const response = await searchWithCredit(ctx, {
-    query: `"${pair.title.replaceAll('"', "")}" ${pair.artist}`,
-    includeDomains: hosts,
-    includeImages: true,
+    query: `"${label.title.replaceAll('"', "")}" ${label.artist}`,
+    excludeDomains: excludedDomains,
+    includeRawContent: true,
     maxResults: 5,
   });
-  return response ? selectTavilyEvidence(response, pair, hosts) : null;
+  if (!response) return {};
+  const museum = await selectTavilyEvidence(response, label, hosts);
+  return museum ? { museum } : { webUrl: selectWebPage(response, label, hosts) ?? undefined };
 }
 
 function applyImageCheck(flow: LabelFlow, check: ImageCheck): LabelFlow {
@@ -392,6 +402,7 @@ export const verifyLabel = action({
       let sourceUrl = objectUnchanged ? stored?.sourceUrl : undefined;
       let wikidataId = pairUnchanged ? stored?.wikidataId : undefined;
       let imageUrls = objectUnchanged ? stored?.imageUrls : undefined;
+      let webUrl = matchingWebUrl(stored, input);
 
       const accession = venue ? await verifyAccession(venue, hosts, input) : null;
       if (accession) {
@@ -415,7 +426,10 @@ export const verifyLabel = action({
       let countryMatch: boolean | undefined;
       // A title/artist pair cannot bind a Wikidata ID to the specific museum object, even if its names agree.
       const museumIdentity = museum("title") || museum("artist") || museum("accession");
-      if (museumIdentity) wikidataId = undefined;
+      if (museumIdentity) {
+        wikidataId = undefined;
+        webUrl = undefined;
+      }
       if (input.artist) {
         try {
           const pair = input.title && !museumIdentity ? await findWikidataPainting(input.title, input.artist) : null;
@@ -437,29 +451,34 @@ export const verifyLabel = action({
         }
       }
 
-      if (input.title && input.artist && hosts.length > 0 && !(verified("title") && verified("artist"))) {
-        const evidence = await searchMuseumSite(ctx, hosts, {
+      if (verified("title") && verified("artist")) {
+        webUrl = undefined;
+      } else if (input.title && input.artist && !webUrl) {
+        const found = await searchForLabel(ctx, hosts, {
           title: input.title,
           artist: input.artist,
           accession: input.accession,
+          date: input.date,
         });
-        if (evidence) {
+        if (found.museum) {
           for (const name of ["title", "artist"] as const) {
             const field = fields[name];
             if (field && !museum(name)) {
               fields[name] = withEvidence(field, "tavily");
             }
           }
-          sourceUrl = evidence.sourceUrl;
-          imageUrls = evidence.imageUrls;
+          sourceUrl = found.museum.sourceUrl;
+          imageUrls = found.museum.imageUrls;
         }
+        webUrl = museumIdentity ? undefined : found.webUrl;
       }
 
       const warnings =
         artist === undefined
           ? []
           : assessPlausibility({
-              artistFound: artist !== null,
+              // Many living artists have no Wikidata item; a page naming the work under this artist settles the name.
+              artistFound: artist !== null || webUrl !== undefined,
               lifespan: artist ? lifespan(artist) : undefined,
               date: input.date,
               venueCountryMatch: countryMatch,
@@ -492,6 +511,7 @@ export const verifyLabel = action({
               promptVersion: stored?.promptVersion,
               rawOcr: stored?.rawOcr,
               sourceUrl,
+              webUrl,
               wikidataId,
               imageUrls,
               updatedAt: Date.now(),
