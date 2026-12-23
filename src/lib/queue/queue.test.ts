@@ -109,6 +109,7 @@ const payload: CapturePayload = {
   vector: [0.5],
   descriptors: new ArrayBuffer(4),
   keypoints: new ArrayBuffer(2),
+  alternates: [],
   modelVersion: model.modelVersion,
   venueId: "museum-1" as Id<"museums">,
   visitLocalId: "local-visit",
@@ -162,6 +163,7 @@ it("persists both files before inserting the row with its crop corners and the r
       vector: [0.5],
       descriptors: payload.descriptors,
       keypoints: payload.keypoints,
+      alternates: payload.alternates,
       modelVersion: model.modelVersion,
       attemptModelVersion: model.modelVersion,
       venueId: "museum-1",
@@ -255,20 +257,22 @@ it.each(["device_not_registered", "rate_limited"])(
         },
         {
           warper: {
-            warpCandidates: async () => [
-              {
-                cropUri: payload.cropUri,
-                corners: [
-                  [0.1, 0.2],
-                  [0.9, 0.2],
-                  [0.9, 0.8],
-                  [0.1, 0.8],
-                ],
-                photoSize: { width: 1200, height: 1600 },
-                contentBounds: { x: 0, y: 64, width: 512, height: 384 },
-                cropSize: 512,
-              },
-            ],
+            warpCandidates: async () => ({
+              candidates: [
+                {
+                  cropUri: payload.cropUri,
+                  corners: [
+                    [0.1, 0.2],
+                    [0.9, 0.2],
+                    [0.9, 0.8],
+                    [0.1, 0.8],
+                  ],
+                  photoSize: { width: 1200, height: 1600 },
+                  contentBounds: { x: 0, y: 64, width: 512, height: 384 },
+                  cropSize: 512,
+                },
+              ],
+            }),
           },
           triage: { check: async () => ({ ok: true }) },
           embedder: {

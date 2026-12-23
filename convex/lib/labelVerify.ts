@@ -22,7 +22,7 @@ import type {
   LabelFlow,
   LabelFlowDisplay,
 } from "./validators";
-import { allowedVenueUrl, fetchVenuePage, hostAllowed } from "./venueFetch";
+import { allowedVenueUrl, fetchVenuePage, hostAllowed, isBlockedPage } from "./venueFetch";
 import {
   collections,
   countries,
@@ -118,7 +118,7 @@ export async function verifyAccession(
       hosts,
     );
   } catch (error) {
-    await reportBackendError(error, "label.accession");
+    if (!isBlockedPage(error)) await reportBackendError(error, "label.accession");
     console.warn("Accession lookup unavailable", error);
     return null;
   }
@@ -273,7 +273,7 @@ export async function selectTavilyEvidence(
         evidence.imageUrls = artworkImageUrls(extracted.imageUrls, page.url, hosts);
       }
     } catch (error) {
-      await reportBackendError(error, "label.imageMetadata");
+      if (!isBlockedPage(error)) await reportBackendError(error, "label.imageMetadata");
       console.warn("Artwork image metadata unavailable; keeping text evidence only", error);
     }
     return evidence;

@@ -44,6 +44,16 @@ function unavailable(reason: string): ConvexError<{ code: string; reason: string
   return new ConvexError({ code: "page_unavailable", reason });
 }
 
+// A 202 is a bot check, such as AWS WAF's challenge page, rather than the museum's page.
+const BLOCKED_REASONS = new Set(["http_202", "http_403", "http_429", "empty_page"]);
+
+/** The museum refused our fetcher, not the page's readers in general, so another reader may still get it. */
+export function isBlockedPage(error: unknown): boolean {
+  return (
+    error instanceof ConvexError && error.data.code === "page_unavailable" && BLOCKED_REASONS.has(error.data.reason)
+  );
+}
+
 export async function fetchVenuePage(value: string, hosts: string[]): Promise<VenuePage> {
   let url = allowedVenueUrl(value, hosts);
   if (!url) throw new ConvexError({ code: "qr_host_not_allowed" });
@@ -76,9 +86,10 @@ export async function fetchVenuePage(value: string, hosts: string[]): Promise<Ve
       url = next;
       continue;
     }
-    if (page.status < 200 || page.status >= 300) {
+    if (page.status < 200 || page.status >= 300 || page.status === 202) {
       throw unavailable(`http_${page.status}`);
     }
+    if (!page.body.trim()) throw unavailable("empty_page");
     return { url: url.href, html: page.body };
   }
   throw unavailable("too_many_redirects");

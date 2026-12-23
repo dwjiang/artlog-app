@@ -1,5 +1,5 @@
-import { snapToReference } from "./snap-crop";
-import type { Quad } from "./stages";
+import { snapToReference, squareInCrop } from "./snap-crop";
+import type { PreparedPainting, Quad } from "./stages";
 
 const SIZE = 512;
 const wholePhoto: Quad = [
@@ -122,5 +122,38 @@ describe("snapToReference", () => {
       inputSize: SIZE,
     });
     expect(snapped).toBeNull();
+  });
+});
+
+describe("squareInCrop", () => {
+  const crop = (corners: Quad, contentBounds = fullContent): PreparedPainting => ({
+    cropUri: "file:///crop.jpg",
+    corners,
+    contentBounds,
+    photoSize: { width: 1200, height: 1600 },
+    cropSize: SIZE,
+  });
+  const middle: Quad = [
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.75, 0.75],
+    [0.25, 0.75],
+  ];
+
+  it("places the whole photo around a crop of its middle, counting both letterboxes", () => {
+    // Both contents are 384 of 512 px wide, and the crop shows its half of the photo at twice the scale.
+    const pillarboxed = { x: 64, y: 0, width: 384, height: SIZE };
+    const placed = squareInCrop(crop(wholePhoto, pillarboxed), crop(middle, pillarboxed));
+    expect(rounded(placed as Quad)).toEqual(square(-256, -256, 1024));
+  });
+
+  it("is null for a crop without a place in the photo", () => {
+    const point: Quad = [
+      [0.5, 0.5],
+      [0.5, 0.5],
+      [0.5, 0.5],
+      [0.5, 0.5],
+    ];
+    expect(squareInCrop(crop(wholePhoto), crop(point))).toBeNull();
   });
 });

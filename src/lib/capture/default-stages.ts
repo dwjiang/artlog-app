@@ -12,11 +12,12 @@ import type { CaptureDependencies, CaptureOptions, PreparedPainting, Quad, Warpe
 import { triage } from "./triage";
 
 export const warper: Warper = {
-  async warpCandidates(photoUri, quad, size, ranked, turns = 0, view) {
+  async warpCandidates(photoUri, quad, size, turns = 0, view) {
     const visionRect = getVisionRect();
     const path = filePath(photoUri);
     const still = await visionRect.detectStill(path, turns);
-    const [likeliest, ...alternatives] = cropQuads(quad, still, ranked, view);
+    const quads = cropQuads(quad, still, view);
+    const [likeliest, ...alternatives] = quads.candidates;
     if (__DEV__) {
       console.debug("Still analysis", {
         still: `${still.width}×${still.height}`,
@@ -26,12 +27,10 @@ export const warper: Warper = {
         rectangles: still.rectangles.length,
         subjectNote: still.subjectNote,
         guided: quad !== null,
-        crops: [likeliest, ...alternatives]
-          .filter(Boolean)
-          .map((corners) => corners.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(" ")),
+        crops: quads.candidates.map((corners) => corners.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(" ")),
       });
     }
-    if (!likeliest) return [];
+    if (!likeliest) return { candidates: [] };
     const warp = async (corners: Quad): Promise<PreparedPainting> => {
       const result = await visionRect.warpAndLetterbox(path, toCorners(turnQuad(corners, turns)), size);
       return {
@@ -43,15 +42,20 @@ export const warper: Warper = {
         cropSize: size,
       };
     };
-    const candidates = [await warp(likeliest)];
-    for (const corners of alternatives) {
+    const warpAlternative = async (corners: Quad): Promise<PreparedPainting | undefined> => {
       try {
-        candidates.push(await warp(corners));
+        return await warp(corners);
       } catch (error) {
         reportError(error, "capture.warp_alternative", { level: "warning" });
+        return undefined;
       }
+    };
+    const candidates = [await warp(likeliest)];
+    for (const corners of alternatives) {
+      const alternative = await warpAlternative(corners);
+      if (alternative) candidates.push(alternative);
     }
-    return candidates;
+    return { candidates, wholeFrame: quads.wholeFrame && (await warpAlternative(quads.wholeFrame)) };
   },
 };
 

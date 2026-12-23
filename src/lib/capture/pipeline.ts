@@ -55,17 +55,10 @@ export async function runCapture(
   try {
     checkCurrent();
     const { rankCrops } = deps;
-    const candidates = await timed("warp", () =>
-      deps.warper.warpCandidates(
-        input.photoUri,
-        input.quad,
-        opts.inputSize,
-        !!rankCrops && deps.isOnline(),
-        input.turns,
-        input.view,
-      ),
+    const crops = await timed("warp", () =>
+      deps.warper.warpCandidates(input.photoUri, input.quad, opts.inputSize, input.turns, input.view),
     );
-    if (candidates.length === 0) {
+    if (crops.candidates.length === 0) {
       return {
         kind: "retake",
         reason: "boundary",
@@ -73,10 +66,14 @@ export async function runCapture(
         message: "Fit the whole painting in view, including all four corners, and hold steady.",
       };
     }
-    const { painting: prepared, vector } = await chooseCrop(
-      candidates,
-      deps.embedder,
-      rankCrops && (async (vectors) => rankCrops(vectors, (await context).venueId)),
+    const {
+      painting: prepared,
+      vector,
+      alternates,
+    } = await chooseCrop(
+      crops,
+      deps,
+      rankCrops && deps.isOnline() ? async (vectors) => rankCrops(vectors, (await context).venueId) : undefined,
       { timed, ready: context },
     );
     const { cropUri } = prepared;
@@ -108,6 +105,7 @@ export async function runCapture(
       vector,
       descriptors: features.descriptors,
       keypoints: features.keypoints,
+      alternates,
       modelVersion: opts.modelVersion,
       venueId,
       visitId,

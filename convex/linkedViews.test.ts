@@ -86,6 +86,15 @@ it.each([
   expect(await views()).toEqual([]);
 });
 
+it("never lends a primary vector to a linked work verified only by another crop", async () => {
+  const { t, work, scanId, save, views } = await fixture({ similarity: 0.7 });
+  await t.run((ctx) => ctx.db.patch("scans", scanId, { alternateOnlyObjectIds: [work.objectId] }));
+  expect(await t.query(internal.linkedViews.prepare, { scanId })).toBeNull();
+  await t.mutation(internal.linkedViews.commit, { scanId, objectId: work.objectId, checked: [] });
+  await save();
+  expect(await views()).toEqual([]);
+});
+
 it("lends nothing when the work already holds the same photo or a full set of visitor views", async () => {
   const { t, work, save, views } = await fixture();
   const addView = (vector: number[]) =>

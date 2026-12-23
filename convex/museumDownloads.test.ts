@@ -89,7 +89,7 @@ it("publishes an authenticated museum download only when all chunks are complete
       },
     ],
   });
-  const ranked = rankEntries(testVector(), entries);
+  const ranked = rankEntries([testVector()], entries);
   const result = recognizeEntries(
     {
       modelVersion: model.modelVersion,
@@ -251,7 +251,7 @@ it("rejects incomplete, unverified, and nonmatching references during offline re
       JSON.parse(await (await fileStorage.get(ctx, row.published!.chunks[0].storageId))!.text()),
     ) as unknown as MuseumEntry[];
   });
-  const ranked = rankEntries(testVector(-1), entries);
+  const ranked = rankEntries([testVector(-1)], entries);
   expect(
     recognizeEntries(
       {

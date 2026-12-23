@@ -1,17 +1,29 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import model from "../../shared/model/model-version.json";
-import { encodeOrbFeatures, type OrbFeatures } from "../../shared/orb/features";
+import { DESCRIPTOR_BYTES, encodeOrbFeatures, KEYPOINT_FLOATS, type OrbFeatures } from "../../shared/orb/features";
+import type { Point } from "../../shared/orb/homography";
 import { makeSyntheticPair } from "../../shared/orb/test-fixtures";
 import type { Id } from "../_generated/dataModel";
 import type { LoadedCandidate } from "../identify";
 import { featureIndex } from "./calibrator/features";
 import { DEFAULT_CALIBRATOR } from "./calibrator/weights";
-import { runPipeline } from "./identifyPipeline";
+import { type AlternateCrop, runPipeline } from "./identifyPipeline";
 import { newObjectCounters } from "./objectCounters";
 
 const pair = makeSyntheticPair({ count: 120 });
 const now = 2_000_000;
+const firstFeatures = ({ descriptors, keypoints }: OrbFeatures, count: number): OrbFeatures => ({
+  count,
+  descriptors: descriptors.slice(0, count * DESCRIPTOR_BYTES),
+  keypoints: keypoints.slice(0, count * KEYPOINT_FLOATS),
+});
+const square = (start: number, side: number): Point[] => [
+  [start, start],
+  [start + side, start],
+  [start + side, start + side],
+  [start, start + side],
+];
 
 function candidate(id = "one", similarity = 0.99, features?: OrbFeatures): LoadedCandidate {
   const artworkId = `artwork-${id}` as Id<"artworks">;
@@ -322,4 +334,198 @@ it("preserves the established low-texture confidence rule without query geometry
   const result = run([candidate("established", 0.99, empty)], undefined, empty);
   expect(result.verifications.get("established" as Id<"objects">)?.verified).toBe(false);
   expect(result.decision.outcome).toBe("confident");
+});
+
+describe("several impressions of one print", () => {
+  const print = makeSyntheticPair({ count: 380 });
+  const blank: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
+  /** The scan has no museum, so only the photo tells the works apart. */
+  const away = (candidates: LoadedCandidate[], query = print.query) =>
+    runPipeline({
+      query,
+      candidates: candidates.map((entry) => ({ ...entry, placement: null })),
+      capturedAt: now,
+      inputSize: model.inputSize,
+    }).decision;
+  const others = [0.62, 0.6].map((similarity, i) => candidate(`other-${i}`, similarity, blank));
+  const impressions = [0.9, 0.899, 0.898].map((similarity, i) => candidate(`impression-${i}`, similarity, print.ref));
+
+  it("offers them as possible matches although none leads the others", () => {
+    expect(away([impressions[0], ...others]).outcome).toBe("confident");
+    const decision = away([...impressions, ...others]);
+    expect(decision.outcome).toBe("soft");
+    expect(decision.best?.candidate.object._id).toBe("impression-0");
+    expect(decision.best?.reasons).toContain("identity:ambiguous");
+    expect(decision.runnerUps.slice(0, 2).map((entry) => entry.candidate.object._id)).toEqual([
+      "impression-1",
+      "impression-2",
+    ]);
+  });
+
+  it("names the work when they are catalogued as one artwork", () => {
+    const { artwork } = impressions[0];
+    const decision = away([...impressions.map((entry) => ({ ...entry, artwork })), ...others]);
+    expect(decision.outcome).toBe("confident");
+    expect(decision.best?.candidate.artwork._id).toBe(artwork._id);
+  });
+
+  it("keeps a rescued artwork confident when a different verified work falls below threshold", () => {
+    const partial = (matches: number) => {
+      const { ref } = makeSyntheticPair({ count: 380, seed: 88 });
+      const shared = firstFeatures(print.ref, matches);
+      ref.descriptors.set(shared.descriptors);
+      ref.keypoints.set(shared.keypoints);
+      return ref;
+    };
+    const copies = impressions.map((entry) => ({ ...entry, artwork: impressions[0].artwork }));
+    const result = away([...copies, candidate("weak", 0.5, partial(16)), candidate("other", 0.62, partial(12))]);
+    const weak = result.runnerUps.find(({ candidate }) => candidate.object._id === "weak")!;
+    expect(weak.features[featureIndex("homographyValid")]).toBe(1);
+    expect(weak.probability).toBeLessThan(DEFAULT_CALIBRATOR.thresholds.confident);
+    expect(result.best?.features[featureIndex("margin")]).toBeCloseTo(0.9 - 0.62);
+    expect(result.outcome).toBe("confident");
+  });
+
+  it("stays a miss when none of them would match alone", () => {
+    const fewMatches = firstFeatures(pair.query, 20);
+    const faint = impressions.map((_, i) => candidate(String(i), 0.3 - i / 1000, pair.ref));
+    // Too few matches to verify, but enough to rival a weak one.
+    const rival = candidate("rival", 0.3, firstFeatures(pair.ref, 80));
+    expect(away([faint[0], rival], fewMatches).best?.features[featureIndex("homographyValid")]).toBe(1);
+    expect(away([faint[0], rival], fewMatches).outcome).toBe("miss");
+    expect(away([...faint, rival], fewMatches).outcome).toBe("miss");
+  });
+});
+
+describe("other crops of the photo", () => {
+  const blank: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
+  const wide = square(-512, 2048);
+  const verify = (query: OrbFeatures, alternates?: AlternateCrop[]) => {
+    const match = candidate("one", 0.99, pair.ref);
+    const result = runPipeline({
+      query,
+      alternates,
+      candidates: [match],
+      venueId: "museum",
+      capturedAt: now,
+      inputSize: model.inputSize,
+    });
+    return { outcome: result.decision.outcome, ...result.verifications.get(match.object._id)! };
+  };
+
+  it("verifies a work only another crop shows, placing its corners in the scan's own crop", () => {
+    const { corners } = verify(pair.query);
+    expect(verify(blank).outcome).toBe("soft");
+    const result = verify(blank, [
+      { features: blank, square: wide },
+      { features: pair.query, square: wide },
+    ]);
+    expect(result).toMatchObject({ outcome: "confident", verified: true });
+    for (const [i, [x, y]] of corners!.entries()) {
+      expect(result.corners![i][0]).toBeCloseTo(x * 4 - 512, 3);
+      expect(result.corners![i][1]).toBeCloseTo(y * 4 - 512, 3);
+    }
+  });
+
+  it("counts the stronger crop's inliers but keeps corners the scan's own crop verified", () => {
+    const part = firstFeatures(pair.query, 94);
+    const own = verify(part);
+    expect(own.verified).toBe(true);
+    const result = verify(part, [{ features: pair.query, square: wide }]);
+    expect(result.inlierCount).toBe(verify(pair.query).inlierCount);
+    expect(result.inlierCount).toBeGreaterThan(own.inlierCount);
+    expect(result.corners).toEqual(own.corners);
+  });
+
+  it("ignores a painting the photo shows beside the scanned one", () => {
+    const beside = wide.map(([x, y]): Point => [x + 1400, y]);
+    expect(verify(blank, [{ features: pair.query, square: beside }])).toMatchObject({
+      outcome: "soft",
+      verified: false,
+    });
+  });
+
+  it.each([undefined, { x: 176, y: 0, width: 160, height: 512 }])(
+    "rejects a neighboring portrait visible only in the padding (bounds %j)",
+    (contentBounds) => {
+      // Two 100 × 320 portraits in a 512 px photo. Only the left portrait (x=206..306) was selected.
+      const { ref, query, truth } = makeSyntheticPair({ count: 120, outlierFraction: 0 });
+      for (const [i, j] of truth.correspondences) {
+        const x = 176 + ref.keypoints[i * KEYPOINT_FLOATS] * (160 / 512);
+        ref.keypoints[i * KEYPOINT_FLOATS] = x;
+        query.keypoints[j * KEYPOINT_FLOATS] = 318 + (x - 176) * (320 / 512);
+        query.keypoints[j * KEYPOINT_FLOATS + 1] = 96 + ref.keypoints[i * KEYPOINT_FLOATS + 1] * (320 / 512);
+      }
+      const match = candidate("right", 0.9, ref);
+      expect(run([match], undefined, query).decision.outcome).toBe("confident");
+      const result = runPipeline({
+        query: blank,
+        candidates: [match],
+        capturedAt: now,
+        inputSize: 512,
+        contentBounds,
+        alternates: [{ features: query, square: square(-153.6, 819.2) }],
+      });
+      expect(result.verifications.get(match.object._id)?.verified).toBe(false);
+      expect(result.decision.outcome).not.toBe("confident");
+    },
+  );
+
+  it("uses only the overlapping alternate's score, even when a rejected alternate ranks higher", () => {
+    const match = { ...candidate("one", 0.98, pair.ref), cropScores: [null, 0.98, 0.76] };
+    const result = runPipeline({
+      query: blank,
+      candidates: [match],
+      capturedAt: now,
+      inputSize: 512,
+      alternates: [
+        { features: pair.query, square: square(600, 512) },
+        { features: pair.query, square: wide },
+      ],
+    });
+    expect(result.decision.outcome).toBe("confident");
+    expect(result.decision.best?.candidate.similarity).toBe(0.76);
+  });
+
+  it("checks the primary winner even when off-target hits fill the verification budget", () => {
+    const match = { ...candidate("primary", 0.76, pair.ref), cropScores: [0.76, null] };
+    const other = makeSyntheticPair({ count: 120, seed: 2 });
+    const extras = Array.from({ length: 10 }, (_, i) => ({
+      ...candidate(String(i), 0.8, other.ref),
+      cropScores: [null, 0.8],
+    }));
+    const result = runPipeline({
+      query: pair.query,
+      candidates: [...extras, match, candidate("second", 0.61, other.ref)],
+      capturedAt: now,
+      inputSize: 512,
+      alternates: [{ features: other.query, square: square(600, 512) }],
+    });
+    expect(result.decision.outcome).toBe("confident");
+    expect(result.decision.best?.candidate.object._id).toBe("primary");
+    expect(result.verifications.size).toBe(10);
+  });
+
+  it("drops alternate-only hits without geometry before computing the primary margin", () => {
+    const match = { ...candidate("one", 0.9, pair.ref), cropScores: [0.9, null] };
+    const other = { ...candidate("two", 0.99), cropScores: [null, 0.99] };
+    const result = runPipeline({
+      query: pair.query,
+      candidates: [match, other],
+      capturedAt: now,
+      inputSize: 512,
+      alternates: [{ features: blank, square: wide }],
+    });
+    expect(result.decision.best?.features[featureIndex("margin")]).toBeCloseTo(0.9);
+    expect(result.decision.runnerUps).toEqual([]);
+  });
+
+  it("accepts a painting that fills only part of the scan's own crop, such as a phone screen", () => {
+    const onScreen = square(150, 160);
+    expect(verify(blank, [{ features: pair.query, square: onScreen }])).toMatchObject({ verified: true });
+  });
+
+  it("ignores a crop without a place in the scan's own", () => {
+    expect(verify(blank, [{ features: pair.query, square: square(256, 0) }]).verified).toBe(false);
+  });
 });

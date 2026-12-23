@@ -35,6 +35,7 @@ export type MuseumEntry = {
     placement: Pick<Doc<"placements">, "venueId" | "gallery" | "onView"> | null;
     institution?: string;
     similarity: number;
+    cropScores?: (number | null)[];
     keypointCount: number;
     inputSize?: number;
     descriptors: ArrayBuffer;

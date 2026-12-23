@@ -74,6 +74,7 @@ export const captureStore: CaptureStore = {
         vector: payload.vector,
         descriptors: payload.descriptors,
         keypoints: payload.keypoints,
+        alternates: payload.alternates,
         modelVersion: payload.modelVersion,
         attemptModelVersion: payload.modelVersion,
         venueId: payload.venueId,

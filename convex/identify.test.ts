@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_CROP_CANDIDATES } from "../shared/capture/crop-limits";
+import { MAX_ALTERNATE_CROPS, MAX_CROP_CANDIDATES } from "../shared/capture/crop-limits";
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
 import { makeSyntheticPair } from "../shared/orb/test-fixtures";
@@ -489,6 +489,210 @@ describe("identify action", () => {
       }),
     ).rejects.toMatchObject({ data: { code: "bad_vector" } });
     expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
+  });
+
+  describe("with the photo's other crops", () => {
+    const square = [
+      [-512, -512],
+      [1536, -512],
+      [1536, 1536],
+      [-512, 1536],
+    ];
+    const alternate = { vector: testVector(), ...encodeOrbFeatures(pair.query), square };
+    /** The scan's own crop cuts the painting off, so neither its vector nor its features match. */
+    const cutOff = { vector: testVector(0), descriptors: new ArrayBuffer(0), keypoints: new ArrayBuffer(0) };
+
+    it("rejects content bounds extending past the model square", async () => {
+      const { user, args } = await fixture();
+      await expect(
+        user.as.action(api.identify.identify, {
+          ...args,
+          scope: user.scope,
+          alternates: [alternate],
+          contentBounds: { x: 1, y: 0, width: model.inputSize, height: model.inputSize },
+        }),
+      ).rejects.toMatchObject({ data: { code: "bad_crop" } });
+    });
+
+    it("keeps the primary match when only an alternate search fails", async () => {
+      const { user, args, work } = await fixture();
+      const search = vi.mocked(searchVectorIndex);
+      const lookup = search.getMockImplementation()!;
+      search.mockImplementation(async (...params) => {
+        if (params[1][0] === 0) throw new Error("Search timed out");
+        return lookup(...params);
+      });
+      const identify = (vector: number[], other: number[]) =>
+        user.as.action(api.identify.identify, {
+          ...args,
+          vector,
+          localId: crypto.randomUUID(),
+          scope: user.scope,
+          alternates: [{ ...alternate, vector: other }],
+        });
+      await expect(identify(testVector(), testVector(0))).resolves.toMatchObject({
+        outcome: "confident",
+        best: { objectId: work!.objectId },
+      });
+      await expect(identify(testVector(0), testVector())).rejects.toThrow("Search timed out");
+    });
+
+    it.each(["missing", "invalid"])(
+      "keeps the primary match when an alternate-only ORB file is %s",
+      async (failure) => {
+        const { t, user, args, work } = await fixture();
+        const other = await t.run(async (ctx) => {
+          const entry = await seedArtworkWithObject(ctx, { descriptors: pair.ref });
+          const reference = (await readTestOrb(ctx, entry.objectId))!;
+          if (failure === "missing") {
+            await ctx.db.patch("files", reference.storageId, { state: "deleting" });
+          } else {
+            await patchObjectDetails(ctx, { _id: entry.objectId }, { orb: { ...reference, keypointCount: 1 } });
+          }
+          return entry;
+        });
+        vi.mocked(searchVectorIndex).mockImplementation(async (_ctx, vector, partition) =>
+          partition.includes("established")
+            ? [{ id: vector[0] === 0 ? other.recordId : work!.recordId, score: 0.85 }]
+            : [],
+        );
+        const result = await user.as.action(api.identify.identify, {
+          ...args,
+          scope: user.scope,
+          alternates: [{ ...alternate, vector: testVector(0) }],
+        });
+        expect(result).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId }, runnerUps: [] });
+      },
+    );
+
+    it("keeps distinct primary matches ambiguous when an alternate crowds out the sixth hit", async () => {
+      const { t, user, args, work, venueId } = await fixture();
+      const other = makeSyntheticPair({ count: 120, seed: 2 });
+      const { copy, distractors } = await t.run(async (ctx) => {
+        const copy = await seedArtworkWithObject(ctx, {
+          descriptors: pair.ref,
+          placement: { venueId, onView: true, source: "feed", confidence: 1 },
+        });
+        const distractors = [];
+        for (let i = 0; i < 9; i++) distractors.push(await seedArtworkWithObject(ctx, { descriptors: other.ref }));
+        return { copy, distractors };
+      });
+      const primary = [work!, ...distractors.slice(0, 4), copy];
+      const search = vi.mocked(searchVectorIndex);
+      search.mockImplementation(async (_ctx, vector, partition) => {
+        if (!partition.includes("established")) return [];
+        return vector[0] === 0
+          ? distractors.slice(4).map(({ recordId }) => ({ id: recordId, score: 0.8 }))
+          : primary.map(({ recordId }, i) => ({ id: recordId, score: 0.76 - i * 0.01 }));
+      });
+      const identify = (crop: typeof alternate) =>
+        user.as.action(api.identify.identify, {
+          ...args,
+          localId: crypto.randomUUID(),
+          scope: user.scope,
+          alternates: [crop],
+        });
+      expect((await identify({ ...cutOff, square })).outcome).toBe("soft");
+      expect(search.mock.calls.some(([, vector]) => vector[0] === 0)).toBe(false);
+      const offTarget = {
+        vector: testVector(0),
+        ...encodeOrbFeatures(other.query),
+        square: square.map(([x, y]) => [x + 2000, y]),
+      };
+      expect((await identify(offTarget)).outcome).toBe("soft");
+    });
+
+    it("keeps the primary winner and rival through record, object and ORB limits", async () => {
+      const { t, user, args, work } = await fixture();
+      const other = makeSyntheticPair({ count: 120, seed: 2 });
+      const { second, extras } = await t.run(async (ctx) => {
+        const second = await seedArtworkWithObject(ctx, { descriptors: other.ref });
+        const extras = [];
+        for (let i = 0; i < 32; i++) extras.push(await seedArtworkWithObject(ctx, { descriptors: other.ref }));
+        return { second, extras };
+      });
+      vi.mocked(searchVectorIndex).mockImplementation(async (_ctx, vector, partition) => {
+        if (!partition.includes("established")) return [];
+        return vector[0] === 0
+          ? extras.map(({ recordId }) => ({ id: recordId, score: 0.8 }))
+          : [
+              { id: work!.recordId, score: 0.76 },
+              { id: second.recordId, score: 0.61 },
+            ];
+      });
+      const result = await user.as.action(api.identify.identify, {
+        ...args,
+        scope: user.scope,
+        alternates: [
+          { vector: testVector(0), ...encodeOrbFeatures(other.query), square: square.map(([x, y]) => [x + 2000, y]) },
+        ],
+      });
+      expect(result).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId } });
+      const scan = await t.run((ctx) => ctx.db.get("scans", result.scanId));
+      expect(scan?.candidateSignals?.[0].margin).toBeCloseTo(0.15);
+    });
+
+    it("does not give a low-texture neighbor the score of a rejected crop", async () => {
+      const { t, user, args, venueId } = await fixture(false);
+      const neighbor = makeSyntheticPair({ count: 40 });
+      await t.run((ctx) =>
+        seedArtworkWithObject(ctx, {
+          descriptors: neighbor.ref,
+          placement: { venueId, onView: true, source: "feed", confidence: 1 },
+        }),
+      );
+      const result = await user.as.action(api.identify.identify, {
+        ...args,
+        ...cutOff,
+        vector: testVector(0.31),
+        scope: user.scope,
+        alternates: [
+          {
+            vector: testVector(0.95),
+            ...encodeOrbFeatures(neighbor.query),
+            square: square.map(([x, y]) => [x + 1400, y]),
+          },
+        ],
+      });
+      expect(result.outcome).not.toBe("confident");
+      const scan = await t.run((ctx) => ctx.db.get("scans", result.scanId));
+      expect(scan?.candidateSignals?.[0].similarity).toBeCloseTo(0.31);
+    });
+
+    it("identifies a work only one of them shows and places it in the scan's own crop", async () => {
+      const { t, user, args, work } = await fixture();
+      const { scope } = user;
+      const whole = await user.as.action(api.identify.identify, { ...args, scope });
+      const missed = await user.as.action(api.identify.identify, { ...args, ...cutOff, localId: "cut", scope });
+      expect(missed.outcome).not.toBe("confident");
+      const found = await user.as.action(api.identify.identify, {
+        ...args,
+        ...cutOff,
+        localId: "alternates",
+        contentBounds: { x: 0, y: 0, width: model.inputSize, height: model.inputSize },
+        scope,
+        alternates: [alternate],
+      });
+      expect(found).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId } });
+      const scan = await t.run((ctx) => ctx.db.get("scans", found.scanId));
+      expect(scan?.alternateOnlyObjectIds).toEqual([work!.objectId]);
+      const [inWhole, inCrop] = await Promise.all([whole, found].map(({ scanId }) => storedCorners(t, scanId)));
+      expect(inCrop!.flat().map(Math.round)).toEqual(inWhole!.flat().map((value) => Math.round(value * 4 - 512)));
+    });
+
+    it.each([
+      ["bad_candidates", Array(MAX_ALTERNATE_CROPS + 1).fill(alternate)],
+      ["bad_vector", [{ ...alternate, vector: [1] }]],
+      ["bad_features", [{ ...alternate, descriptors: new ArrayBuffer(1) }]],
+      ["bad_crop", [{ ...alternate, square: square.slice(1) }]],
+      ["bad_crop", [{ ...alternate, square: [...square.slice(1), [0, Infinity]] }]],
+    ])("rejects invalid ones with %s before creating a scan", async (code, alternates) => {
+      const { t, user, args } = await fixture();
+      await expect(
+        user.as.action(api.identify.identify, { ...args, scope: user.scope, alternates }),
+      ).rejects.toMatchObject({ data: { code } });
+      expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
+    });
   });
 
   it.each([{ descriptors: new ArrayBuffer(1) }, { keypoints: new ArrayBuffer(1) }])(

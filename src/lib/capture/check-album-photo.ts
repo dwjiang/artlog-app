@@ -13,7 +13,7 @@ import { albumMatch } from "./album-match";
 import { chooseCrop } from "./crop-choice";
 import { captureOptions, defaultStages } from "./default-stages";
 import type { DraftPhoto } from "./photo-draft";
-import type { PreparedPainting } from "./stages";
+import type { PreparedCrops } from "./stages";
 
 export async function checkAlbumPhoto(
   photo: DraftPhoto,
@@ -21,18 +21,13 @@ export async function checkAlbumPhoto(
 ): Promise<Pick<DraftPhoto, "review" | "recognized">> {
   const session = captureOwner();
   if (!targetObjectId || !session.scope) return { review: "uncertain" };
-  let candidates: PreparedPainting[] = [];
+  let crops: PreparedCrops = { candidates: [] };
   try {
     const network = await getNetworkStateAsync();
     if (isOffline(network)) return { review: "uncertain" };
-    candidates = await defaultStages.warper.warpCandidates(
-      captureFileUri(photo.path),
-      null,
-      captureOptions.inputSize,
-      true,
-    );
-    if (candidates.length === 0) return { review: "uncertain" };
-    const { painting, vector } = await chooseCrop(candidates, defaultStages.embedder, (vectors) =>
+    crops = await defaultStages.warper.warpCandidates(captureFileUri(photo.path), null, captureOptions.inputSize);
+    if (crops.candidates.length === 0) return { review: "uncertain" };
+    const { painting, vector, alternates } = await chooseCrop(crops, defaultStages, (vectors) =>
       convex.action(api.identify.rankCrops, { vectors, modelVersion: captureOptions.modelVersion }),
     );
     const features = await defaultStages.orb.extract(painting.cropUri);
@@ -42,11 +37,13 @@ export async function checkAlbumPhoto(
         vector,
         descriptors: features.descriptors,
         keypoints: features.keypoints,
+        alternates,
         scope: session.scope,
         localId: photo.localId,
         modelVersion: captureOptions.modelVersion,
         capturedAt: photo.capturedAt,
         cropCorners: painting.corners,
+        contentBounds: painting.contentBounds,
       }),
       15_000,
       "Recognition timed out",
@@ -68,6 +65,6 @@ export async function checkAlbumPhoto(
     reportError(error, "capture.check_album_photo", { level: "warning" });
     return { review: "uncertain" };
   } finally {
-    for (const candidate of candidates) removeFileIfExists(candidate.cropUri);
+    for (const crop of [...crops.candidates, crops.wholeFrame]) if (crop) removeFileIfExists(crop.cropUri);
   }
 }

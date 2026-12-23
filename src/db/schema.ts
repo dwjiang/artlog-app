@@ -1,6 +1,7 @@
+import { convexToJson, jsonToConvex } from "convex/values";
 import { customType, foreignKey, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import type { PreparedPainting, Quad } from "@/lib/capture/stages";
+import type { AlternateCrop, PreparedPainting, Quad } from "@/lib/capture/stages";
 import type { OfflineResult } from "@/shared/offline/types";
 import type { WallFrame } from "@/shared/wall/frames";
 
@@ -15,6 +16,13 @@ const bytes = customType<{ data: ArrayBuffer; driverData: Uint8Array }>({
     copy.set(value);
     return copy.buffer;
   },
+});
+
+/** Convex's own JSON carries the binary features inside each crop. */
+const alternateCrops = customType<{ data: AlternateCrop[]; driverData: string }>({
+  dataType: () => "text",
+  toDriver: (value) => JSON.stringify(convexToJson(value)),
+  fromDriver: (value) => jsonToConvex(JSON.parse(value)) as AlternateCrop[],
 });
 
 // File columns are relative to Paths.document; src/lib/files/photos.ts resolves their current URIs.
@@ -168,6 +176,8 @@ export const pendingScans = sqliteTable(
     vector: text({ mode: "json" }).$type<number[]>().notNull(),
     descriptors: bytes().notNull(),
     keypoints: bytes().notNull(),
+    /** The photo's other crops, kept until the scan is identified. */
+    alternates: alternateCrops(),
     modelVersion: text().notNull(),
     venueId: text().$type<Id<"museums">>(),
     visitId: text().$type<Id<"visits">>(),

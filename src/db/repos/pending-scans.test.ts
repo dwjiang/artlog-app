@@ -50,6 +50,36 @@ it("stores features intact and lists queued rows oldest first", async () => {
   await repo.deletePendingScan("later");
 });
 
+it("keeps the photo's other crops until the scan is identified or its features are read again", async () => {
+  const alternate = {
+    vector: [0.25, -0.5],
+    descriptors: new Uint8Array([0, 255, 7]).buffer,
+    keypoints: new Uint8Array([9]).buffer,
+    square: [
+      [-12.5, 0],
+      [600, 0],
+      [600, 512],
+      [-12.5, 512],
+    ],
+  };
+  await enqueueAll(row("sent", { alternates: [alternate] }), row("old", { alternates: [alternate] }));
+  for (const item of await repo.pendingScansQuery()) {
+    for (const field of ["vector", "descriptors", "keypoints", "alternates"]) expect(item).not.toHaveProperty(field);
+  }
+  const [stored] = (await repo.getPendingScan("sent"))!.alternates!;
+  expect(stored).toMatchObject({ vector: alternate.vector, square: alternate.square });
+  expect(stored.descriptors).toBeInstanceOf(ArrayBuffer);
+  expect([...new Uint8Array(stored.descriptors)]).toEqual([0, 255, 7]);
+  expect([...new Uint8Array(stored.keypoints)]).toEqual([9]);
+  await repo.markIdentified("sent", scanId);
+  const { vector, descriptors, keypoints } = row("old");
+  await repo.updateFeatures("old", { vector, descriptors, keypoints, modelVersion: "model-v2" });
+  for (const localId of ["sent", "old"]) {
+    expect((await repo.getPendingScan(localId))?.alternates).toBeNull();
+    await repo.deletePendingScan(localId);
+  }
+});
+
 it("walks a row from queued through identifying to identified", async () => {
   await enqueueAll(row("a"));
   await repo.markIdentifying("a");

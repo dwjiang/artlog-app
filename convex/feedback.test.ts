@@ -308,6 +308,19 @@ describe("rejectMatch", () => {
 });
 
 describe("resolveRejection", () => {
+  it("accepts a correction supported only by another crop without indexing the primary vector", async () => {
+    const { user, best, runnerUp, seedRejectableScan, reject, feedback } = await fixture();
+    const scanId = await seedRejectableScan({ alternateOnlyObjectIds: [runnerUp.objectId] });
+    const { feedbackId } = await reject(best.objectId, scanId);
+    const resolution = { kind: "runner_up" as const, objectId: runnerUp.objectId };
+    await user.as.mutation(api.feedback.resolveRejection, { feedbackId, resolution });
+    expect(await feedback(feedbackId)).toMatchObject({
+      resolution,
+      multiViewAt: expect.any(Number),
+      multiViewClosedReason: "alternate_crop",
+    });
+  });
+
   it("marks a repeated rejection as complete after the first correction", async () => {
     const { scanId, user, best, runnerUp, reject, feedback, object, feedbackRows } = await fixture();
     const initial = await reject(best.objectId);

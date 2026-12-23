@@ -1,11 +1,12 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
 import { placementProposalPayload } from "../shared/attestation/attested-payloads";
-import { MAX_CROP_CANDIDATES } from "../shared/capture/crop-limits";
+import { MAX_ALTERNATE_CROPS, MAX_CROP_CANDIDATES } from "../shared/capture/crop-limits";
 import { sameOwner } from "../shared/journal/contracts";
 import model from "../shared/model/model-version.json";
 import { decodeOrbFeatures, OrbFormatError, type OrbFeatures } from "../shared/orb/features";
-import type { VerifyResult } from "../shared/orb/verify";
+import type { Point } from "../shared/orb/homography";
+import { hasEnoughOrbFeatures, type VerifyResult } from "../shared/orb/verify";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalQuery, type ActionCtx } from "./_generated/server";
@@ -16,11 +17,19 @@ import type { ScoredCandidate } from "./lib/calibrator/calibrate";
 import { featureIndex } from "./lib/calibrator/features";
 import { DEFAULT_CALIBRATOR } from "./lib/calibrator/weights";
 import { bestCropIndex, isNormalizedQuad } from "./lib/cropChoice";
-import { MAX_CANDIDATES, MAX_ORB_VERIFICATIONS, runPipeline } from "./lib/identifyPipeline";
+import {
+  type AlternateCrop,
+  type ContentBounds,
+  MAX_CANDIDATES,
+  MAX_ORB_VERIFICATIONS,
+  mergeCropScores,
+  runPipeline,
+  selectCropCandidates,
+} from "./lib/identifyPipeline";
 import { scheduleMatchFollowUps } from "./lib/matchFollowUps";
 import { isSupported, validateVector } from "./lib/modelVersion";
 import { readObjectOrb } from "./lib/objectDetails";
-import { withErrorReporting } from "./lib/observability";
+import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { loadOrb } from "./lib/orbStorage";
 import { ownerForDevice } from "./lib/ownership";
 import type { SearchMatch } from "./lib/pinecone";
@@ -36,10 +45,12 @@ import { getEmbedding } from "./scanEmbeddings";
 import { createScan, scanDisplay, type ScanDisplay } from "./scans";
 import schema from "./schema";
 
+const cropScores = v.array(v.union(v.number(), v.null()));
 const loadedCandidate = v.object({
   object: schema.doc("objects"),
   artwork: schema.doc("artworks"),
   similarity: v.number(),
+  cropScores: v.optional(cropScores),
   runnerUpSimilarity: v.number(),
   placement: v.union(schema.doc("placements"), v.null()),
   institution: v.optional(v.string()),
@@ -55,38 +66,50 @@ export type LoadedCandidate = Infer<typeof loadedCandidate> & {
 export const loadCandidates = internalQuery({
   args: {
     recordIds: v.array(v.string()),
-    scores: v.array(v.number()),
+    scores: v.array(v.union(v.number(), cropScores)),
     venueId: v.optional(v.id("museums")),
     now: v.number(),
   },
   returns: v.array(loadedCandidate),
   handler: async (ctx, { recordIds, scores, now, venueId }): Promise<LoadedCandidate[]> => {
-    if (recordIds.length !== scores.length || recordIds.length > 32) {
+    if (recordIds.length !== scores.length || recordIds.length > 2 * MAX_CANDIDATES) {
       throw new ConvexError({ code: "bad_candidates" });
     }
-    // Read concurrently: up to 32 matches and 20 candidates read one by one cost each call 0.5–1 s on prod.
+    // Read concurrently so latency does not grow with each additional match.
     const matched = await Promise.all(
       recordIds.map(async (recordId, i) => {
         const vectorId = ctx.db.normalizeId("vectors", recordId.split(":", 1)[0]);
-        if (!vectorId || !Number.isFinite(scores[i])) return null;
+        const score = scores[i];
+        const perCrop = typeof score === "number" ? [score] : score;
+        if (
+          !vectorId
+          || perCrop.length === 0
+          || perCrop.length > MAX_ALTERNATE_CROPS + 1
+          || !perCrop.every((value) => value === null || Number.isFinite(value))
+        ) {
+          return null;
+        }
         const vector = await ctx.db.get("vectors", vectorId);
         if (!vector || searchRecordId(vector) !== recordId || !(await eligibleVector(ctx, vector))) return null;
         let object = await ctx.db.get("objects", vector.objectId);
         if (!object || object.reverted) return null;
         if (object.mergedInto) object = await ctx.db.get("objects", object.mergedInto);
         if (!object || !(await eligibleObject(ctx, object, venueId))) return null;
-        return { object, similarity: scores[i] };
+        return { object, scores: perCrop };
       }),
     );
-    const byObject = new Map<Id<"objects">, { object: Doc<"objects">; similarity: number }>();
+    const byObject = new Map<Id<"objects">, Pick<LoadedCandidate, "object" | "similarity" | "cropScores">>();
     for (const match of matched) {
       if (!match) continue;
       const previous = byObject.get(match.object._id);
-      if (!previous || match.similarity > previous.similarity) byObject.set(match.object._id, match);
+      byObject.set(match.object._id, {
+        object: match.object,
+        ...mergeCropScores(match.scores, previous?.cropScores),
+      });
     }
-    const ranked = [...byObject.values()].sort((a, b) => b.similarity - a.similarity).slice(0, 20);
+    const ranked = selectCropCandidates([...byObject.values()], 20, (candidate) => candidate);
     const loaded = await Promise.all(
-      ranked.map(async ({ object, similarity }): Promise<LoadedCandidate | null> => {
+      ranked.map(async ({ object, similarity, cropScores }): Promise<LoadedCandidate | null> => {
         const [artwork, descriptors, owner, placement] = await Promise.all([
           ctx.db.get("artworks", object.artworkId),
           readObjectOrb(ctx, object),
@@ -98,6 +121,7 @@ export const loadCandidates = internalQuery({
           object,
           artwork,
           similarity,
+          cropScores,
           runnerUpSimilarity: 0,
           placement,
           institution: owner?.name,
@@ -193,35 +217,78 @@ type MatchInput = {
   modelVersion: string;
   venueId?: Id<"museums">;
   query: OrbFeatures;
+  contentBounds?: ContentBounds;
+  /** Other crops of the photo, searched and verified alongside the scan's own. */
+  alternates?: (AlternateCrop & { vector: number[] })[];
   visit?: Pick<Doc<"visits">, "lastConfidentGallery" | "lastConfidentAt">;
   capturedAt?: number;
 };
 
 export async function matchArtwork(ctx: ActionCtx, input: MatchInput) {
-  const search = (venueId?: Id<"museums">) =>
-    searchVectorIndex(ctx, input.vector, recognitionPartition(input.modelVersion, venueId), MAX_CANDIDATES);
+  const vectors = [input.vector, ...(input.alternates ?? []).map((alternate) => alternate.vector)];
+  const search = async (venueId?: Id<"museums">) => {
+    const partition = recognitionPartition(input.modelVersion, venueId);
+    const matches = await Promise.all(
+      vectors.map(async (vector, index) => {
+        try {
+          return await searchVectorIndex(ctx, vector, partition, MAX_CANDIDATES);
+        } catch (error) {
+          if (index === 0) throw error;
+          await reportBackendError(error, "identify.alternateSearch");
+          return [];
+        }
+      }),
+    );
+    return bestMatches(matches);
+  };
   const [established, tentative] = await Promise.all([search(), input.venueId ? search(input.venueId) : []]);
   return matchArtworkFromSearch(ctx, input, established, tentative);
+}
+
+type CropMatch = SearchMatch & { cropScores?: (number | null)[] };
+
+/** Keep the primary search intact until ineligible records and duplicate views have been removed. */
+function bestMatches(searches: SearchMatch[][]): CropMatch[] {
+  const records = new Map<string, (number | null)[]>();
+  for (const [index, matches] of searches.entries()) {
+    for (const { id, score } of matches) {
+      const scores = records.get(id) ?? Array<number | null>(searches.length).fill(null);
+      scores[index] = Math.max(scores[index] ?? -1, score);
+      records.set(id, scores);
+    }
+  }
+  return [...records]
+    .map(([id, cropScores]) => ({
+      id,
+      cropScores,
+      score: mergeCropScores(cropScores).similarity,
+    }))
+    .sort((a, b) => b.score - a.score)
+    .filter((match, index) => index < MAX_CANDIDATES || match.cropScores[0] !== null);
 }
 
 export async function matchArtworkFromSearch(
   ctx: ActionCtx,
   input: MatchInput,
-  established: SearchMatch[],
-  tentative: SearchMatch[],
+  established: CropMatch[],
+  tentative: CropMatch[],
 ) {
   const now = Date.now();
   const load = (matches: typeof established) =>
     ctx.runQuery(internal.identify.loadCandidates, {
       recordIds: matches.map((match) => match.id),
-      scores: matches.map((match) => match.score),
+      scores: matches.map((match) => match.cropScores ?? match.score),
       venueId: input.venueId,
       now,
     });
   const [establishedCandidates, tentativeCandidates] = await Promise.all([load(established), load(tentative)]);
   const candidates = [...establishedCandidates, ...tentativeCandidates];
   const references = [establishedCandidates, tentativeCandidates].flatMap((group) =>
-    group.filter((candidate) => candidate.orbStorageId !== undefined).slice(0, MAX_ORB_VERIFICATIONS),
+    selectCropCandidates(
+      group.filter((candidate) => candidate.orbStorageId !== undefined),
+      MAX_ORB_VERIFICATIONS,
+      (candidate) => candidate,
+    ),
   );
   const missing: { candidate: LoadedCandidate; error: unknown }[] = [];
   await Promise.all(
@@ -229,14 +296,19 @@ export async function matchArtworkFromSearch(
       try {
         Object.assign(candidate, await loadOrb(ctx, candidate.orbStorageId!, candidate.keypointCount!));
       } catch (error) {
-        if (!(error instanceof ConvexError) || error.data.code !== "orb_file_missing") throw error;
-        missing.push({ candidate, error });
+        if (error instanceof ConvexError && error.data.code === "orb_file_missing") {
+          missing.push({ candidate, error });
+        } else {
+          await handleOrbFailure(candidate, error);
+        }
       }
     }),
   );
   await dropReleasedOrbs(ctx, missing);
   const { decision, verifications } = runPipeline({
     query: input.query,
+    contentBounds: input.contentBounds,
+    alternates: input.alternates,
     candidates,
     venueId: input.venueId,
     visit: input.visit,
@@ -258,15 +330,19 @@ export async function matchArtworkFromSearch(
   return { decision, verifications, best };
 }
 
-// Releasing an ORB reference deletes its file at once, so a reference replaced or removed after loadCandidates read
-// it is scored without ORB. A file missing behind a reference that is still current is a dangling reference and fails.
+async function handleOrbFailure(candidate: LoadedCandidate, error: unknown) {
+  if (candidate.cropScores?.[0] !== null) throw error;
+  await reportBackendError(error, "identify.alternateOrb");
+}
+
+// Releasing an ORB reference deletes its file at once. Ignore a reference replaced or removed after loadCandidates.
 async function dropReleasedOrbs(ctx: ActionCtx, missing: { candidate: LoadedCandidate; error: unknown }[]) {
   if (missing.length === 0) return;
   const current = await ctx.runQuery(internal.identify.loadOrbReferences, {
     objectIds: missing.map(({ candidate }) => candidate.object._id),
   });
   for (const [index, { candidate, error }] of missing.entries()) {
-    if (current[index] === candidate.orbStorageId) throw error;
+    if (current[index] === candidate.orbStorageId) await handleOrbFailure(candidate, error);
     Object.assign(candidate, { orbStorageId: undefined, keypointCount: null, inputSize: undefined });
   }
 }
@@ -283,13 +359,17 @@ export const loadOrbReferences = internalQuery({
     ),
 });
 
-async function matchStoredScan(ctx: ActionCtx, scan: Doc<"scans">, query: OrbFeatures) {
+async function matchStoredScan(
+  ctx: ActionCtx,
+  scan: Doc<"scans">,
+  crops: Pick<MatchInput, "query" | "alternates" | "contentBounds">,
+) {
   const { visit, archive } = await ctx.runQuery(internal.identify.loadContext, { scanId: scan._id });
   return matchArtwork(ctx, {
     vector: await readVector(ctx, archive),
     modelVersion: scan.modelVersion,
     venueId: scan.venueId,
-    query,
+    ...crops,
     visit: visit ?? undefined,
     capturedAt: scan.capturedAt,
   });
@@ -301,6 +381,10 @@ async function recordMatch(
   { decision, verifications, best }: Awaited<ReturnType<typeof matchArtwork>>,
 ): Promise<ScanDisplay> {
   const top = decision.best;
+  const matches = [...(top ? [top] : []), ...decision.runnerUps];
+  const alternateOnlyObjectIds = matches
+    .filter(({ candidate }) => candidate.alternateOnly)
+    .map(({ candidate }) => candidate.object._id);
   await ctx.runMutation(internal.scans.setResult, {
     scanId: scan._id,
     generation: scan.generation,
@@ -313,7 +397,8 @@ async function recordMatch(
       artworkId: candidate.artwork._id,
       probability,
     })),
-    candidateSignals: candidateSignals([...(top ? [top] : []), ...decision.runnerUps], verifications),
+    candidateSignals: candidateSignals(matches, verifications),
+    alternateOnlyObjectIds: alternateOnlyObjectIds.length > 0 ? alternateOnlyObjectIds : undefined,
     calibratorVersion: decision.calibratorVersion,
   });
   if (decision.outcome === "confident" && top && best) {
@@ -334,6 +419,21 @@ export function decodeQuery(descriptors: ArrayBuffer, keypoints: ArrayBuffer): O
     }
     throw error;
   }
+}
+
+const alternateCrop = v.object({
+  vector: v.array(v.number()),
+  descriptors: v.bytes(),
+  keypoints: v.bytes(),
+  // Where this crop's letterboxed square lies in the scan's own crop, in crop pixels.
+  square: v.array(v.array(v.number())),
+});
+
+function decodeAlternate({ vector, descriptors, keypoints, square }: Infer<typeof alternateCrop>) {
+  validateVector(vector);
+  const corners = square.map(([x, y]): Point => [x, y]);
+  if (corners.length !== 4 || !corners.flat().every(Number.isFinite)) throw new ConvexError({ code: "bad_crop" });
+  return { vector, features: decodeQuery(descriptors, keypoints), square: corners };
 }
 
 export const rankCrops = action({
@@ -388,6 +488,8 @@ export const identify = action({
     capturedAt: v.number(),
     // Optional crop geometry locates the identified region in the source photo.
     cropCorners: v.optional(v.array(v.array(v.number()))),
+    contentBounds: v.optional(v.object({ x: v.number(), y: v.number(), width: v.number(), height: v.number() })),
+    alternates: v.optional(v.array(alternateCrop)),
   },
   returns: scanDisplay,
   handler: async (ctx, args): Promise<ScanDisplay> =>
@@ -395,11 +497,31 @@ export const identify = action({
       const device = await requireDeviceFromAction(ctx);
       await limitDevice(ctx, "identify", device._id);
       if (args.cropCorners && !isNormalizedQuad(args.cropCorners)) throw new ConvexError({ code: "bad_crop" });
+      if ((args.alternates?.length ?? 0) > MAX_ALTERNATE_CROPS) throw new ConvexError({ code: "bad_candidates" });
       const supported = isSupported(args.modelVersion);
-      let query: OrbFeatures | undefined;
+      let crops: Pick<MatchInput, "query" | "alternates" | "contentBounds"> | undefined;
       if (supported) {
+        if (args.contentBounds) {
+          const { x, y, width, height } = args.contentBounds;
+          if (
+            !(
+              x >= 0
+              && y >= 0
+              && width > 0
+              && height > 0
+              && x + width <= model.inputSize
+              && y + height <= model.inputSize
+            )
+          ) {
+            throw new ConvexError({ code: "bad_crop" });
+          }
+        }
         validateVector(args.vector);
-        query = decodeQuery(args.descriptors, args.keypoints);
+        crops = {
+          query: decodeQuery(args.descriptors, args.keypoints),
+          contentBounds: args.contentBounds,
+          alternates: args.alternates?.map(decodeAlternate).filter(({ features }) => hasEnoughOrbFeatures(features)),
+        };
       }
       const {
         scan,
@@ -418,13 +540,13 @@ export const identify = action({
           capturedAt: args.capturedAt,
           cropCorners: args.cropCorners,
         },
-        query
+        crops
           && (({ venueId, visit }) =>
             matchArtwork(ctx, {
               vector: args.vector,
               modelVersion: args.modelVersion,
               venueId,
-              query,
+              ...crops,
               visit: visit ?? undefined,
               capturedAt: args.capturedAt,
             })),
@@ -454,6 +576,6 @@ export const identify = action({
           deviceId: device._id,
         });
       }
-      return recordMatch(ctx, scan, match ?? (await matchStoredScan(ctx, scan, query!)));
+      return recordMatch(ctx, scan, match ?? (await matchStoredScan(ctx, scan, crops!)));
     }),
 });
