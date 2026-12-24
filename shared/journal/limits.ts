@@ -39,13 +39,20 @@ export function isTimeZone(value: string): boolean {
     return false;
   }
 }
+// Hermes takes a few hundred times longer to build a formatter than to use one, so a list of dates shares one per zone.
+// The zone has to be named: a formatter built without one would keep the phone's old zone after it travels.
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+const MAX_DAY_FORMATS = 32;
+function dayFormat(timeZone: string): Intl.DateTimeFormat {
+  const known = dayFormats.get(timeZone);
+  if (known) return known;
+  const format = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  if (dayFormats.size >= MAX_DAY_FORMATS) dayFormats.clear();
+  dayFormats.set(timeZone, format);
+  return format;
+}
 export function calendarDate(timestamp: number, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(timestamp);
+  const parts = dayFormat(timeZone).formatToParts(timestamp);
   const part = (type: string) => parts.find((p) => p.type === type)!.value;
   return `${part("year")}-${part("month")}-${part("day")}`;
 }

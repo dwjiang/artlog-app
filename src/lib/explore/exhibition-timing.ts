@@ -116,9 +116,11 @@ export function timingWithShows(
 export const defaultTiming = (exhibitions: Exhibition[], today: string): ExhibitionTiming =>
   timingWithShows(exhibitions, today) ?? "now";
 
+// Calendar dates sort as plain text, which takes a fraction of the time of `localeCompare` across a country's shows.
+const byDate = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 // Only lists of shows with opening dates sort by them.
-const byStart = (a: Exhibition, b: Exhibition) => a.startsOn!.localeCompare(b.startsOn!);
-const byEnd = (a: Exhibition, b: Exhibition) => a.endsOn.localeCompare(b.endsOn);
+const byStart = (a: Exhibition, b: Exhibition) => byDate(a.startsOn!, b.startsOn!);
+const byEnd = (a: Exhibition, b: Exhibition) => byDate(a.endsOn, b.endsOn);
 
 /** "Maya", "Maya and Sam", "Maya, Priya and Sam", then "Maya, Jonah and 2 others". */
 export function friendNames(friends: ExploreFriend[]): string {
