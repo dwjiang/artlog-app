@@ -65,7 +65,7 @@ export const forVenue = query({
     const file = encodeURIComponent(row.file);
     return {
       photo: {
-        imageUrl: `https://commons.wikimedia.org/wiki/Special:FilePath/${file}?width=${PHOTO_WIDTH}`,
+        imageUrl: `https://commons.wikimedia.org/wiki/Special:Redirect/file/${file}?width=${PHOTO_WIDTH}`,
         pageUrl: `https://commons.wikimedia.org/wiki/File:${file}`,
         author: row.author,
         license: row.license,

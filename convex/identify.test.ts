@@ -244,7 +244,10 @@ describe("identify action", () => {
     });
     const corners = await storedCorners(t, result.scanId);
     expect(corners).toHaveLength(4);
-    expect(result.best?.thumbnailCorners).toEqual(corners);
+    expect(result.best).toMatchObject({
+      thumbnailCorners: corners,
+      thumbnailUrl: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Water%20Lilies.jpg?width=330",
+    });
   });
 
   it("matches a new capture while its vector uploads, without reading the vector back", async () => {

@@ -26,7 +26,7 @@ const SPOTS: Record<MuseumImageSpot, { commonsWidth: number; still: LookAroundSt
   page: { commonsWidth: 1280, still: "large" },
 };
 
-// The backend links Commons' FilePath redirect with a `width`, which Commons accepts at any of its standard widths.
+// The backend links Commons' file redirect with a `width`, which Commons accepts at any of its standard widths.
 const atWidth = (imageUrl: string, width: number) => imageUrl.replace(/([?&]width=)\d+/, `$1${width}`);
 
 /**
