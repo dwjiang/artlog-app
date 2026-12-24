@@ -1,4 +1,6 @@
-import { ConvexReactClient } from "convex/react";
+import { ConvexReactClient, type AuthTokenFetcher } from "convex/react";
+
+import { reportError } from "./observability";
 
 const url = process.env.EXPO_PUBLIC_CONVEX_URL;
 if (!url) {
@@ -62,7 +64,45 @@ class WallClockWebSocket extends WebSocket {
   }
 }
 
-export const convex = new ConvexReactClient(url, {
+function hasExpired(token: string): boolean {
+  try {
+    const payload = token.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/");
+    const { exp } = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="))) as { exp?: unknown };
+    // The leeway Convex uses when it schedules a refresh.
+    return typeof exp === "number" && exp * 1_000 <= Date.now() + 10_000;
+  } catch {
+    return false;
+  }
+}
+
+// Convex Auth returns the saved token at launch without checking its expiry. The server answers an expired one by
+// rejecting it and closing the socket, so refresh first and authenticate once on the socket that is already open.
+class RefreshFirstClient extends ConvexReactClient {
+  override setAuth(
+    fetchToken: AuthTokenFetcher,
+    onChange?: (isAuthenticated: boolean) => void,
+    onRefreshChange?: (isRefreshing: boolean) => void,
+  ): void {
+    super.setAuth(
+      async (args) => {
+        const token = await fetchToken(args);
+        if (args.forceRefreshToken || !token || !hasExpired(token)) return token;
+        try {
+          return await fetchToken({ forceRefreshToken: true });
+        } catch (error) {
+          reportError(error, "auth.early_refresh");
+          // Convex paused the socket for this call and never resumes it after a throw. Sending the old token lets the
+          // server's rejection start another refresh.
+          return token;
+        }
+      },
+      onChange,
+      onRefreshChange,
+    );
+  }
+}
+
+export const convex = new RefreshFirstClient(url, {
   unsavedChangesWarning: false,
   initialAuthTokenReuse: true,
   webSocketConstructor: WallClockWebSocket,
