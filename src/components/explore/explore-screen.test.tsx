@@ -9,6 +9,7 @@ import { playToggleHaptic } from "@/lib/ui/haptics";
 import * as toast from "@/lib/ui/toast";
 import type { VenueRow } from "@/lib/venue/resolve";
 
+import { cardHeight } from "./__fixtures__/card-height";
 import { bayArea, centralCalifornia, regions, SAN_JOSE, SF_MOMA } from "./__fixtures__/catalog";
 import { settleList } from "./__fixtures__/settle-list";
 import { EXHIBITION_CARD_WIDTH } from "./exhibition-card";
@@ -394,7 +395,7 @@ describe("Explore", () => {
     expect(tiles()[2]).toHaveAccessibleName(/^San Francisco Museum of Modern Art, /);
     expect(screen.queryByText("No exhibitions listed")).toBeNull();
 
-    // Jest has no layout, so the row is given its size and scrolled to its end.
+    // Jest has no layout: with no tile measured, a scrolled row draws its last tiles.
     await fireEvent(row, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 220 } } });
     await fireEvent(row, "contentSizeChange", 4300, 220);
     await fireEvent.scroll(row, {
@@ -408,6 +409,33 @@ describe("Explore", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "See all: Museums" }));
     expect(mockPush).toHaveBeenCalledWith("/museums");
+  });
+
+  // A row is as tall as the tallest card drawn, so cards of different heights would resize it as it scrolls.
+  it("draws museums as tall with a location, exhibitions or both", async () => {
+    mockCityMuseums = { "sf-bay-area": galleries };
+    await render(<ExploreScreen />);
+
+    const row = await screen.findByTestId("museum-row");
+    await within(row).findByRole("button", { name: "Gallery 01, San Francisco" });
+    const tile = (name: RegExp) => cardHeight(within(row).getByRole("button", { name }));
+    const both = tile(/^San Francisco Museum of Modern Art, San Francisco, 3 exhibitions/);
+    expect(tile(/^Oakland Museum of California, 1 exhibition/)).toBe(both);
+    expect(tile(/^Gallery 01, San Francisco$/)).toBe(both);
+  });
+
+  it("draws shows as tall with friends as without once a friend wants to see one", async () => {
+    mockOwner = "account:test";
+    await render(<ExploreScreen />);
+    const alone = cardHeight(card("Fog Studies")!);
+
+    mockFriendSaves = [
+      { exhibitionId: "tides", friend: { profileId: "maya", name: "Maya", avatar: "vermeer" }, savedAt: 2 },
+    ];
+    await screen.rerender(<ExploreScreen />);
+
+    expect(cardHeight(card("Tides of Memory")!)).toBeGreaterThan(alone);
+    expect(cardHeight(card("Fog Studies")!)).toBe(cardHeight(card("Tides of Memory")!));
   });
 
   it("keeps local candidates hidden until approved and removes a live opt-out", async () => {

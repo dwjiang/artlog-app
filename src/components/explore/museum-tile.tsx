@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 
 import { ImageSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
-import { ThemedText as Text } from "@/components/themed-text";
+import { ThemedText as Text, useTextScale } from "@/components/themed-text";
 import { Gallery, Radius } from "@/constants/theme";
 import { useMuseumImage } from "@/lib/explore/museum-image";
 import { museumLine, museumSummary } from "@/lib/explore/museum-summary";
@@ -46,10 +46,13 @@ export function MuseumPhoto({
 
 export const MUSEUM_TILE_WIDTH = 264;
 const MUSEUM_PHOTO_HEIGHT = 160;
+const LINE = 20;
+const LINE_GAP = 1;
 
 export function MuseumTile({ data, museum }: { data: ExploreCatalog; museum: ExploreMuseum }) {
   const summary = museumSummary(data, museum);
   const line = museumLine(museum);
+  const scale = useTextScale();
   return (
     <View style={[cardText.card, styles.tile]}>
       <MotionPressable
@@ -61,12 +64,15 @@ export function MuseumTile({ data, museum }: { data: ExploreCatalog; museum: Exp
         <MuseumPhoto data={data} museum={museum} width={MUSEUM_TILE_WIDTH} height={MUSEUM_PHOTO_HEIGHT} />
         <View style={[cardText.text, styles.text]}>
           <CardTitle>{museum.name}</CardTitle>
-          {line !== "" && (
-            <Text style={styles.line} numberOfLines={1}>
-              {line}
-            </Text>
-          )}
-          <MuseumSummaryLine data={data} museum={museum} />
+          {/* The row is as tall as its tallest drawn tile, so every tile keeps room for both lines. */}
+          <View style={[styles.lines, { minHeight: 2 * LINE * scale + LINE_GAP }]}>
+            {line !== "" && (
+              <Text style={styles.line} numberOfLines={1}>
+                {line}
+              </Text>
+            )}
+            <MuseumSummaryLine data={data} museum={museum} />
+          </View>
         </View>
       </MotionPressable>
       <CardBookmark imageHeight={MUSEUM_PHOTO_HEIGHT}>
@@ -90,7 +96,8 @@ export function MuseumSummaryLine({ data, museum }: { data: ExploreCatalog; muse
 const styles = StyleSheet.create({
   clip: { overflow: "hidden" },
   tile: { width: MUSEUM_TILE_WIDTH },
-  text: { gap: 1 },
-  line: { fontSize: 14, lineHeight: 20, color: Gallery.muted },
+  text: { gap: LINE_GAP },
+  lines: { gap: LINE_GAP },
+  line: { fontSize: 14, lineHeight: LINE, color: Gallery.muted },
   ending: { color: Gallery.warning, fontWeight: "600" },
 });
