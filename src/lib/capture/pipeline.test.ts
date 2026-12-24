@@ -126,8 +126,8 @@ it("warps, checks, embeds, extracts and stores the capture before sending rounde
 it("returns a retake for glare before extracting features", async () => {
   const deps: CaptureDependencies = dependencies();
   deps.triage.check = jest.fn(async () => ({
-    ok: false,
-    reason: "glare",
+    ok: false as const,
+    reason: "glare" as const,
     message: "Try again",
   }));
   const result = await runCapture(input, deps, options);
