@@ -293,6 +293,26 @@ it.each(["public_domain", "in_copyright", "unknown"] as const)(
   },
 );
 
+it("shows a Commons picture under one address everywhere, so phones download it once", async () => {
+  const t = harness();
+  const { as } = await seedDevice(t);
+  const { venueId, artworkId } = await t.run(async (ctx) => {
+    const venueId = await seedMuseum(ctx);
+    const { artworkId, objectId } = await seedArtworkWithObject(ctx, {
+      objectDetails: { thumbnailUrl: "https://commons.wikimedia.org/wiki/Special:FilePath/Work.jpg?width=330" },
+    });
+    await ctx.db.insert("museumPicks", { venueId, artworkId, objectId, score: 1 });
+    return { venueId, artworkId };
+  });
+  const work = await as.query(api.artworks.get, { artworkId });
+  const enrichment = await as.query(api.artworks.enrichment, { artworkId });
+  const picks = await as.query(api.museumPicks.forVenue, { venueId, day: "2026-10-01" });
+  const artist = await as.query(api.artists.get, { artistId: work!.artistId! });
+  expect([work?.thumbnailUrl, enrichment?.thumbnailUrl, picks[0]?.thumbnailUrl, artist?.coverUrl]).toEqual(
+    Array(4).fill("https://commons.wikimedia.org/wiki/Special:Redirect/file/Work.jpg?width=330"),
+  );
+});
+
 it("exposes a completed research generation even when the client missed the writing state", async () => {
   const t = harness();
   const { as } = await seedDevice(t);

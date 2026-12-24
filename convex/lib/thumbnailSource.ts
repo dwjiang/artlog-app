@@ -1,3 +1,14 @@
+const COMMONS_FILE_PATH = "https://commons.wikimedia.org/wiki/Special:FilePath/";
+
+/**
+ * Where a phone loads a stored thumbnail from. Commons' Special:FilePath only redirects to Special:Redirect/file, so
+ * this skips that hop. Queries must agree on this form: a phone downloads a picture again under each new address.
+ */
+export function thumbnailLink(stored: string): string {
+  if (!stored.startsWith(COMMONS_FILE_PATH) || !/[?&]width=/.test(stored)) return stored;
+  return `https://commons.wikimedia.org/wiki/Special:Redirect/file/${stored.slice(COMMONS_FILE_PATH.length)}`;
+}
+
 /** Only known whole-image resize variants can supply the ORB reference's aspect ratio. */
 export function thumbnailShowsReference(thumbnail: string, reference: string): boolean {
   return imageKey(thumbnail) === imageKey(reference);
