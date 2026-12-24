@@ -426,6 +426,7 @@ export function applyAlbum(photos: Doc<"artworkPhotos">[], encounters: Doc<"artw
     }
   });
 }
+/** Photos this phone has stored that need an upload, or whose file is gone. */
 export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
   return db
     .select({ photo: artworkPhotos, cropStorageId: savedWorks.cropStorageId })
@@ -442,11 +443,7 @@ export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
         serverAccepted(savedWorks),
         isNull(artworkPhotos.deletedAt),
         isNotNull(artworkPhotos.syncedAt),
-        or(
-          isNotNull(artworkPhotos.path),
-          isNotNull(artworkPhotos.storageId),
-          isNotNull(artworkPhotos.recoveryStorageId),
-        ),
+        or(isNotNull(artworkPhotos.path), isNotNull(artworkPhotos.recoveryStorageId)),
       ),
     )
     .orderBy(asc(artworkPhotos.localId))

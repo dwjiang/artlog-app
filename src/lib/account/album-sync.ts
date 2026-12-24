@@ -25,7 +25,12 @@ import { downloadCollectionPhoto, removePhotoFile, uploadCollectionPhoto } from 
 import { reportTransferFailure } from "./photo-transfer-failures";
 import type { SyncContext } from "./sync";
 
-export async function syncArtworkAlbums(context: SyncContext, token: string, isCurrent: () => boolean) {
+export async function syncArtworkAlbums(
+  context: SyncContext,
+  token: string,
+  isCurrent: () => boolean,
+  onRows?: () => void,
+) {
   while (isCurrent()) {
     const deleted = deletedAlbumPhotoFiles(context.owner);
     if (deleted.length === 0) break;
@@ -67,6 +72,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
     since = result.checkpoint;
     await setSetting(key, String(since));
     if (!isCurrent()) return;
+    onRows?.();
     if (recovering && !result.hasMore) {
       recoverLegacyAlbumPhotos(context.owner);
       recovering = false;

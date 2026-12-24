@@ -23,7 +23,7 @@ export type PhotoSyncDependencies = Pick<
   onUnreadableCrop?: (path: string) => void;
 };
 
-/** The server crop the account holds but this phone has not downloaded yet; the sync below fills cropPath. */
+/** The server crop the account holds but this phone has not downloaded yet; `restorePhotos` fills cropPath. */
 export const cropSyncing = (work: Pick<SavedWork, "cropPath" | "cropStorageId">): string | null =>
   (!work.cropPath && work.cropStorageId) || null;
 
@@ -71,7 +71,7 @@ export async function syncCollectionPhotos(deps: PhotoSyncDependencies, isCurren
             undefined,
             current,
           );
-        } else if (current.cropStorageId) {
+        } else if (current.cropPath && current.cropStorageId) {
           const downloaded = await deps.download(work.localId, "crop", current.cropStorageId);
           clearCropDownloadFailure(current.cropStorageId);
           if (

@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/react-native";
 
 import { db } from "@/db/client";
-import { editArtworkPhoto, findArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { findArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { artworkPhotos, artworkEncounters, savedWorks, settings } from "@/db/schema";
 
@@ -19,14 +19,12 @@ jest.mock("expo-file-system", () => ({
 }));
 const mockMutation = jest.fn();
 const mockUpload = jest.fn();
-const mockDownload = jest.fn();
 const mockRemove = jest.fn();
 jest.mock("@/lib/convex-client", () => ({
   convex: { mutation: (...args: unknown[]) => mockMutation(...args) },
 }));
 jest.mock("./photo-transfer", () => ({
   uploadCollectionPhoto: (...args: unknown[]) => mockUpload(...args),
-  downloadCollectionPhoto: (...args: unknown[]) => mockDownload(...args),
   removePhotoFile: (path: string) => mockRemove(path),
 }));
 
@@ -53,7 +51,6 @@ beforeEach(async () => {
   }
   jest.clearAllMocks();
   mockUpload.mockReset().mockResolvedValue({ storageId: "uploaded", photoUpdatedAt: 0 });
-  mockDownload.mockReset();
   mockMutation.mockResolvedValue({
     photos: [],
     encounters: [],
@@ -73,17 +70,12 @@ beforeEach(async () => {
 
 it("finishes the batch when one photo transfer fails, then rethrows so the queue retries", async () => {
   db.insert(artworkPhotos)
-    .values([
-      photo("broken", { path: "gone.jpg" }),
-      photo("fine", { path: "fine.jpg" }),
-      photo("remote", { storageId: "cloud" as string }),
-    ])
+    .values([photo("broken", { path: "gone.jpg" }), photo("fine", { path: "fine.jpg" })])
     .run();
   mockUpload.mockImplementation(async (_token, _scope, _saveId, _kind, path) => {
     if (path === "gone.jpg") throw new Error("missing file");
     return { storageId: "uploaded", photoUpdatedAt: 0 };
   });
-  mockDownload.mockResolvedValue("collection-photos/remote.jpg");
   await expect(syncArtworkAlbums(context, "token", () => true)).rejects.toThrow("missing file");
   const rows = Object.fromEntries(
     selectArtworkPhotos("work")
@@ -91,7 +83,6 @@ it("finishes the batch when one photo transfer fails, then rethrows so the queue
       .map((row) => [row.localId, row]),
   );
   expect(rows.fine).toMatchObject({ storageId: "uploaded" });
-  expect(rows.remote).toMatchObject({ path: "collection-photos/remote.jpg" });
   expect(rows.broken).toMatchObject({ storageId: null });
 });
 
@@ -163,22 +154,6 @@ it("removes the files of deleted album photos unless a live row still uses them"
   );
 });
 
-it("discards a download completed after the account changes", async () => {
-  let active = true;
-  db.insert(artworkPhotos)
-    .values(photo("remote", { storageId: "cloud" }))
-    .run();
-  mockDownload.mockImplementationOnce(async () => {
-    active = false;
-    return "collection-photos/old-account.jpg";
-  });
-
-  await syncArtworkAlbums(context, "token", () => active);
-
-  expect(findArtworkPhoto("remote")).toMatchObject({ path: null, storageId: "cloud" });
-  expect(mockRemove).toHaveBeenCalledWith("collection-photos/old-account.jpg");
-});
-
 it("does not acknowledge an upload completed after the account changes", async () => {
   let active = true;
   db.insert(artworkPhotos)
@@ -192,21 +167,6 @@ it("does not acknowledge an upload completed after the account changes", async (
   await syncArtworkAlbums(context, "token", () => active);
 
   expect(findArtworkPhoto("local")).toMatchObject({ path: "original.jpg", storageId: null });
-});
-
-it("discards a download when its album photo is deleted during transfer", async () => {
-  db.insert(artworkPhotos)
-    .values(photo("remote", { storageId: "cloud" }))
-    .run();
-  mockDownload.mockImplementationOnce(async () => {
-    editArtworkPhoto("remote", { deletedAt: 2 });
-    return "collection-photos/deleted.jpg";
-  });
-
-  await syncArtworkAlbums(context, "token", () => true);
-
-  expect(findArtworkPhoto("remote")).toMatchObject({ path: null, deletedAt: 2, syncedAt: null });
-  expect(mockRemove).toHaveBeenCalledWith("collection-photos/deleted.jpg");
 });
 
 it("reports an album transfer failure before a later offline error while preserving the batch retry", async () => {

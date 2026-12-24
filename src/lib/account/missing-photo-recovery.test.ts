@@ -11,6 +11,7 @@ import { tagFailure } from "@/lib/failure-step";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { syncArtworkAlbums } from "./album-sync";
+import { restorePhotos } from "./photo-restore";
 import { syncCollectionPhotos } from "./photo-sync";
 
 jest.mock("@/db/client", () => ({
@@ -295,6 +296,7 @@ it("retains an unconfirmed cloud original without requesting an empty album, the
     hasMore: false,
   });
   await syncArtworkAlbums(context, "token", () => true);
+  await restorePhotos(context, "token", () => true);
   expect(findArtworkPhoto("legacy-photo", owner)).toMatchObject({
     path: "collection-photos/recovered.jpg",
     storageId: "confirmed-cloud-original",
@@ -325,6 +327,7 @@ it.each([null, "photos/missing.jpg"])(
           savedLocalId: "water-lilies",
           kind: "full" as const,
           capturedAt: 100,
+          path: "photos/also-missing.jpg",
           storageId: "confirmed-cloud",
           syncedAt: 200,
         },

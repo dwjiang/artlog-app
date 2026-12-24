@@ -46,6 +46,8 @@ jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => mockToken }));
 jest.mock("./photo-sync", () => ({
   syncCollectionPhotos: (...args: unknown[]) => mockPhotos(...args),
 }));
+const mockRestore = jest.fn();
+jest.mock("./photo-restore", () => ({ restorePhotos: (...args: unknown[]) => mockRestore(...args) }));
 let mockAccount: { scope: string; accountId: string | null };
 let mockNetwork: (state: { isConnected: boolean }) => void;
 let mockForeground: (state: AppStateStatus) => void;
@@ -97,6 +99,7 @@ beforeEach(() => {
   mockRecognition.mockReset().mockResolvedValue(undefined);
   mockAlbums.mockReset().mockResolvedValue(undefined);
   mockPhotos.mockReset().mockResolvedValue(undefined);
+  mockRestore.mockReset().mockResolvedValue(undefined);
   mockClaim.mockReset().mockResolvedValue({ claimId: null, complete: true });
   mockClaimLocal.mockReset().mockResolvedValue(undefined);
   mockReportError.mockReset();
@@ -334,6 +337,86 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   await tick();
   expect(mockPhotos).toHaveBeenCalledTimes(++attempts);
   await expectRetryAfter(30_000, 1_000);
+});
+
+it("retries when the server's rate limit allows it, without counting a failure", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  const limited = (retryAfter: number) => new ConvexError({ code: "rate_limited", name: "sync", retryAfter });
+  mockAlbums.mockRejectedValue(limited(12_000));
+  requestCollectionSync();
+  await tick();
+  await tick();
+  let attempts = mockAlbums.mock.calls.length;
+  for (let i = 0; i < 12; i++) {
+    await act(() => jest.advanceTimersByTimeAsync(11_000));
+    expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+    await act(() => jest.advanceTimersByTimeAsync(1_000));
+    expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
+  }
+  // A call that frees up at once would be the only one, so the wait lets a few accumulate.
+  mockAlbums.mockRejectedValue(limited(200));
+  await act(() => jest.advanceTimersByTimeAsync(12_000));
+  attempts = mockAlbums.mock.calls.length;
+  await act(() => jest.advanceTimersByTimeAsync(9_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+  await act(() => jest.advanceTimersByTimeAsync(1_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
+  expect(mockReportError).not.toHaveBeenCalled();
+
+  mockAlbums.mockRejectedValue(new ConvexError({ code: "claim_required" }));
+  await act(() => jest.advanceTimersByTimeAsync(10_000));
+  attempts = mockAlbums.mock.calls.length;
+  await act(() => jest.advanceTimersByTimeAsync(29_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+  await act(() => jest.advanceTimersByTimeAsync(1_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(attempts + 1);
+});
+
+it("backs up new photos and lets a visit post while a large collection is still downloading", async () => {
+  let finish!: () => void;
+  mockRestore.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockRestore).toHaveBeenCalledTimes(1);
+  const uploads = mockPhotos.mock.calls.length;
+  requestCollectionSync();
+  await tick();
+  await tick();
+  expect(mockPhotos).toHaveBeenCalledTimes(uploads + 1);
+  mockJournalPending = true;
+  await expect(flushCollectionMedia()).resolves.toBeUndefined();
+  expect(mockPhotos).toHaveBeenCalledTimes(uploads + 2);
+  // Rows that arrived meanwhile get one more pass once the running one ends, never a second one beside it.
+  expect(mockRestore).toHaveBeenCalledTimes(1);
+  finish();
+  await tick();
+  expect(mockRestore).toHaveBeenCalledTimes(2);
+  finish();
+});
+
+it("starts downloading as soon as the first album rows arrive", async () => {
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  let onRows!: () => void;
+  let finish!: () => void;
+  mockAlbums.mockImplementation((...args: unknown[]) => {
+    onRows = args[3] as () => void;
+    return new Promise<void>((resolve) => (finish = resolve));
+  });
+  requestCollectionSync();
+  await tick();
+  await tick();
+  const runs = mockRestore.mock.calls.length;
+  onRows();
+  await tick();
+  expect(mockRestore).toHaveBeenCalledTimes(runs + 1);
+  finish();
+  await tick();
 });
 
 it("backs up the registered device before Apple sign-in and switches scope after linking", async () => {

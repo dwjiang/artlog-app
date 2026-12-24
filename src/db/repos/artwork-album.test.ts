@@ -23,6 +23,7 @@ import {
   unlinkArtworkVisit,
 } from "./artwork-album";
 import { createJournalRepository } from "./journal";
+import { listMissingAlbumPhotos } from "./missing-pictures";
 import {
   insertSavedWork,
   replaceSavedCrop,
@@ -474,7 +475,8 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
     albumPhotoTransfers(owner)
       .filter((row) => row.savedLocalId === "lost-work")
       .map((row) => row.localId),
-  ).toEqual(["crop-restorable", "on-disk", "stored"]);
+  ).toEqual(["crop-restorable", "on-disk"]);
+  expect(listMissingAlbumPhotos(owner, [], 10).map((row) => row.localId)).toEqual(["stored"]);
   expect(
     publishablePhotoSelections(owner, [
       { saveLocalId: "lost-work", photoLocalIds: ["lost", "stored", "from-other-phone"] },
@@ -505,7 +507,9 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
     .set({ syncedAt: null, syncedBy: "device" as Id<"devices"> })
     .where(lostWork)
     .run();
-  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(3);
+  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(2);
+  expect(listMissingAlbumPhotos(owner, [], 10)).toHaveLength(1);
   db.update(savedWorks).set({ syncedBy: null }).where(lostWork).run();
   expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toEqual([]);
+  expect(listMissingAlbumPhotos(owner, [], 10)).toEqual([]);
 });

@@ -262,7 +262,10 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
   return displaced;
 }
 
-/** Crops of saves the server has accepted, even with an edit pending; the rest wait for their journal sync. */
+/**
+ * Crops this phone has stored that need an upload, or whose file is gone. Only saves the server has accepted, even with
+ * an edit pending; the rest wait for their journal sync.
+ */
 export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?: string) {
   return db
     .select()
@@ -273,7 +276,7 @@ export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?:
         isNull(savedWorks.deletedAt),
         serverAccepted(savedWorks),
         afterLocalId === undefined ? undefined : gt(savedWorks.localId, afterLocalId),
-        or(isNotNull(savedWorks.cropPath), isNotNull(savedWorks.cropStorageId)),
+        isNotNull(savedWorks.cropPath),
       ),
     )
     .orderBy(savedWorks.localId)
