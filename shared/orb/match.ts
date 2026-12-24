@@ -14,7 +14,8 @@ export function matchDescriptors(query: OrbFeatures, ref: OrbFeatures, opts: Mat
   const ratio = opts.ratio ?? 0.8;
   const maxDistance = opts.maxDistance ?? 64;
   // From here up, a best distance is rejected and a second-best always passes the ratio test, so the exact value is moot.
-  const cap = Math.min(NO_MATCH, Math.max(Math.floor(maxDistance / ratio), maxDistance) + 1);
+  // One past the limits would do in exact arithmetic; the extra one covers rounding.
+  const cap = Math.min(NO_MATCH, Math.max(Math.floor(maxDistance / ratio), maxDistance) + 2);
   const bits = bitCounts16();
   const q = descriptorWords(query);
   const r = descriptorWords(ref);

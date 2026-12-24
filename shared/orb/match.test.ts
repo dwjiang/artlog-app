@@ -86,6 +86,18 @@ describe("matchDescriptors", () => {
     expect(matchDescriptors(query, at65)).toEqual([]);
   });
 
+  // 66 / 0.55 rounds to just under 120, and 0.55 * 120 rounds to exactly 66.
+  it("keeps a match at maxDistance with a far runner-up when the ratio limit rounds", () => {
+    const rand = mulberry32(7);
+    const q = makeRandomFeatures(rand, 1, 512).descriptors;
+    const query = featuresFromDescriptors([q]);
+    const ref = featuresFromDescriptors([withFlippedBits(q, bits(0, 66)), withFlippedBits(q, bits(0, 121))]);
+
+    expect(matchDescriptors(query, ref, { ratio: 0.55, maxDistance: 66 })).toEqual([
+      { queryIdx: 0, refIdx: 0, distance: 66 },
+    ]);
+  });
+
   it("measures distances over all 256 bits", () => {
     const anyDistance = { ratio: 1, maxDistance: 256 };
     const base = new Uint8Array(32).fill(0x3c);
@@ -118,7 +130,7 @@ describe("matchDescriptors", () => {
       expect(matchDescriptors(query, ref, opts)).toEqual(expected);
     });
 
-    // Two copies of each query row at 0-100 flipped bits put best and runner-up on both sides of every cutoff.
+    // Two copies of each query row at 0-100 flipped bits put best and runner-up on both sides of most cutoffs.
     it.each(options)("for runners-up around the distance limits, %j", (opts) => {
       const rand = mulberry32(11);
       const query = makeRandomFeatures(rand, 150, 512);
