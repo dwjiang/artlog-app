@@ -1,11 +1,12 @@
 import { DESCRIPTOR_BYTES, KEYPOINT_FLOATS, type OrbFeatures } from "./features";
 import { applyHomography, type Point, ransacHomography, type RansacOptions } from "./homography";
-import { matchDescriptors, type MatchOptions } from "./match";
+import { type DescriptorMatcher, matchDescriptors, type MatchOptions } from "./match";
 
 export type VerifyOptions = MatchOptions
   & RansacOptions & {
     minInliers?: number;
     inputSize: number;
+    match?: DescriptorMatcher;
     /** At least one geometric inlier must fall in this region of the query. */
     inlierInRegion?: (x: number, y: number) => boolean;
   };
@@ -38,7 +39,7 @@ export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOpti
       verified: false,
     };
   }
-  const matches = matchDescriptors(query, ref, opts);
+  const matches = (opts.match ?? matchDescriptors)(query, ref, opts);
   const { H, inlierCount, inlierMask } = ransacHomography(matches, query, ref, opts);
   if (H === null) {
     return {
