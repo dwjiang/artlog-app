@@ -147,6 +147,9 @@
         }
       ]
     ],
+    "buildCacheProvider": {
+      "plugin": "./scripts/ios/build-cache.mts"
+    },
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true

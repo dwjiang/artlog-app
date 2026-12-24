@@ -2,6 +2,8 @@ import type { Infer } from "convex/values";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
+import type { QueryCtx } from "./_generated/server";
+import { discoverableMuseumIds, inRegion, regions } from "./exhibitions";
 import type { exhibitionImport } from "./lib/exhibitionValidators";
 import { seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
@@ -701,6 +703,84 @@ describe("Explore region catalog", () => {
     expect((await t.query(api.exhibitions.inRegion, { region: "london", asOf: NOW })).museums).toEqual([
       expect.objectContaining({ name: "wikidata:london" }),
     ]);
+  });
+
+  describe("across several museums", () => {
+    // The Bay Area's shows close in an order unlike the museums' own: twice at a hidden one, then Third, First, Third.
+    async function severalMuseums() {
+      const { t, museumId: first } = await fixture({ region: REGION, name: "First" });
+      const add = (key: string, overrides: Parameters<typeof seedMuseum>[1]) =>
+        t.run((ctx) => seedMuseum(ctx, { key, name: key, website: "https://museum.example", ...overrides }));
+      const sf = { region: REGION, lat: 37.8, lng: -122.27 };
+      const hidden = await add("Hidden", { ...sf, excludedFromDiscovery: true });
+      const third = await add("Third", { ...sf, lat: 37.9 });
+      const london = await add("London", { region: "london", lat: 51.5, lng: -0.13 });
+      await t.action(internal.exhibitions.upsertBatch, {
+        records: ["Hidden", "Hidden", "Third", VENUE_KEY, "Third", "London"].map((venueKey, index) =>
+          lookedUp({
+            venueKey,
+            title: `Show ${index}`,
+            timeZone: venueKey === "London" ? "Europe/London" : "America/Los_Angeles",
+            viewingPeriods: [{ startDate: null, endDate: `2026-10-2${index}` }],
+          }),
+        ),
+      });
+      return { t, first, hidden, third, london };
+    }
+
+    it("lists museums in the order of their first show and places a region at the first one visible", async () => {
+      const { t, first, hidden, third, london } = await severalMuseums();
+      const catalog = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
+      expect(catalog.museums.map((row) => row.museumId)).toEqual([third, first]);
+      expect(catalog.exhibitions.map((row) => [row.title, row.museumId])).toEqual([
+        ["Show 2", third],
+        ["Show 3", first],
+        ["Show 4", third],
+      ]);
+      expect(
+        await t.query(api.exhibitions.discoverableMuseumIds, { museumIds: [london, third, hidden, first, third] }),
+      ).toEqual([london, third, first]);
+      expect(await t.query(api.exhibitions.regions, { asOf: NOW })).toEqual([
+        { region: "london", lat: 51.5, lng: -0.13 },
+        { region: REGION, lat: 37.9, lng: -122.27 },
+      ]);
+    });
+
+    it("reads museums together and each only once", async () => {
+      const { t, first, hidden, third, london } = await severalMuseums();
+      vi.useRealTimers();
+      async function museumReads(query: unknown, args: object) {
+        const { _handler: handler } = query as { _handler: (ctx: QueryCtx, args: object) => Promise<unknown> };
+        const ids: unknown[] = [];
+        let active = 0;
+        let together = 0;
+        await t.run(async (ctx) => {
+          const get = ctx.db.get.bind(ctx.db) as (...read: unknown[]) => Promise<never>;
+          vi.spyOn(ctx.db, "get").mockImplementation(async (...read: unknown[]) => {
+            ids.push(read[1]);
+            together = Math.max(together, ++active);
+            // Held for a turn, so every read that does not wait for this one starts first.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            active--;
+            return get(...read);
+          });
+          await handler(ctx, args);
+        });
+        return { ids, together };
+      }
+      expect(await museumReads(inRegion, { region: REGION, asOf: NOW })).toEqual({
+        ids: [hidden, third, first],
+        together: 3,
+      });
+      expect(await museumReads(discoverableMuseumIds, { museumIds: [london, third, hidden, first, third] })).toEqual({
+        ids: [london, third, hidden, first],
+        together: 4,
+      });
+      expect(await museumReads(regions, { asOf: NOW })).toEqual({
+        ids: [london, hidden, third],
+        together: 2,
+      });
+    });
   });
 
   it("validates local museum candidates against current region and discovery visibility", async () => {

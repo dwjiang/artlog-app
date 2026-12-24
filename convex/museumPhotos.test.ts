@@ -109,7 +109,7 @@ it("shows the museum's Wikidata photo with its author and license, looked up onc
   expect(await view(t, as, venueId)).toEqual({
     photo: {
       imageUrl:
-        "https://commons.wikimedia.org/wiki/Special:FilePath/Art_Institute_of_Chicago_(51575570710).jpg?width=1280",
+        "https://commons.wikimedia.org/wiki/Special:Redirect/file/Art_Institute_of_Chicago_(51575570710).jpg?width=1280",
       pageUrl: "https://commons.wikimedia.org/wiki/File:Art_Institute_of_Chicago_(51575570710).jpg",
       author: "ajay_suresh",
       license: "CC BY 2.0",
@@ -179,7 +179,7 @@ it("falls back to the free lead photo of the museum's Wikipedia article when its
   };
   const { t, as, venueId } = await setUp();
   expect((await view(t, as, venueId)).photo?.imageUrl).toBe(
-    "https://commons.wikimedia.org/wiki/Special:FilePath/Heimatmuseum_Au%C3%9Fenansicht.jpg?width=1280",
+    "https://commons.wikimedia.org/wiki/Special:Redirect/file/Heimatmuseum_Au%C3%9Fenansicht.jpg?width=1280",
   );
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("https://de.wikipedia.org/"))).toBe(true);
 });

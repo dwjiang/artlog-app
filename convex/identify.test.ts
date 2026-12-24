@@ -106,6 +106,29 @@ describe("identify action", () => {
     expect(await storedCorners(t, result.scanId)).toHaveLength(4);
   });
 
+  it("finds the same work without WebAssembly and reports the failure once", async () => {
+    const { t, user, args } = await fixture();
+    const { scope } = await user.as.query(api.accounts.me, {});
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
+    vi.stubEnv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1");
+    vi.stubGlobal("fetch", fetchMock);
+    const scan = async () => {
+      const result = await user.as.action(api.identify.identify, { ...args, localId: crypto.randomUUID(), scope });
+      expect(result).toMatchObject({ status: "identified", outcome: "confident" });
+      return storedCorners(t, result.scanId);
+    };
+
+    const corners = await scan();
+    expect(corners).toHaveLength(4);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.stubGlobal("WebAssembly", undefined);
+    expect(await scan()).toEqual(corners);
+    expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual([
+      expect.stringContaining("identify.wasmMatcher"),
+    ]);
+  });
+
   it("records where the identified crop sits in the photo and rejects corners outside it", async () => {
     const { t, user, args } = await fixture();
     const { scope } = await user.as.query(api.accounts.me, {});
@@ -237,7 +260,10 @@ describe("identify action", () => {
     });
     const corners = await storedCorners(t, result.scanId);
     expect(corners).toHaveLength(4);
-    expect(result.best?.thumbnailCorners).toEqual(corners);
+    expect(result.best).toMatchObject({
+      thumbnailCorners: corners,
+      thumbnailUrl: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Water%20Lilies.jpg?width=330",
+    });
   });
 
   it("matches a new capture while its vector uploads, without reading the vector back", async () => {

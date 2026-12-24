@@ -119,6 +119,7 @@ import type * as lib_objectContributionState from "../lib/objectContributionStat
 import type * as lib_objectCounters from "../lib/objectCounters.js";
 import type * as lib_objectDetails from "../lib/objectDetails.js";
 import type * as lib_observability from "../lib/observability.js";
+import type * as lib_orbMatcher from "../lib/orbMatcher.js";
 import type * as lib_orbStorage from "../lib/orbStorage.js";
 import type * as lib_ownership from "../lib/ownership.js";
 import type * as lib_pageExtract from "../lib/pageExtract.js";
@@ -340,6 +341,7 @@ declare const fullApi: ApiFromModules<{
   "lib/objectCounters": typeof lib_objectCounters;
   "lib/objectDetails": typeof lib_objectDetails;
   "lib/observability": typeof lib_observability;
+  "lib/orbMatcher": typeof lib_orbMatcher;
   "lib/orbStorage": typeof lib_orbStorage;
   "lib/ownership": typeof lib_ownership;
   "lib/pageExtract": typeof lib_pageExtract;

@@ -6,6 +6,7 @@ import { sameOwner } from "../shared/journal/contracts";
 import model from "../shared/model/model-version.json";
 import { decodeOrbFeatures, OrbFormatError, type OrbFeatures } from "../shared/orb/features";
 import type { Point } from "../shared/orb/homography";
+import type { DescriptorMatcher } from "../shared/orb/match";
 import { hasEnoughOrbFeatures, type VerifyResult } from "../shared/orb/verify";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -30,6 +31,7 @@ import { scheduleMatchFollowUps } from "./lib/matchFollowUps";
 import { isSupported, validateVector } from "./lib/modelVersion";
 import { readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
+import { createWasmMatcher } from "./lib/orbMatcher";
 import { loadOrb } from "./lib/orbStorage";
 import { ownerForDevice } from "./lib/ownership";
 import type { SearchMatch } from "./lib/pinecone";
@@ -305,16 +307,26 @@ export async function matchArtworkFromSearch(
     }),
   );
   await dropReleasedOrbs(ctx, missing);
-  const { decision, verifications } = runPipeline({
-    query: input.query,
-    contentBounds: input.contentBounds,
-    alternates: input.alternates,
-    candidates,
-    venueId: input.venueId,
-    visit: input.visit,
-    capturedAt: input.capturedAt ?? now,
-    inputSize: model.inputSize,
-  });
+  const run = (match?: DescriptorMatcher) =>
+    runPipeline({
+      query: input.query,
+      contentBounds: input.contentBounds,
+      alternates: input.alternates,
+      candidates,
+      venueId: input.venueId,
+      visit: input.visit,
+      capturedAt: input.capturedAt ?? now,
+      inputSize: model.inputSize,
+      match,
+    });
+  let result: ReturnType<typeof run>;
+  try {
+    result = run(createWasmMatcher());
+  } catch (error) {
+    await reportBackendError(error, "identify.wasmMatcher");
+    result = run();
+  }
+  const { decision, verifications } = result;
   const top = decision.best;
   const verification = top ? verifications.get(top.candidate.object._id) : undefined;
   const best = top

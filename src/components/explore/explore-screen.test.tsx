@@ -826,7 +826,7 @@ describe("Exhibition", () => {
 
 describe("museum pictures", () => {
   const commonsPhoto = (file: string, credit: { author?: string; license?: string } = {}) => ({
-    imageUrl: `https://commons.wikimedia.org/wiki/Special:FilePath/${file}?width=1280`,
+    imageUrl: `https://commons.wikimedia.org/wiki/Special:Redirect/file/${file}?width=1280`,
     pageUrl: `https://commons.wikimedia.org/wiki/File:${file}`,
     ...credit,
   });
@@ -851,7 +851,7 @@ describe("museum pictures", () => {
     const row = await screen.findByTestId("museum-row");
 
     expect(await within(row).findByLabelText("Photo of Letterform Archive")).toHaveProp("source", [
-      { uri: "https://commons.wikimedia.org/wiki/Special:FilePath/Letterform_Archive.jpg?width=960" },
+      { uri: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Letterform_Archive.jpg?width=960" },
     ]);
     // Apple's Maps logo is drawn into the still's lower-left corner, so crops keep that corner.
     expect(
@@ -869,7 +869,7 @@ describe("museum pictures", () => {
     await render(<MuseumListScreen />);
 
     expect(await screen.findByLabelText("Photo of San Francisco Museum of Modern Art")).toHaveProp("source", [
-      { uri: "https://commons.wikimedia.org/wiki/Special:FilePath/SFMOMA.jpg?width=330" },
+      { uri: "https://commons.wikimedia.org/wiki/Special:Redirect/file/SFMOMA.jpg?width=330" },
     ]);
     expect(
       await screen.findByLabelText("Look Around view of Berkeley Art Museum and Pacific Film Archive"),
