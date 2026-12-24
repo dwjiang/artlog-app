@@ -6,24 +6,18 @@ import { DisplayMedia } from "@/components/artwork/display-media";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
-import { useSocialQuery } from "@/lib/social/use-social-query";
-import type { SocialSession } from "@/lib/social/use-social-session";
+import type { InCommon } from "@/lib/social/types";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
-
-import { api } from "../../../convex/_generated/api";
-import type { Id } from "../../../convex/_generated/dataModel";
 
 const GAP = 8;
 
 /** Artworks on this person's wall that the viewer also saved, and museums they both visited. */
-export function InCommonSection({ profileId, session }: { profileId: Id<"profiles">; session: SocialSession }) {
+export function InCommonSection({ data }: { data: InCommon }) {
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
-  const readable = session.status === "ready" && !session.offline && profileId !== session.profileId;
-  const { data } = useSocialQuery(api.suggestions.inCommonWith, readable ? { profileId } : "skip", session.key);
-  if (!data || (data.artworks.length === 0 && data.museums.length === 0)) return null;
+  if (data.artworks.length === 0 && data.museums.length === 0) return null;
   const columns = gridColumns(3, width, fontScale);
   const tile = (width - Spacing.content * 2 - GAP * (columns - 1)) / columns;
   return (
