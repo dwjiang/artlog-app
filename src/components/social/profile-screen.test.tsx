@@ -251,6 +251,8 @@ it("asks for the wall, visits, and In common along with the profile, and shows t
   // The profile goes first, so nothing sent beside it can hold up the name.
   expect(sentReads()[0]).toBe("profiles:getPublic");
   expect(sentReads()).toHaveLength(6);
+  // In common sits above the wall, so it is asked for first rather than arriving later and pushing the wall down.
+  expect(sentReads().indexOf("suggestions:inCommonWith")).toBeLessThan(sentReads().indexOf("walls:getPublic"));
   expect(sentReads()).toEqual(
     expect.arrayContaining([
       "friendships:getState",
