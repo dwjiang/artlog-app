@@ -1,6 +1,9 @@
 import { ConvexReactClient, type AuthTokenFetcher } from "convex/react";
 
 import { reportError } from "./observability";
+import { reportIfStalled } from "./stall-report";
+
+const REFRESH_STALL_MS = 30_000;
 
 const url = process.env.EXPO_PUBLIC_CONVEX_URL;
 if (!url) {
@@ -88,7 +91,13 @@ class RefreshFirstClient extends ConvexReactClient {
         const token = await fetchToken(args);
         if (args.forceRefreshToken || !token || !hasExpired(token)) return token;
         try {
-          return await fetchToken({ forceRefreshToken: true });
+          // The socket stays connected during this wait, so ConvexConnectionWatch cannot see a hang.
+          return await reportIfStalled(
+            fetchToken({ forceRefreshToken: true }),
+            "auth.early_refresh_stalled",
+            REFRESH_STALL_MS,
+            { requiresNetwork: true },
+          );
         } catch (error) {
           reportError(error, "auth.early_refresh");
           // Convex paused the socket for this call and never resumes it after a throw. Sending the old token lets the

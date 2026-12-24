@@ -1,6 +1,16 @@
 import type { ConvexReactClient } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 
+const mockReportError = jest.fn();
+jest.mock("./observability", () => ({
+  addBreadcrumb: jest.fn(),
+  reportError: (...args: unknown[]) => mockReportError(...args),
+}));
+jest.mock("expo-network", () => ({
+  addNetworkStateListener: () => ({ remove: () => {} }),
+  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
+}));
+
 const wallClock = 1_791_012_926_000;
 // React Native's performance.now() on an iPhone that has been awake for about 24 days since boot.
 const bootUptime = 2_111_794_942;
@@ -120,6 +130,7 @@ beforeEach(() => {
   phoneClockAhead = 0;
   sockets = 0;
   sent = [];
+  mockReportError.mockReset();
   jest.useFakeTimers({ now: wallClock, doNotFake: ["performance"] });
   jest.spyOn(performance, "now").mockImplementation(() => bootUptime + Date.now() - wallClock);
   globalThis.WebSocket = FakeSyncSocket as unknown as typeof WebSocket;
@@ -163,6 +174,17 @@ it("falls back to the server's rejection when the early refresh fails", async ()
   const { onChange } = await launch(expired, refresh);
   expect(authenticated()).toEqual([expired, renewed]);
   expect(onChange.mock.calls).toEqual([[true]]);
+});
+
+it("reports a refresh that never answers, which the open socket hides from the connection watch", async () => {
+  await launch(expired, () => new Promise(() => {}));
+  await jest.advanceTimersByTimeAsync(30_000 - 10 * roundTrip - 1);
+  expect(convex!.connectionState().isWebSocketConnected).toBe(true);
+  expect(mockReportError).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(mockReportError.mock.calls).toEqual([
+    [expect.objectContaining({ name: "StallError" }), "auth.early_refresh_stalled", expect.anything()],
+  ]);
 });
 
 it("reports signed out and keeps the socket usable when the session has ended", async () => {
