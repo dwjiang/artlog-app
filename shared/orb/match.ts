@@ -1,11 +1,10 @@
 import type { OrbFeatures } from "./features";
-import { DESCRIPTOR_WORDS, descriptorWords, hammingDistance32 } from "./hamming";
+import { bitCounts16, DESCRIPTOR_WORDS, descriptorWords } from "./hamming";
 
 export type Match = { queryIdx: number; refIdx: number; distance: number };
 export type MatchOptions = {
   ratio?: number;
   maxDistance?: number;
-  crossCheck?: boolean;
 };
 
 // One past the largest 256-bit distance, so a lone reference row always passes the ratio test.
@@ -14,37 +13,55 @@ const NO_MATCH = 257;
 export function matchDescriptors(query: OrbFeatures, ref: OrbFeatures, opts: MatchOptions = {}): Match[] {
   const ratio = opts.ratio ?? 0.8;
   const maxDistance = opts.maxDistance ?? 64;
-  const crossCheck = opts.crossCheck ?? false;
+  // From here up, a best distance is rejected and a second-best always passes the ratio test, so the exact value is moot.
+  const cap = Math.min(NO_MATCH, Math.max(Math.floor(maxDistance / ratio), maxDistance) + 1);
+  const bits = bitCounts16();
   const q = descriptorWords(query);
   const r = descriptorWords(ref);
-  const refBest = new Uint16Array(ref.count).fill(NO_MATCH);
-  const refBestQuery = new Int32Array(ref.count).fill(-1);
+  const refEnd = ref.count * DESCRIPTOR_WORDS;
   const matches: Match[] = [];
 
   for (let i = 0; i < query.count; i++) {
     const qWord = i * DESCRIPTOR_WORDS;
-    let best = NO_MATCH;
-    let second = NO_MATCH;
-    let bestIdx = -1;
-    for (let j = 0, rWord = 0; j < ref.count; j++, rWord += DESCRIPTOR_WORDS) {
-      const d = hammingDistance32(q, qWord, r, rWord);
+    const q0 = q[qWord];
+    const q1 = q[qWord + 1];
+    const q2 = q[qWord + 2];
+    const q3 = q[qWord + 3];
+    const q4 = q[qWord + 4];
+    const q5 = q[qWord + 5];
+    const q6 = q[qWord + 6];
+    const q7 = q[qWord + 7];
+    let best = cap;
+    let second = cap;
+    let bestWord = -1;
+    // Unrolled and free of calls: without a JIT, a call per pair costs more than the arithmetic it wraps.
+    for (let rWord = 0; rWord < refEnd; rWord += DESCRIPTOR_WORDS) {
+      let x = q0 ^ r[rWord];
+      let y = q1 ^ r[rWord + 1];
+      let d = bits[x & 0xffff] + bits[x >>> 16] + bits[y & 0xffff] + bits[y >>> 16];
+      x = q2 ^ r[rWord + 2];
+      y = q3 ^ r[rWord + 3];
+      d += bits[x & 0xffff] + bits[x >>> 16] + bits[y & 0xffff] + bits[y >>> 16];
+      if (d >= second) continue;
+      x = q4 ^ r[rWord + 4];
+      y = q5 ^ r[rWord + 5];
+      d += bits[x & 0xffff] + bits[x >>> 16] + bits[y & 0xffff] + bits[y >>> 16];
+      if (d >= second) continue;
+      x = q6 ^ r[rWord + 6];
+      y = q7 ^ r[rWord + 7];
+      d += bits[x & 0xffff] + bits[x >>> 16] + bits[y & 0xffff] + bits[y >>> 16];
       if (d < best) {
         second = best;
         best = d;
-        bestIdx = j;
+        bestWord = rWord;
       } else if (d < second) {
         second = d;
       }
-      if (d < refBest[j]) {
-        refBest[j] = d;
-        refBestQuery[j] = i;
-      }
     }
-    if (bestIdx >= 0 && best <= maxDistance && best < ratio * second) {
-      matches.push({ queryIdx: i, refIdx: bestIdx, distance: best });
+    if (bestWord >= 0 && best <= maxDistance && best < ratio * second) {
+      matches.push({ queryIdx: i, refIdx: bestWord / DESCRIPTOR_WORDS, distance: best });
     }
   }
 
-  const kept = crossCheck ? matches.filter((m) => refBestQuery[m.refIdx] === m.queryIdx) : matches;
-  return kept.sort((a, b) => a.distance - b.distance);
+  return matches.sort((a, b) => a.distance - b.distance);
 }
