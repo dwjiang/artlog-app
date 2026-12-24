@@ -46,7 +46,6 @@ jobs:
       - run: npm ci --prefix www
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm run test:scripts
       # Pull requests that change what the deploy workflow watches must keep installed app builds working; the
       # deploy workflow repeats this check on main. See docs/operations/app-updates.md.
       - name: Detect backend changes
@@ -62,6 +61,15 @@ jobs:
         env:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: npm run convex:compat
+
+  script-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *verify-head
+      - uses: ./.github/actions/setup
+      - run: npm run test:scripts
 
   # Each shard checks for code changes itself; waiting for another job to do it costs about 15 seconds.
   app-tests:
@@ -113,7 +121,7 @@ jobs:
 
   # Use this job name for the required check on main. GitHub accepts a skipped required job, so it always runs.
   ci:
-    needs: [checks, app-tests, convex-tests]
+    needs: [checks, script-tests, app-tests, convex-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
