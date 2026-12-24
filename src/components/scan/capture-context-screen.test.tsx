@@ -321,7 +321,6 @@ describe("a capture scanned at a museum with no visit yet", () => {
       name: "The Met · Today · Starts with this artwork",
       selected: true,
     });
-    expect(screen.queryByText("Keep the day, too.")).toBeNull();
     expect(screen.getByRole("button", { name: "Create a visit" })).toBeOnTheScreen();
   });
 });

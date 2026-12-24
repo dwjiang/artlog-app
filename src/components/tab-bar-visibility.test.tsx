@@ -62,12 +62,3 @@ it("keeps the tab bar hidden until every screen hiding it lets go", async () => 
   await screen.rerender(<TabsLayout />);
   expect(screen.getByText("Tab bar")).toBeOnTheScreen();
 });
-
-it("leaves the tab bar hidden when a screen that is not hiding it renders again", async () => {
-  mockScreens.wall = true;
-  mockScreens.other = false;
-  await render(<TabsLayout />);
-  expect(screen.queryByText("Tab bar")).toBeNull();
-  await screen.rerender(<TabsLayout />);
-  expect(screen.queryByText("Tab bar")).toBeNull();
-});

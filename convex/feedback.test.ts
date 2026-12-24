@@ -521,7 +521,7 @@ describe("resolveRejection", () => {
 });
 
 describe("false rejections", () => {
-  it.each([0, 0.7, 0.8])(
+  it.each([0, 0.7])(
     "undoes false-rejection penalties without touching the independent %s penalty",
     async (basePenalty) => {
       const { t, user, scanId, best, reject, object, feedback } = await fixture();

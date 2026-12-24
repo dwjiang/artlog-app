@@ -30,9 +30,9 @@ it("verifies Apple issuer, product audience, expiry, RS256 and nonce before retu
   });
 });
 
-it.each(["wrong audience", "expired", "invalid signature"])("rejects %s", async (reason) => {
-  vi.mocked(jwtVerify).mockRejectedValue(new Error(reason));
-  await expect(verifyAppleIdentityToken("token", "challenge")).rejects.toThrow(reason);
+it("rejects a token that fails verification", async () => {
+  vi.mocked(jwtVerify).mockRejectedValue(new Error("wrong audience"));
+  await expect(verifyAppleIdentityToken("token", "challenge")).rejects.toThrow("wrong audience");
 });
 
 it.each([

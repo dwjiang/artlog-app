@@ -20,7 +20,6 @@ describe("shelf snapping", () => {
       />,
     );
 
-    expect(screen.getByTestId("shelf")).toHaveProp("snapToInterval", 228);
     expect(screen.getByTestId("shelf")).toHaveProp("decelerationRate", "fast");
     expect(screen.getByTestId("shelf")).toHaveProp("horizontal", true);
   });

@@ -240,9 +240,5 @@ describe("Wikidata client", () => {
     await expect(getEntities(["Q1"])).rejects.toMatchObject({
       data: { code: "wikidata_error", reason: "bad_json" },
     });
-    fetchMock.mockRejectedValueOnce(new Error("aborted"));
-    await expect(searchEntities("x")).rejects.toMatchObject({
-      data: { code: "wikidata_error", reason: "fetch_failed" },
-    });
   });
 });

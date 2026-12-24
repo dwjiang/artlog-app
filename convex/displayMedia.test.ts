@@ -37,7 +37,11 @@ async function fixture(width = 600, height = 300, orientation = 6) {
     await ctx.db.patch("collections", a.saveId, { scanId });
     return { venueId, scanId, cropStorageId, contributionId };
   });
+  // Saving the wall schedules the preparation these tests run themselves. A timer that never fires keeps them from racing.
+  const realTimers = !vi.isFakeTimers();
+  if (realTimers) vi.useFakeTimers({ toFake: ["setTimeout"] });
   const wall = await a.as.mutation(api.walls.setLayout, a.input);
+  if (realTimers) vi.useRealTimers();
   const { itemId } = wall.items[0];
   const path = `/display-media?kind=wallItem&itemId=${itemId}`;
   return { t, a, original, ...source, itemId, path };

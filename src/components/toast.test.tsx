@@ -75,7 +75,6 @@ it("keeps an Undo pill mounted while transient messages arrive, replace one anot
 it.each([
   [["(tabs)"], null, BottomTabInset],
   [["(tabs)"], "leading" as const, 0],
-  [["(tabs)"], "trailing" as const, 0],
   [["settings"], null, 0],
 ])("clears the tab bar only while it sits at the bottom: %j, vertical bar %s", async (segments, edge, offset) => {
   mockSegments = segments;

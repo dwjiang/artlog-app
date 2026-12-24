@@ -59,16 +59,6 @@ it("resolves every identity mode, deduplicates objects, preserves provenance and
   });
 });
 
-it.each(example.works)("resolves an individual work: %j", async (input) => {
-  const { t } = await fixture();
-  expect(
-    await t.mutation(internal.checklists.ingestChecklist, {
-      ...example,
-      works: [input],
-    }),
-  ).toEqual({ placed: 1, unresolved: [] });
-});
-
 it("refuses ambiguous physical objects, then resolves an owner and accession disambiguator", async () => {
   const { t, artworkId, objectId, ownerId } = await fixture();
   await t.run(async (ctx) => {

@@ -42,11 +42,11 @@ async function companionPosts(t: Harness, author: SocialUser, companion: SocialU
   const { _id, _creationTime, ...visitFields } = source.visit;
   const { revision } = await author.as.query(api.friendships.getState, { profileId: companion.profileId });
   const posts = [];
-  for (let batch = 0; batch < count; batch += 25) {
+  for (let batch = 0; batch < count; batch += 5) {
     posts.push(
       ...(await t.run(async (ctx) => {
         const created = [];
-        for (let index = batch; index < Math.min(batch + 25, count); index++) {
+        for (let index = batch; index < Math.min(batch + 5, count); index++) {
           const localId = crypto.randomUUID();
           const visitId = await ctx.db.insert("visits", { ...visitFields, localId });
           const postId = crypto.randomUUID();
@@ -76,15 +76,16 @@ async function companionPosts(t: Harness, author: SocialUser, companion: SocialU
 
 describe("went with", () => {
   it.each(["remove", "block"] as const)(
-    "can %s a friend with 500 companion posts",
+    "can %s a friend with more companion posts than one transaction can clear",
     async (operation) => {
       vi.useFakeTimers();
-      const t = harness({ transactionLimits: true });
+      // Clearing 200 posts at once exceeds this limit; clearing them in batches does not.
+      const t = harness({ transactionLimits: { databaseQueries: 500 } });
       const ana = await socialUser(t, "Ana");
       const ben = await socialUser(t, "Ben");
       const viewer = await socialUser(t, "Viewer");
       await befriend(ana, ben);
-      const posts = await companionPosts(t, ana, ben, 500);
+      const posts = await companionPosts(t, ana, ben, 200);
       expect(await visitScore(t, ben)).toBe(1);
 
       const { revision } = await ben.as.query(api.friendships.getState, { profileId: ana.profileId });
@@ -415,21 +416,6 @@ describe("went with", () => {
         ),
       ).toHaveLength(80);
     }
-  });
-
-  it("drops companions when the friendship ends", async () => {
-    const t = harness();
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    await befriend(ana, ben);
-    const { postId } = await post(t, ana, [ben], "public");
-    const state = await ana.as.query(api.friendships.getState, { profileId: ben.profileId });
-
-    await ana.as.mutation(api.friendships.remove, { profileId: ben.profileId, revision: state.revision });
-
-    expect(await companionNames(ana, postId)).toEqual([]);
-    expect(await profileVisits(ben, ben)).toEqual([]);
-    expect(await visitScore(t, ben)).toBe(0);
   });
 
   it.each(["museum", "day"] as const)("follows the visit to another %s without notifying again", async (change) => {

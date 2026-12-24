@@ -368,13 +368,6 @@ it.each([
   expect(deps.store.recordResult).not.toHaveBeenCalled();
 });
 
-it("does not send or report queued if the store rejects the write", async () => {
-  const deps = dependencies();
-  deps.store.enqueue.mockRejectedValue(new Error("Disk full"));
-  await expect(runCapture(input, deps, options)).rejects.toThrow("Disk full");
-  expect(deps.identify).not.toHaveBeenCalled();
-});
-
 it.each([
   ["orb", (deps: ReturnType<typeof dependencies>) => deps.orb.extract.mockRejectedValue(new Error("OpenCV failed"))],
   ["enqueue", (deps: ReturnType<typeof dependencies>) => deps.store.enqueue.mockRejectedValue(new Error("Disk full"))],

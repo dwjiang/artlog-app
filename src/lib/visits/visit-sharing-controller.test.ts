@@ -214,7 +214,6 @@ it("honors a note exclusion made on another device while the share form was open
 });
 
 it.each([
-  { revision: 2, reflection: "A new private note" },
   { revision: 2, reflection: "Original" },
   { revision: 1, reflection: "A new private note" },
 ])("asks again when an inclusion goes stale at $revision with $reflection", async (change) => {

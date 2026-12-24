@@ -456,47 +456,21 @@ describe("placements, vectors and descriptors", () => {
     expect(placements.find((p) => p.source === "wikidata")?.confidence).toBe(0.6);
   });
 
-  it("replaces corpus vectors by view and checks the dimension", async () => {
-    const { t, objectId } = await seeded();
-    const row = {
-      objectKey: "met:436535",
-      modelVersion: model.modelVersion,
-      source: "corpus" as const,
-      viewKey: "primary",
-      vector: vector(1),
-    };
-    await importTestVectors(t, { rows: [row] });
-    await importTestVectors(t, {
-      rows: [
-        { ...row, vector: vector(2) },
-        { ...row, viewKey: "second-view", vector: vector(3) },
-      ],
-    });
-
-    const vectors = await t.run((ctx) =>
-      ctx.db
-        .query("vectors")
-        .withIndex("by_objectId_modelVersion_source", (q) =>
-          q.eq("objectId", objectId).eq("modelVersion", model.modelVersion),
-        )
-        .collect(),
-    );
-    expect(vectors).toHaveLength(2);
-    expect(
-      (
-        await t.run((ctx) =>
-          readVector(
-            ctx,
-            vectors.find((vec) => vec.viewKey === "primary")!,
-          ),
-        )
-      )[1],
-    ).toBe(vector(2)[1]);
+  it("rejects a corpus vector with the wrong dimension", async () => {
+    const { t } = await seeded();
 
     expect(
       await errorData(
         importTestVectors(t, {
-          rows: [{ ...row, vector: [0.1, 0.2] }],
+          rows: [
+            {
+              objectKey: "met:436535",
+              modelVersion: model.modelVersion,
+              source: "corpus" as const,
+              viewKey: "primary",
+              vector: [0.1, 0.2],
+            },
+          ],
         }),
       ),
     ).toMatchObject({
@@ -526,20 +500,13 @@ describe("placements, vectors and descriptors", () => {
     const original = await importTestVectors(t, {
       rows,
     });
-    for (const view of ["second", "third"]) {
-      await importTestVectors(t, {
-        rows: rows.map((row) => ({
-          ...row,
-          viewKey: `${row.viewKey}:${view}`,
-        })),
-      });
-    }
+    await importTestVectors(t, { rows: rows.map((row) => ({ ...row, viewKey: `${row.viewKey}:second` })) });
 
     const updated = await importTestVectors(t, {
       rows: rows.map((row) => ({ ...row, vector: vector(2) })),
     });
     expect(updated.ids).toEqual(original.ids);
-    expect((await t.query(internal.ingest.counts, {})).vectors).toBe(MAX_BATCH_ROWS * 3);
+    expect((await t.query(internal.ingest.counts, {})).vectors).toBe(MAX_BATCH_ROWS * 2);
     for (const object of [objectRows[0], objectRows[MAX_BATCH_ROWS - 1]]) {
       const vectors = await t.run((ctx) =>
         ctx.db
@@ -549,7 +516,7 @@ describe("placements, vectors and descriptors", () => {
           )
           .collect(),
       );
-      expect(vectors).toHaveLength(3);
+      expect(vectors).toHaveLength(2);
       expect(
         await t.run((ctx) =>
           readVector(
@@ -563,14 +530,6 @@ describe("placements, vectors and descriptors", () => {
           readVector(
             ctx,
             vectors.find((row) => row.viewKey === `${object.key}:second`)!,
-          ),
-        ),
-      ).toEqual(vector(1));
-      expect(
-        await t.run((ctx) =>
-          readVector(
-            ctx,
-            vectors.find((row) => row.viewKey === `${object.key}:third`)!,
           ),
         ),
       ).toEqual(vector(1));

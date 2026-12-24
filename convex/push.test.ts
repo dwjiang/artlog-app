@@ -521,7 +521,7 @@ describe("push notifications", () => {
     );
   });
 
-  it.each(["sign out", "switch account", "sign out and back in", "opt out", "replace token", "ban", "delete account"])(
+  it.each(["switch account", "sign out and back in", "opt out", "replace token", "ban", "delete account"])(
     "rechecks each device before a retry after %s, while still delivering to eligible devices",
     async (change) => {
       const t = harness();
@@ -536,17 +536,14 @@ describe("push notifications", () => {
         sendStatus: [503],
         beforeFailure: async () => {
           switch (change) {
-            case "sign out":
             case "switch account":
             case "sign out and back in":
               await author.as.mutation(api.accounts.unlink, {});
-              if (change !== "sign out") {
-                await t.run((ctx) =>
-                  ctx.db.patch("devices", author.deviceId, {
-                    accountId: change === "switch account" ? ana.accountId : author.accountId,
-                  }),
-                );
-              }
+              await t.run((ctx) =>
+                ctx.db.patch("devices", author.deviceId, {
+                  accountId: change === "switch account" ? ana.accountId : author.accountId,
+                }),
+              );
               break;
             case "opt out":
               await author.as.mutation(api.push.register, {

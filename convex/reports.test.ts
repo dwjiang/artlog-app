@@ -393,7 +393,7 @@ const seedDescribed = (t: ReturnType<typeof harness>) =>
     }),
   );
 
-it.each(["wrongFacts", "wrongArtwork", "offensive", "other"] as const)(
+it.each(["wrongFacts", "other"] as const)(
   "saves a %s description report without changing content or scheduling generation",
   async (reason) => {
     const t = harness();

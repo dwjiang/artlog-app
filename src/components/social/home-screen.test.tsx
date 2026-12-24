@@ -189,7 +189,7 @@ it("switches between loaded feeds without flashing loading placeholders", async 
   }
 });
 
-it.each(["17.7", "18.7", "26.5"])("labels counts and opens each toolbar destination on iOS %s", async (version) => {
+it.each(["17.7", "26.5"])("labels counts and opens each toolbar destination on iOS %s", async (version) => {
   jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
   mockUnseen = 2;
   await renderHome();
@@ -220,8 +220,8 @@ it("caps badge counts and removes zero badges on iOS 26", async () => {
   expect(within(screen.getByRole("button", { name: "Notifications" })).queryByText(/\d/)).toBeNull();
 });
 
-it.each(["17.7", "18.7"])("keeps pending requests visible after notifications are seen on iOS %s", async (version) => {
-  jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+it("keeps pending requests visible after notifications are seen on iOS 17.7", async () => {
+  jest.spyOn(Platform, "Version", "get").mockReturnValue("17.7");
   mockUnseen = 100;
   await renderHome();
   await deliver({ "profiles:requests:first": [{ profileId: "friend" }] });

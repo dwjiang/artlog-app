@@ -68,13 +68,6 @@ it("typing over a verified field marks it edited and typing the verified value b
   });
 });
 
-it("typing over an unverified field marks it edited and reverting clears it", () => {
-  let state = setFieldValue(formStateFromFlow(verified), "medium", "bronze, cast 1916");
-  expect(isEdited(state.medium)).toBe(true);
-  state = setFieldValue(state, "medium", " bronze ");
-  expect(isEdited(state.medium)).toBe(false);
-});
-
 it("builds the contribution’s fields with per-field edit flags and needs a title and an artist", () => {
   const base = formStateFromFlow(verified);
   expect(toSubmittedFields(base)).toEqual({

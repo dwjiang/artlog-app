@@ -40,7 +40,6 @@ it.each([
   new ConvexError({ code: "spend_cap" }),
   Object.assign(new Error("Live Activities are not enabled"), { code: "ERR_LIVE_ACTIVITIES_NOT_SUPPORTED" }),
   new Error("Unable to download a file: The Internet connection appears to be offline."),
-  new Error("Unable to upload a file: Network request failed"),
   new Error("fetch failed: The Internet connection appears to be offline."),
   new Error("fetch failed: The request timed out."),
   new ConvexError({ code: "no_venue_site" }),

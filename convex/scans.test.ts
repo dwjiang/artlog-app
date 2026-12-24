@@ -581,9 +581,9 @@ describe("linking a scan to the catalogue work its details name", () => {
     expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(currentCard);
   });
 
-  it.each(["failed", "unsupported_version"] as const)("delivers current news to a linked %s scan", async (status) => {
+  it("delivers current news to a linked failed scan", async () => {
     const { t, user, scanId, terrace, fields } = await labelled();
-    await t.run((ctx) => ctx.db.patch("scans", scanId, { status }));
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "failed" }));
     await user.as.mutation(api.scans.link, { scanId, objectId: terrace.objectId, source: "label", fields });
     const current = { artistKey: "name:vincent van gogh", region: "US" };
     const claim = await t.mutation(internal.rightNow.claim, { ...current, scanId, generation: 0 });

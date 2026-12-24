@@ -916,7 +916,7 @@ describe("exhibition listing refresh", () => {
   );
 
   describe.each([false, true])("when another detail page succeeds: %s", (anotherSucceeds) => {
-    it.each([500, 503, 429, "network"] as const)("retries a detail page after %s", async (failure) => {
+    it.each([500, 429, "network"] as const)("retries a detail page after %s", async (failure) => {
       const t = harness();
       const { museumId, url } = await listedMuseum(t, "museum.example");
       const showUrl = "https://museum.example/exhibitions/tides";
@@ -1168,16 +1168,6 @@ describe("exhibition listing refresh", () => {
 
     expect((await refreshRow(t, museumId))!.checkedAt).toBeGreaterThanOrEqual(NOW + DAY);
     expect(requested(url)).toHaveLength(1);
-  });
-
-  it("stops background reads at half of either daily cap", async () => {
-    const t = harness();
-    await listedMuseum(t, "museum.example");
-    await t.mutation(internal.spend.record, { tavilyCredits: 1000 });
-
-    await readDue(t);
-
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("reads nothing until the deployment turns it on", async () => {

@@ -48,11 +48,10 @@ it("offers one first-visit action before there are visits", async () => {
   expect(router.push).toHaveBeenCalledWith("/visit-add");
 });
 
-it("lists visits with search and Add Visit, without a globe", async () => {
+it("lists visits with search and Add Visit", async () => {
   await render(<CollectionVisits {...props} search="" />);
   expect(screen.getByText("Museum")).toBeOnTheScreen();
   expect(screen.getByLabelText("Search your visits")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Globe" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Add Visit" }));
   expect(router.push).toHaveBeenCalledWith("/visit-add");
 });

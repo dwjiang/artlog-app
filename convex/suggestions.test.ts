@@ -258,38 +258,43 @@ it("leaves out friends, incoming and day-old requests, blocks and dismissals, an
   });
 });
 
-it.each(["forward", "reverse"] as const)("honors %s blocks beyond a thousand historical records", async (direction) => {
-  const t = harness({ transactionLimits: true });
-  const viewer = await socialUser(t, "viewer");
-  const mutual = await socialUser(t, "mutual");
-  await befriend(viewer, mutual);
-  await t.run(async (ctx) => {
-    for (let i = 0; i < 1000; i++) {
-      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `history-${i}` });
-      const profileId = await ctx.db.insert("profiles", {
-        accountId,
-        name: "Historical profile",
-        username: `history_${i}`,
-        searchText: "historical profile",
-        active: true,
-        publishedWallCount: 0,
-        leaderboardVisibility: "global",
-        updatedAt: 1,
-      });
-      await ctx.db.insert("blocks", {
-        blockerId: direction === "forward" ? viewer.profileId : profileId,
-        blockedId: direction === "forward" ? profileId : viewer.profileId,
-        active: false,
-        revision: 2,
+it.each(["forward", "reverse"] as const)(
+  "honors %s blocks behind more historical records than one read allows",
+  async (direction) => {
+    const t = harness({ transactionLimits: { documentsRead: 200 } });
+    const viewer = await socialUser(t, "viewer");
+    const mutual = await socialUser(t, "mutual");
+    await befriend(viewer, mutual);
+    for (let start = 0; start < 210; start += 10) {
+      await t.run(async (ctx) => {
+        for (let i = start; i < start + 10; i++) {
+          const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `history-${i}` });
+          const profileId = await ctx.db.insert("profiles", {
+            accountId,
+            name: "Historical profile",
+            username: `history_${i}`,
+            searchText: "historical profile",
+            active: true,
+            publishedWallCount: 0,
+            leaderboardVisibility: "global",
+            updatedAt: 1,
+          });
+          await ctx.db.insert("blocks", {
+            blockerId: direction === "forward" ? viewer.profileId : profileId,
+            blockedId: direction === "forward" ? profileId : viewer.profileId,
+            active: false,
+            revision: 2,
+          });
+        }
       });
     }
-  });
-  const other = await socialUser(t, "other");
-  await befriend(other, mutual);
-  const [blocker, blocked] = direction === "forward" ? [viewer, other] : [other, viewer];
-  await blocker.as.mutation(api.friendships.block, { scope: blocker.scope, profileId: blocked.profileId });
-  expect(await names(viewer)).toEqual([]);
-});
+    const other = await socialUser(t, "other");
+    await befriend(other, mutual);
+    const [blocker, blocked] = direction === "forward" ? [viewer, other] : [other, viewer];
+    await blocker.as.mutation(api.friendships.block, { scope: blocker.scope, profileId: blocked.profileId });
+    expect(await names(viewer)).toEqual([]);
+  },
+);
 
 it("does not let an old expiry hide a newer outgoing request", async () => {
   const t = harness();

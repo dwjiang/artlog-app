@@ -1,5 +1,3 @@
-import { getFunctionName } from "convex/server";
-
 import { bridge, confidentScan, lilies, missScan, SCAN_ID, softScan } from "@/components/scan/result/__fixtures__/scan";
 import { db } from "@/db/client";
 import { selectArtworkPhotos, selectArtworkEncounters, editArtworkPhoto } from "@/db/repos/artwork-album";
@@ -300,7 +298,6 @@ it("saves an untouched confident card locally and passes the suggestion to the s
     cropCorners: capture.cropCorners,
   });
   await synced;
-  expect(getFunctionName).toBeDefined();
   expect(mockMutation).toHaveBeenCalledWith("collections:saveToCollection", {
     localId,
     scanId: SCAN_ID,

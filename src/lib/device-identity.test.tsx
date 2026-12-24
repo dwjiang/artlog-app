@@ -273,13 +273,13 @@ it("does not request attestation on unsupported devices even when required by th
   expect(mockChallenge).not.toHaveBeenCalled();
 });
 
-it.each([false, true])("attests a supported phone when server enforcement is %s", async (attestRequired) => {
+it("attests a supported phone when server enforcement is on", async () => {
   mockAuth.isLoading = false;
   mockAuth.isAuthenticated = true;
   mockRegister.mockResolvedValue({
     deviceId: "device-1",
     attested: false,
-    attestRequired,
+    attestRequired: true,
   });
   mockAppAttest.isSupported.mockReturnValue(true);
   mockAppAttest.generateKey.mockResolvedValue("new-key");

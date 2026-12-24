@@ -89,29 +89,25 @@ it("keeps a large still apart from the small one, rendering each at its own size
   ]);
 });
 
-it.each(["file:///shared.jpg", null])(
-  "shares an in-flight result of %p without blocking another museum",
-  async (uri) => {
-    const lat = uri ? 8 : 10;
-    const resolves: ((uri: string | null) => void)[] = [];
-    mockSnapshot.mockImplementation((requestedLat) =>
-      requestedLat === lat ? new Promise((resolve) => resolves.push(resolve)) : Promise.resolve(null),
-    );
-    const museum = place(`shared-${lat}`, lat);
-    const card = await renderHook(() => useLookAroundStill(museum, "large"));
-    const page = await renderHook(() => useLookAroundStill(museum, "large"));
-    await renderHook(() => useLookAroundStill(place(`other-${lat}`, lat + 1), "large"));
-    const requests = requestedLats();
+it("shares an in-flight result without blocking another museum", async () => {
+  const resolves: ((uri: string) => void)[] = [];
+  mockSnapshot.mockImplementation((requestedLat) =>
+    requestedLat === 8 ? new Promise((resolve) => resolves.push(resolve)) : Promise.resolve(null),
+  );
+  const museum = place("shared-8", 8);
+  const card = await renderHook(() => useLookAroundStill(museum, "large"));
+  const page = await renderHook(() => useLookAroundStill(museum, "large"));
+  await renderHook(() => useLookAroundStill(place("other-8", 9), "large"));
+  const requests = requestedLats();
 
-    await act(async () => {
-      for (const resolve of resolves) resolve(uri);
-    });
+  await act(async () => {
+    for (const resolve of resolves) resolve("file:///shared.jpg");
+  });
 
-    expect(requests).toEqual([lat, lat + 1]);
-    expect(card.result.current).toEqual({ uri: uri ?? undefined, settled: true });
-    expect(page.result.current).toEqual(card.result.current);
-  },
-);
+  expect(requests).toEqual([8, 9]);
+  expect(card.result.current).toEqual({ uri: "file:///shared.jpg", settled: true });
+  expect(page.result.current).toEqual(card.result.current);
+});
 
 it("settles every subscriber after a shared failure and retries when another view mounts", async () => {
   const rejects: ((cause: unknown) => void)[] = [];

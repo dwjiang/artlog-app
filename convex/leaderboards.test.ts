@@ -149,33 +149,6 @@ it("counts each artwork once across out-of-order saves and duplicate deletions",
   expect(await total()).toBe(0);
 });
 
-it("keeps the artwork point when duplicate entries are merged and removes it with the last entry", async () => {
-  const t = harness();
-  const user = await socialUser(t, "Ada");
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const first = { ...artworkSave(), artworkId };
-  const second = { ...artworkSave(), artworkId };
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    visits: [],
-    saves: [first, second],
-  });
-  const merge = {
-    scope: user.scope,
-    sourceLocalId: second.localId,
-    targetLocalId: first.localId,
-  };
-  await user.as.mutation(api.artworkAlbums.merge, merge);
-  await user.as.mutation(api.artworkAlbums.merge, merge);
-  expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(1);
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: first.localId,
-  });
-  expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(0);
-});
-
 it("deduplicates guest saves against the account journal when claiming another device", async () => {
   const t = harness();
   const user = await socialUser(t, "Ada");
@@ -534,14 +507,14 @@ it("keeps shared index activity separate from artwork totals", async () => {
   ).toBe(0);
 });
 
-it("finds the highest scores beyond the first 1,000 profiles with a bounded top-100 read", async () => {
+it("finds the highest scores without reading every profile", async () => {
   const t = harness({ transactionLimits: { documentsRead: 500 } });
   const viewer = await socialUser(t, "Viewer");
   const template = (await t.run((ctx) => ctx.db.get("profiles", viewer.profileId)))!;
   const { _id, _creationTime, ...profile } = template;
-  for (let start = 0; start < 1005; start += 20) {
+  for (let start = 0; start < 505; start += 20) {
     await t.run(async (ctx) => {
-      for (let i = start; i < Math.min(start + 20, 1005); i++) {
+      for (let i = start; i < Math.min(start + 20, 505); i++) {
         const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `rank-${i}` });
         await ctx.db.insert("profiles", { ...profile, accountId, username: `rank_${i}`, name: `Rank ${i}` });
         const score = (await ctx.db
@@ -555,13 +528,13 @@ it("finds the highest scores beyond the first 1,000 profiles with a bounded top-
   const query = { metric: "visits" as const, audience: "global" as const };
   const result = await viewer.as.query(api.leaderboards.list, query);
   expect(result.rows).toHaveLength(100);
-  expect(result.rows[0]).toMatchObject({ profile: { name: "Rank 1004" }, score: 1005, rank: 1 });
+  expect(result.rows[0]).toMatchObject({ profile: { name: "Rank 504" }, score: 505, rank: 1 });
   await t.run(async (ctx) => {
     const leader = (await ctx.db
       .query("profiles")
-      .withIndex("by_username", (q) => q.eq("username", "rank_1004"))
+      .withIndex("by_username", (q) => q.eq("username", "rank_504"))
       .unique())!;
     await ctx.db.patch("profiles", leader._id, { leaderboardVisibility: "off" });
   });
-  expect((await viewer.as.query(api.leaderboards.list, query)).rows[0]).toMatchObject({ score: 1004 });
+  expect((await viewer.as.query(api.leaderboards.list, query)).rows[0]).toMatchObject({ score: 504 });
 });

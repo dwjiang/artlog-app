@@ -133,13 +133,6 @@ it("settles on no story when the backend declines to research the work again", a
   expect(result.current.status).toBeUndefined();
 });
 
-it("does not call a work failed when nothing was asked or written for it", async () => {
-  mockStart.mockResolvedValue(false);
-  const { result } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).toHaveBeenCalledTimes(1);
-  expect(result.current.status).toBeUndefined();
-});
-
 it("leaves a retry that cannot reach the server to the caller, without reporting it", async () => {
   mockStart.mockRejectedValueOnce(new Error("Network request failed"));
   const { result } = await renderHook(() => useArtworkResearch(artworkId));

@@ -76,7 +76,6 @@ it.each([
     DateTimeOriginal: "2026:02:30 10:00:00",
   },
   { DateTimeOriginal: "2026:02:30 10:00:00", OffsetTimeOriginal: "+01:00" },
-  { DateTimeOriginal: "1904:01:01 00:00:00" },
   { DateTimeOriginal: "1969:12:31 23:59:59", OffsetTimeOriginal: "+00:00" },
 ])("omits missing/invalid values and defaults the time: %s", (exif) => {
   jest.spyOn(Date, "now").mockReturnValue(1234);

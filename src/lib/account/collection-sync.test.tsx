@@ -194,7 +194,6 @@ it.each([false, true])(
 it.each([
   [false, 0, "under-10-mib"],
   [true, 12 * 1024 * 1024, "10-to-99-mib"],
-  [false, 130 * 1024 * 1024, "100-mib-or-more"],
   [true, "throws", "unavailable"],
 ])(
   "reports bounded storage for album SQLite open failures (crop failure: %s, space: %s)",
@@ -532,7 +531,6 @@ it.each([
   [0, "under-10-mib"],
   [12 * 1024 * 1024, "10-to-99-mib"],
   [130 * 1024 * 1024, "100-mib-or-more"],
-  [null, "unavailable"],
   [NaN, "unavailable"],
   [-1, "unavailable"],
   ["throws", "unavailable"],

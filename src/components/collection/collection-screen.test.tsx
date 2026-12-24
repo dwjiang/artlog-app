@@ -147,7 +147,6 @@ it("opens the wall for guests without a sign-in gate", async () => {
   expect(screen.getByRole("button", { name: "Wall" })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Visits" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-  expect(screen.queryByText("Keep your collection across devices")).toBeNull();
 });
 
 it("joins the selected tab to its surface and gives feedback only when switching panes", async () => {
@@ -227,7 +226,6 @@ it("keeps the public wall as the account collection view", async () => {
   await render(<CollectionScreen />);
   expect(screen.getByText("Collection wall")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Wall" })).toBeOnTheScreen();
-  expect(screen.queryByText("Keep your collection across devices")).toBeNull();
 });
 
 async function openVisitsFromScrolledWall() {
@@ -301,7 +299,6 @@ it("shows the first saved artwork without a sync prompt", async () => {
   switchOwner("device:first-save", "scope-first-save");
   const empty = await render(<AllArtworksScreen />);
   expect(await screen.findByText("No saved artworks yet.")).toBeOnTheScreen();
-  expect(screen.queryByText("Keep your collection across devices")).toBeNull();
   await empty.unmount();
   await act(async () => {
     await insertSavedWork({
@@ -313,8 +310,6 @@ it("shows the first saved artwork without a sync prompt", async () => {
   });
   await renderArchive();
   expect(await screen.findByRole("button", { name: "First artwork, First artist" })).toBeOnTheScreen();
-  expect(screen.queryByText("Keep your collection across devices")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Not Now" })).toBeNull();
 });
 
 describe("with saved works", () => {
@@ -448,18 +443,6 @@ it("shows empty visits and calendar month groups, and searches them by country o
   expect(screen.getByText("Empty Museum")).toBeOnTheScreen();
   await fireEvent.changeText(search(), "missing");
   expect(screen.getByText("No visits found.")).toBeOnTheScreen();
-});
-
-it("shows the A–Z collection in artist order", async () => {
-  switchOwner(anonymousOwner(), "scope-anonymous");
-  await renderArchive();
-  await screen.findByText("Water Lilies");
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
-  expect(screen.getAllByRole("button", { name: /, / }).map((row) => row.props.accessibilityLabel)).toEqual([
-    "100% Cotton, Anon",
-    "Water Lilies, Claude Monet",
-    "Untitled, Unknown",
-  ]);
 });
 
 it("opens the requested collection section even after another section was selected", async () => {

@@ -228,11 +228,12 @@ describe("enrich.claimBatch", () => {
     expect(claimed(await sweep(t))).toContain(ids.hanging);
   });
 
-  it("reaches pending work after 4,200 enriched contributions within transaction limits", async () => {
-    const t = harness({ transactionLimits: true });
+  it("reaches pending work after more enriched contributions than one transaction can check", async () => {
+    // A twentieth of production's limits and of the 4,200 rows that exceed them.
+    const t = harness({ transactionLimits: { databaseQueries: 205, documentsRead: 1_600 } });
     for (let batch = 0; batch < 21; batch++) {
       await t.run(async (ctx) => {
-        for (let i = 0; i < 200; i++) {
+        for (let i = 0; i < 10; i++) {
           const key = `enriched-${batch}-${i}`;
           const artworkId = await ctx.db.insert("artworks", {
             identityStatus: "established" as const,
@@ -275,7 +276,7 @@ describe("enrich.claimBatch", () => {
     const first = await t.mutation(internal.enrich.claimBatch, { limit: 1 });
     expect(first.artworks).toEqual([]);
     expect(first.after).not.toBeNull();
-    expect(claimed(await sweep(t, 100, first.after!))).toEqual(expected);
+    expect(claimed(await sweep(t, 10, first.after!))).toEqual(expected);
   });
 });
 

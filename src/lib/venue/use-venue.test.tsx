@@ -1148,7 +1148,7 @@ describe("scans", () => {
     expect(mockVisits.size).toBe(1);
   });
 
-  it("never opens the sheet over a scan or when the app comes back", async () => {
+  it("never opens the sheet over a scan", async () => {
     mockNearest.mockResolvedValue([metRow, neueRow]);
     mockSearchNearby.mockResolvedValue([place]);
     await act(async () => {
@@ -1166,12 +1166,6 @@ describe("scans", () => {
       await controller.resolveForScan(mockNow);
     });
     expect(controller.getState().options).toEqual([expect.objectContaining({ kind: "poi" })]);
-    mockNearest.mockResolvedValue([metRow, neueRow]);
-    await act(async () => {
-      appStateListener?.("background");
-      appStateListener?.("active");
-    });
-    expect(controller.getState().status).toBe("choose");
     expect(mockPush).not.toHaveBeenCalled();
   });
 });

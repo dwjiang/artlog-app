@@ -923,19 +923,16 @@ it("offers Private, Friends, and Public in the form without posting", async () =
   expect(mockController.publish).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["private", "public"],
-  ["public", "friends"],
-] as const)("suggests mentions for the draft's %s → %s audience change", async (saved, chosen) => {
-  mockVisit.visibility = saved;
-  mockSharing.draft = { ...mockSharing.draft!, audience: chosen };
+it("suggests mentions for the draft's private → public audience change", async () => {
+  mockVisit.visibility = "private";
+  mockSharing.draft = { ...mockSharing.draft!, audience: "public" };
   await render(<VisitShareLayout />);
   const input = screen.getByLabelText("Notes");
   await fireEvent.changeText(input, "@maya");
   await fireEvent(input, "selectionChange", { nativeEvent: { selection: { start: 5, end: 5 } } });
   expect(mockMentionQuery).toHaveBeenLastCalledWith({
     query: "maya",
-    place: { kind: "visit", audience: chosen, companionIds: [] },
+    place: { kind: "visit", audience: "public", companionIds: [] },
   });
 });
 

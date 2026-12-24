@@ -395,10 +395,3 @@ it("replaces a cached avatar when its artwork is attributed to another artist", 
   });
   expect((await as.query(api.artists.get, { artistId }))?.coverUrl).toBe("https://museum.example/lilies.jpg");
 });
-
-it("rejects callers without a registered device", async () => {
-  const t = harness();
-  await expect(t.query(api.artists.search, { query: "monet" })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-});

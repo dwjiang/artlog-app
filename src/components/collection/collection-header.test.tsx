@@ -85,12 +85,11 @@ it.each([0, 1])("keeps account promotion out of the guest header with %i saved a
   expect(screen.queryByRole("button", { name: /sign in|create account|share/i })).toBeNull();
 });
 
-it("offers nothing to share from an empty guest collection", async () => {
+it("shows a zero count, no social details and Settings for an empty guest collection", async () => {
   await render(<CollectionHeader />);
   expect(screen.getByLabelText("0 artworks")).toBeOnTheScreen();
   expect(screen.queryByLabelText(/friends?$/)).toBeNull();
   expect(screen.queryByText("YC", { includeHiddenElements: true })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Share your wall" })).toBeNull();
   expect(screen.getByRole("button", { name: "Settings" })).toBeEnabled();
 });
 

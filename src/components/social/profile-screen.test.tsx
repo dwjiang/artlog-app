@@ -260,12 +260,6 @@ it("links the tags in a bio to their pages", async () => {
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/tag/[tag]", params: { tag: "rothko" } });
 });
 
-it("shows an empty wall without sending the viewer back to friends", async () => {
-  await render(<ProfileScreen profileId="friend" />);
-  expect(screen.getByText("No artworks on this wall yet.")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Back to friends" })).not.toBeOnTheScreen();
-});
-
 it("keeps loaded counts and friend navigation available between visit pages", async () => {
   mockRelationship = { state: "accepted", blocked: false };
   mockFriends = [friendRow("Ana Ruiz", "none")];

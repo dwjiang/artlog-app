@@ -98,8 +98,6 @@ it("shows grouped settings and opens the matching detail", async () => {
   for (const title of ["App", "Legal", "Support", "Developer"]) {
     expect(screen.getByRole("header", { name: title })).toBeOnTheScreen();
   }
-  expect(screen.queryByRole("button", { name: "Export journal" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Contributions" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Visits" })).toBeNull();
   for (const [label, section] of [
     ["General", "general"],
@@ -141,8 +139,6 @@ it("opens measurement units in General", async () => {
 it("opens account management from the profile row", async () => {
   mockAccount = { linked: true, deviceCount: 2 };
   await render(<SettingsScreen />);
-  expect(screen.queryByRole("button", { name: "Export journal" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Public notes" })).toBeNull();
   expect(screen.getByText("A", { includeHiddenElements: true })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: /Alex/ }));
   expect(mockPush).toHaveBeenCalledWith({

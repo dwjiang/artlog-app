@@ -217,9 +217,10 @@ describe("notifications", () => {
   });
 
   it.each(["author", "commenter"] as const)(
-    "finishes %s cleanup with 700 retained comments between a pair",
+    "finishes %s cleanup when a pair has more comments than each deletion may re-read",
     async (role) => {
-      const t = harness({ transactionLimits: true });
+      // Fits batches of 50 that find each notification by index; larger batches or a scan per deletion exceed it.
+      const t = harness({ transactionLimits: { databaseQueries: 450, documentsRead: 1_000 } });
       const author = await socialUser(t, "Author");
       const commenter = await socialUser(t, "Commenter");
       const postId = await publishedVisit(t, author);
@@ -229,9 +230,9 @@ describe("notifications", () => {
           .withIndex("by_postId", (q) => q.eq("postId", postId))
           .unique(),
       );
-      for (let batch = 0; batch < 7; batch++) {
+      for (let batch = 0; batch < 6; batch++) {
         await t.run(async (ctx) => {
-          for (let i = 0; i < 100; i++) {
+          for (let i = 0; i < 20; i++) {
             await ctx.db.insert("visitComments", {
               publicationId: publication!._id,
               profileId: commenter.profileId,

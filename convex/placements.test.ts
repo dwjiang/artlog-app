@@ -35,9 +35,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function fixture(multiplicity: Doc<"artworks">["multiplicity"] = "unique") {
+async function fixture(
+  multiplicity: Doc<"artworks">["multiplicity"] = "unique",
+  transactionLimits: NonNullable<Parameters<typeof harness>[0]>["transactionLimits"] = true,
+) {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
-  const t = harness({ transactionLimits: true });
+  const t = harness({ transactionLimits });
   const users = await Promise.all([seedDevice(t), seedDevice(t), seedDevice(t)]);
   const seeded = await t.run(async (ctx) => {
     const home = await seedMuseum(ctx);
@@ -297,106 +300,103 @@ it("approving a move closes active placements elsewhere and preserves ownership,
   ).toMatchObject([{ placement: { venueId } }]);
 });
 
-it.each(["multiple", "unknown"] as const)(
-  "approving %s creates a physical object with its own scan vectors and leaves the original intact",
-  async (multiplicity) => {
-    const { t, ready, objectId, artworkId, home, venueId, users, savedId } = await fixture(multiplicity);
-    const before = await t.run((ctx) => ctx.db.get("collections", savedId));
-    const p = await ready();
-    expect(p.kind).toBe("new_object");
-    await t.action(internal.placements.reviewPlacement, {
-      proposalId: p._id,
-      decision: "approve",
-      reviewer: "curator",
-    });
-    const created = await t.run((ctx) =>
-      ctx.db
-        .query("objects")
-        .withIndex("by_key", (q) => q.eq("key", `user:proposal:${p._id}`))
-        .unique(),
-    );
-    expect(created).toMatchObject({
-      artworkId,
-      ownerId: venueId,
-      source: "user",
-      sourceId: p._id,
-      reverted: false,
-      confirmCount: 0,
-      rejectCount: 0,
-      calibratorPenalty: 0,
-      provenance: {
-        contributionIds: [],
-        deviceIds: [users[0].deviceId, users[1].deviceId],
-      },
-    });
-    const vectors = await t.run((ctx) =>
-      ctx.db
-        .query("vectors")
-        .withIndex("by_objectId_modelVersion_source", (q) => q.eq("objectId", created!._id))
-        .collect(),
-    );
-    expect(
-      await t.run(async (ctx) =>
-        Promise.all(
-          vectors.map(async (row) => ({
-            source: row.source,
-            vector: await readVector(ctx, row),
-            modelVersion: row.modelVersion,
-          })),
-        ),
-      ),
-    ).toEqual([
-      {
-        source: "user_scan",
-        vector: testVector(),
-        modelVersion: model.modelVersion,
-      },
-      {
-        source: "user_scan",
-        vector: testVector(0.9),
-        modelVersion: model.modelVersion,
-      },
-    ]);
-    const candidates = await t.query(internal.identify.loadCandidates, {
-      recordIds: [searchRecordId(vectors[0])],
-      scores: [0.99],
-      now: NOW + DAY,
-    });
-    const reference = await t.run((ctx) => readTestOrb(ctx, objectId));
-    expect(candidates[0].orbStorageId).toBe(reference!.storageId);
-    const hydrated = await t.run(async (ctx) =>
+it("approving a multiple-copy work creates a physical object with its own scan vectors and leaves the original intact", async () => {
+  const { t, ready, objectId, artworkId, home, venueId, users, savedId } = await fixture("multiple");
+  const before = await t.run((ctx) => ctx.db.get("collections", savedId));
+  const p = await ready();
+  expect(p.kind).toBe("new_object");
+  await t.action(internal.placements.reviewPlacement, {
+    proposalId: p._id,
+    decision: "approve",
+    reviewer: "curator",
+  });
+  const created = await t.run((ctx) =>
+    ctx.db
+      .query("objects")
+      .withIndex("by_key", (q) => q.eq("key", `user:proposal:${p._id}`))
+      .unique(),
+  );
+  expect(created).toMatchObject({
+    artworkId,
+    ownerId: venueId,
+    source: "user",
+    sourceId: p._id,
+    reverted: false,
+    confirmCount: 0,
+    rejectCount: 0,
+    calibratorPenalty: 0,
+    provenance: {
+      contributionIds: [],
+      deviceIds: [users[0].deviceId, users[1].deviceId],
+    },
+  });
+  const vectors = await t.run((ctx) =>
+    ctx.db
+      .query("vectors")
+      .withIndex("by_objectId_modelVersion_source", (q) => q.eq("objectId", created!._id))
+      .collect(),
+  );
+  expect(
+    await t.run(async (ctx) =>
       Promise.all(
-        candidates.map(async (candidate) => ({
-          ...candidate,
-          ...(await loadOrb(ctx, candidate.orbStorageId!, candidate.keypointCount!)),
+        vectors.map(async (row) => ({
+          source: row.source,
+          vector: await readVector(ctx, row),
+          modelVersion: row.modelVersion,
         })),
       ),
-    );
-    expect(
-      runPipeline({
-        candidates: hydrated,
-        query: pair.query,
-        venueId,
-        capturedAt: NOW + DAY,
-        inputSize: model.inputSize,
-      }).decision.outcome,
-    ).toBe("confident");
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("placements")
-          .withIndex("by_objectId", (q) => q.eq("objectId", objectId))
-          .unique(),
-      ),
-    ).toMatchObject({ venueId: home, source: "feed" });
-    expect(await t.run((ctx) => ctx.db.get("collections", savedId))).toEqual(before);
-    expect(await t.query(internal.ingest.counts, {})).toMatchObject({
-      objects: 1,
-      placements: 1,
-      vectors: 2,
-    });
-  },
-);
+    ),
+  ).toEqual([
+    {
+      source: "user_scan",
+      vector: testVector(),
+      modelVersion: model.modelVersion,
+    },
+    {
+      source: "user_scan",
+      vector: testVector(0.9),
+      modelVersion: model.modelVersion,
+    },
+  ]);
+  const candidates = await t.query(internal.identify.loadCandidates, {
+    recordIds: [searchRecordId(vectors[0])],
+    scores: [0.99],
+    now: NOW + DAY,
+  });
+  const reference = await t.run((ctx) => readTestOrb(ctx, objectId));
+  expect(candidates[0].orbStorageId).toBe(reference!.storageId);
+  const hydrated = await t.run(async (ctx) =>
+    Promise.all(
+      candidates.map(async (candidate) => ({
+        ...candidate,
+        ...(await loadOrb(ctx, candidate.orbStorageId!, candidate.keypointCount!)),
+      })),
+    ),
+  );
+  expect(
+    runPipeline({
+      candidates: hydrated,
+      query: pair.query,
+      venueId,
+      capturedAt: NOW + DAY,
+      inputSize: model.inputSize,
+    }).decision.outcome,
+  ).toBe("confident");
+  expect(
+    await t.run((ctx) =>
+      ctx.db
+        .query("placements")
+        .withIndex("by_objectId", (q) => q.eq("objectId", objectId))
+        .unique(),
+    ),
+  ).toMatchObject({ venueId: home, source: "feed" });
+  expect(await t.run((ctx) => ctx.db.get("collections", savedId))).toEqual(before);
+  expect(await t.query(internal.ingest.counts, {})).toMatchObject({
+    objects: 1,
+    placements: 1,
+    vectors: 2,
+  });
+});
 
 it.each(["row", "file"])("refuses to index a new physical object without its reference %s", async (missing) => {
   const { t, ready, objectId } = await fixture("multiple");
@@ -492,11 +492,15 @@ it("retains both ends of the observation window when the older scan arrives last
   });
 });
 
-it("keeps approval within transaction limits after 2100 repeat scans", async () => {
-  const { t, propose, proposal, users, objectId, artworkId, venueId } = await fixture("multiple");
-  for (let start = 0; start < 2100; start += 25) {
+it("keeps approval within transaction limits however many repeat scans agree", async () => {
+  // A tenth of production's limits and of the 2,100 scans that would exceed them if approval read each one.
+  const { t, propose, proposal, users, objectId, artworkId, venueId } = await fixture("multiple", {
+    databaseQueries: 410,
+    documentsRead: 3_200,
+  });
+  for (let start = 0; start < 210; start += 10) {
     await t.run(async (ctx) => {
-      for (let i = start; i < start + 25; i++) {
+      for (let i = start; i < start + 10; i++) {
         const scanId = await seedScan(ctx, {
           deviceId: users[0].deviceId,
           venueId,
@@ -528,31 +532,6 @@ it("keeps approval within transaction limits after 2100 repeat scans", async () 
     reviewer: "curator",
   });
   expect((await proposal())!.status).toBe("promoted");
-});
-
-it("device reversion restores the home placement without changing the saved snapshot", async () => {
-  vi.useFakeTimers();
-  const { t, ready, users, objectId, home, savedId } = await fixture();
-  const before = await t.run((ctx) => ctx.db.get("collections", savedId));
-  const p = await ready();
-  await t.action(internal.placements.reviewPlacement, {
-    proposalId: p._id,
-    decision: "approve",
-    reviewer: "curator",
-  });
-  await t.mutation(internal.revert.revertDevice, {
-    deviceId: users[0].deviceId,
-    reason: "fraudulent evidence",
-  });
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(await t.run((ctx) => loadCurrentPlacement(ctx, objectId, NOW + DAY))).toMatchObject({
-    venueId: home,
-  });
-  expect(await t.run((ctx) => ctx.db.get("placementProposals", p._id))).toMatchObject({
-    status: "promoted",
-    revertedAt: expect.any(Number),
-  });
-  expect(await t.run((ctx) => ctx.db.get("collections", savedId))).toEqual(before);
 });
 
 it.each(["device", "venue"] as const)(

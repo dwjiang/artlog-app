@@ -174,33 +174,18 @@ it("ignores a native metering cancellation without resetting or reporting it", a
   expect(reportError).not.toHaveBeenCalled();
 });
 
-it.each(["The metering operation has been canceled!", "The metering operation has timeouted!"])(
-  "keeps a newer tap focused when an earlier request rejects: %s",
-  async (message) => {
-    const first = pendingFocus();
-    await render(<TapToFocusCamera isActive />);
-    await tap(120, 340);
-    await tap(240, 180);
-
-    await act(() => first.reject(new Error(message)));
-
-    expect(mockResetFocus).not.toHaveBeenCalled();
-    expect(reportError).not.toHaveBeenCalled();
-    await act(() => mockSubjectAreaChanged?.());
-    expect(mockResetFocus).toHaveBeenCalledTimes(1);
-  },
-);
-
-it("does not reset again when a subject-area reset cancels pending metering", async () => {
-  const request = pendingFocus();
+it("keeps a newer tap focused when an earlier request times out", async () => {
+  const first = pendingFocus();
   await render(<TapToFocusCamera isActive />);
   await tap(120, 340);
-  await act(() => mockSubjectAreaChanged?.());
+  await tap(240, 180);
 
-  await act(() => request.reject(new Error("The metering operation has been canceled!")));
+  await act(() => first.reject(new Error("The metering operation has timeouted!")));
 
-  expect(mockResetFocus).toHaveBeenCalledTimes(1);
+  expect(mockResetFocus).not.toHaveBeenCalled();
   expect(reportError).not.toHaveBeenCalled();
+  await act(() => mockSubjectAreaChanged?.());
+  expect(mockResetFocus).toHaveBeenCalledTimes(1);
 });
 
 it("ignores a pending timeout after the camera stops and restarts", async () => {

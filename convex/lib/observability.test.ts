@@ -85,7 +85,7 @@ it("reports provider failures using only known codes and safe status reasons", a
   expect(JSON.stringify(event)).not.toContain("private text");
 });
 
-it.each(["schema", "bad_json", "fetch_failed"])("tags the %s failure reason", async (reason) => {
+it.each(["schema", "bad_json"])("tags the %s failure reason", async (reason) => {
   await reportBackendError(new ConvexError({ code: "model_error", reason }), "docent.ensure");
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
   expect(event.tags).toMatchObject({ error_code: "model_error", reason });

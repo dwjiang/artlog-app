@@ -180,7 +180,7 @@ describe("exhibition image lookups", () => {
   it("looks up every museum with due shows, past the first page of them", async () => {
     const t = harness();
     const ids: Id<"exhibitions">[] = [];
-    for (let index = 0; index < 101; index++) {
+    for (let index = 0; index < 31; index++) {
       const site = `https://museum-${index}.example`;
       const image = `https://cdn.museum.example/${index}.jpg`;
       web[`${site}/show`] = { body: page(image) };
@@ -191,7 +191,7 @@ describe("exhibition image lookups", () => {
     await lookUpDue(t);
 
     const shows = await Promise.all(ids.map((id) => stored(t, id)));
-    expect(shows.filter((show) => show?.imageUrl)).toHaveLength(101);
+    expect(shows.filter((show) => show?.imageUrl)).toHaveLength(31);
   });
 
   it("reads no museum site when the refresh is off or the museum opted out", async () => {

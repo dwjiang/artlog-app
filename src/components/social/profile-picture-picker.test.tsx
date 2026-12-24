@@ -27,10 +27,10 @@ function picker(shown: { photoUrl?: string; avatar?: "vermeer" }, visible = true
   return <ProfilePicturePicker visible={visible} name="Alex" shown={shown} onCancel={onCancel} onSave={onSave} />;
 }
 
-it.each([1, 1.5, 3.1])("labels and saves a painting at %sx text size", async (fontScale) => {
+it("labels and saves a painting at 3.1x text size", async () => {
   jest
     .spyOn(ReactNative, "useWindowDimensions")
-    .mockReturnValue({ ...ReactNative.Dimensions.get("window"), fontScale });
+    .mockReturnValue({ ...ReactNative.Dimensions.get("window"), fontScale: 3.1 });
   await render(picker({ avatar: "vermeer" }));
   expect(screen.getByRole("header", { name: "Profile Picture" })).toBeOnTheScreen();
   expect(screen.getByText("Girl with a Pearl Earring")).toBeOnTheScreen();

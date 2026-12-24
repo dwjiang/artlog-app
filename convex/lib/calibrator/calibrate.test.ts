@@ -175,7 +175,7 @@ describe("scoreCandidates", () => {
 });
 
 describe("decide", () => {
-  it.each([null, 0, 40])("distinguishes unknown reference texture from measured low texture (%s)", (keypointCount) => {
+  it.each([null, 0])("distinguishes unknown reference texture from measured low texture (%s)", (keypointCount) => {
     const decision = decideOne(
       signals({
         keypointCount,

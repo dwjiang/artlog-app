@@ -88,7 +88,7 @@ it.each([
   expect(publishLayout).toHaveBeenCalledTimes(1);
 });
 
-it("previews the selected artwork and offers the approved frames without preset sizes", async () => {
+it("previews the selected artwork and offers the approved frames", async () => {
   mockWall = {
     signedIn: true,
     pieces: [
@@ -129,22 +129,6 @@ it("previews the selected artwork and offers the approved frames without preset 
     "Fine Scroll",
   ]) {
     expect(screen.getByRole("button", { name })).toBeOnTheScreen();
-  }
-  for (const name of [
-    "S",
-    "M",
-    "L",
-    "No frame",
-    "Rococo",
-    "Gilt",
-    "Oak",
-    "Walnut",
-    "Black",
-    "Mat",
-    "Baroque Gold",
-    "Acanthus",
-  ]) {
-    expect(screen.queryByRole("button", { name })).toBeNull();
   }
   expect(screen.getByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
 });

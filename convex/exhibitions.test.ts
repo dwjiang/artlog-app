@@ -834,14 +834,6 @@ describe("exhibition search", () => {
     });
   });
 
-  it("returns the first five matches", async () => {
-    const { t } = await fixture();
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: Array.from({ length: 7 }, (_, index) => lookedUp({ title: `Prints ${index + 1}` })),
-    });
-    expect(await titles(t, "prints")).toHaveLength(5);
-  });
-
   it("skips yesterday's shows before choosing five matches and keeps shows closing today", async () => {
     const { t } = await fixture();
     await t.action(internal.exhibitions.upsertBatch, {

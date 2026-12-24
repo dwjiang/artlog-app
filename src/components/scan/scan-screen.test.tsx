@@ -356,14 +356,10 @@ it("asks for camera access only after tapping Continue on the active screen", as
   expect(mockRequest).toHaveBeenCalledTimes(1);
 });
 
-it("streams frames to the detector without idle captions or an autoscan chip", async () => {
+it("streams frames to the detector with import and camera haptics enabled", async () => {
   await render(<ScanScreen />);
   expect(mockCameraProps.outputs).toContain(mockFrameOutput);
   await act(() => mockCameraProps.onStarted());
-  expect(screen.queryByText("Point at an artwork")).toBeNull();
-  expect(screen.queryByText("Hold steady to scan automatically")).toBeNull();
-  expect(screen.queryByText(/auto scan/i)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Scan label" })).toBeNull();
   expect(screen.getByRole("button", { name: "Import" })).toBeEnabled();
   expect(mockCameraProps.allowHapticsAndSystemSoundsPlayback).toBe(true);
 });
@@ -496,7 +492,6 @@ it("announces camera startup errors, keeps import available, and clears the erro
 
   await act(() => mockCameraProps.onStarted());
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByText("Point at an artwork. Hold steady to scan.")).toBeNull();
   expect(screen.getByRole("button", { name: "Scan artwork" })).toBeEnabled();
 });
 

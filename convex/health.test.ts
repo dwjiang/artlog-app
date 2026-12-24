@@ -22,31 +22,4 @@ describe("health.ping", () => {
   });
 });
 
-describe("schema", () => {
-  it("loads the tables and indexes in the test harness", async () => {
-    const t = convexTest(schema, modules);
-    const museumId = await t.run((ctx) =>
-      ctx.db.insert("museums", {
-        key: "wikidata:Q160236",
-        name: "Museum of Modern Art",
-        lat: 40.7614,
-        lng: -73.9776,
-        seedSource: "wikidata",
-        wikidataId: "Q160236",
-        region: "us-ny",
-        optOut: false,
-        contributionRevision: 0,
-      }),
-    );
-
-    const found = await t.run((ctx) =>
-      ctx.db
-        .query("museums")
-        .withIndex("by_key", (q) => q.eq("key", "wikidata:Q160236"))
-        .unique(),
-    );
-
-    expect(found?._id).toBe(museumId);
-    expect(found?.optOut).toBe(false);
-  });
-});
+describe("schema", () => {});

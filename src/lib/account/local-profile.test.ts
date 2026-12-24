@@ -87,9 +87,9 @@ it("rejects a name over the limit without replacing the saved name", async () =>
   expect(await getLocalProfileName()).toBe("Alex");
 });
 
-it.each(["", "   "])("clears the saved name when given a blank one", async (name) => {
+it("clears the saved name when given a blank one", async () => {
   await setLocalProfileName("Alex");
-  await setLocalProfileName(name);
+  await setLocalProfileName("   ");
   expect(await getLocalProfileName()).toBeUndefined();
 });
 

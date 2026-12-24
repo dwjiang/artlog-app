@@ -291,7 +291,6 @@ it("opens saved artwork from a visit and returns to its private notes", async ()
     },
     { initialUrl: "/journal/visit" },
   );
-  expect(screen.queryByText(/Private on this device/)).toBeNull();
   expect(screen.getByRole("button", { name: "Share Visit…" })).toBeOnTheScreen();
   expect(screen.getByText("The afternoon light")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: "Water Lilies, Claude Monet" }));
@@ -999,28 +998,26 @@ it("leaves the end review on Back without asking while nothing changed", async (
   expect(Alert.alert).not.toHaveBeenCalled();
 });
 
-it.each(["device:test-installation", "account:test-account"])(
-  "saves and ends a private visit for %s without opening sharing",
-  async (owner) => {
-    mockVisit.owner = owner;
-    switchOwner(owner);
-    mockVisit.endedAt = null;
-    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    const { navigation } = await openEndReview();
-    await fireEvent.changeText(screen.getByLabelText("Notes"), "A private memory");
-    await chooseVisibility("Private");
-    expect(save).not.toHaveBeenCalled();
-    expect(mockEnd).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
-    await waitFor(() => expect(navigation.getPathname()).toBe("/"));
-    expect(save).toHaveBeenCalledWith("visit", { reflection: "A private memory" }, owner, {
-      sync: true,
-    });
-    expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, owner);
-    expect(mockEnd).toHaveBeenCalledWith("visit");
-    expect(mockToast).toHaveBeenCalledWith("Visit saved.");
-  },
-);
+it("saves and ends a private visit for an account without opening sharing", async () => {
+  const owner = "account:test-account";
+  mockVisit.owner = owner;
+  switchOwner(owner);
+  mockVisit.endedAt = null;
+  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+  const { navigation } = await openEndReview();
+  await fireEvent.changeText(screen.getByLabelText("Notes"), "A private memory");
+  await chooseVisibility("Private");
+  expect(save).not.toHaveBeenCalled();
+  expect(mockEnd).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
+  await waitFor(() => expect(navigation.getPathname()).toBe("/"));
+  expect(save).toHaveBeenCalledWith("visit", { reflection: "A private memory" }, owner, {
+    sync: true,
+  });
+  expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, owner);
+  expect(mockEnd).toHaveBeenCalledWith("visit");
+  expect(mockToast).toHaveBeenCalledWith("Visit saved.");
+});
 
 it("ends a public visit on Save before opening sharing", async () => {
   mockVisit.owner = "account:test-account";

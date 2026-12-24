@@ -47,13 +47,9 @@ it("reveals the image when loaded and removes the ghost after failure", async ()
   expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
 });
 
-it("sizes eligible catalog images by dimensions and allows normal caching", async () => {
+it("allows normal caching of eligible catalog images", async () => {
   await render(<DisplayMedia media={catalog} label="Saved title" width={200} />);
-  expect(screen.getByRole("image", { name: "Saved title" })).toHaveStyle({
-    width: 200,
-    height: 100,
-  });
-  expect(screen.getByRole("image").props.cachePolicy).toBe("memory-disk");
+  expect(screen.getByRole("image", { name: "Saved title" }).props.cachePolicy).toBe("memory-disk");
 });
 
 it("serves derivatives through the context route from memory only", async () => {

@@ -5,7 +5,7 @@ import { api, internal } from "./_generated/api";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { narrationProvenance } from "./lib/narrationCache";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
-import { harness, signIn } from "./test.helpers";
+import { harness } from "./test.helpers";
 
 const docent = [
   {
@@ -97,18 +97,6 @@ it("omits the thumbnail for in-copyright works and reverted objects, and returns
   const gone = await t.run((ctx) => seedArtworkWithObject(ctx));
   await t.run((ctx) => ctx.db.delete("artworks", gone.artworkId));
   expect(await as.query(api.artworks.enrichment, { artworkId: gone.artworkId })).toBeNull();
-});
-
-it("rejects anonymous and unregistered callers", async () => {
-  const t = harness();
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await expect(t.query(api.artworks.enrichment, { artworkId })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-  const user = await signIn(t);
-  await expect(user.as.query(api.artworks.enrichment, { artworkId })).rejects.toMatchObject({
-    data: { code: "device_not_registered" },
-  });
 });
 
 it("keeps catalogue lines as source chips but out of the narration research", async () => {

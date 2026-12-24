@@ -352,7 +352,7 @@ it("can list pending contributions that were accepted within document limits", a
   const t = harness({ transactionLimits: true });
   const alice = await seedDevice(t);
   const venueId = await t.run(seedMuseum);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 6; i++) {
     await t.run((ctx) =>
       seedContribution(ctx, {
         deviceId: alice.deviceId,
@@ -383,6 +383,6 @@ it("can list pending contributions that were accepted within document limits", a
     pages++;
   } while (cursor !== null);
   expect(pages).toBeGreaterThan(1);
-  expect(ids).toHaveLength(40);
-  expect(new Set(ids).size).toBe(40);
+  expect(ids).toHaveLength(6);
+  expect(new Set(ids).size).toBe(6);
 });

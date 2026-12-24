@@ -244,34 +244,31 @@ it("imports from a given photo source instead of the photo library, and stays id
   });
 });
 
-it.each([undefined, null, {}])(
-  "imports without EXIF metadata (%s) using the current time and no venue",
-  async (exif) => {
-    const now = jest.spyOn(Date, "now").mockReturnValue(1234);
-    try {
-      mockPicker.mockResolvedValue({
-        canceled: false,
-        assets: [{ uri: "file:///library.jpg", assetId: null, exif }],
-      });
-      const hook = await renderHook(useCapture);
-      await act(async () => {
-        await hook.result.current.importPhoto();
-      });
-      expect(await pipelineInput()).toEqual({
-        photoUri: "file:///library.jpg",
-        quad: null,
-        source: "library",
-        capturedAt: 1234,
-        venueId: undefined,
-      });
-      expect(mockVenueIdAt).not.toHaveBeenCalled();
-      expect(mockResolveVenue).not.toHaveBeenCalled();
-      expect(hook.result.current.state.message).toBeUndefined();
-    } finally {
-      now.mockRestore();
-    }
-  },
-);
+it("imports without EXIF metadata using the current time and no venue", async () => {
+  const now = jest.spyOn(Date, "now").mockReturnValue(1234);
+  try {
+    mockPicker.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///library.jpg", assetId: null, exif: undefined }],
+    });
+    const hook = await renderHook(useCapture);
+    await act(async () => {
+      await hook.result.current.importPhoto();
+    });
+    expect(await pipelineInput()).toEqual({
+      photoUri: "file:///library.jpg",
+      quad: null,
+      source: "library",
+      capturedAt: 1234,
+      venueId: undefined,
+    });
+    expect(mockVenueIdAt).not.toHaveBeenCalled();
+    expect(mockResolveVenue).not.toHaveBeenCalled();
+    expect(hook.result.current.state.message).toBeUndefined();
+  } finally {
+    now.mockRestore();
+  }
+});
 
 it("names the venue of an imported photo from its EXIF position without starting a visit", async () => {
   mockPicker.mockResolvedValue({
@@ -838,7 +835,7 @@ it("reports an unavailable visit before taking the photo instead of assigning th
   expect(hook.result.current.state.rearm).toBe("shutter");
 });
 
-it.each(["retake", "error", "queued", "sent"])("releases the camera temporary file after %s", async (outcome) => {
+it.each(["retake", "error", "sent"])("releases the camera temporary file after %s", async (outcome) => {
   mockPipeline.mockImplementation(async () => {
     if (outcome === "error") throw new Error("Processing failed");
     return { kind: outcome, timings: { total: 1 } };

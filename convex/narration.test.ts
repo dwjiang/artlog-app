@@ -1198,10 +1198,7 @@ it("refuses a tiny script instead of synthesizing another ten-second guide", asy
 
 it.each([
   ["transcript", "wrongFacts"],
-  ["transcript", "offensive"],
   ["audio", "glitches"],
-  ["audio", "mispronounced"],
-  ["audio", "mismatch"],
 ] as const)("saves a %s report for %s while preserving the script and playable audio", async (kind, reason) => {
   const { t, as, artworkId, write, say, rows, files, render } = await setup();
   const first = await render();

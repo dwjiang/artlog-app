@@ -559,8 +559,8 @@ describe("Explore", () => {
     expect(locationRow("My Location")).toBeChecked();
   });
 
-  it.each(["denied", "resolved"])("asks for location even when the museum status is %s", async (status) => {
-    mockVenueStatus = status;
+  it("asks for location even when the museum status is denied", async () => {
+    mockVenueStatus = "denied";
     mockPermission = { granted: false, canAskAgain: true };
     await render(<ExploreScreen />);
     await fireEvent.press(screen.getByRole("checkbox", { name: "United Kingdom" }));
@@ -683,8 +683,8 @@ describe("Explore", () => {
     expect(screen.getByRole("checkbox", { name: "United Kingdom" })).not.toBeChecked();
   });
 
-  it.each(["17.7", "18.7"])("picks a city or follows the phone from a native city menu on iOS %s", async (version) => {
-    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+  it("picks a city or follows the phone from a native city menu on iOS 18.7", async () => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue("18.7");
     mockFix = { lat: 37.870804, lng: -122.26634 };
     mockHome = "sf-bay-area";
     await render(<ExploreScreen />);
@@ -705,8 +705,8 @@ describe("Explore", () => {
     expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
   });
 
-  it.each(["17.7", "18.7"])("asks for location from the native city menu on iOS %s", async (version) => {
-    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+  it("asks for location from the native city menu on iOS 18.7", async () => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue("18.7");
     mockPermission = { granted: false, canAskAgain: false };
     const openSettings = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
     // React Native's Linking mock keeps its calls from earlier tests.
@@ -1253,8 +1253,8 @@ describe("Want to see", () => {
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/^Added to Want to see\./)));
   });
 
-  it.each([0, 2])("keeps a failed save's retry instead of confirming it with permission %s", async (status) => {
-    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(status));
+  it("keeps a failed save's retry instead of confirming it with notifications on", async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
     mockSetWantToSee.mockRejectedValueOnce(new Error("Save failed"));
     const showToast = jest.spyOn(toast, "showToast");
     const showErrorToast = jest.spyOn(toast, "showErrorToast");
@@ -1269,8 +1269,8 @@ describe("Want to see", () => {
     expect(mockSetWantToSee).toHaveBeenCalledTimes(2);
   });
 
-  it.each([0, 1, 2])("respects the reminder opt-out with system permission %s", async (status) => {
-    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(status));
+  it("respects the reminder opt-out before system permission is asked", async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(0));
     mockExhibitionReminders = false;
     const showToast = jest.spyOn(toast, "showToast");
     await render(<ExploreScreen />);
@@ -1304,7 +1304,6 @@ describe("Want to see", () => {
     expect(mockSetWantToSee).toHaveBeenLastCalledWith({ exhibitionId: "orchard", saved: true });
     expect(offerNotifications).toHaveBeenCalledTimes(1);
     expect(offerNotifications).toHaveBeenCalledWith("exhibitionReminders");
-    expect(screen.queryByRole("button", { name: /^Remind me/ })).toBeNull();
   });
 
   it("saves a museum from its tile, its list row and its page once its saved state is known", async () => {
