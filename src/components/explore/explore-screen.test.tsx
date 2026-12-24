@@ -8,6 +8,7 @@ import { offerNotifications } from "@/lib/notifications/offer";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import * as toast from "@/lib/ui/toast";
 import type { VenueRow } from "@/lib/venue/resolve";
+import { forgetMuseumPhotos } from "@/lib/venue/use-museum-photo";
 
 import { bayArea, centralCalifornia, regions, SAN_JOSE, SF_MOMA } from "./__fixtures__/catalog";
 import { EXHIBITION_CARD_WIDTH } from "./exhibition-card";
@@ -313,6 +314,7 @@ beforeEach(() => {
   mockCached = new Map();
   mockNewReadsPending = false;
   mockMuseumPhotos = new Map();
+  forgetMuseumPhotos();
   mockOpenLookAround.mockClear();
   chooseCity(undefined);
 });
