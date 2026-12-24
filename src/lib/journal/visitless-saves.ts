@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 
@@ -8,6 +7,7 @@ import { recoverArtworkVisits, selectArtworkEncounters } from "@/db/repos/artwor
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { setSetting } from "@/db/repos/settings";
 import { settings, type ArtworkEncounter, type SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import type { SavedCaptureContext } from "@/lib/capture/completion";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";

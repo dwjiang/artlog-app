@@ -45,7 +45,7 @@ jest.mock("@/db/repos/artwork-album", () => ({
   unlinkArtworkVisit: jest.fn(),
 }));
 jest.mock("@/db/repos/visits", () => ({ listVisits: () => "visits" }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: string) => ({
     data: query === "photos" ? mockPhotos : [],
     updatedAt: mockPhotosUpdatedAt,

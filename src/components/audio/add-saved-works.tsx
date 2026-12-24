@@ -1,5 +1,4 @@
 import { useConvex } from "convex/react";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 
@@ -8,6 +7,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { useListening } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";

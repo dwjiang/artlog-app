@@ -6,7 +6,7 @@ import { useVisitWorks } from "./use-visit-works";
 import { useVisits } from "./use-visits";
 
 const mockReads: Record<string, { data: unknown[]; updatedAt?: Date; error?: Error }> = {};
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: string) => mockReads[query],
 }));
 jest.mock("@/db/repos/artwork-album", () => ({

@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect } from "react";
 
 import { db } from "@/db/client";
 import { settings, type Visit } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { reportError } from "@/lib/observability";
 
 export const seenVisitsKey = (owner: string) => `seenVisits:${owner}`;

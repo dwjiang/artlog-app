@@ -38,7 +38,7 @@ jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
   router: { back: () => mockBack(), push: jest.fn() },
 }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => mockQuery }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => mockQuery }));
 jest.mock("@/db/repos/visits", () => ({
   listVisits: jest.fn(),
   getVisit: jest.fn(),

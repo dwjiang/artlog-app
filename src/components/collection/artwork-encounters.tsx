@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { router } from "expo-router";
 import { useEffect, type ReactNode } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -10,6 +9,7 @@ import { Gallery } from "@/constants/theme";
 import { selectArtworkEncounters, selectArtworkPhotos, unlinkArtworkVisit } from "@/db/repos/artwork-album";
 import { listVisits } from "@/db/repos/visits";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { formatVisitDate } from "@/lib/journal/history";
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";

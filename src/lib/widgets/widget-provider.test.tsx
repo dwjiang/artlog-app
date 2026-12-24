@@ -68,7 +68,9 @@ function openScreen() {
 
 function failNextRead() {
   const query = savedWorks.listSavedWorks();
-  jest.spyOn(query, "execute").mockRejectedValueOnce(new Error("Local read failed"));
+  jest.spyOn(query, "prepare").mockImplementationOnce(() => {
+    throw new Error("Local read failed");
+  });
   jest.spyOn(savedWorks, "listSavedWorks").mockReturnValueOnce(query);
 }
 

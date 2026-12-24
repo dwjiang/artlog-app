@@ -6,7 +6,7 @@ import { scheduleRemoval, usePendingRemovals } from "./pending-removals";
 import { useCollectionData } from "./use-collection-data";
 
 const mockReads: Record<string, { data: unknown[]; updatedAt?: Date; error?: Error }> = {};
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: string) => mockReads[query],
 }));
 jest.mock("@/db/repos/artwork-album", () => ({

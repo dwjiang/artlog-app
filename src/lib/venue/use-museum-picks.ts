@@ -1,10 +1,10 @@
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 
 import { listSavedArtworkIds } from "@/db/repos/saved-works";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { nextLocalMidnight } from "@/lib/journal/visit-date";
 import { reportError } from "@/lib/observability";
