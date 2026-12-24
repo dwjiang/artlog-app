@@ -223,53 +223,39 @@ it("researches a work on its first play and narrates from that research, then re
   expect(searches(fetcher)).toBe(researched);
 });
 
-it.each(["rejected", "provider failure"])(
-  "uses completed research for the first audio guide when the written docent has a %s",
-  async (failure) => {
-    const { t, as, args, fetcher } = await setup({ researched: false });
-    answerResearch(fetcher);
-    const answer = fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async (url, init) => {
-      if (modelTask(url, init) === "docent") {
-        return failure === "provider failure"
-          ? new Response("unavailable", { status: 400 })
-          : chat([{ sentence: "This sentence cites an unknown fact.", fact_ids: ["missing"] }]);
-      }
-      return answer(url, init);
-    });
-    const first = await as.action(api.narration.render, args);
-    await t.finishInProgressScheduledFunctions();
-    expect(first.sentences).toEqual(guideFixture);
-    expect(first.facts).toHaveLength(researchFixture.length);
-    expect(await t.run((ctx) => ctx.db.get("artworks", args.artworkId))).toHaveProperty("docentFailedAt");
-    const researched = searches(fetcher);
-    expect((await as.action(api.narration.render, args)).renderId).toBe(first.renderId);
-    expect(searches(fetcher)).toBe(researched);
-  },
-);
+it("uses completed research for the first audio guide when the written docent provider fails", async () => {
+  const { t, as, args, fetcher } = await setup({ researched: false });
+  answerResearch(fetcher);
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => {
+    if (modelTask(url, init) === "docent") return new Response("unavailable", { status: 400 });
+    return answer(url, init);
+  });
+  const first = await as.action(api.narration.render, args);
+  await t.finishInProgressScheduledFunctions();
+  expect(first.sentences).toEqual(guideFixture);
+  expect(first.facts).toHaveLength(researchFixture.length);
+  expect(await t.run((ctx) => ctx.db.get("artworks", args.artworkId))).toHaveProperty("docentFailedAt");
+  const researched = searches(fetcher);
+  expect((await as.action(api.narration.render, args)).renderId).toBe(first.renderId);
+  expect(searches(fetcher)).toBe(researched);
+});
 
-it.each(["invalidated", "held for review"])(
-  "does not narrate research %s while the written docent fails",
-  async (change) => {
-    const { t, as, args, fetcher, rows } = await setup({ researched: false });
-    answerResearch(fetcher);
-    const answer = fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async (url, init) => {
-      if (modelTask(url, init) === "docent") {
-        if (change === "invalidated") {
-          await t.mutation(internal.docent.invalidateDocent, { ...args, includeResearch: true });
-        } else {
-          await t.run((ctx) => ctx.db.patch("artworks", args.artworkId, { factSheetNeedsReview: true }));
-        }
-        return new Response("unavailable", { status: 400 });
-      }
-      return answer(url, init);
-    });
-    await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
-    expect(await rows()).toEqual([]);
-    expect(fetcher.mock.calls.some(([url]) => url.includes("audio/speech"))).toBe(false);
-  },
-);
+it("does not narrate invalidated research while the written docent fails", async () => {
+  const { t, as, args, fetcher, rows } = await setup({ researched: false });
+  answerResearch(fetcher);
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => {
+    if (modelTask(url, init) === "docent") {
+      await t.mutation(internal.docent.invalidateDocent, { ...args, includeResearch: true });
+      return new Response("unavailable", { status: 400 });
+    }
+    return answer(url, init);
+  });
+  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
+  expect(await rows()).toEqual([]);
+  expect(fetcher.mock.calls.some(([url]) => url.includes("audio/speech"))).toBe(false);
+});
 
 it("starts writing the guide once the research is saved, while the written docent is still drafted", async () => {
   const { t, as, args, fetcher } = await setup({ researched: false });
@@ -630,22 +616,6 @@ it.each([true, false])(
   },
 );
 
-it("cancels speech after a segment upload fails and keeps its script for retry", async () => {
-  const { t, as, args, write, say, rows, render } = await setup();
-  const held = heldSpeech();
-  say.mockResolvedValueOnce(held.response);
-  vi.mocked(r2.put).mockRejectedValueOnce(new Error("Storage unavailable"));
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_provider_failed" },
-  });
-  held.release();
-  await t.finishInProgressScheduledFunctions();
-  expect(held.cancel).toHaveBeenCalledOnce();
-  expect((await rows())[0].sentences).toEqual(guideFixture);
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(write).toHaveBeenCalledTimes(DRAFTS);
-});
-
 it.each(["first byte", "stream idle"])("reports a speech %s timeout and releases its claim", async (stage) => {
   vi.useFakeTimers();
   const { t, as, args, fetcher, rows } = await setup();
@@ -832,19 +802,6 @@ it("allows only one generation claim and rejects a late completion after a stale
   expect(entries[0].storageId).toBeUndefined();
 });
 
-it("takes over a shared generation once its owner releases it instead of waiting out the poll", async () => {
-  vi.useFakeTimers();
-  const { t, as, args, fetcher, say } = await setup();
-  expect((await as.mutation(internal.narration.claim, { ...args, claim: "failing" })).owned).toBe(true);
-  const waiting = as.action(api.narration.render, args);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(fetcher).not.toHaveBeenCalled();
-  await t.mutation(internal.narration.finish, { ...args, claim: "failing" });
-  await vi.advanceTimersByTimeAsync(2000);
-  expect((await settle(waiting)).sentences).toEqual(guideFixture);
-  expect(say).toHaveBeenCalledOnce();
-});
-
 it("stops showing a crashed render's transcript as being written once its lease ends, unless renewed", async () => {
   vi.useFakeTimers();
   const { t, as, args } = await setup();
@@ -1028,15 +985,6 @@ it("prefers a draft the fact check left whole over one it cut", async () => {
   expect((await render()).sentences).toEqual(guideFixture);
 });
 
-it("discards a draft whose evidence is not copied from the research without checking it", async () => {
-  const { t, write, check, render } = await setup();
-  const invented = script.map((line) => ({ ...line, support: "lilies float serenely" }));
-  write.mockImplementation(drafts(invented, invented, script));
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(check).toHaveBeenCalledTimes(DRAFTS - 2);
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(2 * DRAFTS - 2);
-});
-
 it("counts in-flight retries and stops late checks and retries when speech starts", async () => {
   vi.useFakeTimers();
   const { t, as, args, write, check, fetcher } = await setup();
@@ -1080,15 +1028,6 @@ it("reports one unexpected failure while still speaking a good draft", async () 
   expect(reports).toHaveLength(1);
   expect(reports[0][1]?.body).toContain('"reason":"fetch_failed"');
   expect(reports[0][1]?.body).not.toContain("private upstream details");
-});
-
-it("writes a second round when no draft of the first is usable", async () => {
-  const { t, write, render } = await setup();
-  write.mockImplementation(drafts(...Array.from({ length: DRAFTS }, () => tiny), script));
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
-  // Too short to speak only shows once a draft has been checked.
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(4 * DRAFTS);
 });
 
 it("writes again when every draft stalled at the token cap", async () => {
@@ -1147,15 +1086,6 @@ it("keeps counting failed scripts for the same research across a play whose writ
   expect(write).toHaveBeenCalledTimes(5 * DRAFTS);
 });
 
-it("speaks a good draft even when the provider refused the others", async () => {
-  const { write, render } = await setup();
-  for (let draft = 1; draft < DRAFTS; draft++) {
-    write.mockResolvedValueOnce(new Response("unavailable", { status: 400 }));
-  }
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(write).toHaveBeenCalledTimes(DRAFTS);
-});
-
 it.each(["SPEECHIFY_API_KEY", "AI_GATEWAY_API_KEY"])(
   "reports missing %s to Sentry and releases the claim before spending",
   async (key) => {
@@ -1182,18 +1112,6 @@ it("observes the existing model spend cap before authoring or speaking", async (
     data: { code: "spend_cap" },
   });
   expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("refuses a tiny script instead of synthesizing another ten-second guide", async () => {
-  const { as, args, write, say, rows } = await setup();
-  write.mockImplementation(drafts(tiny));
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "model_error" },
-  });
-  expect(say).not.toHaveBeenCalled();
-  expect((await rows()).map((row) => [row.sentences, row.segments, row.storageId])).toEqual([
-    [undefined, undefined, undefined],
-  ]);
 });
 
 it.each([

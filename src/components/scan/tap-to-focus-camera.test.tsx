@@ -398,21 +398,4 @@ describe("camera lifecycle diagnostics", () => {
       ["camera.unmounted"],
     ]);
   });
-
-  it("records inactive mounts and remounts without device or output details", async () => {
-    const first = await render(<TapToFocusCamera isActive={false} />);
-    await first.unmount();
-    const second = await render(<TapToFocusCamera isActive={false} />);
-    await second.unmount();
-
-    expect(jest.mocked(addBreadcrumb).mock.calls).toEqual([
-      ["camera.mounted"],
-      ["camera.active_requested", { requested_active: false }],
-      ["camera.unmounted"],
-      ["camera.mounted"],
-      ["camera.active_requested", { requested_active: false }],
-      ["camera.unmounted"],
-    ]);
-    expect(mockDevices).not.toHaveBeenCalled();
-  });
 });

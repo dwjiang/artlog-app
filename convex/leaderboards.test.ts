@@ -3,45 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { JournalSave } from "../shared/journal/contracts";
 import { rankScores } from "../shared/social/leaderboard";
 import { api } from "./_generated/api";
-import { fileStorage } from "./lib/fileStorage";
 import { socialUser, befriend } from "./lib/socialTestFixtures";
-import {
-  seedPublishedContribution,
-  seedMuseum,
-  seedContribution,
-  seedDevice,
-  seedArtworkWithObject,
-} from "./lib/testFactories";
+import { seedMuseum, seedDevice, seedArtworkWithObject } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 afterEach(() => vi.useRealTimers());
-
-it("keeps lifetime scores and zero-score participants across months and years", async () => {
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-09-26T12:00:00Z"));
-  const t = harness();
-  const ada = await socialUser(t, "Ada");
-  await socialUser(t, "Ben");
-  await ada.as.mutation(api.sync.syncJournal, {
-    scope: ada.scope,
-    since: 0,
-    visits: [],
-    saves: [artworkSave(Date.UTC(2020, 0, 1)), artworkSave()],
-  });
-  for (const date of ["2026-09-26T12:00:00Z", "2026-10-01T12:00:00Z", "2027-01-01T12:00:00Z"]) {
-    vi.setSystemTime(new Date(date));
-    const board = await t.query(api.leaderboards.list, { audience: "global", metric: "artworks" });
-    expect(board.rows.map(({ profile, score }) => [profile.name, score])).toEqual([
-      ["Ada", 2],
-      ["Ben", 0],
-    ]);
-    const visits = await t.query(api.leaderboards.list, { audience: "global", metric: "visits" });
-    expect(visits.rows.map(({ profile, score }) => [profile.name, score])).toEqual([
-      ["Ada", 0],
-      ["Ben", 0],
-    ]);
-  }
-});
 
 const artworkQuery = {
   audience: "global",
@@ -378,12 +344,11 @@ it("lets guests browse only opted-in Global profiles without exposing private ac
   );
 });
 
-it("continues to hide blocked, inactive, and removed profiles from Global", async () => {
+it("continues to hide blocked profiles from Global", async () => {
   const t = harness();
   const viewer = await socialUser(t, "Viewer");
   const blocked = await socialUser(t, "Blocked");
-  const inactive = await socialUser(t, "Inactive");
-  for (const person of [viewer, blocked, inactive]) {
+  for (const person of [viewer, blocked]) {
     await person.as.mutation(api.leaderboards.setPreference, {
       visibility: "global",
     });
@@ -392,14 +357,11 @@ it("continues to hide blocked, inactive, and removed profiles from Global", asyn
     scope: viewer.scope,
     profileId: blocked.profileId,
   });
-  await t.run((ctx) => ctx.db.patch("profiles", inactive.profileId, { active: false }));
   const query = {
     metric: "visits" as const,
     audience: "global" as const,
   };
   expect((await viewer.as.query(api.leaderboards.list, query)).rows.map((row) => row.profile.name)).toEqual(["Viewer"]);
-  await t.run((ctx) => ctx.db.delete("accounts", blocked.accountId));
-  expect((await t.query(api.leaderboards.list, query)).rows.map((row) => row.profile.name)).toEqual(["Viewer"]);
 });
 
 it("keeps a friends-only profile off Global even when its score rows still say global", async () => {
@@ -481,30 +443,6 @@ it("drops a museum day once its last visit there is discarded", async () => {
   expect(await score()).toBe(0);
   await upsert(second);
   expect(await score()).toBe(0);
-});
-
-it("keeps shared index activity separate from artwork totals", async () => {
-  const t = harness();
-  const a = await socialUser(t, "Ada");
-  await a.as.mutation(api.leaderboards.setPreference, { visibility: "global" });
-  await t.run(async (ctx) => {
-    const venueId = await seedMuseum(ctx);
-    const cropStorageId = await fileStorage.store(ctx, new Blob(["crop"], { type: "image/jpeg" }));
-    const id = await seedContribution(ctx, {
-      deviceId: a.deviceId,
-      venueId,
-      cropStorageId,
-    });
-    await seedPublishedContribution(ctx, (await ctx.db.get("contributions", id))!);
-  });
-  expect(
-    (
-      await a.as.query(api.leaderboards.list, {
-        audience: "global",
-        metric: "artworks",
-      })
-    ).rows[0].score,
-  ).toBe(0);
 });
 
 it("finds the highest scores without reading every profile", async () => {

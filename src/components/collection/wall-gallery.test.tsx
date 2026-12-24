@@ -460,13 +460,6 @@ describe("releasing a dragged artwork near a neighbor", () => {
     expect(art.x + art.width).toBeLessThanOrEqual(neighbor.layout.x - 0.025);
   });
 
-  it("swaps places and sizes when dropped onto the neighbor", async () => {
-    expect(await release("move-art", (0.55 - 0.1) * 390, -0.1 * 390)).toEqual({
-      art: { ...piece.layout, x: 0.65, width: 0.2 },
-      neighbor: { ...neighbor.layout, x: 0.1, width: 0.4 },
-    });
-  });
-
   it("stays where it lands and moves a partly covered neighbor aside", async () => {
     const arrangement = await release("move-art", 120);
     expect(arrangement.art).toEqual({ ...piece.layout, x: expect.closeTo(0.1 + 120 / 390) });

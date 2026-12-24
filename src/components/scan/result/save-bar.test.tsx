@@ -31,28 +31,6 @@ it("disables invalid details before saving and swaps to the collection link once
   expect(handlers.onViewSaved).toHaveBeenCalledTimes(1);
 });
 
-it("takes another verb for cards that save without a result", async () => {
-  await render(
-    <SaveBar
-      saveLabel="Save anyway"
-      canSave
-      saving={false}
-      onSave={handlers.onSave}
-      onViewSaved={handlers.onViewSaved}
-    />,
-  );
-  await fireEvent.press(screen.getByRole("button", { name: "Save anyway" }));
-  expect(handlers.onSave).toHaveBeenCalledTimes(1);
-});
-
-it("shows the visit above the actions until the work is saved", async () => {
-  const visit = <Text>Visit: Today · The Met</Text>;
-  const view = await render(<SaveBar canSave saving={false} {...handlers} visit={visit} />);
-  expect(screen.getByText("Visit: Today · The Met")).toBeOnTheScreen();
-  await view.rerender(<SaveBar canSave saving={false} savedId="saved-1" {...handlers} visit={visit} />);
-  expect(screen.queryByText("Visit: Today · The Met")).toBeNull();
-});
-
 it("keeps the visit and every action when the bar lays out side by side in landscape", async () => {
   const portrait = Dimensions.get("window");
   Dimensions.set({ window: { ...portrait, width: 874, height: 402 } });

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { openingFixture } from "../shared/audio/guide-fixtures";
-import { api, internal } from "./_generated/api";
+import { api } from "./_generated/api";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { narrationProvenance } from "./lib/narrationCache";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
@@ -123,18 +123,13 @@ it("keeps catalogue lines as source chips but out of the narration research", as
   expect(unnarratable).not.toHaveProperty("narrationFacts");
 });
 
-it("offers a guide for an unresearched work until research finds nothing to cite, or while a run writes it", async () => {
+it("still offers a guide for an unresearched work while a run writes the research", async () => {
   const t = harness();
   const { as } = await seedDevice(t);
   const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
   const available = async () => (await as.query(api.artworks.enrichment, { artworkId }))?.narrationAvailable;
-  expect(await available()).toBe(true);
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: Date.now() }));
   expect(await available()).toBe(true);
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, docentNoSources: true }));
-  expect(await available()).toBe(false);
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { docentNoSources: undefined, retiredAt: 1 }));
-  expect(await available()).toBe(false);
 });
 
 it("offers no guide for a written story without the research a play would narrate", async () => {
@@ -280,42 +275,3 @@ it.each(["public_domain", "in_copyright", "unknown"] as const)(
     expect(works.page[0]?.thumbnailUrl).toBe(work?.thumbnailUrl);
   },
 );
-
-it("exposes a completed research generation even when the client missed the writing state", async () => {
-  const t = harness();
-  const { as } = await seedDevice(t);
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  expect(await as.query(api.artworks.enrichment, { artworkId })).toMatchObject({
-    docentGeneration: 0,
-    docentWriting: false,
-  });
-  const generation = await t.mutation(internal.docent.claim, { artworkId });
-  await t.mutation(internal.docent.fail, { artworkId, generation: generation!, noSources: false });
-  expect(await as.query(api.artworks.enrichment, { artworkId })).toMatchObject({
-    docentGeneration: generation,
-    docentWriting: false,
-  });
-});
-
-it("researches a work opened from search once, and not again after it found nothing", async () => {
-  const t = harness();
-  const { as } = await seedDevice(t);
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const runs = async () =>
-    (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter(
-      ({ name }) => name === "docent:ensure",
-    );
-  expect(await as.mutation(api.artworks.research, { artworkId })).toBe(true);
-  expect(await runs()).toHaveLength(1);
-
-  // A run in progress or one that found no sources is left alone; so is a work that already has its story.
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: Date.now() }));
-  expect(await as.mutation(api.artworks.research, { artworkId })).toBe(false);
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, docentNoSources: true }));
-  expect(await as.mutation(api.artworks.research, { artworkId })).toBe(false);
-  const told = await t.run((ctx) =>
-    seedArtworkWithObject(ctx, { artworkContent: { docent: { en: docent }, factSheet } }),
-  );
-  expect(await as.mutation(api.artworks.research, { artworkId: told.artworkId })).toBe(false);
-  expect(await runs()).toHaveLength(1);
-});

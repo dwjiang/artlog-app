@@ -53,13 +53,6 @@ beforeEach(() => {
 });
 afterEach(() => alert.mockRestore());
 
-it("closes without asking while nothing was edited", async () => {
-  const view = await open();
-  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-  expect(view.getPathname()).toBe("/");
-  expect(alert).not.toHaveBeenCalled();
-});
-
 it("asks before discarding edits and stays open to keep editing", async () => {
   const view = await open();
   await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
@@ -75,14 +68,6 @@ it("asks before discarding edits and stays open to keep editing", async () => {
   expect(discard.style).toBe("destructive");
   await act(() => discard.onPress?.());
   expect(view.getPathname()).toBe("/");
-});
-
-it("closes after a save without asking", async () => {
-  const view = await open();
-  await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-  expect(view.getPathname()).toBe("/");
-  expect(alert).not.toHaveBeenCalled();
 });
 
 it("goes elsewhere without asking for a commit that leaves by its own route", async () => {

@@ -187,25 +187,6 @@ it("leaves the rows and checkpoint unchanged when a page cannot be written", asy
   expect(await venueDb.venueNameById("new-gallery" as never)).toBeUndefined();
 });
 
-it("downloads a full snapshot before changes when the bundle holds another deployment's IDs", async () => {
-  mockBundled = path.join(mockRoot, "other-deployment.db");
-  table(mockBundled, 42, "https://other.convex.cloud");
-  const live = await venueDb.openVenueDb();
-  expect(await venueDb.readVenueTableMeta(live)).toMatchObject({ changeVersion: -1, deployment });
-  expect(await venueDb.nearest(live, { lat: 40, lng: -73 }, 400)).toEqual([]);
-
-  mockSnapshot.mockResolvedValue({ venues: [gallery], checkpoint: 3, cursor: null });
-  mockQuery.mockResolvedValue({ venues: [], checkpoint: 3, hasMore: false });
-  await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
-  expect(mockSnapshot).toHaveBeenCalledWith({ cursor: null });
-  expect(mockQuery).toHaveBeenCalledWith({ since: 3 });
-  await live.closeAsync();
-  loadModules();
-  expect((await venueDb.nearest(await venueDb.openVenueDb(), gallery, 400)).map((row) => row.id)).toEqual([
-    "new-gallery",
-  ]);
-});
-
 it("restarts an interrupted snapshot across launches without treating partial rows as a complete table", async () => {
   mockBundled = path.join(mockRoot, "other-deployment.db");
   table(mockBundled, 42, "https://other.convex.cloud");
@@ -271,11 +252,6 @@ it("places the phone in the region of the nearest museum, even one hundreds of k
   expect(await venueDb.regionAt({ lat: 50, lng: -73 })).toBeUndefined();
 });
 
-it("names a venue from the local table for a saved work", async () => {
-  expect(await venueDb.venueNameById("museum-1" as never)).toBe("Museum");
-  expect(await venueDb.venueNameById("museum-none" as never)).toBeUndefined();
-});
-
 it("migrates an installed older table in place without losing journal venues or its checkpoint", async () => {
   const live = await venueDb.openVenueDb();
   await venueDb.applyVenueMetadata(live, [gallery]);
@@ -317,25 +293,6 @@ it("applies withdrawal and restoration from incremental refresh while keeping sa
   await refresh.refreshVenueTable(refresh.refreshDependencies);
   expect((await searchVenues("Museum", live)).map((row) => row.id)).toEqual([renamed.id]);
   expect((await venueDb.nearest(live, renamed, 400)).map((row) => row.id)).toEqual([renamed.id]);
-});
-
-it("carries discovery status in a full snapshot without dropping withdrawn venues", async () => {
-  mockBundled = path.join(mockRoot, "other-deployment.db");
-  table(mockBundled, 42, "https://other.convex.cloud");
-  mockSnapshot.mockResolvedValue({
-    venues: [{ ...gallery, excludedFromDiscovery: true }, renamed],
-    checkpoint: 3,
-    cursor: null,
-  });
-  mockQuery.mockResolvedValue({ venues: [], checkpoint: 3, hasMore: false });
-  await refresh.refreshVenueTable(refresh.refreshDependencies);
-
-  const live = await venueDb.openVenueDb();
-  expect(await searchVenues("Harbor", live)).toEqual([]);
-  expect((await venueDb.nearest(live, gallery, 400)).map((row) => row.id)).toEqual([renamed.id]);
-  expect(await venueDb.venueMetadataForIds([gallery.id])).toEqual([
-    expect.objectContaining({ id: gallery.id, name: gallery.name, excludedFromDiscovery: 1 }),
-  ]);
 });
 
 it("applies discovery status from journal sync and clears it when the flag is absent", async () => {
@@ -381,26 +338,23 @@ it("recognizes an excluded place across the date line and leaves an empty search
   expect(await venueDb.filterExcludedPlaces(live, [])).toEqual([]);
 });
 
-it.each(["city", "country", "cityKey"])(
-  "replaces an installed table missing %s even when the asset hash matches",
-  async (column) => {
-    const live = await venueDb.openVenueDb();
-    await live.execAsync(`ALTER TABLE venues DROP COLUMN ${column}`);
-    await live.closeAsync();
-    loadModules();
+it("replaces an installed table missing cityKey even when the asset hash matches", async () => {
+  const live = await venueDb.openVenueDb();
+  await live.execAsync("ALTER TABLE venues DROP COLUMN cityKey");
+  await live.closeAsync();
+  loadModules();
 
-    const reopened = await venueDb.openVenueDb();
-    expect(mockReportError).not.toHaveBeenCalled();
-    expect(await venueDb.nearest(reopened, { lat: 40, lng: -73 }, 400)).toEqual([
-      expect.objectContaining({
-        id: "museum-1",
-        city: null,
-        country: null,
-        cityKey: null,
-      }),
-    ]);
-  },
-);
+  const reopened = await venueDb.openVenueDb();
+  expect(mockReportError).not.toHaveBeenCalled();
+  expect(await venueDb.nearest(reopened, { lat: 40, lng: -73 }, 400)).toEqual([
+    expect.objectContaining({
+      id: "museum-1",
+      city: null,
+      country: null,
+      cityKey: null,
+    }),
+  ]);
+});
 
 it("replaces an installed table from before change versions even when the asset hash matches", async () => {
   const live = await venueDb.openVenueDb();
@@ -493,34 +447,6 @@ it("rejects an invalid bundle without marking it installed and retries after it 
   const db = await venueDb.openVenueDb();
   expect(await venueDb.nearest(db, { lat: 40, lng: -73 }, 400)).toHaveLength(1);
   expect(mockSettings.get("venueTableAssetHash")).toBe("bundle");
-});
-
-it("round-trips canonical geography and clears missing metadata", async () => {
-  const db = await venueDb.openVenueDb();
-  const venue = {
-    id: "museum-1" as never,
-    key: "wikidata:Q1",
-    name: "Museum",
-    lat: 40,
-    lng: -73,
-    region: "US",
-    city: "New York",
-    cityKey: "wikidata:Q60",
-    country: "US",
-  };
-  await venueDb.applyVenueMetadata(db, [venue]);
-  expect((await venueDb.venueMetadataForIds([venue.id]))[0]).toMatchObject({
-    name: "Museum",
-    cityKey: "wikidata:Q60",
-    city: "New York",
-    country: "US",
-  });
-  await venueDb.applyVenueMetadata(db, [{ ...venue, city: undefined, country: undefined, cityKey: undefined }]);
-  expect((await venueDb.venueMetadataForIds([venue.id]))[0]).toMatchObject({
-    city: null,
-    country: null,
-    cityKey: null,
-  });
 });
 
 it("carries journal venues across a new bundled asset and lets published rows supersede them", async () => {

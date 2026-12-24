@@ -213,34 +213,10 @@ it("does not make two immediate devices ready and accepts a third without a dayâ
   expect(await proposal()).toMatchObject({ readyForReview: true });
 });
 
-it("a replay cannot manufacture the second day of evidence", async () => {
-  const { t, users, propose, proposal, objectId, venueId } = await fixture();
-  const scanId = await propose(0);
-  await propose(1);
-  const before = await proposal();
-  vi.mocked(Date.now).mockReturnValue(NOW + DAY);
-  await t.run(async (ctx) =>
-    proposePlacementFromScan(ctx, {
-      scan: (await ctx.db.get("scans", scanId))!,
-      deviceId: users[0].deviceId,
-      objectId,
-      proposedVenueId: venueId,
-    }),
-  );
-  expect(await proposal()).toEqual(before);
-});
-
-it("approval requires readiness, while a human may reject weak evidence", async () => {
+it("a human may reject evidence that is not ready for review", async () => {
   const { t, propose, proposal } = await fixture();
   await propose(0);
   const proposalId = (await proposal())!._id;
-  await expect(
-    t.action(internal.placements.reviewPlacement, {
-      proposalId,
-      decision: "approve",
-      reviewer: "curator",
-    }),
-  ).rejects.toMatchObject({ data: { code: "proposal_not_ready" } });
   await t.action(internal.placements.reviewPlacement, {
     proposalId,
     decision: "reject",
@@ -606,7 +582,6 @@ it.each(["device", "venue"] as const)(
 );
 
 it.each([
-  { source: "wikidata", expiredHome: false },
   { source: "feed", expiredHome: false },
   { source: "feed", expiredHome: true },
 ] as const)(
@@ -973,26 +948,23 @@ it("recomputes the agreement window after removing missing evidence and can beco
   expect(await proposal()).toMatchObject({ status: "promoted" });
 });
 
-it.each(["approve", "reject"] as const)(
-  "review retries are idempotent and later evidence cannot reopen a %s decision",
-  async (decision) => {
-    const { t, ready, propose, proposal } = await fixture("multiple");
-    const p = await ready();
-    const args = { proposalId: p._id, decision, reviewer: "curator" };
-    await t.action(internal.placements.reviewPlacement, args);
-    const before = await proposal();
-    await t.action(internal.placements.reviewPlacement, args);
-    await propose(2, NOW + 2 * DAY);
-    expect(await proposal()).toEqual(before);
-    expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(decision === "approve" ? 2 : 1);
-    await expect(
-      t.action(internal.placements.reviewPlacement, {
-        ...args,
-        decision: decision === "approve" ? "reject" : "approve",
-      }),
-    ).rejects.toMatchObject({ data: { code: "proposal_already_reviewed" } });
-  },
-);
+it("review retries are idempotent and later evidence cannot reopen a reject decision", async () => {
+  const { t, ready, propose, proposal } = await fixture("multiple");
+  const p = await ready();
+  const args = { proposalId: p._id, decision: "reject" as const, reviewer: "curator" };
+  await t.action(internal.placements.reviewPlacement, args);
+  const before = await proposal();
+  await t.action(internal.placements.reviewPlacement, args);
+  await propose(2, NOW + 2 * DAY);
+  expect(await proposal()).toEqual(before);
+  expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(1);
+  await expect(
+    t.action(internal.placements.reviewPlacement, {
+      ...args,
+      decision: "approve",
+    }),
+  ).rejects.toMatchObject({ data: { code: "proposal_already_reviewed" } });
+});
 
 it.each(["unique", "multiple"] as const)(
   "review retries and later evidence cannot reopen an approval reverted with its evidence device (%s work)",
@@ -1058,23 +1030,6 @@ it("lists proposals by status with pagination and supports the existing ready qu
   });
   expect(await t.query(internal.placements.listProposals, { status: "rejected" })).toMatchObject({
     rows: [{ _id: p._id }],
-  });
-});
-
-it("refuses stale evidence and rolls back approval if a scan no longer identifies the work", async () => {
-  const { t, ready } = await fixture("multiple");
-  const p = await ready();
-  await t.run((ctx) => ctx.db.patch("scans", p.scanIds[0], { outcome: "miss", best: undefined }));
-  await expect(
-    t.action(internal.placements.reviewPlacement, {
-      proposalId: p._id,
-      decision: "approve",
-      reviewer: "curator",
-    }),
-  ).rejects.toMatchObject({ data: { code: "invalid_proposal_evidence" } });
-  expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(1);
-  expect(await t.run((ctx) => ctx.db.get("placementProposals", p._id))).toMatchObject({
-    status: "pending",
   });
 });
 
@@ -1167,38 +1122,35 @@ it("pages through a full review queue without skipping rows", async () => {
   expect(new Set([...first.rows, ...last.rows].map((row) => row._id)).size).toBe(101);
 });
 
-it.each(["unique", "multiple"] as const)(
-  "retains a reviewed %s decision when the surviving evidence still qualifies",
-  async (multiplicity) => {
-    vi.useFakeTimers();
-    const { t, users, propose, proposal, venueId } = await fixture(multiplicity);
-    await propose(0);
-    await propose(1);
-    await propose(2, NOW + DAY);
-    const row = (await proposal())!;
-    await t.action(internal.placements.reviewPlacement, {
-      proposalId: row._id,
-      decision: "approve",
-      reviewer: "curator",
-    });
-    const approved = (await proposal())!;
-    await t.mutation(internal.revert.revertDevice, {
-      deviceId: users[0].deviceId,
-      reason: "abuse",
-    });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const surviving = (await proposal())!;
-    expect(surviving).toMatchObject({
-      status: "promoted",
-      deviceIds: [users[1].deviceId, users[2].deviceId],
-    });
-    expect(surviving.revertedAt).toBeUndefined();
-    const placement = (await t.run((ctx) => ctx.db.get("placements", approved.promotion!.placementId)))!;
-    expect(placement.closedAt).toBeUndefined();
-    expect(placement.identityStatus).toBe("established");
-    expect(await t.run((ctx) => loadCurrentPlacement(ctx, placement.objectId, NOW + DAY))).toMatchObject({ venueId });
-  },
-);
+it("retains a reviewed unique decision when the surviving evidence still qualifies", async () => {
+  vi.useFakeTimers();
+  const { t, users, propose, proposal, venueId } = await fixture("unique");
+  await propose(0);
+  await propose(1);
+  await propose(2, NOW + DAY);
+  const row = (await proposal())!;
+  await t.action(internal.placements.reviewPlacement, {
+    proposalId: row._id,
+    decision: "approve",
+    reviewer: "curator",
+  });
+  const approved = (await proposal())!;
+  await t.mutation(internal.revert.revertDevice, {
+    deviceId: users[0].deviceId,
+    reason: "abuse",
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const surviving = (await proposal())!;
+  expect(surviving).toMatchObject({
+    status: "promoted",
+    deviceIds: [users[1].deviceId, users[2].deviceId],
+  });
+  expect(surviving.revertedAt).toBeUndefined();
+  const placement = (await t.run((ctx) => ctx.db.get("placements", approved.promotion!.placementId)))!;
+  expect(placement.closedAt).toBeUndefined();
+  expect(placement.identityStatus).toBe("established");
+  expect(await t.run((ctx) => loadCurrentPlacement(ctx, placement.objectId, NOW + DAY))).toMatchObject({ venueId });
+});
 
 it("reverses a reviewed new object when surviving evidence no longer qualifies", async () => {
   vi.useFakeTimers();

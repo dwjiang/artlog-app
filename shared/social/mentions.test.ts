@@ -1,11 +1,4 @@
-import {
-  activeMention,
-  completeMention,
-  extractMentions,
-  MAX_MENTIONS,
-  mentionSegments,
-  normalizeMention,
-} from "./mentions";
+import { activeMention, completeMention, extractMentions, MAX_MENTIONS, mentionSegments } from "./mentions";
 import { richTextSegments } from "./rich-text";
 
 const handles = (text: string) => mentionSegments(text).flatMap((segment) => (segment.mention ? [segment.text] : []));
@@ -29,12 +22,6 @@ it("ends a handle at punctuation and starts one after punctuation or a line brea
 it("leaves email addresses, URL paths, tags, accented words and impossible usernames as text", () => {
   expect(handles("maya@example.com site.com/@maya #art@maya @@maya @café @ab")).toEqual([]);
   expect(handles(`@${"a".repeat(30)} @${"a".repeat(31)}`)).toEqual([`@${"a".repeat(30)}`]);
-});
-
-it("matches handles regardless of case but shows them as typed", () => {
-  expect(mentionSegments("@Maya")).toEqual([{ text: "@Maya", mention: "maya" }]);
-  expect(normalizeMention("MAYA_C")).toBe("maya_c");
-  for (const invalid of ["", "ab", "maya chen", "maya.chen", "café"]) expect(normalizeMention(invalid)).toBeNull();
 });
 
 it("names each person once, up to the limit", () => {

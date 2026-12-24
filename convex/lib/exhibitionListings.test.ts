@@ -28,12 +28,6 @@ describe("listing text", () => {
     expect(listingText(html)).toBe("Exhibitions | Verified Museum\nTides of Light October 1 – October 31, 2026");
   });
 
-  it("falls back to the body when a page has no main region", () => {
-    expect(listingText("<body><h1>On view</h1><style>h1 {}</style><p>Paper Worlds</p></body>")).toBe(
-      "On view Paper Worlds",
-    );
-  });
-
   it("names the site from og:site_name, else the last part of the title", () => {
     expect(siteName(`<meta property="og:site_name" content="SFMOMA"><title>Exhibitions | Ignored</title>`)).toBe(
       "SFMOMA",

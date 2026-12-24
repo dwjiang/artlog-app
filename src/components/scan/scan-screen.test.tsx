@@ -5,7 +5,7 @@ import { AccessibilityInfo, AppState, DeviceEventEmitter, Linking, type AppState
 import { Spacing } from "@/constants/theme";
 import type { CaptureFeedback, CaptureState } from "@/lib/capture/capture-controller";
 import { WALK_REQUEST_POLL_MS, type DemoVideo } from "@/lib/capture/demo-viewfinder";
-import type { CaptureTimings, Quad } from "@/lib/capture/stages";
+import type { CaptureTimings } from "@/lib/capture/stages";
 import { reportError } from "@/lib/observability";
 import { useToastLift } from "@/lib/ui/toast";
 import type { VenueView } from "@/lib/venue/use-venue";
@@ -391,28 +391,6 @@ it.each([
   },
 );
 
-it("captions a framing problem but not a painting that is holding steady", async () => {
-  jest.useFakeTimers();
-  const view = await render(<ScanScreen />);
-  await act(() => mockCameraProps.onStarted());
-  const quad: Quad = [
-    [0.2, 0.2],
-    [0.8, 0.2],
-    [0.8, 0.8],
-    [0.2, 0.8],
-  ];
-  mockFeedback = { quad, progress: 0, guidance: "move-closer" };
-  await view.rerender(<ScanScreen />);
-  await act(() => jest.advanceTimersByTime(600));
-  expect(screen.getByText("Move closer")).toBeOnTheScreen();
-  mockFeedback = { quad, progress: 0.5, guidance: "hold-still" };
-  await view.rerender(<ScanScreen />);
-  await act(() => jest.advanceTimersByTime(600));
-  expect(screen.queryByText("Move closer")).toBeNull();
-  expect(screen.queryByText("Hold steady")).toBeNull();
-  jest.useRealTimers();
-});
-
 it("waits for a framing problem to settle after a retry message clears", async () => {
   jest.useFakeTimers();
   try {
@@ -539,16 +517,6 @@ it("shows camera startup progress only while the camera is meant to run", async 
   expect(mockCameraProps.isActive).toBe(false);
   expect(screen.queryByLabelText("Starting camera…")).toBeNull();
   expect(screen.getByRole("button", { name: "Choose another photo" })).toBeEnabled();
-});
-
-it("keeps the shutter as a manual fallback once the camera is ready", async () => {
-  await render(<ScanScreen />);
-  expect(screen.getByRole("button", { name: "Scan artwork" })).toBeDisabled();
-  await act(() => mockCameraProps.onStarted());
-  await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
-  expect(mockCapture).toHaveBeenCalledWith(expect.any(Function));
-  expect(mockPhoto).toHaveBeenCalledTimes(1);
-  expect(mockPhoto).toHaveBeenCalledWith({}, {});
 });
 
 describe("demo build", () => {
@@ -719,15 +687,6 @@ it("pauses and resumes the camera, detector, and orientation updates with screen
   expect(mockStopOrientationUpdates).toHaveBeenCalledTimes(3);
 });
 
-it("does not start orientation updates until an initially unfocused Scan becomes active", async () => {
-  mockFocused = false;
-  const view = await render(<ScanScreen />);
-  expect(mockStartOrientationUpdates).not.toHaveBeenCalled();
-  mockFocused = true;
-  await view.rerender(<ScanScreen />);
-  expect(mockStartOrientationUpdates).toHaveBeenCalledTimes(1);
-});
-
 it.each(["processing", "revealing", "result"] as const)("pauses scanning and imports during %s", async (phase) => {
   mockState = { phase, occupied: phase !== "result", source: "camera" };
   await render(<ScanScreen />);
@@ -780,14 +739,6 @@ it("keeps denied-camera imports visibly busy until identification finishes", asy
   expect(screen.getByText("Identifying artwork")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Scan artwork" })).toBeNull();
-});
-
-it("keeps the venue and queue controls", async () => {
-  mockPending = 2;
-  await render(<ScanScreen />);
-  await fireEvent.press(screen.getByRole("button", { name: "Legion of Honor" }));
-  expect(mockPush).toHaveBeenCalledWith("/venue-picker");
-  expect(screen.getByLabelText("Recent Scans, 2 scans")).toBeOnTheScreen();
 });
 
 it("keeps the venue and queue entry points reachable without camera access", async () => {

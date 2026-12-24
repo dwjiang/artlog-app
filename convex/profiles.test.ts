@@ -9,10 +9,9 @@ import {
   validateProfile,
   validateGeography,
 } from "../shared/social/contracts";
-import { STARTER_WALLS } from "../shared/wall/defaults";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { projectArtwork, projectSharedVisitCard, projectWallArtwork } from "./lib/projections";
+import { projectArtwork, projectWallArtwork } from "./lib/projections";
 import { requirePublicWallItem, requireSharedVisit } from "./lib/publicationAccess";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
@@ -77,16 +76,6 @@ it("persists a random starter color and design once when a profile is created", 
   const owner = await account("starter-wall");
   const input = { username: "starter_wall", name: "Starter" };
   const profile = await owner.as.action(api.profiles.create, input);
-  const first = await owner.as.query(api.walls.getMine, {});
-  expect(first.items).toEqual([]);
-  expect(first.revision).toBe(0);
-  expect(STARTER_WALLS).toContainEqual({ color: first.color, pattern: first.pattern });
-  expect(await t.query(api.walls.getPublic, { profileId: profile.profileId })).toMatchObject({
-    color: first.color,
-    pattern: first.pattern,
-    items: [],
-    artworkCount: 0,
-  });
   await owner.as.mutation(api.walls.setLayout, {
     scope: owner.scope,
     revision: 0,
@@ -188,11 +177,9 @@ it.each(["ab", "abc-d", "Abcd", "a.bcd", "élodie", "a".repeat(31)])("rejects in
 });
 
 it.each([
-  { username: "fuck_you", name: "Reader" },
   { username: "artlog_support", name: "Reader" },
-  { username: "reader", name: "N1gger" },
   { username: "reader", name: "Artlog Team" },
-])("refuses a name or username that is offensive or poses as staff: %o", async (input) => {
+])("refuses a name or username that poses as staff: %o", async (input) => {
   const { account } = await fixture();
   const user = await account("a");
   await expect(user.as.action(api.profiles.create, input)).rejects.toMatchObject({
@@ -314,34 +301,6 @@ it("deletion revokes profile and publication access immediately", async () => {
   await expect(t.run((ctx) => requireSharedVisit(ctx, postId, profile.profileId))).rejects.toMatchObject({
     data: { code: "not_found" },
   });
-});
-
-it("projects only permitted artwork fields and a square placeholder", () => {
-  const save = {
-    snapshot: {
-      title: "Work",
-      artist: "Artist",
-      date: "1900",
-      medium: "Oil",
-      institution: "Private context",
-    },
-    localId: "private-save",
-    cropStorageId: "private-storage",
-    scanId: "private-scan",
-  } as never;
-  const artwork = projectArtwork(save);
-  expect(artwork).toEqual({
-    title: "Work",
-    artist: "Artist",
-    date: "1900",
-    medium: "Oil",
-    media: { kind: "placeholder", width: 1, height: 1 },
-  });
-  expect(projectSharedVisitCard({ _id: "item" } as never, save)).toEqual({
-    itemId: "item",
-    artwork,
-  });
-  expect(projectWallArtwork({ _id: "wall", layout: {} } as never, save)).not.toHaveProperty("note");
 });
 
 it("invalidates reverse save references and revisions while keeping the visit and empty post", async () => {

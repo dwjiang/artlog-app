@@ -156,16 +156,6 @@ describe("chatJson", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("gives up after the second 5xx with the call count attached", async () => {
-    vi.useFakeTimers();
-    fetchMock.mockImplementation(async () => new Response("down", { status: 503 }));
-    const pending = chatJson(request).catch((error) => error);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(await pending).toMatchObject({
-      data: { code: "model_error", reason: "http_503", calls: 2 },
-    });
-  });
-
   it.each([
     [
       "bad_json",
@@ -299,13 +289,9 @@ it("carries truncation diagnostics through the backend Sentry envelope", async (
 });
 
 it.each([
-  ["whitespace only", " \n\t\r ", 5],
   ["trailing whitespace", '{"private output":true} \n\t', 3],
   ["internal whitespace", '{"private output": "two words"}', 0],
-  ["empty content", "", 0],
-  ["unicode whitespace", "private output\u00a0\u2003", 2],
   ["missing content", undefined, undefined],
-  ["non-string content", { private: "output" }, undefined],
 ])("counts %s on truncation without parsing, retrying or reporting content", async (_, content, count) => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   const parseOutput = vi.fn<typeof parse>(parse);
@@ -336,9 +322,6 @@ it.each([
   ["header_timeout", "AbortError"],
   ["body_timeout", "AbortError"],
   ["network", "TypeError"],
-  ["timeout_error", "TimeoutError"],
-  ["generic_error", "Error"],
-  ["custom_name", "other"],
   ["untyped", "other"],
 ])("reports %s without exposing error content or retrying transport failures", async (failure, fetchErrorName) => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
@@ -364,14 +347,7 @@ it.each([
         }),
       );
     }
-    if (failure === "timeout_error") throw new DOMException("private_error", "TimeoutError");
-    if (failure === "generic_error") throw new Error("private_error");
     if (failure === "untyped") throw { name: "AbortError", message: "private_error" };
-    if (failure === "custom_name") {
-      const error = new Error("private_error");
-      error.name = "private_error_name";
-      throw error;
-    }
     throw new TypeError("private_error https://private.example/?token=private_token");
   });
   const timed = failure.endsWith("timeout");

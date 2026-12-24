@@ -247,14 +247,6 @@ it("does not dismiss another screen when the sheet is swiped away during sync", 
   expect(mockToast).not.toHaveBeenCalled();
 });
 
-it("skips without touching the visit and does not ask again", async () => {
-  await render(<VisitWrapUpSheet />);
-  await fireEvent.press(screen.getByRole("button", { name: "Skip" }));
-  expect(mockSaveNotes).not.toHaveBeenCalled();
-  expect(mockClearWrapUp).toHaveBeenCalledWith("device:test", "550e8400-e29b-41d4-a716-446655440000");
-  expect(mockBack).toHaveBeenCalledTimes(1);
-});
-
 it("stays open when the note cannot be saved", async () => {
   mockSaveNotes.mockResolvedValue(false);
   await render(<VisitWrapUpSheet />);

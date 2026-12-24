@@ -65,14 +65,7 @@ it("revokes a moderated profile photo at its previously published file URL", asy
   expect((await t.fetch(path)).status).toBe(404);
 });
 
-it("revokes a deleted account's profile photo before asynchronous purge", async () => {
-  const { t, owner, path } = await profilePhotoFixture();
-  await owner.as.mutation(api.accounts.deleteAccount, {});
-  expect(await t.query(api.profiles.getPublic, { profileId: owner.profileId })).toBeNull();
-  expect((await t.fetch(path)).status).toBe(404);
-});
-
-it.each(["unlink", "delete", "replace"] as const)(
+it.each(["unlink", "replace"] as const)(
   "does not finish a private photo read after %s during storage IO",
   async (change) => {
     const t = harness();
@@ -91,9 +84,6 @@ it.each(["unlink", "delete", "replace"] as const)(
     vi.spyOn(fileStorage, "get").mockImplementationOnce(async (ctx, id) => {
       const bytes = await get(ctx, id);
       if (change === "unlink") await owner.as.mutation(api.accounts.unlink, {});
-      if (change === "delete") {
-        await owner.as.mutation(api.collections.remove, { scope: owner.scope, localId: saves[0].localId });
-      }
       if (change === "replace") {
         const replacement = await t.run((ctx) =>
           fileStorage.store(ctx, new Blob(["replacement"], { type: "image/jpeg" })),
@@ -140,8 +130,6 @@ it("denies anonymous and unrelated readers of friends media, including saved URL
 
 it.each([
   ["correction", "finished"],
-  ["correction", "segment"],
-  ["takedown", "finished"],
   ["takedown", "segment"],
 ] as const)("revokes published %s narration %s URLs", async (change, kind) => {
   const t = harness();

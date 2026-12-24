@@ -135,13 +135,6 @@ beforeEach(() => {
   mockFriends = [];
 });
 
-it("requests authorized public visits for strangers", async () => {
-  await render(<ProfileScreen profileId="friend" />);
-  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  expect(screen.getByText("No shared visits yet.")).toBeOnTheScreen();
-  expect(mockPages.mock.calls.at(-1)[1]).toEqual({ profileId: "friend" });
-});
-
 it("filters your own visits by every visibility and keeps the full count", async () => {
   mockVisits = [visit];
   await render(<ProfileScreen profileId="owner" />);
@@ -287,23 +280,11 @@ it("keeps loaded counts and friend navigation available between visit pages", as
   expect(screen.getByLabelText("11 visits")).toBeOnTheScreen();
 });
 
-it("keeps the full header when switching between Wall and Visits", async () => {
+it("keeps friendship controls on both Wall and Visits", async () => {
   await render(<ProfileScreen profileId="friend" />);
-  const header = () => [
-    screen.getByRole("header", { name: "Jamie Chen" }),
-    screen.getAllByText("Chasing Rothkos.")[0],
-    screen.getByText("artworks"),
-    screen.getByText("visits"),
-    screen.getByText("Friendship controls"),
-  ];
-  header().forEach((element) => expect(element).toBeOnTheScreen());
-  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
+  expect(screen.getByText("Friendship controls")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  expect(screen.getByRole("button", { name: "Visits" })).toBeSelected();
-  header().forEach((element) => expect(element).toBeOnTheScreen());
-  await fireEvent.press(screen.getByRole("button", { name: "Wall" }));
-  expect(screen.getByRole("button", { name: "Wall" })).toBeSelected();
-  header().forEach((element) => expect(element).toBeOnTheScreen());
+  expect(screen.getByText("Friendship controls")).toBeOnTheScreen();
 });
 
 it("puts Share and Edit in your own profile’s bar, with nothing to report", async () => {

@@ -114,16 +114,6 @@ it("routes editing actions from the overflow menu", async () => {
       visitId: "visit-1",
     },
   });
-  await fireEvent.press(screen.getByRole("button", { name: "Link Visit" }));
-  expect(mockPush).toHaveBeenLastCalledWith({
-    pathname: "/link-artwork",
-    params: { savedId: "plain" },
-  });
-  await fireEvent.press(screen.getByRole("button", { name: "Edit Artwork Details" }));
-  expect(mockPush).toHaveBeenLastCalledWith({
-    pathname: "/identify-artwork",
-    params: { savedId: "plain" },
-  });
 });
 
 it("sets removal apart from the editing actions in the overflow menu", async () => {

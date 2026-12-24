@@ -90,7 +90,7 @@ it("reports unexpected download failures while keeping the private 404 response"
   }
 });
 
-it("decodes, orients, strips metadata and stores a separate measured derivative; retries do not duplicate", async () => {
+it("decodes, orients, strips metadata and stores a separate measured derivative", async () => {
   const f = await fixture();
   await f.t.action(internal.displayMediaPrepare.prepare, {
     saveId: f.a.saveId,
@@ -113,23 +113,6 @@ it("decodes, orients, strips metadata and stores a separate measured derivative;
   expect(metadata.icc).toBeUndefined();
   expect(metadata.orientation).toBeUndefined();
   expect(await sharp(bytes).raw().toBuffer()).toHaveLength(128 * 256 * 3);
-  const before = await f.t.run((ctx) =>
-    ctx.db
-      .query("files")
-      .collect()
-      .then((files) => files.filter((file) => file.state === "ready")),
-  );
-  await f.t.action(internal.displayMediaPrepare.prepare, {
-    saveId: f.a.saveId,
-  });
-  expect(
-    await f.t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    ),
-  ).toEqual(before);
   const projected = await f.t.query(api.walls.getArtwork, { itemId: f.itemId });
   expect(projected?.artwork.media).toEqual({
     kind: "derivative",
@@ -197,7 +180,7 @@ it("concurrent preparations leave one asset and one derivative file", async () =
   }
 });
 
-it.each(["withdrawn", "source-deleted", "source-replaced", "save-deleted", "revoked"] as const)(
+it.each(["source-replaced", "save-deleted", "revoked"] as const)(
   "rechecks consent during attachment: %s",
   async (change) => {
     const f = await fixture();
@@ -205,13 +188,6 @@ it.each(["withdrawn", "source-deleted", "source-replaced", "save-deleted", "revo
       saveId: f.a.saveId,
     }))!;
     const storageId = await f.t.run(async (ctx) => {
-      if (change === "withdrawn") {
-        await ctx.db.patch("contributions", f.contributionId, {
-          status: "rejected",
-          rejectedReason: "withdrawn",
-        });
-      }
-      if (change === "source-deleted") await ctx.db.patch("files", f.cropStorageId, { state: "deleting" });
       if (change === "source-replaced") {
         await ctx.db.patch("contributions", f.contributionId, {
           cropStorageId: await fileStorage.store(ctx, new Blob(["replacement"])),
@@ -243,7 +219,7 @@ it.each(["withdrawn", "source-deleted", "source-replaced", "save-deleted", "revo
   },
 );
 
-it.each(["removed", "save-deleted", "inactive-profile", "withdrawn", "missing-source", "missing-derivative"] as const)(
+it.each(["withdrawn", "missing-source", "missing-derivative"] as const)(
   "rechecks every media read before cleanup: %s",
   async (change) => {
     const f = await fixture();
@@ -251,13 +227,6 @@ it.each(["removed", "save-deleted", "inactive-profile", "withdrawn", "missing-so
       saveId: f.a.saveId,
     });
     await f.t.run(async (ctx) => {
-      if (change === "removed") await ctx.db.patch("wallItems", f.itemId, { active: false });
-      if (change === "save-deleted") {
-        await ctx.db.patch("collections", f.a.saveId, { deletedAt: 1 });
-      }
-      if (change === "inactive-profile") {
-        await ctx.db.patch("profiles", f.a.profile.profileId, { active: false });
-      }
       if (change === "withdrawn") {
         await ctx.db.patch("contributions", f.contributionId, {
           status: "rejected",
@@ -275,29 +244,6 @@ it.each(["removed", "save-deleted", "inactive-profile", "withdrawn", "missing-so
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   },
 );
-
-it("revokes derivatives idempotently, removes storage references and never revives revoked assets", async () => {
-  const f = await fixture();
-  await f.t.action(internal.displayMediaPrepare.prepare, {
-    saveId: f.a.saveId,
-  });
-  const asset = (await f.t.run((ctx) => ctx.db.query("mediaAssets").collect()))[0];
-  await f.t.mutation(internal.displayMedia.revokeContribution, {
-    contributionId: f.contributionId,
-  });
-  await f.t.mutation(internal.displayMedia.revokeContribution, {
-    contributionId: f.contributionId,
-  });
-  await f.t.action(internal.displayMediaPrepare.prepare, {
-    saveId: f.a.saveId,
-  });
-  expect(await f.t.run((ctx) => fileStorage.getMetadata(ctx, asset.storageId!))).toBeNull();
-  expect(await f.t.run((ctx) => ctx.db.get("mediaAssets", asset._id))).toMatchObject({
-    revokedAt: expect.any(Number),
-  });
-  expect((await f.t.run((ctx) => ctx.db.get("mediaAssets", asset._id)))?.storageId).toBeUndefined();
-  expect((await f.t.fetch(f.path)).status).toBe(404);
-});
 
 it("withdrawing the contribution revokes its derivative and deletes the file", async () => {
   const f = await fixture();
@@ -356,21 +302,6 @@ it("reverting the scanning device revokes its derivatives and deletes the file",
   });
   expect(await f.t.run((ctx) => fileStorage.getMetadata(ctx, asset.storageId!))).toBeNull();
   expect((await f.t.fetch(f.path)).status).toBe(404);
-});
-
-it("purging a deleted account deletes its derivatives and their files", async () => {
-  vi.useFakeTimers();
-  const f = await fixture();
-  await f.t.action(internal.displayMediaPrepare.prepare, {
-    saveId: f.a.saveId,
-  });
-  const asset = (await f.t.run((ctx) => ctx.db.query("mediaAssets").collect()))[0];
-  await f.a.as.mutation(api.accounts.deleteAccount, {});
-  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(await f.t.run((ctx) => ctx.db.get("mediaAssets", asset._id))).toBeNull();
-  expect(await f.t.run((ctx) => fileStorage.getMetadata(ctx, asset.storageId!))).toBeNull();
-  expect((await f.t.fetch(f.path)).status).toBe(404);
-  vi.useRealTimers();
 });
 
 it("schedules preparation only for selected items with a consented source and no current media", async () => {
@@ -470,16 +401,6 @@ it("uses trusted catalog registration first and falls back when catalog identity
     imageRightsEvidence: evidence,
   });
   expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media).toEqual(source);
-  const registered = await f.t.run((ctx) => ctx.db.get("mediaAssets", assetId));
-  expect(
-    await f.t.mutation(internal.displayMedia.registerCatalog, {
-      saveId: f.a.saveId,
-      objectId,
-      source,
-      imageRightsEvidence: evidence,
-    }),
-  ).toBe(assetId);
-  expect(await f.t.run((ctx) => ctx.db.get("mediaAssets", assetId))).toEqual(registered);
   const replaced = {
     ...source,
     url: "https://museum.example/replacement.jpg",

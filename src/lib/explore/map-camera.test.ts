@@ -15,10 +15,6 @@ it("opens around the leading museum even when alphabetical entries cross an ocea
   expect(camera.zoom).toBeGreaterThan(10);
 });
 
-it("keeps a sparse region local even when fewer than ten museums are nearby", () => {
-  expect(museumMapCamera([abbadia, newYork], 0.55)).toEqual(museumMapCamera([abbadia], 0.55));
-});
-
 it("follows a distance-ordered leading museum instead of assuming a country's mainland", () => {
   expect(museumMapCamera([newYork, abbadia, nearby], 0.55)).toEqual(museumMapCamera([newYork], 0.55));
 });

@@ -135,18 +135,6 @@ it("matches a museum only through a visit the viewer may read", async () => {
   ]);
 });
 
-it("suggests people who liked the viewer's shared visit", async () => {
-  const t = harness();
-  const viewer = await socialUser(t, "viewer");
-  const elena = await socialUser(t, "Elena");
-  const venueId = await t.run((ctx) => seedMuseum(ctx, { name: "The Met" }));
-  const postId = await share(t, viewer, await visitAt(t, viewer, venueId));
-  await elena.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-  expect(await suggested(viewer)).toMatchObject([
-    { profile: { profileId: elena.profileId }, reason: { kind: "liked", venueName: "The Met" } },
-  ]);
-});
-
 it("keeps dismissed likers within a 150-query budget and rechecks access when restored", async () => {
   const t = harness({ transactionLimits: { databaseQueries: 150 } });
   const viewer = await socialUser(t, "viewer");
@@ -363,9 +351,6 @@ it("lists public-wall artworks and readable museums in common, and nothing acros
     artworks: [{ itemId: wall.items[0].itemId, artwork: { title: "Water Lilies" } }],
     museums: [{ venueId: shared, name: "MoMA", city: "New York" }],
   });
-  expect((await viewer.as.query(api.suggestions.inCommonWith, { profileId: priya.profileId })).artworks).toHaveLength(
-    1,
-  );
   await priya.as.mutation(api.friendships.block, { scope: priya.scope, profileId: viewer.profileId });
   expect(await viewer.as.query(api.suggestions.inCommonWith, { profileId: priya.profileId })).toEqual({
     artworks: [],

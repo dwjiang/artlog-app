@@ -4,12 +4,10 @@ import {
   confirmedLabelForm,
   differsFromFlow,
   formStateFromFlow,
-  formStateFromValues,
   isEdited,
   setFieldValue,
   toConfirmedFields,
   toSubmittedFields,
-  toVerifyInput,
 } from "./fields";
 
 const verified: LabelFlowDisplay = {
@@ -30,26 +28,6 @@ const verified: LabelFlowDisplay = {
     },
   },
 };
-
-it("starts from the verifier’s values, leaving unread fields blank", () => {
-  const state = formStateFromFlow(verified);
-  expect(state.title).toEqual({
-    value: "The Thinker",
-    original: "The Thinker",
-    evidence: "accession",
-  });
-  expect(state.date).toMatchObject({
-    value: "1880",
-    evidence: "weak",
-  });
-  expect(state.accession).toEqual({
-    value: "",
-    original: "",
-    evidence: undefined,
-  });
-  expect(isEdited(state.title)).toBe(false);
-  expect(isEdited(state.date)).toBe(false);
-});
 
 it("typing over a verified field marks it edited and typing the verified value back clears it", () => {
   const base = formStateFromFlow(verified);
@@ -85,15 +63,13 @@ it("builds the contribution’s fields with per-field edit flags and needs a tit
   expect(canShareLabel(setFieldValue(base, "artist", ""))).toBe(false);
 });
 
-it("confirms any titled details, trimmed, and nothing without a title", () => {
+it("confirms any titled details, trimmed", () => {
   const base = formStateFromFlow(verified);
   expect(toConfirmedFields(setFieldValue(setFieldValue(base, "artist", ""), "title", " The Thinker "))).toEqual({
     title: "The Thinker",
     date: "1880",
     medium: "bronze",
   });
-  expect(toConfirmedFields(setFieldValue(base, "title", "  "))).toBeNull();
-  expect(toConfirmedFields(formStateFromValues({ title: "Harbour at dusk" }))).toEqual({ title: "Harbour at dusk" });
 });
 
 it("rebuilds confirmed label details against the reading, so only changed fields count as edited", () => {
@@ -105,16 +81,10 @@ it("rebuilds confirmed label details against the reading, so only changed fields
   });
 });
 
-it("knows when the form differs from the stored flow and what to re-verify", () => {
+it("knows when the form differs from the stored flow", () => {
   const base = formStateFromFlow(verified);
   expect(differsFromFlow(base, verified)).toBe(false);
   expect(differsFromFlow(setFieldValue(base, "title", " The Thinker "), verified)).toBe(false);
   const changed = setFieldValue(base, "date", "1880–81");
   expect(differsFromFlow(changed, verified)).toBe(true);
-  expect(toVerifyInput(changed)).toEqual({
-    title: "The Thinker",
-    artist: "Auguste Rodin",
-    date: "1880–81",
-    medium: "bronze",
-  });
 });

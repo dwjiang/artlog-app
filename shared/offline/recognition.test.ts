@@ -34,11 +34,6 @@ function entry(id: string): MuseumEntry {
   };
 }
 
-it("recognizes a geometrically verified downloaded artwork", () => {
-  const result = recognizeEntries(payload, rankEntries([vector], [entry("one")]));
-  expect(result).toMatchObject({ outcome: "confident", best: { objectId: "one" } });
-});
-
 it("recognizes an artwork that only another crop of the photo shows", () => {
   const cut = { ...payload, descriptors: new ArrayBuffer(0), keypoints: new ArrayBuffer(0) };
   const candidates = rankEntries([vector], [entry("one")]);
@@ -53,38 +48,6 @@ it("recognizes an artwork that only another crop of the photo shows", () => {
     outcome: "confident",
     best: { objectId: "one" },
   });
-});
-
-it("does not promote a low-texture work seen only outside the selected crop", () => {
-  const neighbor = entry("neighbor");
-  const venueId = "museum" as Id<"museums">;
-  const { ref, query } = makeSyntheticPair({ count: 40 });
-  Object.assign(neighbor.candidate, encodeOrbFeatures(ref), { keypointCount: ref.count, placement: { venueId } });
-  const candidates = rankEntries(
-    [
-      [0, 1],
-      [1, 0],
-    ],
-    [{ ...neighbor, vectors: [[1, 0]] }],
-  );
-  const square = [
-    [600, 0],
-    [1112, 0],
-    [1112, 512],
-    [600, 512],
-  ];
-  expect(
-    recognizeEntries(
-      {
-        modelVersion: model.modelVersion,
-        venueId,
-        descriptors: new ArrayBuffer(0),
-        keypoints: new ArrayBuffer(0),
-        alternates: [{ ...encodeOrbFeatures(query), square }],
-      },
-      candidates,
-    ),
-  ).toBeUndefined();
 });
 
 it("keeps the primary margin across chunks when a rejected crop fills the search pool", () => {

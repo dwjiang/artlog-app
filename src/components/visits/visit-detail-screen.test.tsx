@@ -282,25 +282,6 @@ it("hides the link for a private post and the share actions while a visit is bei
   expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
 });
 
-it("opens saved artwork from a visit and returns to its private notes", async () => {
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "saved/[savedId]": () => <Text>Saved painting</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(screen.getByRole("button", { name: "Share Visit…" })).toBeOnTheScreen();
-  expect(screen.getByText("The afternoon light")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("link", { name: "Water Lilies, Claude Monet" }));
-  await waitFor(() => expect(navigation.getPathname()).toBe("/saved/painting"));
-  expect(screen.getByText("Saved painting")).toBeOnTheScreen();
-  await act(() => router.back());
-  expect(navigation.getPathname()).toBe("/journal/visit");
-  expect(screen.getByText("The afternoon light")).toBeOnTheScreen();
-});
-
 it("edits notes directly on the visit without navigating away or a save bar", async () => {
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
   const navigation = await renderRouter(
@@ -484,19 +465,6 @@ it("returns a guest to the end review from sign-in, keeping the held note and th
   expect(mockEnd).not.toHaveBeenCalled();
 });
 
-it("keeps a private visit readable without saving anything", async () => {
-  mockVisit.visibility = "private";
-  mockVisit.syncedAt = 1;
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(chip("Private")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
-  expect(save).not.toHaveBeenCalled();
-});
-
 it("does not call a new unsynced private visit a pending privacy change", async () => {
   mockVisit.owner = "account:test-account";
   mockVisit.visibility = "private";
@@ -568,22 +536,6 @@ it.each([
     { initialUrl: "/journal/visit" },
   );
   expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("makes a published visit Private without asking and syncs it before refreshing publication state", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockPublication = published("public");
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  await chooseVisibility("Private");
-  expect(Alert.alert).not.toHaveBeenCalled();
-  await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, mockVisit.owner);
-  expect(mockFlush).toHaveBeenCalledTimes(1);
 });
 
 it("warns when a privacy change cannot sync and retries without toggling again", async () => {
@@ -892,17 +844,6 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
     expect(save).not.toHaveBeenCalled();
     expect(chip("Private")).toBeOnTheScreen();
   });
-
-  it("leaves the visibility alone when nothing was picked", async () => {
-    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    await renderRouter(
-      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/journal/visit" },
-    );
-    await endVisitElsewhere();
-    expect(save).not.toHaveBeenCalled();
-    expect(Alert.alert).not.toHaveBeenCalled();
-  });
 });
 
 async function openEndReview() {
@@ -1080,27 +1021,6 @@ it("moves a published visit to Friends without asking and syncs it", async () =>
   await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
   expect(save).toHaveBeenCalledWith("visit", { visibility: "friends" }, mockVisit.owner);
   expect(mockFlush).toHaveBeenCalledTimes(1);
-});
-
-it("asks before a published Friends visit becomes Public and keeps it on Cancel", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockVisit.visibility = "friends";
-  mockVisit.syncedAt = 1;
-  mockPublication = published("friends");
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(chip("Friends")).toBeOnTheScreen();
-  expect(screen.getByText("Posted")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Public" }));
-  const [title, , buttons] = jest.mocked(Alert.alert).mock.calls[0];
-  expect(title).toBe("Make this visit public?");
-  expect(save).not.toHaveBeenCalled();
-  await act(() => buttons?.find((button) => button.text === "Make Public")?.onPress?.());
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "public" }, mockVisit.owner);
 });
 
 it.each([

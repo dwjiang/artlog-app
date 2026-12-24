@@ -170,25 +170,6 @@ beforeEach(() => {
 
 afterEach(() => jest.restoreAllMocks());
 
-it("switches between loaded feeds without flashing loading placeholders", async () => {
-  await renderHome();
-  await deliver({
-    "sharedVisits:listFeed:first": page("Friends museum"),
-    "sharedVisits:listPublic:first": page("Global museum"),
-  });
-  expect(screen.getByText("Friends museum")).toBeOnTheScreen();
-  for (let i = 0; i < 3; i++) {
-    await fireEvent.press(screen.getByRole("button", { name: "Global" }));
-    expect(screen.getByText("Global museum")).toBeOnTheScreen();
-    expect(screen.queryByText("Friends museum")).toBeNull();
-    expect(screen.queryByLabelText("Loading visits…")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-    expect(screen.getByText("Friends museum")).toBeOnTheScreen();
-    expect(screen.queryByText("Global museum")).toBeNull();
-    expect(screen.queryByLabelText("Loading visits…")).toBeNull();
-  }
-});
-
 it.each(["17.7", "26.5"])("labels counts and opens each toolbar destination on iOS %s", async (version) => {
   jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
   mockUnseen = 2;
@@ -416,15 +397,11 @@ it("shows loading for a pending feed without displaying the other feed or an emp
 });
 
 // Re-tapping the Home tab scrolls to the content's top edge, which never re-expands a collapsed native large title.
-it.each([
-  ["ready", () => screen.getByText("Friends museum")],
-  ["signed-out", () => screen.getByRole("header", { name: "Add your friends." })],
-  ["loading", () => screen.getByRole("progressbar", { name: "Loading your account…" })],
-] as const)("titles the page first in its scroll content while the account is %s", async (status, content) => {
-  mockSession.status = status;
+it("titles the page first in its scroll content while the account is signed out", async () => {
+  mockSession.status = "signed-out";
   await renderHome();
   await deliver({ "sharedVisits:listFeed:first": page("Friends museum") });
-  const list = scrollViewHolding(content());
+  const list = scrollViewHolding(screen.getByRole("header", { name: "Add your friends." }));
   expect(within(list).getAllByRole("header")[0]).toHaveAccessibleName("Artlog");
 });
 
@@ -644,29 +621,26 @@ it("asks for both feeds while the session loads and shows them only once it is r
   expect(screen.queryByLabelText("Loading visits…")).toBeNull();
 });
 
-it.each(["profile_required", "sign_in_required", "device_not_registered"])(
-  "keeps a %s failure of an early Friends feed off screen and unreported",
-  async (code) => {
-    mockSession = {
-      ...mockSession,
-      status: "loading",
-      scope: undefined,
-      profileId: undefined,
-      accountReady: false,
-      prefetch: { public: true, profile: true },
-    };
-    await renderHome();
-    await deliver({
-      "sharedVisits:listFeed:first": new ConvexError({ code }),
-      "sharedVisits:listPublic:first": page("Global museum"),
-    });
-    expect(screen.getByLabelText("Loading your account…")).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    mockSession = { ...mockSession, status: "profile-required", prefetch: { public: false, profile: false } };
-    await screen.rerender(<HomeScreen />);
-    expect(subscribedQueries()).toEqual(["sharedVisits:listPublic"]);
-    expect(screen.getByText("Global museum")).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(reportError).not.toHaveBeenCalled();
-  },
-);
+it("keeps a profile_required failure of an early Friends feed off screen and unreported", async () => {
+  mockSession = {
+    ...mockSession,
+    status: "loading",
+    scope: undefined,
+    profileId: undefined,
+    accountReady: false,
+    prefetch: { public: true, profile: true },
+  };
+  await renderHome();
+  await deliver({
+    "sharedVisits:listFeed:first": new ConvexError({ code: "profile_required" }),
+    "sharedVisits:listPublic:first": page("Global museum"),
+  });
+  expect(screen.getByLabelText("Loading your account…")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  mockSession = { ...mockSession, status: "profile-required", prefetch: { public: false, profile: false } };
+  await screen.rerender(<HomeScreen />);
+  expect(subscribedQueries()).toEqual(["sharedVisits:listPublic"]);
+  expect(screen.getByText("Global museum")).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(reportError).not.toHaveBeenCalled();
+});

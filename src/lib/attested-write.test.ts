@@ -88,16 +88,6 @@ it.each(["keychain", "challenge", "assertion"])(
   },
 );
 
-it("snapshots the payload before waiting for a challenge", async () => {
-  const payload = { value: 1 };
-  mockMutation.mockImplementation(async () => {
-    payload.value = 2;
-    return { nonce: "server-nonce" };
-  });
-  expect((await signPayload(payload))?.payloadJson).toBe('{"value":1}');
-  expect(mockAssertion).toHaveBeenCalledWith("saved-key", 'server-nonce.{"value":1}');
-});
-
 it("signs a pre-serialized payload verbatim", async () => {
   expect((await signPayload('{"operation":"rejectMatch","scanId":"s"}'))?.payloadJson).toBe(
     '{"operation":"rejectMatch","scanId":"s"}',

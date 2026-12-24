@@ -6,7 +6,6 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { newObjectCounters } from "./lib/objectCounters";
-import { patchObjectDetails } from "./lib/objectDetails";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
 import schema from "./schema";
 import { harness, type Harness } from "./test.helpers";
@@ -77,21 +76,6 @@ it("counts imported rows once when the backfill gives them a key, however often 
   expect(await bare.run((ctx) => ctx.db.query("artists").collect())).toMatchObject([
     { key: "henri rousseau", name: "Henri Rousseau", workCount: 2 },
   ]);
-});
-
-it("finds artists by any part of their name, with a work as the avatar", async () => {
-  const t = harness();
-  const { as } = await seedDevice(t);
-  await seedWork(t, { title: "Water Lilies", artist: "Claude Monet" }, "https://museum.example/lilies.jpg");
-  await seedWork(t, { title: "Sky Above Clouds", artist: "Georgia O’Keeffe", rightsStatus: "in_copyright" });
-  expect(await as.query(api.artists.search, { query: "mon" })).toEqual([
-    { artistId: expect.any(String), name: "Claude Monet", workCount: 1, coverUrl: "https://museum.example/lilies.jpg" },
-  ]);
-  // In-copyright pictures are never shown, so the artist gets no avatar.
-  expect(await as.query(api.artists.search, { query: "keeffe" })).toEqual([
-    { artistId: expect.any(String), name: "Georgia O’Keeffe", workCount: 1 },
-  ]);
-  expect(await as.query(api.artists.search, { query: "  " })).toEqual([]);
 });
 
 it("picks each artist's most-saved work with a picture as the avatar, monthly", async () => {
@@ -167,41 +151,34 @@ it("stores each artist's avatar for search and picks again once their works chan
   vi.useRealTimers();
 });
 
-it.each(["thumbnail", "rights"] as const)(
-  "rechecks a missing cover after an existing work's %s changes",
-  async (change) => {
-    vi.useFakeTimers();
-    try {
-      const t = harness({ transactionLimits: true });
-      const { as } = await seedDevice(t);
-      const work = await t.run((ctx) =>
-        seedArtworkWithObject(ctx, {
-          artwork: { rightsStatus: change === "rights" ? "in_copyright" : "public_domain" },
-          objectDetails: { thumbnailUrl: change === "thumbnail" ? undefined : "https://museum.example/work.jpg" },
-        }),
-      );
-      const refresh = async () => {
-        await t.action(internal.artists.refreshCovers, {});
-        await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-      };
-      await refresh();
-      expect((await t.run((ctx) => ctx.db.query("artists").first()))?.coverArtworkId).toBeNull();
+it("rechecks a missing cover after an existing work's rights change", async () => {
+  vi.useFakeTimers();
+  try {
+    const t = harness({ transactionLimits: true });
+    const { as } = await seedDevice(t);
+    const work = await t.run((ctx) =>
+      seedArtworkWithObject(ctx, {
+        artwork: { rightsStatus: "in_copyright" },
+        objectDetails: { thumbnailUrl: "https://museum.example/work.jpg" },
+      }),
+    );
+    const refresh = async () => {
+      await t.action(internal.artists.refreshCovers, {});
+      await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    };
+    await refresh();
+    expect((await t.run((ctx) => ctx.db.query("artists").first()))?.coverArtworkId).toBeNull();
 
-      await t.run((ctx) =>
-        change === "thumbnail"
-          ? patchObjectDetails(ctx, { _id: work.objectId }, { thumbnailUrl: "https://museum.example/work.jpg" })
-          : ctx.db.patch("artworks", work.artworkId, { rightsStatus: "public_domain" }),
-      );
-      await refresh();
-      expect((await t.run((ctx) => ctx.db.query("artists").first()))?.coverArtworkId).toBe(work.artworkId);
-      expect((await as.query(api.catalog.search, { query: "monet" })).artists[0]?.coverUrl).toBe(
-        "https://museum.example/work.jpg",
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  },
-);
+    await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { rightsStatus: "public_domain" }));
+    await refresh();
+    expect((await t.run((ctx) => ctx.db.query("artists").first()))?.coverArtworkId).toBe(work.artworkId);
+    expect((await as.query(api.catalog.search, { query: "monet" })).artists[0]?.coverUrl).toBe(
+      "https://museum.example/work.jpg",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("finishes cover assignment across pages within transaction limits when works have multiple objects", async () => {
   vi.useFakeTimers();

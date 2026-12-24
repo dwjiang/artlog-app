@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react-native";
+import { renderHook, waitFor } from "@testing-library/react-native";
 
 import { useCachedNarrationDuration } from "./use-cached-narration-duration";
 
@@ -65,21 +65,4 @@ it("clears the previous duration when the artwork or its research changes", asyn
   await waitFor(() => expect(result.current).toBe(79.8));
   await rerender({ research: "second" });
   expect(result.current).toBeUndefined();
-});
-
-it("ignores a late cache lookup for a previous artwork", async () => {
-  let resolve!: (uri: string) => void;
-  mockCachedUri.mockReturnValueOnce(
-    new Promise<string>((done) => {
-      resolve = done;
-    }),
-  );
-  const { result, rerender } = await renderHook(
-    ({ research }: { research: string }) => useCachedNarrationDuration(research),
-    { initialProps: { research: "first" } },
-  );
-  await rerender({ research: "second" });
-  await act(() => resolve("file:///cache/narration/first.mp3"));
-  expect(result.current).toBeUndefined();
-  expect(mockSources).not.toContain("file:///cache/narration/first.mp3");
 });

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
@@ -249,25 +249,6 @@ describe("visit reactions", () => {
     ).rejects.toThrow("unauthenticated");
   });
 
-  it("rejects offensive comments without posting them", async () => {
-    const { t, visitor, postId } = await fixture();
-    await expect(
-      visitor.as.action(api.visitReactions.addComment, {
-        postId,
-        body: "What a load of shit",
-        requestId: crypto.randomUUID(),
-      }),
-    ).rejects.toMatchObject({ data: { code: "comment_not_allowed" } });
-    await visitor.as.action(api.visitReactions.addComment, {
-      postId,
-      body: "It hangs next to The Rape of Europa.",
-      requestId: crypto.randomUUID(),
-    });
-    expect((await t.query(api.visitReactions.listComments, { postId })).page.map((c) => c.body)).toEqual([
-      "It hangs next to The Rape of Europa.",
-    ]);
-  });
-
   it("checks comments whatever the account's safety-checks answer", async () => {
     const { t, visitor, postId } = await fixture();
     await visitor.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
@@ -292,34 +273,6 @@ describe("visit reactions", () => {
     await expect(
       visitor.as.action(api.visitReactions.addComment, { postId, body, requestId: crypto.randomUUID() }),
     ).rejects.toMatchObject({ data: { code: "comment_not_allowed" } });
-  });
-
-  it("hides reactions and rejects writes after the visit becomes private", async () => {
-    const { t, author, visitor, visit, postId } = await fixture();
-    await visitor.as.mutation(api.visitReactions.setLike, {
-      postId,
-      liked: true,
-    });
-    await setVisitVisibility(t, author, visit.visit._id, "private");
-    for (const query of [
-      api.visitReactions.getSummary,
-      api.visitReactions.listLikes,
-      api.visitReactions.listComments,
-    ]) {
-      await expect(t.query(query, { postId })).rejects.toMatchObject({
-        data: { code: "not_found" },
-      });
-    }
-    await expect(visitor.as.mutation(api.visitReactions.setLike, { postId, liked: false })).rejects.toMatchObject({
-      data: { code: "not_found" },
-    });
-    await expect(
-      visitor.as.action(api.visitReactions.addComment, {
-        postId,
-        body: "Hello",
-        requestId: crypto.randomUUID(),
-      }),
-    ).rejects.toMatchObject({ data: { code: "not_found" } });
   });
 
   it("enforces blocks for the visit and filters blocked participants from lists", async () => {

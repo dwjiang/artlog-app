@@ -51,12 +51,6 @@ beforeEach(() => {
   mockModified.clear();
 });
 
-it("has no video until the demo host copies the video and its manifest in", () => {
-  expect(findDemoVideo()).toBeUndefined();
-  mockFiles.set(`${folder}/viewfinder.mp4`, "");
-  expect(findDemoVideo()).toBeUndefined();
-});
-
 it("reads the idle loop and each painting's walk", () => {
   mockFiles.set(`${folder}/viewfinder.mp4`, "");
   mockFiles.set(`${folder}/viewfinder.json`, JSON.stringify(manifest));

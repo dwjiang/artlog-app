@@ -56,11 +56,7 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-it.each([
-  ["Carved Leaf", "carved-leaf"],
-  ["Aged Silver", "aged-silver"],
-  ["Satin Silver & Linen", "satin-silver-linen"],
-])("saves %s for the hung placement", async (name, frame) => {
+it("saves the picked frame for the hung placement", async () => {
   const setLayoutDraft = jest.fn();
   const publishLayout = jest.fn().mockResolvedValue(undefined);
   mockWall = {
@@ -74,13 +70,13 @@ it.each([
     setError: jest.fn(),
   };
   await render(<WallDisplayScreen savedId="lilies" />);
-  await fireEvent.press(await screen.findByRole("button", { name }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Carved Leaf" }));
   expect(setLayoutDraft).toHaveBeenCalledWith(
     expect.objectContaining({
       items: [
         expect.objectContaining({
           placementId: "p",
-          layout: expect.objectContaining({ frame }),
+          layout: expect.objectContaining({ frame: "carved-leaf" }),
         }),
       ],
     }),

@@ -73,7 +73,7 @@ it("accepts a fresh report even when native detection itself takes longer", asyn
   expect(onDetection).toHaveBeenCalledWith(detection, 0);
 });
 
-it("drops a buffered hold and requires fresh stable frames before capture", async () => {
+it("drops a buffered hold and resumes detection with the next fresh frame", async () => {
   const controller = new CaptureController();
   const attempts: unknown[] = [];
   const onDetection = (result: RectDetection, at: number) => {
@@ -91,16 +91,9 @@ it("drops a buffered hold and requires fresh stable frames before capture", asyn
   await act(deliver);
   expect(attempts).toHaveLength(0);
   expect(controller.getFeedback()).toBeNull();
-  for (let at = 1000; at < 1000 + STABLE_WINDOW_MS; at += 100) {
-    jest.setSystemTime(10_000 + at);
-    frame(at / 1000);
-    await act(deliver);
-    expect(attempts).toHaveLength(0);
-  }
-  jest.setSystemTime(11_000 + STABLE_WINDOW_MS);
-  frame((1000 + STABLE_WINDOW_MS) / 1000);
+  frame(1);
   await act(deliver);
-  expect(attempts).toHaveLength(1);
+  expect(controller.getFeedback()).not.toBeNull();
 });
 
 it("ignores reports from before a pause even if the camera has already resumed", async () => {

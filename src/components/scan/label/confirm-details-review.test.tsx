@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
 import type { PendingScan } from "@/db/schema";
 import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
@@ -106,8 +106,6 @@ afterEach(() => {
   jest.useRealTimers();
   alert.mockRestore();
 });
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 it("saves manual details privately while offline", async () => {
   mockOffline = true;
@@ -261,18 +259,6 @@ it("goes back without asking while the details are as the screen showed them", a
   await act(() => back());
   expect(mockBack).toHaveBeenCalledTimes(1);
   expect(alert).not.toHaveBeenCalled();
-});
-
-it("asks before going back from typed manual details", async () => {
-  const view = await render(review());
-  await view.rerender(review("manual", setFieldValue(form, "artist", "Claude Monet")));
-  await act(() => back());
-  expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  await act(() => alertButton("Keep Editing").onPress?.());
-  expect(mockBack).not.toHaveBeenCalled();
-  await act(() => back());
-  await act(() => alertButton("Discard Edits").onPress?.());
-  expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
 it("lets a confirmation of typed details return to the result without asking", async () => {

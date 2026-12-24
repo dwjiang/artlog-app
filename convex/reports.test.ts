@@ -393,40 +393,37 @@ const seedDescribed = (t: ReturnType<typeof harness>) =>
     }),
   );
 
-it.each(["wrongFacts", "other"] as const)(
-  "saves a %s description report without changing content or scheduling generation",
-  async (reason) => {
-    const t = harness();
-    const reporter = await seedDevice(t);
-    const { artworkId } = await seedDescribed(t);
-    const target = { kind: "docent" as const, artworkId };
-    const state = () =>
-      t.run(async (ctx) => {
-        const artwork = (await ctx.db.get("artworks", artworkId))!;
-        return {
-          artwork,
-          content: await readArtworkContent(ctx, artwork),
-          scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
-        };
-      });
-    const before = await state();
-    const { reportId } = await reporter.as.mutation(api.reports.submit, {
-      target,
-      reason,
-      details: "  Please review this description.  ",
+it("saves a wrong-facts description report without changing content or scheduling generation", async () => {
+  const t = harness();
+  const reporter = await seedDevice(t);
+  const { artworkId } = await seedDescribed(t);
+  const target = { kind: "docent" as const, artworkId };
+  const state = () =>
+    t.run(async (ctx) => {
+      const artwork = (await ctx.db.get("artworks", artworkId))!;
+      return {
+        artwork,
+        content: await readArtworkContent(ctx, artwork),
+        scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+      };
     });
-    expect(await t.query(internal.review.getReport, { reportId })).toMatchObject({
-      target,
-      reason,
-      details: "Please review this description.",
-      reporter: { kind: "device", deviceId: reporter.deviceId },
-      evidence: { kind: "docent", artworkId, sentences: [docentFixture[0].sentence] },
-      status: "open",
-    });
-    expect(await state()).toEqual(before);
-    expect((await reporter.as.query(api.artworks.enrichment, { artworkId }))?.docent).toEqual(docentFixture);
-  },
-);
+  const before = await state();
+  const { reportId } = await reporter.as.mutation(api.reports.submit, {
+    target,
+    reason: "wrongFacts",
+    details: "  Please review this description.  ",
+  });
+  expect(await t.query(internal.review.getReport, { reportId })).toMatchObject({
+    target,
+    reason: "wrongFacts",
+    details: "Please review this description.",
+    reporter: { kind: "device", deviceId: reporter.deviceId },
+    evidence: { kind: "docent", artworkId, sentences: [docentFixture[0].sentence] },
+    status: "open",
+  });
+  expect(await state()).toEqual(before);
+  expect((await reporter.as.query(api.artworks.enrichment, { artworkId }))?.docent).toEqual(docentFixture);
+});
 
 it("deduplicates open generated-content reports per reporter while accepting other reporters", async () => {
   const t = harness();
@@ -487,28 +484,6 @@ it("accepts only the reasons that fit generated content and needs something to r
   await expect(
     reporter.as.mutation(api.reports.submit, { target: { kind: "docent", artworkId }, reason: "offensive" }),
   ).rejects.toMatchObject({ data: { code: "not_found" } });
-});
-
-it("holds an artwork's generated content for review when an operator removes a reported description", async () => {
-  const t = harness();
-  const reporter = await seedDevice(t);
-  const { artworkId } = await seedDescribed(t);
-  const { reportId } = await reporter.as.mutation(api.reports.submit, {
-    target: { kind: "docent", artworkId },
-    reason: "offensive",
-  });
-  await t.mutation(internal.review.decideReport, {
-    reportId,
-    operator: "operator@example.test",
-    decision: "remove",
-    reason: "Confirmed",
-  });
-  const artwork = await t.run((ctx) => ctx.db.get("artworks", artworkId));
-  expect(artwork?.factSheetNeedsReview).toBe(true);
-  expect(await reporter.as.query(api.artworks.enrichment, { artworkId })).toMatchObject({
-    docentWriting: false,
-    narrationWriting: false,
-  });
 });
 
 it("accepts a report on a scan's private description only from the scan's own device, and removal hides it", async () => {

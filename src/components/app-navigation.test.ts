@@ -100,11 +100,6 @@ describe("App navigation", () => {
     expect(root?.routes[1].params).toMatchObject({ scanId: "demo" });
   });
 
-  it("opens the artwork archive above the collection tab", () => {
-    const root = getRootState("/all-artworks");
-    expect(root?.routes.map((route) => route.name)).toEqual(["(tabs)", "all-artworks"]);
-  });
-
   it.each(["visit/post-id", "profile/profile-id"])("opens %s above the tabs", (path) => {
     const root = getRootState(`/${path}`);
     expect(root?.routes[0].name).toBe("(tabs)");

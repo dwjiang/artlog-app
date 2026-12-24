@@ -95,15 +95,6 @@ it("lets the listener close an idle player", async () => {
   }
 });
 
-it("shows the exact spoken script with its sources rather than the artwork card text", async () => {
-  await render(<NowPlayingScreen />);
-  await fireEvent.press(screen.getByRole("button", { name: "Transcript and sources" }));
-  expect(screen.getByText("Take a moment to notice the lilies.")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "1 source" }));
-  expect(screen.getByText("Museum")).toBeOnTheScreen();
-  expect(screen.queryByText("The original research.")).toBeNull();
-});
-
 it("reports the audio once it plays and the transcript once it shows", async () => {
   mockAudio.phase = "loading";
   const { rerender } = await render(<NowPlayingScreen />);

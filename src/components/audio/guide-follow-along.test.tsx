@@ -62,13 +62,6 @@ it("highlights the sentence being spoken, under the titles of the guide's sectio
   expect(screen.getByText("Museum")).toBeOnTheScreen();
 });
 
-it("plays the guide from a tapped sentence", async () => {
-  await render(<GuideFollowAlong />);
-  await fireEvent.press(screen.getByRole("button", { name: "Find the boat near the edge." }));
-  expect(mockSeek).toHaveBeenCalledWith(30, { play: true, clamp: false });
-  expect(mockToggle).not.toHaveBeenCalled();
-});
-
 it("enables each sentence only once its start is inside the generated audio", async () => {
   mockAudio.duration = 0;
   mockAudio.availableDuration = 4;

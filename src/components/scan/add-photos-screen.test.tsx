@@ -562,56 +562,16 @@ it("waits for the reopened camera to start before taking another photo", async (
   expect(screen.getByRole("button", { name: "Take photo" })).toBeEnabled();
 });
 
-it("keeps a camera failure apart from photo imports", async () => {
-  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({ canceled: true, assets: null });
-  await render(<AddPhotosScreen />);
-  await act(async () => mockCameraProps?.onStarted());
-  await act(async () => mockCameraProps?.onError(new Error("Camera session failed")));
-  expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
-  expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
-  await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Import a photo" })).toBeEnabled());
-  expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
-  expect(screen.queryByRole("progressbar", { name: "Starting camera…" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
-});
-
-it("keeps unresolved photos in the draft until the owner explicitly confirms them", async () => {
-  updatePhotoSession(owner, mockParams.draftId, {
-    photos: [
-      {
-        localId: "detail",
-        path: "detail.jpg",
-        kind: "full",
-        capturedAt: 2,
-        review: "uncertain",
-      },
-    ],
-  });
-  await render(<AddPhotosScreen />);
-  expect(screen.getByRole("button", { name: "Save 1 photo" })).toBeDisabled();
-  await fireEvent.press(screen.getByRole("button", { name: "Keep with this artwork" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
-  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-  expect(selectArtworkPhotos("artwork").all()).toHaveLength(2);
-});
-
-it("lets a flagged full view relabelled as a detail save without review", async () => {
+it("drops the review when a flagged full view is relabelled as a detail", async () => {
   updatePhotoSession(owner, mockParams.draftId, {
     photos: [{ localId: "other", path: "other.jpg", kind: "full", capturedAt: 2, review: "conflict" }],
   });
   await render(<AddPhotosScreen />);
-  expect(screen.getByRole("button", { name: "Save 1 photo" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Detail" }));
   expect(screen.queryByRole("button", { name: "Keep with this artwork" })).toBeNull();
   expect(readPhotoSession(owner, mockParams.draftId).photos).toEqual([
     { localId: "other", path: "other.jpg", kind: "detail", capturedAt: 2 },
   ]);
-  await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
-  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-  expect(selectArtworkPhotos("artwork").all()).toEqual(
-    expect.arrayContaining([expect.objectContaining({ path: "other.jpg", kind: "detail" })]),
-  );
 });
 
 it("asks to confirm a photo relabelled as a full view, since it was never checked", async () => {

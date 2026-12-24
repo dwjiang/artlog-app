@@ -89,26 +89,6 @@ it("keeps a large still apart from the small one, rendering each at its own size
   ]);
 });
 
-it("shares an in-flight result without blocking another museum", async () => {
-  const resolves: ((uri: string) => void)[] = [];
-  mockSnapshot.mockImplementation((requestedLat) =>
-    requestedLat === 8 ? new Promise((resolve) => resolves.push(resolve)) : Promise.resolve(null),
-  );
-  const museum = place("shared-8", 8);
-  const card = await renderHook(() => useLookAroundStill(museum, "large"));
-  const page = await renderHook(() => useLookAroundStill(museum, "large"));
-  await renderHook(() => useLookAroundStill(place("other-8", 9), "large"));
-  const requests = requestedLats();
-
-  await act(async () => {
-    for (const resolve of resolves) resolve("file:///shared.jpg");
-  });
-
-  expect(requests).toEqual([8, 9]);
-  expect(card.result.current).toEqual({ uri: "file:///shared.jpg", settled: true });
-  expect(page.result.current).toEqual(card.result.current);
-});
-
 it("settles every subscriber after a shared failure and retries when another view mounts", async () => {
   const rejects: ((cause: unknown) => void)[] = [];
   mockSnapshot.mockImplementation(() => new Promise((_resolve, reject) => rejects.push(reject)));

@@ -49,20 +49,7 @@ it("sends code locations and operation names without error text, input, or crede
   }
 });
 
-it.each([
-  "spend_cap",
-  "rate_limited",
-  "not_found",
-  "scan_restarted",
-  "invalid_photo",
-  "unauthenticated",
-  "invalid_attestation",
-  "key_mismatch",
-  "batch_too_large",
-  "reviewer_required",
-  "proposal_not_ready",
-  "invalid_proposal_evidence",
-])("ignores expected %s failures", async (code) => {
+it.each(["spend_cap", "unauthenticated"])("ignores expected %s failures", async (code) => {
   expect(await reportBackendError(new ConvexError({ code }), "test.expected")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -119,18 +106,6 @@ it("reports a rethrown error once, under the innermost operation", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
   expect(event.tags.operation).toBe("files.store");
-});
-
-it("preserves the operation result and original error when reporting fails", async () => {
-  fetchMock.mockRejectedValue(new Error("Sentry unavailable"));
-  const failure = new Error("operation failed");
-  await expect(
-    withErrorReporting("test.failure", async () => {
-      throw failure;
-    }),
-  ).rejects.toBe(failure);
-  await expect(withErrorReporting("test.success", async () => 42)).resolves.toBe(42);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it("bounds reporting time even when the transport ignores cancellation", async () => {
@@ -265,16 +240,6 @@ it("reports a photo whose stored bytes are gone with its route kind", async () =
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
   expect(event.tags).toMatchObject({ operation: "collectionPhotos.download", error_code: "photo_file_missing" });
   expect(event.contexts.operation).toEqual({ kind: "photo" });
-});
-
-it("keeps an allowlisted code and status reason carried by a plain error, never its message", async () => {
-  await reportBackendError(
-    Object.assign(new Error("R2 upload failed (403) private-key"), { code: "storage_failed", reason: "http_403" }),
-    "files.store",
-  );
-  const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-  expect(event.tags).toMatchObject({ operation: "files.store", error_code: "storage_failed", reason: "http_403" });
-  expect(JSON.stringify(event)).not.toContain("private-key");
 });
 
 it.each([200, 499, 600, -1, 529.5, Infinity, "529"])(

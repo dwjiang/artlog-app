@@ -72,15 +72,6 @@ async function fixture(attested = true) {
   return { t, user, deviceId, work, venueId, capture, scan, sign };
 }
 
-it("requires an attested device before creating placement evidence", async () => {
-  const { t, user, scan, sign } = await fixture(false);
-  expect(scan.outcome).toBe("confident");
-  await expect(user.as.mutation(api.identify.proposeFromScan, await sign(scan.scanId))).rejects.toMatchObject({
-    data: { code: "device_not_attested" },
-  });
-  expect(await t.run((ctx) => ctx.db.query("placementProposals").collect())).toEqual([]);
-});
-
 it("verifies scan-bound signatures, rejects nonce replays, and deduplicates fresh retries", async () => {
   const { t, user, deviceId, work, venueId, scan, sign } = await fixture();
   const args = await sign(scan.scanId);

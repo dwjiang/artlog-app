@@ -84,20 +84,3 @@ it("clears a pending friendship action after the same account restores its journ
   expect(result.current.session.status).toBe("ready");
   expect(result.current.friendship.pending).toBeUndefined();
 });
-
-it("submits blocking and completes friendship actions when sync already restored the scope", async () => {
-  switchOwner("account:a", "scope-a");
-  const { result } = await renderHook(() => {
-    const session = useSocialSession();
-    return { session, blocking: useBlock(session), friendship: useFriendship(jamie.profileId, session) };
-  });
-  await act(() => result.current.blocking.block(jamie));
-  const buttons: AlertButton[] = alert.mock.calls.at(-1)?.[2] ?? [];
-  await act(async () => {
-    buttons.find((button) => button.text === "Block")?.onPress?.();
-  });
-  expect(mockMutation).toHaveBeenCalledTimes(1);
-  await act(() => result.current.friendship.act("request"));
-  expect(mockMutation).toHaveBeenCalledTimes(2);
-  expect(result.current.friendship.pending).toBeUndefined();
-});

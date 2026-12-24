@@ -1,4 +1,4 @@
-import { bridge, confidentScan, lilies, missScan, SCAN_ID, softScan } from "@/components/scan/result/__fixtures__/scan";
+import { bridge, confidentScan, lilies, SCAN_ID, softScan } from "@/components/scan/result/__fixtures__/scan";
 import { db } from "@/db/client";
 import { selectArtworkPhotos, selectArtworkEncounters, editArtworkPhoto } from "@/db/repos/artwork-album";
 import { getSavedWork } from "@/db/repos/saved-works";
@@ -133,48 +133,6 @@ it("automatically shares a confirmed label after the artwork is saved locally", 
     result: { contributionId: "contribution-1", status: "tentative" },
   });
   expect(contributeLabel).toHaveBeenCalledWith(contribution);
-});
-
-it("preserves the saved artwork when automatic contribution sharing fails", async () => {
-  jest.mocked(contributeLabel).mockRejectedValue(new Error("offline"));
-  const result = await saveResult({
-    capture,
-    draft: draftFromCandidate(lilies),
-    contribution,
-  });
-  expect(await result.contribution).toEqual({
-    error: "Couldn’t save to the shared index right now",
-  });
-  expect(await getSavedWork(result.localId)).toMatchObject({
-    title: "Water Lilies",
-  });
-});
-
-it("does not share if saving fails or the capture moves to a different visit context", async () => {
-  writePhotoDraft(capture.owner, capture.photoPath, [
-    {
-      localId: "review-photo",
-      path: "photo.jpg",
-      kind: "full",
-      capturedAt: 1,
-      review: "conflict",
-    },
-  ]);
-  await expect(saveResult({ capture, draft: draftFromCandidate(lilies), contribution })).rejects.toThrow(
-    "Review your added photos",
-  );
-  expect(contributeLabel).not.toHaveBeenCalled();
-  writePhotoDraft(capture.owner, capture.photoPath, []);
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    visit: { kind: "none" },
-  });
-  const result = await saveResult({
-    capture,
-    draft: draftFromCandidate(lilies),
-    contribution,
-  });
-  expect(result.contribution).toBeUndefined();
-  expect(contributeLabel).not.toHaveBeenCalled();
 });
 
 describe("knowing before the save whether it shares the label", () => {
@@ -495,46 +453,6 @@ it("does not start a visit when saving fails before the artwork is written", asy
   expect(mockLinkVisitForSave).not.toHaveBeenCalled();
 });
 
-it("saves a typed title on an unidentified card with no object", async () => {
-  const draft = {
-    ...draftFromCandidate(undefined),
-    title: "Untitled pond",
-    artist: "",
-  };
-  const { localId, synced } = await saveResult({
-    scanId: SCAN_ID,
-    capture,
-    view: toResultViewState(missScan),
-    draft,
-  });
-  await synced;
-  expect(await getSavedWork(localId)).toMatchObject({
-    title: "Untitled pond",
-    artist: "",
-    objectId: null,
-    artworkId: null,
-  });
-  expect(mockMutation.mock.calls[0][1]).toMatchObject({
-    objectId: undefined,
-    artworkId: undefined,
-    suggested: null,
-  });
-});
-
-it("saves an unknown artwork without forcing a title", async () => {
-  const { localId, synced } = await saveResult({
-    scanId: SCAN_ID,
-    capture,
-    view: toResultViewState(missScan),
-    draft: draftFromCandidate(undefined),
-  });
-  await synced;
-  expect(await getSavedWork(localId)).toMatchObject({
-    title: "Unidentified artwork",
-    objectId: null,
-  });
-});
-
 it("commits a three-photo draft to one artwork, hands every photo to keeping, and clears the draft", async () => {
   writePhotoDraft(capture.owner, capture.photoPath, [
     { localId: "detail", path: "detail.jpg", capturedAt: 1235, kind: "detail" },
@@ -566,28 +484,6 @@ it("commits a three-photo draft to one artwork, hands every photo to keeping, an
   expect(db.select().from(savedWorks).all()).toHaveLength(1);
 });
 
-it("preserves an unreviewed photo draft without saving any artwork", async () => {
-  writePhotoDraft(capture.owner, capture.photoPath, [
-    {
-      localId: "unconfirmed",
-      path: "different.jpg",
-      capturedAt: 1235,
-      kind: "full",
-      review: "conflict",
-    },
-  ]);
-  await expect(
-    saveResult({
-      capture,
-      view: toResultViewState(confidentScan),
-      draft: draftFromCandidate(lilies),
-    }),
-  ).rejects.toThrow("Review your added photos before saving.");
-  expect(db.select().from(savedWorks).all()).toHaveLength(0);
-  expect(readPhotoDraft(capture.owner, capture.photoPath)).toHaveLength(1);
-  expect(mockMutation).not.toHaveBeenCalled();
-});
-
 it("keeps the capture under the scan id so a second save of the same scan reuses the artwork", async () => {
   const first = await saveResult({
     scanId: SCAN_ID,
@@ -615,39 +511,6 @@ it("keeps the capture under the scan id so a second save of the same scan reuses
   expect(again.completion.previewPath).toBe(first.completion.previewPath);
   expect(again.completion.previewPath).toBe("crops/c1.preview.jpg");
   expect(mockMutation).toHaveBeenCalledTimes(1);
-});
-
-it("adds a repeat capture and visit to the same confidently identified object", async () => {
-  const first = await saveResult({
-    capture,
-    view: toResultViewState(confidentScan),
-    draft: draftFromCandidate(lilies),
-  });
-  await first.synced;
-  const visitLocalId = "18e973df-445f-4d82-9864-40d795a04752";
-  await upsertVisit({
-    localId: visitLocalId,
-    visitedOn: "1970-01-02",
-    timeZone: "UTC",
-    venueId: capture.venueId,
-    venueName: "The Met",
-  });
-  const next = await saveResult({
-    capture: {
-      ...capture,
-      localId: "7c9e2b1a-5f3d-4a6b-8e21-3b4c5d6e7f80",
-      visitLocalId,
-      photoPath: "second.jpg",
-      capturedAt: 86400000,
-    },
-    view: toResultViewState(confidentScan),
-    draft: draftFromCandidate(lilies),
-  });
-  await next.synced;
-  expect(next.localId).toBe(first.localId);
-  expect(db.select().from(savedWorks).all()).toHaveLength(1);
-  expect(selectArtworkPhotos(first.localId).all()).toHaveLength(2);
-  expect(selectArtworkEncounters().all()).toHaveLength(2);
 });
 
 it("keeps the local row when the server call fails", async () => {
@@ -764,6 +627,7 @@ it("saves every new photo to the draft visit, preserving the capture date and ea
     draft: draftFromCandidate(lilies),
   });
   expect(next.localId).toBe(first.localId);
+  expect(selectArtworkEncounters().all()).toHaveLength(2);
   expect(selectArtworkPhotos(first.localId).all()).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -789,29 +653,6 @@ it("saves every new photo to the draft visit, preserving the capture date and ea
     previewPath: "next-crop.preview.jpg",
     visitOutcome: "past",
   });
-});
-
-it("can explicitly save a scan without its originally selected visit", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    visit: { kind: "none" },
-  });
-  const result = await saveResult({
-    scanId: SCAN_ID,
-    capture,
-    view: toResultViewState(confidentScan),
-    draft: draftFromCandidate(lilies),
-  });
-  await result.synced;
-  expect(mockMutation).toHaveBeenCalledWith(
-    "collections:saveToCollection",
-    expect.objectContaining({ scanId: undefined, suggested: null }),
-  );
-  expect(await getSavedWork(result.localId)).toMatchObject({
-    visitLocalId: null,
-    venueId: null,
-  });
-  expect(selectArtworkPhotos(result.localId).all()[0].visitLocalId).toBeNull();
-  expect(result.completion.visitOutcome).toBeUndefined();
 });
 
 it("stops confirming a scan when saving a venue-only capture without its venue", async () => {

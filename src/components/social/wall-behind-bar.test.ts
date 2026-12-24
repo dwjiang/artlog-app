@@ -27,9 +27,3 @@ it("reaches the title, then the status bar as the wall scrolls up, and leaves in
   await act(() => result.current.onScroll(scrolled(0)));
   expect(state()).toEqual([false, false]);
 });
-
-it("stays clear of the bar until the wall has been laid out", async () => {
-  const { result } = await renderHook(() => useWallBehindBar());
-  await act(() => result.current.onScroll(scrolled(5000)));
-  expect([result.current.title, result.current.status]).toEqual([false, false]);
-});

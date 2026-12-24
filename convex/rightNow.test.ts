@@ -249,7 +249,7 @@ describe("rightNow.fetch", () => {
     expect(await rows()).toEqual([]);
   });
 
-  it("stops at the per-device limit and the daily credit cap before any request", async () => {
+  it("stops at the per-device limit before any request", async () => {
     const { t, deviceId, venueId, run, rows } = await fixture();
     tavily(supportedNews);
     vi.stubEnv("DAILY_TAVILY_CREDIT_CAP", "1000");
@@ -259,17 +259,6 @@ describe("rightNow.fetch", () => {
         artist: `Artist ${i}`,
       });
     }
-    expect(fetchMock).toHaveBeenCalledTimes(60);
-    expect(await rows()).toHaveLength(60);
-    vi.stubEnv("DAILY_TAVILY_CREDIT_CAP", "0");
-    const other = await seedDevice(t);
-    await t.action(internal.rightNow.fetch, {
-      scanId: await seedScan(t, other.deviceId, venueId),
-      generation: 0,
-      artist: "Yayoi Kusama",
-      venueId,
-      deviceId: other.deviceId,
-    });
     expect(fetchMock).toHaveBeenCalledTimes(60);
     expect(await rows()).toHaveLength(60);
   });
@@ -355,23 +344,6 @@ describe("news claim ownership", () => {
       ...supportedCard,
       empty: false,
     });
-  });
-
-  it("delivers the card to scans that waited on an abandoned claim once another claim takes over", async () => {
-    const { t, scanId, deviceId, venueId, scan } = await fixture();
-    const key = { artistKey: "name:yayoi kusama", region: "sf-bay-area" };
-    const claim = (id: Id<"scans">) => t.mutation(internal.rightNow.claim, { ...key, scanId: id, generation: 0 });
-    expect(await claim(scanId)).toHaveProperty("claimId");
-    const waiter = await seedScan(t, deviceId, venueId);
-    expect(await claim(waiter)).toBe("pending");
-    vi.mocked(Date.now).mockReturnValue(FIXTURE_NOW + 61_000);
-    const latest = await seedScan(t, deviceId, venueId);
-    const takeover = await claim(latest);
-    if (typeof takeover === "string") throw new Error("Expected the abandoned claim to be taken over");
-    await t.mutation(internal.rightNow.write, { ...key, claimId: takeover.claimId, card: supportedCard });
-    for (const id of [scanId, waiter, latest]) {
-      expect((await scan(id))?.rightNow).toEqual(supportedCard);
-    }
   });
 
   it("delivers the card to a scan restarted while its artist's search is pending", async () => {

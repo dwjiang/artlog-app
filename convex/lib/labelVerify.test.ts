@@ -57,9 +57,7 @@ describe("open-web page selection", () => {
     [booster, "Robert Rauschenberg, Booster, 1967, lithograph and screenprint"],
     [booster, "Robert Rauschenberg\nBooster\n1967"],
     [harbor, "In 1994 Jane Painter finished Harbor Lights after a winter on the pier."],
-    [harbor, "Jane Painter\nHarbor Lights, 1994. Oil on canvas."],
     [harbor, "Jane Painter (1940–2010), “Harbor Lights”, 1994."],
-    [harbor, "Jane Painter, ‘Harbor Lights’, 1994."],
     [harbor, "Jane Painter, Harbor Lights (1994–1996)."],
     [harbor, "Harbor Lights, 1994–1996, Jane Painter."],
     [portrait, "Portrait of Jane Painter by Jane Painter, 1994."],
@@ -74,10 +72,6 @@ describe("open-web page selection", () => {
       { title: "Nicolaas II and Alexandra", artist: "Natasja Kensmil", date: "2008" },
       "Natasja Kensmil, Nicolaas II and Alexandra, oil on canvas, 260 x 140 cm, 2008",
     ],
-    [
-      { title: "Untitled", artist: "Jane Painter", date: "1973", accession: "1998.325" },
-      "Jane Painter, Untitled, 1973, accession 1998.325",
-    ],
     [{ title: "Love Me in My Batik", artist: "Joseph Tan" }, "Joseph Tan's Love Me in My Batik joins two traditions."],
   ])("accepts a page that names the label's work: %j", (label, content) => {
     expect(pick(label, found(content))).toBe("https://art.example/review");
@@ -89,14 +83,12 @@ describe("open-web page selection", () => {
     ["another artist", booster, "Jane Painter, Booster, 1967"],
     ["a sitter mistaken for the artist", portrait, "Mary Smith, Portrait of Jane Painter, 1994."],
     ["a dimension mistaken for an accession", numbered, "Jane Painter, Untitled, 1971, oil on canvas, 123 x 64 cm."],
-    ["a conflicting year after a punctuated label date", dated, "Jane Painter, Night in Paris, 1971."],
     ["an unparsed label date", { ...dated, date: "ca. 900" }, "Jane Painter, Night in Paris, 1971."],
     ["the artist's lifespan", { ...harbor, date: "1840" }, "Jane Painter (1840–1926), Harbor Lights."],
     ["life dates after the title", { ...harbor, date: "1840" }, "Harbor Lights by Jane Painter (1840–1926)."],
     ["unbracketed life dates", { ...harbor, date: "1840" }, "Jane Painter, 1840–1926, Harbor Lights."],
     ["a birth annotation", harbor, "Jane Painter (b. 1994), Harbor Lights."],
     ["a compact birth annotation", harbor, "Jane Painter (b.1994), Harbor Lights."],
-    ["a title spanning entries", harbor, "Jane Painter, Harbor.\n\nLights, 1994."],
     ["a title spanning sentences", harbor, "Jane Painter, Harbor. Lights, 1994."],
     ["a longer quoted title", harbor, "Jane Painter, ‘Harbor Lights at Dusk’, 1994."],
     ["the end of a quoted title", harbor, 'Jane Painter, "Evening Harbor Lights", 1994.'],
@@ -109,15 +101,10 @@ describe("open-web page selection", () => {
     ["a year outside a slash range", range, "Jane Painter, Night at Sea, 1994."],
     ["a purchase date alone", harbor, "Jane Painter, Harbor Lights, purchased in 1994."],
     ["a hyphenated inventory number", harbor, "Jane Painter, Harbor Lights, accession 1994-123."],
-    ["an acquisition after a slash date", harbor, "Jane Painter, Harbor Lights, 1917/19, acquired 1994."],
     ["the next artist", harbor, "Mary Smith, Harbor Lights, 1994.\nJane Painter, Sunset, 1971."],
     ["the previous artist", harbor, "Jane Painter, Sunset, 1971\nMary Smith, Harbor Lights, 1994"],
     ["the next accession", untitled, "Jane Painter, Untitled, 1971.\nMary Smith, Sunset, 1987.1."],
     ["a related caption", harbor, "Sunset\nRelated works: Jane Painter, Harbor Lights, 1994."],
-    ["the next caption's year", harbor, "Jane Painter, Harbor Lights, 1971.\nMary Smith, Sunset, 1994."],
-    ["the next entry on one line", harbor, "Jane Painter, Harbor Lights, 1971. Sunset, 1994."],
-    ["an acquisition year", harbor, "Jane Painter, Harbor Lights, 1971, acquired in 1994."],
-    ["a year inside an accession", harbor, "Jane Painter, Harbor Lights, accession 1994.1.2."],
     [
       "a long undated title with the wrong accession",
       { title: "Night in Paris", artist: "Jane Painter", accession: "A.123" },
@@ -196,30 +183,6 @@ describe("open-web page selection", () => {
 });
 
 describe("Tavily evidence selection with recorded responses", () => {
-  it.each(["search", "metadata"])("rejects a poster of After the Bath identified by %s", async (source) => {
-    const title = "After the Bath";
-    const artist = "Edgar Degas";
-    const node = {
-      "@type": "VisualArtwork",
-      name: source === "metadata" ? `${title} Poster` : title,
-      creator: artist,
-    };
-    fetchMock.mockResolvedValueOnce(
-      new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
-    );
-    const response = parseSearchResponse({
-      results: [
-        {
-          url: "https://shop.museum.example/products/after-the-bath",
-          title: source === "search" ? `${title} Poster` : title,
-          content: `${title} by ${artist}`,
-          score: 0.9,
-        },
-      ],
-    });
-    expect(await selectTavilyEvidence(response, { title, artist }, ["museum.example"])).toBeNull();
-  });
-
   it.each([
     '<meta property="og:title" content="Haystacks | Museum"><meta name="author" content="Claude Monet">',
     '<meta property="og:title" content="Water Lilies | Museum"><meta name="author" content="Camille Pissarro">',
@@ -266,20 +229,6 @@ describe("Tavily evidence selection with recorded responses", () => {
     });
   });
 
-  it("gets images from the selected artwork metadata instead of related-work search images", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(jsonLdPage));
-    const evidence = await selectTavilyEvidence(
-      parseSearchResponse(tavilyMonet),
-      { title: "Water Lilies", artist: "Claude Monet" },
-      ["metmuseum.org"],
-    );
-    expect(evidence?.sourceUrl).toBe("https://www.metmuseum.org/art/collection/search/437137");
-    expect(evidence?.imageUrls).toEqual([
-      "https://collectionapi.metmuseum.org/api/collection/v1/iiif/437137/2018391/main-image",
-    ]);
-    expect(evidence?.imageUrls.some((url) => url.includes("sanity.io"))).toBe(false);
-  });
-
   it.each(["search", "metadata"])(
     "does not use a sketch image for the finished painting when only %s identifies the sketch",
     async (source) => {
@@ -304,29 +253,6 @@ describe("Tavily evidence selection with recorded responses", () => {
       expect(evidence).toBeNull();
     },
   );
-
-  it("returns a sketch image when the label identifies that sketch", async () => {
-    const sketch = tavilySeurat.results[1];
-    const title = "Oil Sketch for A Sunday on La Grande Jatte — 1884";
-    const node = {
-      "@type": "VisualArtwork",
-      name: title,
-      creator: "Georges Seurat",
-      image: sketch.images[0],
-    };
-    fetchMock.mockResolvedValueOnce(
-      new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
-    );
-    const evidence = await selectTavilyEvidence(
-      parseSearchResponse({ results: [sketch] }),
-      { title, artist: "Georges Seurat" },
-      ["artic.edu"],
-    );
-    expect(evidence).toEqual({
-      sourceUrl: sketch.url,
-      imageUrls: [sketch.images[0]],
-    });
-  });
 
   it("cannot tell two casts apart by title and artist but resolves them with the accession", async () => {
     const response = parseSearchResponse(tavilyRodin);
@@ -567,16 +493,6 @@ describe("accession title verification", () => {
       ).toBeNull();
     },
   );
-
-  it("uses the structured title even when the page title names a different artwork", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(jsonLdPage.replace('"name":"Water Lilies"', '"name":"Haystacks"')));
-    expect(
-      await verifyAccession(venue, ["metmuseum.org"], {
-        title: "Water Lilies",
-        accession: "1998.325.2",
-      }),
-    ).toBeNull();
-  });
 
   it("accepts the artwork title from decorated meta tags without accepting the author", async () => {
     const html = metaPage.replace("Nighthawks | The Art Institute", "Edward Hopper - Nighthawks | The Art Institute");

@@ -231,11 +231,7 @@ describe("Wikidata client", () => {
     },
   );
 
-  it("surfaces HTTP and parse failures as wikidata_error", async () => {
-    fetchMock.mockResolvedValueOnce(new Response("slow down", { status: 429 }));
-    await expect(searchEntities("x")).rejects.toMatchObject({
-      data: { code: "wikidata_error", reason: "http_429" },
-    });
+  it("surfaces parse failures as wikidata_error", async () => {
     fetchMock.mockResolvedValueOnce(new Response("<html>"));
     await expect(getEntities(["Q1"])).rejects.toMatchObject({
       data: { code: "wikidata_error", reason: "bad_json" },

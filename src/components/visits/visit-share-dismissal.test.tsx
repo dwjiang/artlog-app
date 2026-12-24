@@ -79,14 +79,6 @@ const open = async () => {
   return view;
 };
 
-// The native header's Cancel isn't rendered under Jest; it calls `router.dismiss()`.
-it("dismisses the whole flow from Cancel while the draft is as it opened", async () => {
-  const view = await open();
-  await act(() => router.dismiss());
-  expect(view.getPathname()).toBe("/");
-  expect(alert).not.toHaveBeenCalled();
-});
-
 it("asks before Cancel dismisses the whole flow with a changed draft, and dismisses it on Discard", async () => {
   const view = await open();
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));

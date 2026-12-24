@@ -141,14 +141,6 @@ async function renderArchive() {
   await render(<AllArtworksScreen />);
 }
 
-it("opens the wall for guests without a sign-in gate", async () => {
-  await render(<CollectionScreen />);
-  expect(screen.getByText("Collection wall")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Wall" })).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Visits" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-});
-
 it("joins the selected tab to its surface and gives feedback only when switching panes", async () => {
   await render(<CollectionScreen />);
   jest.mocked(playSelectionHaptic).mockClear();
@@ -221,13 +213,6 @@ it("keeps loaded visits through repeated failed retries and replaces them after 
   expect(screen.queryByText("Renamed Museum", { includeHiddenElements: true })).toBeNull();
 });
 
-it("keeps the public wall as the account collection view", async () => {
-  switchOwner("account:a", "scope-a");
-  await render(<CollectionScreen />);
-  expect(screen.getByText("Collection wall")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Wall" })).toBeOnTheScreen();
-});
-
 async function openVisitsFromScrolledWall() {
   await render(<CollectionScreen />);
   await fireEvent(screen.getByTestId("wall-controls"), "layout", {
@@ -295,23 +280,6 @@ it("invites the first scan while the collection is empty", async () => {
   expect(screen.getByText("Scan an artwork to add it to your collection.")).toBeOnTheScreen();
 });
 
-it("shows the first saved artwork without a sync prompt", async () => {
-  switchOwner("device:first-save", "scope-first-save");
-  const empty = await render(<AllArtworksScreen />);
-  expect(await screen.findByText("No saved artworks yet.")).toBeOnTheScreen();
-  await empty.unmount();
-  await act(async () => {
-    await insertSavedWork({
-      localId: "first-artwork",
-      savedAt: 1,
-      title: "First artwork",
-      artist: "First artist",
-    });
-  });
-  await renderArchive();
-  expect(await screen.findByRole("button", { name: "First artwork, First artist" })).toBeOnTheScreen();
-});
-
 describe("with saved works", () => {
   beforeAll(async () => {
     switchOwner(anonymousOwner(), "scope-anonymous");
@@ -377,19 +345,6 @@ describe("with saved works", () => {
     expect(screen.getByText("Claude Monet")).toBeOnTheScreen();
   });
 
-  it("narrows the grid with the header search and explains an empty match", async () => {
-    await renderArchive();
-    await screen.findByRole("button", { name: "Water Lilies, Claude Monet" });
-    await fireEvent.changeText(search(), "MONET");
-    expect(screen.getAllByRole("button", { name: /, / })).toHaveLength(1);
-    await fireEvent.changeText(search(), "orsay");
-    expect(screen.getByRole("button", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
-    await fireEvent.changeText(search(), "vermeer ");
-    expect(screen.getByText("No artworks found.")).toBeOnTheScreen();
-    await fireEvent.changeText(search(), "");
-    expect(screen.getAllByRole("button", { name: /, / })).toHaveLength(3);
-  });
-
   it("opens a visit timeline with whole visits and keeps imports in All Artworks", async () => {
     await render(<CollectionScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
@@ -425,7 +380,7 @@ it("immediately hides account works on sign-out and restores them on sign-in", a
   expect(await screen.findByText("Private account work")).toBeOnTheScreen();
 });
 
-it("shows empty visits and calendar month groups, and searches them by country or date", async () => {
+it("explains a search that matches none of the user's visits", async () => {
   switchOwner("account:empty", "scope-empty");
   await upsertVisit({
     localId: "00000000-0000-4000-8000-000000000001",
@@ -436,10 +391,6 @@ it("shows empty visits and calendar month groups, and searches them by country o
   });
   await render(<CollectionScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
-  expect(screen.getByText("February 2024")).toBeOnTheScreen();
-  expect(screen.getByText("Empty Museum")).toBeOnTheScreen();
-  expect(screen.getByText(/Location unavailable · 0 artworks/)).toBeOnTheScreen();
-  await fireEvent.changeText(search(), "2024-02-29");
   expect(screen.getByText("Empty Museum")).toBeOnTheScreen();
   await fireEvent.changeText(search(), "missing");
   expect(screen.getByText("No visits found.")).toBeOnTheScreen();

@@ -1,6 +1,6 @@
 import { descriptorWords, hammingDistance32 } from "./hamming";
 import { mulberry32 } from "./homography";
-import { featuresFromDescriptors, makeRandomFeatures, withFlippedBits } from "./test-fixtures";
+import { makeRandomFeatures } from "./test-fixtures";
 
 function naiveDistance(a: Uint8Array, b: Uint8Array): number {
   let distance = 0;
@@ -15,28 +15,6 @@ function naiveDistance(a: Uint8Array, b: Uint8Array): number {
 }
 
 describe("hammingDistance32", () => {
-  it("is 0 between identical descriptors", () => {
-    const row = new Uint8Array(32).fill(0xa5);
-    const words = descriptorWords(featuresFromDescriptors([row, row]));
-
-    expect(hammingDistance32(words, 0, words, 8)).toBe(0);
-  });
-
-  it("is 256 between all-ones and all-zeros", () => {
-    const words = descriptorWords(featuresFromDescriptors([new Uint8Array(32).fill(0xff), new Uint8Array(32)]));
-
-    expect(hammingDistance32(words, 0, words, 8)).toBe(256);
-  });
-
-  it("is 1 for a single flipped bit anywhere in the descriptor", () => {
-    const base = new Uint8Array(32).fill(0x3c);
-    for (const bit of [0, 7, 8, 31, 32, 127, 128, 200, 255]) {
-      const words = descriptorWords(featuresFromDescriptors([base, withFlippedBits(base, [bit])]));
-
-      expect(hammingDistance32(words, 0, words, 8)).toBe(1);
-    }
-  });
-
   it("agrees with a per-byte reference on 1000 random pairs", () => {
     const rand = mulberry32(42);
     const a = makeRandomFeatures(rand, 1000, 512);

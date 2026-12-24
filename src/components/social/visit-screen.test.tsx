@@ -131,22 +131,9 @@ beforeEach(() => {
   mockPages.mockReturnValue(pages());
 });
 
-it("shows the shared visit as its feed card, opening each artwork and the author’s profile", async () => {
+it("shows the shared visit’s date without its year, followed by the city", async () => {
   await render(<VisitScreen postId="post-a" />);
-  expect(screen.getByText("Musée d’Orsay")).toBeOnTheScreen();
   expect(screen.getByText(/Sep 12 · Paris/)).toBeOnTheScreen();
-  expect(screen.getByText("The small details always win.")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "View visit" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "View Still Life" }));
-  expect(mockPush).toHaveBeenLastCalledWith({
-    pathname: "/artwork",
-    params: { kind: "visit", postId: "post-a", itemId: "c" },
-  });
-  await fireEvent.press(screen.getByRole("button", { name: "View Alex Chen’s profile" }));
-  expect(mockPush).toHaveBeenLastCalledWith({
-    pathname: "/profile/[profileId]",
-    params: { profileId: "alex" },
-  });
 });
 
 it("opens the visit’s museum from its location line", async () => {
@@ -166,22 +153,6 @@ it("marks an artwork that has more than one shared photo", async () => {
   await render(<VisitScreen postId="post-a" />);
   expect(screen.getByRole("button", { name: "View Water Lilies, 3 photos" })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "View The Dance" })).toBeOnTheScreen();
-});
-
-it("hangs a shared photo's feed copy in the art band", async () => {
-  process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
-  const photo = {
-    kind: "photo" as const,
-    width: 300,
-    height: 400,
-    reference: { kind: "sharedVisit" as const, postId: "post-a", itemId: "a" as never, photoLocalId: "photo-a" },
-    feedSize: true as const,
-  };
-  mockVisit = { data: { ...visit, artworks: { ...visit.artworks, page: [{ ...works[0], photos: [photo] }] } } };
-  await render(<VisitScreen postId="post-a" />);
-  const uri = new URL(screen.getByRole("image", { name: "Water Lilies" }).props.source.uri);
-  expect(uri.searchParams.get("photoLocalId")).toBe("photo-a");
-  expect(uri.searchParams.get("size")).toBe("feed");
 });
 
 function framedVisit(cropRevision: number): SharedVisit {

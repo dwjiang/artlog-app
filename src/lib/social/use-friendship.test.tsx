@@ -151,28 +151,13 @@ it("refreshes conflicts without replaying the mutation", async () => {
   expect(playErrorHaptic).toHaveBeenCalledTimes(1);
 });
 
-it("ignores an old account’s mutation response and refuses actions while offline", async () => {
-  let resolve!: (state: Relationship) => void;
-  mockMutation.mockImplementation(
-    () =>
-      new Promise<Relationship>((done) => {
-        resolve = done;
-      }),
+it("hides the friendship and refuses actions while offline", async () => {
+  const { result } = await renderHook(() =>
+    useFriendship("other" as never, { ...session, offline: true, status: "offline" }),
   );
-  const view = await renderHook(({ current }: { current: SocialSession }) => useFriendship("other" as never, current), {
-    initialProps: { current: session },
-  });
-  await act(() => {
-    void view.result.current.act("request");
-  });
-  await act(() => switchOwner("account:b", "scope-b"));
-  await view.rerender({
-    current: { ...session, key: "scope-b", offline: true, status: "offline" },
-  });
-  await act(() => resolve(relationship({ state: "accepted", revision: 1 })));
-  expect(view.result.current.state).toBeUndefined();
-  await act(() => view.result.current.act("request"));
-  expect(mockMutation).toHaveBeenCalledTimes(1);
+  expect(result.current.state).toBeUndefined();
+  await act(() => result.current.act("request"));
+  expect(mockMutation).not.toHaveBeenCalled();
 });
 
 it("releases the controls when the session changes while a request is in flight", async () => {

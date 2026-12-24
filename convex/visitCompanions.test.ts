@@ -75,41 +75,34 @@ async function companionPosts(t: Harness, author: SocialUser, companion: SocialU
 }
 
 describe("went with", () => {
-  it.each(["remove", "block"] as const)(
-    "can %s a friend with more companion posts than one transaction can clear",
-    async (operation) => {
-      vi.useFakeTimers();
-      // Clearing 200 posts at once exceeds this limit; clearing them in batches does not.
-      const t = harness({ transactionLimits: { databaseQueries: 500 } });
-      const ana = await socialUser(t, "Ana");
-      const ben = await socialUser(t, "Ben");
-      const viewer = await socialUser(t, "Viewer");
-      await befriend(ana, ben);
-      const posts = await companionPosts(t, ana, ben, 200);
-      expect(await visitScore(t, ben)).toBe(1);
+  it("can remove a friend with more companion posts than one transaction can clear", async () => {
+    vi.useFakeTimers();
+    // Clearing 200 posts at once exceeds this limit; clearing them in batches does not.
+    const t = harness({ transactionLimits: { databaseQueries: 500 } });
+    const ana = await socialUser(t, "Ana");
+    const ben = await socialUser(t, "Ben");
+    const viewer = await socialUser(t, "Viewer");
+    await befriend(ana, ben);
+    const posts = await companionPosts(t, ana, ben, 200);
+    expect(await visitScore(t, ben)).toBe(1);
 
-      const { revision } = await ben.as.query(api.friendships.getState, { profileId: ana.profileId });
-      const result =
-        operation === "block"
-          ? await ben.as.mutation(api.friendships.block, { profileId: ana.profileId, scope: ben.scope })
-          : await ben.as.mutation(api.friendships.remove, { profileId: ana.profileId, revision });
-      expect(result).toMatchObject({ state: "none", blocked: operation === "block" });
-      expect(await companionNames(viewer, posts[0].postId)).toEqual([]);
-      expect(await profileVisits(viewer, ben)).toEqual([]);
-      expect(await notices(ben)).toEqual([]);
-      await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-      expect(await visitScore(t, ben)).toBe(0);
-      expect(
-        await t.run((ctx) =>
-          ctx.db
-            .query("visitCompanions")
-            .withIndex("by_profile_history", (q) => q.eq("profileId", ben.profileId))
-            .first(),
-        ),
-      ).toBeNull();
-    },
-    30_000,
-  );
+    const { revision } = await ben.as.query(api.friendships.getState, { profileId: ana.profileId });
+    const result = await ben.as.mutation(api.friendships.remove, { profileId: ana.profileId, revision });
+    expect(result).toMatchObject({ state: "none", blocked: false });
+    expect(await companionNames(viewer, posts[0].postId)).toEqual([]);
+    expect(await profileVisits(viewer, ben)).toEqual([]);
+    expect(await notices(ben)).toEqual([]);
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    expect(await visitScore(t, ben)).toBe(0);
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("visitCompanions")
+          .withIndex("by_profile_history", (q) => q.eq("profileId", ben.profileId))
+          .first(),
+      ),
+    ).toBeNull();
+  }, 30_000);
 
   it("keeps an explicitly renewed tag when an old friendship cleanup runs later", async () => {
     vi.useFakeTimers();
@@ -186,37 +179,34 @@ describe("went with", () => {
     },
   );
 
-  it.each(["private", "public"] as const)(
-    "does not restore old %s tags when a friendship restarts",
-    async (audience) => {
-      const t = harness();
-      const ana = await socialUser(t, "Ana");
-      const ben = await socialUser(t, "Ben");
-      await befriend(ana, ben);
-      const visit = await post(t, ana, [ben], audience);
-      const relationship = await ana.as.query(api.friendships.getState, { profileId: ben.profileId });
-      await ana.as.mutation(api.friendships.remove, { profileId: ben.profileId, revision: relationship.revision });
-      await befriend(ana, ben);
-      await setVisitVisibility(t, ana, visit.visit._id, "public");
+  it("does not restore old private tags when a friendship restarts", async () => {
+    const t = harness();
+    const ana = await socialUser(t, "Ana");
+    const ben = await socialUser(t, "Ben");
+    await befriend(ana, ben);
+    const visit = await post(t, ana, [ben], "private");
+    const relationship = await ana.as.query(api.friendships.getState, { profileId: ben.profileId });
+    await ana.as.mutation(api.friendships.remove, { profileId: ben.profileId, revision: relationship.revision });
+    await befriend(ana, ben);
+    await setVisitVisibility(t, ana, visit.visit._id, "public");
 
-      expect(await companionNames(ana, visit.postId)).toEqual([]);
-      expect(await profileVisits(ben, ben)).toEqual([]);
-      expect(await notices(ben)).toEqual([]);
-      expect(await visitScore(t, ben)).toBe(0);
+    expect(await companionNames(ana, visit.postId)).toEqual([]);
+    expect(await profileVisits(ben, ben)).toEqual([]);
+    expect(await notices(ben)).toEqual([]);
+    expect(await visitScore(t, ben)).toBe(0);
 
-      const state = await ana.as.query(api.sharedVisits.getState, { visitLocalId: visit.visit.localId });
-      await ana.as.action(api.sharedVisits.publish, {
-        ...visit.selection,
-        audience: "public",
-        revision: state.revision,
-        companionIds: [ben.profileId],
-      });
-      expect(await companionNames(ben, visit.postId)).toEqual(["Ben"]);
-      expect(await profileVisits(ben, ben)).toEqual([visit.postId]);
-      expect(await notices(ben)).toHaveLength(1);
-      expect(await visitScore(t, ben)).toBe(1);
-    },
-  );
+    const state = await ana.as.query(api.sharedVisits.getState, { visitLocalId: visit.visit.localId });
+    await ana.as.action(api.sharedVisits.publish, {
+      ...visit.selection,
+      audience: "public",
+      revision: state.revision,
+      companionIds: [ben.profileId],
+    });
+    expect(await companionNames(ben, visit.postId)).toEqual(["Ben"]);
+    expect(await profileVisits(ben, ben)).toEqual([visit.postId]);
+    expect(await notices(ben)).toHaveLength(1);
+    expect(await visitScore(t, ben)).toBe(1);
+  });
 
   it("names friends on the post, lists it on their profiles, and tells them", async () => {
     const t = harness();
@@ -277,44 +267,6 @@ describe("went with", () => {
 
     expect(await companionNames(cara, postId)).toEqual([]);
     expect(await companionNames(ana, postId)).toEqual(["Ben"]);
-  });
-
-  it("counts a museum day once, whether the companion logged it too or only went along", async () => {
-    const t = harness();
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    await befriend(ana, ben);
-    const { postId, visit } = await post(t, ana, [ben]);
-    expect(await visitScore(t, ben)).toBe(1);
-
-    const own = {
-      visibility: "private" as const,
-      localId: crypto.randomUUID(),
-      venueId: visit.venueId,
-      visitedOn: visit.visitedOn,
-      timeZone: "UTC",
-    };
-    await ben.as.mutation(api.visits.upsertJournal, { scope: ben.scope, visit: own });
-    expect(await visitScore(t, ben)).toBe(1);
-
-    await ben.as.mutation(api.visitCompanions.leave, { postId });
-    expect(await visitScore(t, ben)).toBe(1);
-    expect(await profileVisits(ben, ben)).toEqual([]);
-  });
-
-  it("lets a companion leave, which drops the listing, the notice, and the credit", async () => {
-    const t = harness();
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    await befriend(ana, ben);
-    const { postId } = await post(t, ana, [ben]);
-
-    await ben.as.mutation(api.visitCompanions.leave, { postId });
-
-    expect(await companionNames(ana, postId)).toEqual([]);
-    expect(await profileVisits(ben, ben)).toEqual([]);
-    expect(await notices(ben)).toEqual([]);
-    expect(await visitScore(t, ben)).toBe(0);
   });
 
   it("keeps a companion's removal when an already prepared update finishes", async () => {

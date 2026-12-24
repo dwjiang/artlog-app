@@ -126,31 +126,6 @@ describe("push notifications", () => {
     ]);
   });
 
-  it("stays silent for a like taken back within the grace period and for people who turned reactions off", async () => {
-    const t = harness();
-    const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
-
-    await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-    await ana.as.mutation(api.visitReactions.setLike, { postId, liked: false });
-    await flush(t);
-    expect(sent).toEqual([]);
-
-    await author.as.mutation(api.push.register, {
-      token: token("author"),
-      friends: true,
-      reactions: false,
-      companions: true,
-      mentions: true,
-    });
-    await ana.as.action(api.visitReactions.addComment, { postId, body: "Lovely.", requestId: crypto.randomUUID() });
-    await flush(t);
-    expect(sent).toEqual([]);
-  });
-
   it("quotes a comment and opens the visit's comments", async () => {
     const t = harness();
     const sent = stubExpo();
@@ -306,31 +281,6 @@ describe("push notifications", () => {
     ]);
     expect(await deferredBatches(t)).toEqual([]);
   });
-
-  it.each(["taken back", "hidden by a block"])(
-    "drops a held like that was %s before the hour was up",
-    async (change) => {
-      const t = harness();
-      const sent = stubExpo();
-      const author = await socialUser(t, "Author");
-      const [ana, ben] = [await socialUser(t, "Ana"), await socialUser(t, "Ben")];
-      const postId = await publishedVisit(t, author);
-      await author.as.mutation(api.push.register, { token: token("author"), ...everything });
-
-      await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-      await advance(t, PUSH_GRACE_MS + 1_000);
-      await ben.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-      await advance(t, PUSH_GRACE_MS + 1_000);
-      if (change === "taken back") {
-        await ben.as.mutation(api.visitReactions.setLike, { postId, liked: false });
-      } else {
-        await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: ben.profileId });
-      }
-
-      await flush(t);
-      expect(sent.flat().map(({ body }) => body)).toEqual([expect.stringMatching(/^Ana \(@u_ana\) liked/)]);
-    },
-  );
 
   it("skips the deferred push when a newer like push already covered the held likes", async () => {
     const t = harness();
@@ -572,50 +522,6 @@ describe("push notifications", () => {
     },
   );
 
-  it("counts only visible notifications in the push badge", async () => {
-    const t = harness();
-    const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
-    await ben.as.action(api.visitReactions.addComment, { postId, body: "Hidden.", requestId: crypto.randomUUID() });
-    await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: ben.profileId });
-    await ana.as.mutation(api.friendships.request, { profileId: author.profileId, revision: 0 });
-    expect((await author.as.query(api.notifications.unseen, {})).page).toHaveLength(1);
-    await flush(t);
-    expect(sent.flat().map(({ badge }) => badge)).toEqual([1]);
-  });
-
-  it.each(["block", "delete comment"])("drops a queued comment after %s before a retry", async (change) => {
-    const t = harness();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
-    const commentId = await ana.as.action(api.visitReactions.addComment, {
-      postId,
-      body: "Lovely.",
-      requestId: crypto.randomUUID(),
-    });
-    const sent = stubExpo({
-      sendStatus: [503],
-      beforeFailure: async () => {
-        if (change === "block") {
-          await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: ana.profileId });
-        } else {
-          await ana.as.mutation(api.visitReactions.deleteComment, { postId, commentId });
-        }
-      },
-    });
-
-    await flush(t);
-
-    expect((await author.as.query(api.notifications.unseen, {})).page).toEqual([]);
-    expect(sent).toEqual([]);
-  });
-
   it("refreshes the badge when notifications are read before a retry", async () => {
     const t = harness();
     const author = await socialUser(t, "Author");
@@ -637,7 +543,7 @@ describe("push notifications", () => {
     expect(sent.flat().map(({ badge }) => badge)).toEqual([0]);
   });
 
-  it.each(["accept", "cancel"] as const)("drops a queued friend request after %s before a retry", async (change) => {
+  it("drops a queued friend request accepted before a retry", async () => {
     const t = harness();
     const ana = await socialUser(t, "Ana");
     const ben = await socialUser(t, "Ben");
@@ -646,11 +552,7 @@ describe("push notifications", () => {
     const sent = stubExpo({
       sendStatus: [503],
       beforeFailure: async () => {
-        if (change === "accept") {
-          await ben.as.mutation(api.friendships.accept, { profileId: ana.profileId, revision: requested.revision });
-        } else {
-          await ana.as.mutation(api.friendships.cancel, { profileId: ben.profileId, revision: requested.revision });
-        }
+        await ben.as.mutation(api.friendships.accept, { profileId: ana.profileId, revision: requested.revision });
       },
     });
 

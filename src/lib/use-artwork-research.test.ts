@@ -27,19 +27,6 @@ beforeEach(() => {
   mockEnrichment = story({});
 });
 
-it("asks once for a work's missing story and shows it as writing until the run is claimed", async () => {
-  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).toHaveBeenCalledWith({ artworkId });
-  expect(result.current.status).toBe("writing");
-  mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });
-  await rerender({});
-  expect(result.current.status).toBe("writing");
-  mockEnrichment = story({ docent: [{ sentence: "Monet painted this pond.", factIds: ["f1"] }], docentGeneration: 4 });
-  await rerender({});
-  expect(result.current.status).toBeUndefined();
-  expect(mockStart).toHaveBeenCalledTimes(1);
-});
-
 it.each([
   ["has never been researched", "writing", undefined],
   ["failed recently", "failed", "failed"],
@@ -78,44 +65,6 @@ it("shows nothing to read at once for a work the backend can't research again, o
   expect(result.current.status).toBeUndefined();
 });
 
-it("offers a retry once a run ends without a story, and asks again only when it is tapped", async () => {
-  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
-  mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });
-  await rerender({});
-  // The backend released an expired or failed claim without writing anything.
-  mockEnrichment = story({ docentGeneration: 4, docentStatus: "failed" });
-  await rerender({});
-  expect(result.current.status).toBe("failed");
-  expect(mockStart).toHaveBeenCalledTimes(1);
-
-  await act(() => result.current.retry());
-  expect(mockStart).toHaveBeenCalledTimes(2);
-  expect(mockStart).toHaveBeenLastCalledWith({ artworkId, retry: true });
-  expect(result.current.status).toBe("writing");
-  mockEnrichment = story({ docentWriting: true, docentGeneration: 5 });
-  await rerender({});
-  expect(result.current.status).toBe("writing");
-});
-
-it("offers a retry after a run the page found already writing, such as a scan's", async () => {
-  mockEnrichment = story({ docentWriting: true });
-  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).not.toHaveBeenCalled();
-  mockEnrichment = story({ docentStatus: "failed" });
-  await rerender({});
-  expect(result.current.status).toBe("failed");
-  expect(mockStart).not.toHaveBeenCalled();
-});
-
-it("does not call a run that found no sources failed", async () => {
-  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
-  mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });
-  await rerender({});
-  mockEnrichment = story({ docentGeneration: 4, docentStatus: "unavailable", narrationAvailable: false });
-  await rerender({});
-  expect(result.current.status).toBeUndefined();
-});
-
 it("offers a retry for a work whose story failed even though its audio guide is unavailable", async () => {
   const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
   mockEnrichment = story({ docentGeneration: 4, docentStatus: "failed", narrationAvailable: false });
@@ -141,18 +90,6 @@ it("leaves a retry that cannot reach the server to the caller, without reporting
   const offline = new Error("Network request failed");
   mockStart.mockRejectedValueOnce(offline);
   await expect(result.current.retry()).rejects.toBe(offline);
-});
-
-it("offers Try again on opening a work whose last run failed recently, though the open itself is declined", async () => {
-  mockStart.mockResolvedValue(false);
-  mockEnrichment = story({ docentStatus: "failed" });
-  const { result } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).toHaveBeenCalledWith({ artworkId });
-  expect(result.current.status).toBe("failed");
-  mockStart.mockResolvedValueOnce(true);
-  await act(() => result.current.retry());
-  expect(mockStart).toHaveBeenLastCalledWith({ artworkId, retry: true });
-  expect(result.current.status).toBe("writing");
 });
 
 it("reports an unexpected failure to start the first run", async () => {

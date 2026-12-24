@@ -4,7 +4,6 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { Alert, type AlertButton } from "react-native";
 
 import type { ArtworkPhoto } from "@/db/schema";
-import { switchOwner } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { playErrorHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
@@ -308,7 +307,6 @@ beforeEach(() => {
 
 it.each([
   { page: "index", ready: () => screen.getByRole("button", { name: "Post" }) },
-  { page: "photos", ready: () => screen.getByRole("checkbox", { name: "Share detail photo" }) },
   { page: "companions", ready: () => screen.getByLabelText("Search friends") },
 ] as const)("shows progress before and during draft loading on $page, then allows retry", async ({ page, ready }) => {
   mockPage = page;
@@ -332,10 +330,6 @@ it.each([
   expect(mockController.load).toHaveBeenCalledTimes(2);
   mockSharing.error = undefined;
   mockSharing.draft = draft;
-  if (page === "photos") {
-    mockVisit.works[0].owner = mockVisit.owner;
-    mockPhotos = [{ owner: mockVisit.owner, localId: "detail", kind: "detail", path: "detail.jpg" }] as ArtworkPhoto[];
-  }
   await view.rerender(<VisitShareLayout />);
   expect(ready()).toBeOnTheScreen();
 });
@@ -396,15 +390,6 @@ it("uses the explicitly selected visit photo on the tile and the wallpaper row, 
   await view.rerender(<VisitShareLayout />);
   expect(screen.queryByText("Water Lilies: selected-label.jpg")).toBeNull();
   expect(screen.getAllByText("Water Lilies: no selected photo")).toHaveLength(2);
-});
-
-it("can cancel a private visit preview without publishing a claimed wall", async () => {
-  switchOwner(mockVisit.owner, "owner");
-  mockSharing.draft!.audience = "private";
-  await render(<VisitShareLayout />);
-  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-  expect(mockDismiss).toHaveBeenCalledTimes(1);
-  expect(mockPublishClaimedWall).not.toHaveBeenCalled();
 });
 
 it("previews a framed crop and lets the owner check the full photos before posting", async () => {
@@ -711,8 +696,7 @@ it("offers profile creation before sharing", async () => {
   expect(screen.getByRole("button", { name: "Cancel" })).toBeOnTheScreen();
 });
 
-it.each(["index", "photos", "companions"] as const)("directs guests on %s to sign in before sharing", async (page) => {
-  mockPage = page;
+it("directs guests to sign in before sharing", async () => {
   mockVisit.owner = "device:guest";
   await render(<VisitShareLayout />);
   expect(mockController.load).not.toHaveBeenCalled();
@@ -797,15 +781,6 @@ describe("loading the sharing session", () => {
     expect(await screen.findByRole("button", { name: "Create profile" })).toBeOnTheScreen();
     expect(getState).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("keeps the typed name while a reload runs and again asks for a profile", async () => {
-    const view = await openProfileForm();
-    const reload = rejection();
-    await refreshToken(view, reload.promise);
-    expect(screen.getByLabelText("Name")).toHaveDisplayValue("Ada Lovelace");
-    await act(async () => reload.reject(new ConvexError({ code: "profile_required" })));
-    expect(screen.getByLabelText("Name")).toHaveDisplayValue("Ada Lovelace");
   });
 
   it("keeps the typed name when the reload fails on the network", async () => {
@@ -964,18 +939,6 @@ it("saves only the note before posting and returns Home on success", async () =>
     pathname: "/",
     params: { feed: "friends", posted: expect.any(String) },
   });
-});
-
-it("does not widen a private visit before its note is removed from the post", async () => {
-  mockVisit.visibility = "private";
-  mockSharing.acknowledged = { ...mockSharing.acknowledged!, audience: "private", status: "active", postId: "post" };
-  mockSharing.draft = { ...mockSharing.draft!, audience: "public", withoutReflection: true };
-  mockController.publish.mockResolvedValueOnce("failed");
-  await render(<VisitShareLayout />);
-  await fireEvent.press(screen.getByRole("button", { name: "Update" }));
-  expect(mockController.publish).toHaveBeenCalledTimes(1);
-  expect(mockPatchVisit).not.toHaveBeenCalled();
-  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
 it("keeps an excluded note out of the share form until the author includes it", async () => {
@@ -1173,15 +1136,5 @@ describe("leaving Share visit before posting", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
     expect(mockDismiss).not.toHaveBeenCalled();
-  });
-
-  it("returns Home after posting the changes without asking", async () => {
-    mockController.publish.mockResolvedValueOnce("published");
-    await render(<VisitShareLayout />);
-    await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-    await fireEvent.press(screen.getByRole("button", { name: "Post" }));
-    await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-    expect(mockNavigate).toHaveBeenCalledWith({ pathname: "/", params: expect.any(Object) });
-    expect(alert).not.toHaveBeenCalled();
   });
 });

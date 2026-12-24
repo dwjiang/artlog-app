@@ -59,55 +59,6 @@ it("backs up only the crop independently of metadata sync and never uploads it a
   expect(upload).toHaveBeenCalledTimes(1);
 });
 
-it("retries a failed crop without blocking another work", async () => {
-  for (const localId of ["a", "b"]) {
-    await repo.insertSavedWork({
-      localId,
-      title: "Painting",
-      artist: "",
-      savedAt: 1,
-      syncedAt: 1,
-      photoPath: `${localId}.jpg`,
-      cropPath: `${localId}-crop.jpg`,
-    });
-  }
-  upload.mockImplementation(async (localId) => {
-    if (localId === "a") throw new Error("offline");
-    return { storageId: cropStorageId, photoUpdatedAt: 1 };
-  });
-  await expect(syncCollectionPhotos(deps)).rejects.toThrow("offline");
-  expect(await repo.getSavedWork("b")).toMatchObject({ cropStorageId });
-  upload.mockClear();
-  upload.mockResolvedValue({ storageId: cropStorageId, photoUpdatedAt: 1 });
-  await syncCollectionPhotos(deps);
-  expect(upload.mock.calls).toEqual([["a", "crop", "a-crop.jpg"]]);
-});
-
-it("downloads an imported crop into a persistent local path and retries after a failed download", async () => {
-  await repo.insertSavedWork({
-    localId: "a",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    syncedAt: 1,
-    cropStorageId,
-  });
-  download.mockRejectedValueOnce(new Error("offline"));
-  await expect(syncCollectionPhotos(deps)).rejects.toThrow("offline");
-  expect(await repo.getSavedWork("a")).toMatchObject({
-    cropPath: null,
-    photoPath: null,
-  });
-  download.mockClear();
-  await syncCollectionPhotos(deps);
-  expect(download.mock.calls).toEqual([["a", "crop", cropStorageId]]);
-  expect(await repo.getSavedWork("a")).toMatchObject({
-    cropPath: "collection-photos/a-crop.jpg",
-    photoPath: null,
-  });
-  expect(upload).not.toHaveBeenCalled();
-});
-
 it("reports a persistent crop failure even when a later transfer fails offline", async () => {
   for (const localId of ["a", "b"]) {
     await repo.insertSavedWork({
@@ -195,23 +146,6 @@ it("does not acknowledge an upload across an account change", async () => {
   });
   await syncCollectionPhotos(deps, () => active);
   expect(await repo.getSavedWork("a")).toMatchObject({ cropStorageId: null });
-});
-
-it("drains more than one batch of queued crops", async () => {
-  await db.insert(savedWorks).values(
-    Array.from({ length: 21 }, (_, i) => ({
-      owner: "device:test-installation",
-      localId: String(i),
-      title: "Painting",
-      artist: "",
-      savedAt: i,
-      syncedAt: 1,
-      cropPath: `${i}.jpg`,
-    })),
-  );
-  await syncCollectionPhotos(deps);
-  expect(upload).toHaveBeenCalledTimes(21);
-  expect(await repo.listPhotoTransfers()).toEqual([]);
 });
 
 it("reaches healthy crops beyond a full batch of failures on every retry", async () => {

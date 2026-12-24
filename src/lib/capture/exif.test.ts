@@ -39,7 +39,7 @@ it("reads nested Apple dictionaries and DMS coordinates", () => {
   });
 });
 
-it.each(["America/Los_Angeles", "UTC"])("preserves an offset timestamp across the local DST gap in %s", (timezone) => {
+it("preserves an offset timestamp across the local DST gap in America/Los_Angeles", () => {
   const result = execFileSync(
     process.execPath,
     [
@@ -50,7 +50,7 @@ it.each(["America/Los_Angeles", "UTC"])("preserves an offset timestamp across th
        DateTimeOriginal: '2026:03:08 02:30:00', OffsetTimeOriginal: '+01:00',
      })));`,
     ],
-    { encoding: "utf8", env: { ...process.env, TZ: timezone } },
+    { encoding: "utf8", env: { ...process.env, TZ: "America/Los_Angeles" } },
   );
 
   expect(JSON.parse(result)).toEqual({

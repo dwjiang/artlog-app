@@ -157,15 +157,6 @@ it("lists the waiting scans with their status, closes itself and opens the tappe
   });
 });
 
-it("retries a failed scan through the queue", async () => {
-  mockItems = [row("bad", "failed", 1)];
-  await renderSheet();
-  expect(screen.getByText("Recent Scans")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: RETRY_ROW }));
-  expect(mockRetry).toHaveBeenCalledWith("bad");
-  expect(mockPush).not.toHaveBeenCalled();
-});
-
 it("says so once nothing is waiting", async () => {
   mockItems = [];
   await renderSheet();

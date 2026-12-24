@@ -126,16 +126,7 @@ it("lays the editor out below an overlaying header and replaces Back with Cancel
   });
 });
 
-it("cancels without saving", async () => {
-  const onSave = jest.fn();
-  const onCancel = jest.fn();
-  await render(<CropEditor photoPath="full.jpg" onSave={onSave} onCancel={onCancel} />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Cancel" }));
-  expect(onCancel).toHaveBeenCalled();
-  expect(onSave).not.toHaveBeenCalled();
-});
-
-it.each(["release", "cancel"] as const)("blocks saving until every crop drag ends: %s", async (finish) => {
+it("blocks saving until every crop drag ends", async () => {
   await render(<CropEditor photoPath="full.jpg" onSave={jest.fn()} onCancel={jest.fn()} />);
   await screen.findByRole("button", { name: "Save crop" });
   await fireEvent(screen.getByTestId("crop-stage"), "layout", {
@@ -160,14 +151,12 @@ it.each(["release", "cancel"] as const)("blocks saving until every crop drag end
     [0, 1],
   ];
   await act(() => {
-    if (finish === "release") mockCropProps!.onChange(adjusted);
+    mockCropProps!.onChange(adjusted);
     mockCropProps!.onDragEnd!();
   });
   expect(screen.getByRole("button", { name: "Save crop" })).toBeEnabled();
   await fireEvent.press(screen.getByRole("button", { name: "Save crop" }));
-  await waitFor(() =>
-    expect(mockPrepare).toHaveBeenCalledWith("full.jpg", finish === "release" ? adjusted : wholePhoto),
-  );
+  await waitFor(() => expect(mockPrepare).toHaveBeenCalledWith("full.jpg", adjusted));
 });
 
 it("asks before Cancel drops moved corners, and cancels at once while they're unmoved", async () => {

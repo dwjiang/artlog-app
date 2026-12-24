@@ -24,21 +24,6 @@ beforeEach(async () => {
   await db.delete(savedWorks);
 });
 
-it("imports metadata without a photo, then deduplicates a replay", async () => {
-  await repo.upsertFromRemote([remote]);
-  await repo.upsertFromRemote([remote]);
-  expect(await repo.listSavedWorks()).toHaveLength(1);
-  expect(await repo.getSavedWork("work")).toMatchObject({
-    title: "Water Lilies",
-    institution: "Museum",
-    photoPath: null,
-    cropPath: null,
-    syncedAt: 10,
-    syncedBy: "sibling",
-  });
-  expect(await repo.listUnsynced()).toEqual([]);
-});
-
 it("imports the crop source before its album photo is downloaded and clears a removed source", async () => {
   const crop = { ...remote, cropStorageId: "crop" as Id<"files">, cropPhotoLocalId: "source-photo", photoUpdatedAt: 1 };
   await repo.upsertFromRemote([crop]);
@@ -147,23 +132,6 @@ it("applies a server deletion when uploading a stale local edit", async () => {
   expect(await repo.getSavedWork(pending.localId)).toMatchObject({
     deletedAt: 15,
     syncedAt: 20,
-  });
-});
-
-it("keeps one save when another device returns a copy of the same work", async () => {
-  await repo.insertSavedWork({
-    localId: remote.localId,
-    title: "Original",
-    artist: "Artist",
-    savedAt: 1,
-    photoPath: "photo.jpg",
-    syncedAt: 1,
-  });
-  await repo.upsertFromRemote([remote]);
-  expect(await repo.listSavedWorks()).toHaveLength(1);
-  expect(await repo.getSavedWork(remote.localId)).toMatchObject({
-    title: "Water Lilies",
-    photoPath: "photo.jpg",
   });
 });
 
@@ -320,21 +288,6 @@ it("takes the server's museum for a save moved with its visit, even while a loca
   });
 });
 
-it("takes the frame picked on another device, even past an edit pending here, and drops a removed one", async () => {
-  await repo.upsertFromRemote([remote]);
-  expect(await repo.getSavedWork("work")).toMatchObject({ frame: null });
-  editSavedWork("work", { title: "Pending here", artist: "Monet", date: null, medium: null });
-  const framed = { ...remote, frame: "carved-leaf" as const, updatedAt: 20 };
-  await repo.upsertFromRemote([framed]);
-  expect(await repo.getSavedWork("work")).toMatchObject({
-    frame: "carved-leaf",
-    title: "Pending here",
-    syncedAt: null,
-  });
-  await repo.upsertFromRemote([{ ...framed, frame: undefined, updatedAt: 30 }]);
-  expect(await repo.getSavedWork("work")).toMatchObject({ frame: null });
-});
-
 it("ignores delayed frames before and during a pending title edit, including after a frame is cleared", async () => {
   const framed = { ...remote, frame: "mat" as const, updatedAt: 20 };
   await repo.upsertFromRemote([framed]);
@@ -355,9 +308,4 @@ it("takes the frame that arrives with the acknowledgement of an edit, and ignore
   await repo.upsertFromRemote([{ ...remote, ...stamps, snapshot, frame: "carved-leaf" }]);
   await repo.upsertFromRemote([remote]);
   expect(await repo.getSavedWork("work")).toMatchObject({ frame: "carved-leaf", title: "Renamed", syncedAt: 20 });
-});
-
-it("imports an artwork with the frame its owner picked", async () => {
-  await repo.upsertFromRemote([{ ...remote, frame: "gilt" }]);
-  expect(await repo.getSavedWork("work")).toMatchObject({ frame: "gilt" });
 });

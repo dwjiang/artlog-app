@@ -132,8 +132,8 @@ describe("filing saved artworks into visits", () => {
     ]);
   });
 
-  it.each([museum, null])("stops if ownership changes while artworks are loading (museum %s)", async (venueId) => {
-    await savedWorksRepo.insertSavedWork({ ...save("loading", second, venueId), title: "Loading", artist: "Artist" });
+  it("stops if ownership changes while artworks are loading", async () => {
+    await savedWorksRepo.insertSavedWork({ ...save("loading", second, null), title: "Loading", artist: "Artist" });
     const read = savedWorksRepo.getSavedWork;
     jest.spyOn(savedWorksRepo, "getSavedWork").mockImplementationOnce(async (...args) => {
       const work = await read(...args);

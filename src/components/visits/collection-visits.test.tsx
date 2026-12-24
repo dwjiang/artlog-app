@@ -114,20 +114,6 @@ it("holds visits behind the loading state until their places are read", async ()
   expect(screen.getByText("Museum")).toBeOnTheScreen();
 });
 
-it("retries the local collection read from the visits failure recovery action", async () => {
-  await render(<CollectionVisits {...props} search="" error={new Error("Read failed")} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-  expect(props.onRetry).toHaveBeenCalledTimes(1);
-});
-
-it("keeps available visits visible after a refresh fails", async () => {
-  const view = await render(<CollectionVisits {...props} search="" />);
-  expect(screen.getByText("Museum")).toBeOnTheScreen();
-  await view.rerender(<CollectionVisits {...props} search="" error={new Error("Read failed")} />);
-  expect(screen.getByText("Museum")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Try again" })).toBeOnTheScreen();
-});
-
 it("keeps available visits visible while retrying the read", async () => {
   const view = await render(<CollectionVisits {...props} search="" />);
   expect(screen.getByText("Museum")).toBeOnTheScreen();

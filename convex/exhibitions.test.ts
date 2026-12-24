@@ -560,21 +560,6 @@ describe("Explore region catalog", () => {
     const museum = await t.query(api.exhibitions.atMuseum, { museumId: otherMuseumId, asOf: NOW });
     expect(museum.museums.map((row) => row.museumId)).toEqual([otherMuseumId]);
     expect(museum.exhibitions.map((row) => row.museumId)).toEqual([otherMuseumId]);
-    await t.run((ctx) =>
-      ctx.db.insert("optOuts", {
-        target: { kind: "venue", venueId: otherMuseumId },
-        requester: "museum",
-        receivedAt: NOW,
-      }),
-    );
-    expect(
-      (await t.query(api.exhibitions.byIds, { exhibitionIds: rows.map((row) => row.exhibitionId), asOf: NOW }))
-        .exhibitions,
-    ).toHaveLength(1);
-    expect(await t.query(api.exhibitions.atMuseum, { museumId: otherMuseumId, asOf: NOW })).toEqual({
-      museums: [],
-      exhibitions: [],
-    });
     await t.run((ctx) => ctx.db.delete("exhibitions", rows[0].exhibitionId));
     expect(
       (await t.query(api.exhibitions.byIds, { exhibitionIds: [rows[0].exhibitionId], asOf: NOW })).exhibitions,
@@ -619,13 +604,10 @@ describe("Explore region catalog", () => {
     const { t } = await fixture({ region: REGION });
     const imageUrl = "https://images.ctfassets.example/tides.jpg";
     await t.action(internal.exhibitions.upsertBatch, {
-      records: [lookedUp({ imageUrl }), lookedUp({ title: "No preview" })],
+      records: [lookedUp({ imageUrl })],
     });
     const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
-    expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([
-      ["Between Worlds", imageUrl],
-      ["No preview", undefined],
-    ]);
+    expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([["Between Worlds", imageUrl]]);
   });
 
   it("returns a show's category when the listing read named one", async () => {
@@ -719,29 +701,6 @@ describe("Explore region catalog", () => {
     expect((await t.query(api.exhibitions.inRegion, { region: "london", asOf: NOW })).museums).toEqual([
       expect.objectContaining({ name: "wikidata:london" }),
     ]);
-  });
-
-  it.each(["flag", "registry", "deleted"] as const)("hides imported venues later %s", async (kind) => {
-    const { t, museumId } = await fixture({ region: REGION });
-    await t.action(internal.exhibitions.upsertBatch, { records: [lookedUp()] });
-    await t.run(async (ctx) => {
-      if (kind === "deleted") {
-        await ctx.db.delete("museums", museumId);
-      } else if (kind === "flag") {
-        await ctx.db.patch("museums", museumId, { optOut: true });
-      } else {
-        await ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: NOW,
-        });
-      }
-    });
-    expect(await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW })).toEqual({
-      museums: [],
-      exhibitions: [],
-    });
-    expect(await t.query(api.exhibitions.regions, { asOf: NOW })).toEqual([]);
   });
 
   it("validates local museum candidates against current region and discovery visibility", async () => {

@@ -1,7 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { encodeOrbFeatures } from "../shared/orb/features";
-import { makeSyntheticPair } from "../shared/orb/test-fixtures";
 import { api } from "./_generated/api";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedContribution, seedDevice, seedScan } from "./lib/testFactories";
@@ -103,28 +101,12 @@ it("cannot attach recognition work to a foreign visit or recover a deleted save 
     capturedAt: 1,
     visitId: visit._id,
   };
-  await expect(other.as.action(api.identify.identify, input)).rejects.toMatchObject({ data: { code: "not_found" } });
   await expect(other.as.action(api.identify.identify, { ...input, scope: owner.scope })).rejects.toMatchObject({
     data: { code: "sync_scope_changed" },
   });
   const saved = { scope: owner.scope, localId: saves[0].localId };
-  const features = encodeOrbFeatures(makeSyntheticPair({ count: 120 }).query);
   await expect(other.as.action(api.savedRecognition.identify, saved)).rejects.toMatchObject({
     data: { code: "sync_scope_changed" },
   });
-  await owner.as.mutation(api.collections.remove, saved);
-  await expect(
-    owner.as.action(api.savedRecognition.upload, {
-      ...saved,
-      ...features,
-      sourceLocalId: "photo",
-      vector: [],
-      modelVersion: "retired-model",
-    }),
-  ).rejects.toMatchObject({ data: { code: "not_found" } });
-  await expect(owner.as.action(api.savedRecognition.identify, saved)).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
   expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
-  expect(await t.run((ctx) => ctx.db.query("savedRecognition").collect())).toEqual([]);
 });

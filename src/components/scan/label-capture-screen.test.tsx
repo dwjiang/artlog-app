@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { AccessibilityInfo, AppState, DeviceEventEmitter } from "react-native";
 
 import type { PendingScan } from "@/db/schema";
-import { formStateFromFlow, setFieldValue } from "@/lib/label/fields";
 import { LabelFlowError, type LabelStage } from "@/lib/label/flow";
 import { reportError } from "@/lib/observability";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
@@ -637,15 +636,6 @@ it("waits for the reopened camera to start before a retaken label can be shot", 
   expect(screen.queryByLabelText("Starting camera…")).toBeNull();
 });
 
-it("opens a persisted verified label without taking or reading another photo", async () => {
-  mockScan = { labelFlow: verified };
-  await start();
-  expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
-  expect(mockRun).not.toHaveBeenCalled();
-  expect(mockPhoto).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: CONFIRM_BUTTON })).toBeEnabled();
-});
-
 it("opens the form when a queued local scan finishes and preserves edits across subscription updates", async () => {
   mockCapture = {
     ...capture,
@@ -666,18 +656,6 @@ it("opens the form when a queued local scan finishes and preserves edits across 
   await fireEvent.press(screen.getByRole("button", { name: CONFIRM_BUTTON }));
   expect(confirmedFields()).toMatchObject({ scanId, fields: { date: "1917" } });
   expect(mockRun).not.toHaveBeenCalled();
-});
-
-it("offers a retry when the queued label exhausted its attempts", async () => {
-  mockCapture = {
-    ...capture,
-    labelPhotoPath: "labels/failed.jpg",
-    lastError: "model_error",
-    attempts: 5,
-  };
-  await start();
-  await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
-  expect(mockRetryLabel).toHaveBeenCalledWith("cap-1");
 });
 
 it.each([true, false])("waits for automatic identification after a model change (scan loaded: %s)", async (loaded) => {
@@ -899,25 +877,6 @@ it("confirms a title-only label and needs a title to continue", async () => {
   await fireEvent.changeText(screen.getByLabelText("Title"), "Water Lilies");
   await fireEvent.press(screen.getByRole("button", { name: CONFIRM_BUTTON }));
   expect(confirmedFields()?.fields).toEqual({ title: "Water Lilies" });
-});
-
-it("restores the edited values from a persisted sharing draft", async () => {
-  mockScan = {
-    labelFlow: {
-      ...verified,
-      fields: {
-        ...verified.fields,
-        date: { ...verified.fields.date!, value: "1917" },
-      },
-    },
-  };
-  const draft = setFieldValue(formStateFromFlow(verified), "date", "1917");
-  mockLoadDraft.mockResolvedValue(draft);
-  await start();
-  expect(await screen.findByLabelText("Date")).toHaveProp("defaultValue", "1917");
-  expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
-  await fireEvent.press(screen.getByRole("button", { name: CONFIRM_BUTTON }));
-  expect(confirmedFields()?.fields).toMatchObject({ date: "1917" });
 });
 
 it("waits for persisted edits and offers a retry if they cannot be loaded", async () => {

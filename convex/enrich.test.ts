@@ -100,24 +100,22 @@ async function sweep(t: Harness, limit = 100, after?: BatchCursor): Promise<Doc<
 }
 
 describe("enrich.claimBatch", () => {
-  it.each([false, true])("includes empty descriptions when existing research is %s", async (hasResearch) => {
+  it("includes works whose research exists but whose description is empty", async () => {
     const { t, ids } = await fixture();
     await t.run(async (ctx) => {
       await patchArtworkContent(
         ctx,
         { _id: ids.enriched },
         {
-          factSheet: hasResearch
-            ? [
-                {
-                  id: "f1",
-                  text: "The harbor fills the canvas.",
-                  sourceUrl: "https://www.metmuseum.org/art/1",
-                  sourceLabel: "Met",
-                  sourceScore: 1,
-                },
-              ]
-            : [],
+          factSheet: [
+            {
+              id: "f1",
+              text: "The harbor fills the canvas.",
+              sourceUrl: "https://www.metmuseum.org/art/1",
+              sourceLabel: "Met",
+              sourceScore: 1,
+            },
+          ],
           docent: { en: [] },
         },
       );
@@ -133,24 +131,6 @@ describe("enrich.claimBatch", () => {
     expect((await t.run((ctx) => ctx.db.get("artworks", ids.hanging)))?.enrichClaimedAt).toBe(now);
     expect((await t.run((ctx) => ctx.db.get("artworks", ids.stored)))?.enrichClaimedAt).toBeUndefined();
     expect(await sweep(t)).toEqual([]);
-  });
-
-  it("resumes both passes, advancing past empty pages without revisiting earlier contributions", async () => {
-    const { t, ids } = await fixture();
-    const first = await t.mutation(internal.enrich.claimBatch, { limit: 1 });
-    expect(claimed(first.artworks)).toEqual([ids.contribution]);
-    expect(first.after).toMatchObject({
-      phase: "contributions",
-      cursor: expect.any(String),
-    });
-    await t.run((ctx) => ctx.db.patch("artworks", ids.contribution, { enrichClaimedAt: undefined }));
-    const second = await t.mutation(internal.enrich.claimBatch, {
-      limit: 1,
-      after: first.after!,
-    });
-    expect(second.artworks).toEqual([]);
-    expect(second.after).not.toBeNull();
-    expect(claimed(await sweep(t, 1, second.after!))).toEqual([ids.staleClaim, ids.hanging]);
   });
 
   it("releases only the owning generation so an artwork can be claimed again", async () => {

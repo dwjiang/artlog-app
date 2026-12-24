@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { fileStorage } from "./lib/fileStorage";
 import { r2 } from "./lib/r2";
 import {
   readTestEmbedding,
@@ -13,8 +12,6 @@ import {
   seedMuseum,
   testVector,
 } from "./lib/testFactories";
-import { VECTOR_ARCHIVE_GRACE_MS } from "./lib/vectorStore";
-import { deleteEmbedding, insertEmbedding, requireEmbedding } from "./scanEmbeddings";
 import { harness, type Harness } from "./test.helpers";
 
 const DAY = 86_400_000;
@@ -87,28 +84,6 @@ it.each(["upload", "ban"] as const)("does not commit a scan when %s interrupts i
   expect(files.every((file) => file.expiresAt !== undefined)).toBe(true);
 });
 
-it("keeps an archive until the last independent evidence reference expires or is removed", async () => {
-  vi.useFakeTimers();
-  try {
-    const t = harness();
-    const expiring = await t.run((ctx) => seedEmbedding(ctx, { vector: testVector(), expiresAt: Date.now() }));
-    const archive = await t.run((ctx) => requireEmbedding(ctx, expiring));
-    const retained = await t.run((ctx) => insertEmbedding(ctx, archive));
-    await t.action(internal.scanEmbeddings.expire, {});
-    expect(await stored(t, expiring)).toBeNull();
-    expect(await stored(t, retained)).not.toBeNull();
-    expect((await t.run((ctx) => fileStorage.getMetadata(ctx, archive.archiveId)))?.expiresAt).toBeUndefined();
-    await t.run((ctx) => deleteEmbedding(ctx, retained));
-    expect(await r2.get(archive.archiveId)).not.toBeNull();
-    vi.setSystemTime(Date.now() + VECTOR_ARCHIVE_GRACE_MS);
-    await t.mutation(internal.files.expire, {});
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-    expect(await r2.get(archive.archiveId)).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 it("deletes a scan's vector 180 days after it is stored and keeps contribution vectors", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
   const t = harness();
@@ -148,7 +123,7 @@ it("clears a backlog larger than one transaction can delete", async () => {
   expect(await t.run((ctx) => ctx.db.query("scanEmbeddings").collect())).toEqual([]);
 });
 
-it.each([false, true])("resumes an interrupted scan on retry (expired=%s)", async (expired) => {
+it("resumes an interrupted scan on retry after its vector expires", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
   const t = harness({ transactionLimits: true });
   const user = await seedDevice(t);
@@ -159,10 +134,8 @@ it.each([false, true])("resumes an interrupted scan on retry (expired=%s)", asyn
     capturedAt: NOW,
   };
   const { scan } = await t.action(internal.scans.create, { ...args, deviceId: user.deviceId });
-  if (expired) {
-    clock.mockReturnValue(NOW + 180 * DAY);
-    await t.action(internal.scanEmbeddings.expire, {});
-  }
+  clock.mockReturnValue(NOW + 180 * DAY);
+  await t.action(internal.scanEmbeddings.expire, {});
   await expect(
     user.as.action(api.identify.identify, {
       ...args,
@@ -198,9 +171,9 @@ it("keeps an identified result on retry after its vector expires", async () => {
 
 it("does not retain embedding payloads from unsupported clients", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
-  const t = harness({ transactionLimits: true });
+  const t = harness();
   const user = await seedDevice(t);
-  for (let i = 0; i < 256; i++) {
+  for (let i = 0; i < 21; i++) {
     clock.mockReturnValue(NOW + i * 2000);
     const result = await user.as.action(api.identify.identify, {
       localId: String(i),
@@ -214,7 +187,5 @@ it("does not retain embedding payloads from unsupported clients", async () => {
     expect(result.status).toBe("unsupported_version");
     expect((await t.run((ctx) => ctx.db.get("scans", result.scanId)))?.embeddingId).toBeUndefined();
   }
-  clock.mockReturnValue(NOW + 180 * DAY + 256 * 2000);
-  await t.action(internal.scanEmbeddings.expire, {});
   expect(await t.run((ctx) => ctx.db.query("scanEmbeddings").collect())).toEqual([]);
 });

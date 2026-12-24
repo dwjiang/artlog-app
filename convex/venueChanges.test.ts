@@ -22,16 +22,6 @@ const met = {
 const moma = { ...met, key: "wikidata:Q188740", wikidataId: "Q188740", name: "Museum of Modern Art" };
 
 describe("venue changes", () => {
-  it("bootstraps venues created before the change log", async () => {
-    const t = harness();
-    const id = await t.run((ctx) => seedMuseum(ctx));
-    expect(await t.query(api.venueChanges.snapshot, { cursor: null })).toEqual({
-      venues: [expect.objectContaining({ id })],
-      checkpoint: 0,
-      cursor: null,
-    });
-  });
-
   it("pages a full snapshot and retains a checkpoint for changes made during the download", async () => {
     const t = harness();
     await t.run(async (ctx) => {
@@ -49,13 +39,6 @@ describe("venue changes", () => {
     expect((await t.query(api.venueChanges.list, { since: first.checkpoint })).venues).toEqual([
       expect.objectContaining({ id: first.venues[0].id, name: met.name }),
     ]);
-  });
-
-  it("returns nothing for a table that is current, and keeps venues from before the log out of it", async () => {
-    const t = harness();
-    await t.run((ctx) => seedMuseum(ctx));
-    expect(await t.query(internal.venueChanges.latestVersion, {})).toBe(0);
-    expect(await t.query(api.venueChanges.list, { since: 0 })).toEqual({ venues: [], checkpoint: 0, hasMore: false });
   });
 
   it("sends seeded venues as journal rows, then only what changed since the phone's checkpoint", async () => {
@@ -117,15 +100,5 @@ describe("venue changes", () => {
     const second = await t.query(api.venueChanges.list, { since: first.checkpoint });
     expect(second).toMatchObject({ checkpoint: CHANGES_PAGE_SIZE + 5, hasMore: false });
     expect([...first.venues, ...second.venues].map((venue) => venue.name)).toEqual(rows.map((row) => row.name));
-  });
-
-  it("sends a change made while a table was being exported after the version the export started from", async () => {
-    const t = harness();
-    await t.mutation(internal.ingest.upsertMuseums, { rows: [met] });
-    const exportedAt = await t.query(internal.venueChanges.latestVersion, {});
-    await t.mutation(internal.ingest.upsertMuseums, { rows: [moma] });
-    expect((await t.query(api.venueChanges.list, { since: exportedAt })).venues).toEqual([
-      expect.objectContaining({ name: moma.name }),
-    ]);
   });
 });
