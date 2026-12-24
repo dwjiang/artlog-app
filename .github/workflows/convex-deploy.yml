@@ -53,11 +53,7 @@ jobs:
     environment: convex-production
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          package-manager-cache: false
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: Reject a superseded backend before changing production
         run: |
           git fetch --no-tags --depth=1 origin refs/heads/main
@@ -86,11 +82,7 @@ jobs:
     environment: convex-production
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          package-manager-cache: false
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: Run deploy migrations
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
