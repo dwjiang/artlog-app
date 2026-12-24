@@ -10,6 +10,7 @@ import * as toast from "@/lib/ui/toast";
 import type { VenueRow } from "@/lib/venue/resolve";
 
 import { bayArea, centralCalifornia, regions, SAN_JOSE, SF_MOMA } from "./__fixtures__/catalog";
+import { settleList } from "./__fixtures__/settle-list";
 import { EXHIBITION_CARD_WIDTH } from "./exhibition-card";
 import { ExhibitionListScreen } from "./exhibition-list-screen";
 import { ExhibitionScreen } from "./exhibition-screen";
@@ -264,6 +265,21 @@ const menuTitle = (menu: ReturnType<typeof screen.getByRole>) => within(menu).ge
 /** The city menu's location row, named by its title and then any subtitle. */
 const locationRow = (title: string) => screen.getByRole("checkbox", { name: new RegExp(`^${title}( |$)`) });
 
+/** Museums without shows, enough to fill many screens. By name, Gallery 99 comes last. */
+const galleries = Array.from({ length: 112 }, (_, index): VenueRow => {
+  const id = `gallery-${index + 1}`;
+  return {
+    id: id as VenueRow["id"],
+    key: id,
+    name: `Gallery ${String(index + 1).padStart(2, "0")}`,
+    lat: 37.8,
+    lng: -122.4,
+    website: null,
+    region: "sf-bay-area",
+    city: "San Francisco",
+  };
+});
+
 const neighborVenue = ({ museumId, name, city, lat, lng }: (typeof centralCalifornia.museums)[number]): VenueRow => ({
   id: museumId as VenueRow["id"],
   key: museumId,
@@ -369,17 +385,7 @@ describe("Explore", () => {
   });
 
   it("lists every museum in the city, those without shows after those with them", async () => {
-    const venue = (index: number): VenueRow => ({
-      id: `gallery-${index}` as VenueRow["id"],
-      key: `gallery-${index}`,
-      name: `Gallery ${String(index).padStart(2, "0")}`,
-      lat: 37.8,
-      lng: -122.4,
-      website: null,
-      region: "sf-bay-area",
-      city: "San Francisco",
-    });
-    mockCityMuseums = { "sf-bay-area": Array.from({ length: 112 }, (_, index) => venue(index + 1)) };
+    mockCityMuseums = { "sf-bay-area": galleries };
     await render(<ExploreScreen />);
 
     const row = await screen.findByTestId("museum-row");
@@ -398,7 +404,7 @@ describe("Explore", () => {
         layoutMeasurement: { width: 402, height: 220 },
       },
     });
-    expect(await screen.findByRole("button", { name: /^Gallery 12,/ })).toBeOnTheScreen();
+    expect(await screen.findByRole("button", { name: /^Gallery 99,/ })).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole("button", { name: "See all: Museums" }));
     expect(mockPush).toHaveBeenCalledWith("/museums");
@@ -862,6 +868,31 @@ describe("Exhibitions list", () => {
     expect(screen.getByRole("button", { name: /^Tides of Memory, Ends in 8 days/ })).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: /^Collection in Focus/ })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: /^Orchard Light/ })).toBeNull();
+  });
+});
+
+describe("long See all lists", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("draws only the museums within a few screens", async () => {
+    mockCityMuseums = { "sf-bay-area": galleries };
+    await render(<MuseumListScreen />);
+    await screen.findByRole("button", { name: /^Gallery 01,/ });
+
+    await settleList(screen.root!, { width: 402, height: 760 }, () => 92);
+
+    expect(screen.getAllByRole("button", { name: /^Gallery / }).length).toBeLessThan(40);
+  });
+
+  it("draws only the exhibitions within a few screens", async () => {
+    const shows = galleries.map(({ id, name }) => ({ ...bayArea.exhibitions[0], exhibitionId: id, title: name }));
+    jest.replaceProperty(bayArea, "exhibitions", shows);
+    await render(<ExhibitionListScreen />);
+
+    await settleList(screen.root!, { width: 402, height: 760 }, () => 112);
+
+    expect(screen.getAllByRole("button", { name: /^Gallery / }).length).toBeLessThan(40);
   });
 });
 

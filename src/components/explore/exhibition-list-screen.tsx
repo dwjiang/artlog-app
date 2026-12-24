@@ -30,6 +30,7 @@ export function ExhibitionListScreen() {
       contentContainerStyle={[listStyles.content, shows.length === 0 && { paddingHorizontal: 0, paddingBottom: 0 }]}
       data={shows}
       keyExtractor={(exhibition) => exhibition.id}
+      windowSize={7}
       ListHeaderComponent={
         <View style={[styles.filter, shows.length === 0 && { paddingHorizontal: Spacing.three }]}>
           <ChoiceMenu label="Exhibitions" value={timing} options={TIMING_OPTIONS} onChange={setTiming} />
