@@ -116,6 +116,7 @@
     "@types/jest": "30.0.0",
     "@types/node": "^26.5.0",
     "@types/react": "~19.3.0",
+    "@typescript/native": "npm:typescript@~7.1.2",
     "babel-plugin-inline-import": "^3.0.0",
     "better-sqlite3": "^13.0.3",
     "convex-test": "^0.0.56",
@@ -132,7 +133,7 @@
     "oxlint-tsgolint": "^7.0.2003",
     "robots-parser": "^3.0.1",
     "test-renderer": "^1.2.0",
-    "typescript": "~6.0.3",
+    "typescript": "npm:@typescript/typescript6@~6.0.2",
     "vitest": "^5.0.0"
   },
   "jest": {
@@ -161,5 +162,12 @@
     "transformIgnorePatterns": [
       "node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|standard-navigation|@sentry/.*|native-base|react-native-svg|@convex-dev/.*|is-network-error)"
     ]
+  },
+  "expo": {
+    "install": {
+      "exclude": [
+        "typescript"
+      ]
+    }
   }
 }
