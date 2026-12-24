@@ -21,5 +21,3 @@ describe("health.ping", () => {
     expect(health.time).toBeGreaterThanOrEqual(before);
   });
 });
-
-describe("schema", () => {});
