@@ -7,6 +7,8 @@ export type MatchOptions = {
   maxDistance?: number;
 };
 
+export type DescriptorMatcher = (query: OrbFeatures, ref: OrbFeatures, opts?: MatchOptions) => Match[];
+
 // One past the largest 256-bit distance, so a lone reference row always passes the ratio test.
 const NO_MATCH = 257;
 
