@@ -8,6 +8,7 @@ import { useMakeVisit } from "@/lib/journal/visitless-saves";
 import { contributionErrorMessage, contributionMessage, type ContributeInput } from "@/lib/label/contribute";
 import { shareSavedLabel, type ContributionAttempt } from "@/lib/label/share-saved-label";
 import { reportError, addBreadcrumb } from "@/lib/observability";
+import { sqliteOpenFailureStorage } from "@/lib/sqlite-open-failure-storage";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
@@ -103,7 +104,9 @@ export function useSaveResult() {
     try {
       saved = await withEndVisitPrompt((withoutVisit) => saveResult({ ...input, capture }, { withoutVisit }));
     } catch (cause) {
-      reportError(cause, "result.save");
+      const freeStorage = sqliteOpenFailureStorage(cause);
+      if (freeStorage) reportError(cause, "result.save", { data: { freeStorage } });
+      else reportError(cause, "result.save");
       console.warn("Could not save the work", cause);
       moveTo({ status: "editing", error: saveErrorMessage(cause) });
       return;
