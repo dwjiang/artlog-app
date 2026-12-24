@@ -24,7 +24,8 @@ beforeEach(() => {
     git: `[ -z "$TEST_MISSING_SOURCE" ] || exit 128
 [ "$1 $2" = "show origin/main:.conductor/setup-workspace.sh" ] || exit 2
 cat "$TEST_SETUP_SOURCE"`,
-    npm: `echo "npm $*" >> "$TEST_CALLS"`,
+    // Setup pipes the script into `sh`, so a command that reads stdin would swallow the rest of it.
+    npm: `echo "npm $*" >> "$TEST_CALLS"; cat > /dev/null`,
   };
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
@@ -73,6 +74,22 @@ await test("keeps a workspace's own .env.local", () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(workspaceEnv(), "utf8"), "CONVEX_DEPLOYMENT=dev:other\n");
+});
+
+await test("installs the website's packages, which lint needs", () => {
+  mkdirSync(join(workspace, "www"));
+  writeFileSync(join(workspace, "www/package-lock.json"), "{}\n");
+
+  for (const local of ["0", "1"]) {
+    const result = runSetup({ CONDUCTOR_IS_LOCAL: local });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls.slice(-2), [
+      "npm ci --prefix www --prefer-offline --no-audit --no-fund",
+      "npm ci --no-audit --no-fund",
+    ]);
+  }
+  assert.equal(existsSync(workspaceEnv()), true);
 });
 
 await test("copies nothing into cloud workspaces", () => {
