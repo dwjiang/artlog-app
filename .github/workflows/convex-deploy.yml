@@ -31,11 +31,7 @@ jobs:
       raise-to: ${{ steps.compat.outputs.raise-to }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          package-manager-cache: false
-      - run: npm ci
+      - uses: ./.github/actions/setup
       # Installed app builds keep calling the API they shipped with; see docs/operations/app-updates.md.
       - name: Check compatibility with installed app builds
         id: compat
