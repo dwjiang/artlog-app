@@ -48,6 +48,10 @@ export function contentRegion(html: string): string {
   return region.slice(0, end);
 }
 
+/** The first `maxChars` as a string of its own; a plain slice would keep the whole text it was cut from in memory. */
+const firstChars = (text: string, maxChars: number) =>
+  text.length <= maxChars ? text : new TextDecoder().decode(new TextEncoder().encode(text.slice(0, maxChars)));
+
 /**
  * A listing's readable text, led by the document title so a page that names its museum only there still can.
  * Cards often wrap titles and dates in header and footer tags, so only non-text elements are dropped.
@@ -55,7 +59,7 @@ export function contentRegion(html: string): string {
 export function listingText(html: string): string {
   const title = documentTitle(html);
   const body = visibleText(contentRegion(html)).trim();
-  return (title ? `${title}\n${body}` : body).slice(0, MAX_PAGE_CHARS);
+  return firstChars(title ? `${title}\n${body}` : body, MAX_PAGE_CHARS);
 }
 
 // The h1's section includes date-only subheadings; other headings and articles start a different scope.
@@ -83,10 +87,10 @@ export function showPage(html: string, maxChars = MAX_PAGE_CHARS): Pick<Captured
   const title = documentTitle(html);
   const body = visibleText(serialize(region)).trim();
   return {
-    text: (title ? `${title}\n${body}` : body).slice(0, maxChars),
+    text: firstChars(title ? `${title}\n${body}` : body, maxChars),
     singleShow: {
       heading: heading ? visibleText(serialize(heading)).trim() : "",
-      text: parts.join(" ").replaceAll(/\s+/g, " ").trim().slice(0, maxChars),
+      text: firstChars(parts.join(" ").replaceAll(/\s+/g, " ").trim(), maxChars),
     },
   };
 }

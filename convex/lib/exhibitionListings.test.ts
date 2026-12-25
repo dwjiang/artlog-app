@@ -28,6 +28,18 @@ describe("listing text", () => {
     expect(listingText(html)).toBe("Exhibitions | Verified Museum\nTides of Light October 1 – October 31, 2026");
   });
 
+  it.each([
+    ["text", "Ours is a long story. ".repeat(100_000)],
+    ["tags", "<b>a</b>".repeat(60_000)],
+  ])("reads the start of a page with far more %s than one can safely parse", (_kind, filler) => {
+    const html = `<title>Exhibitions | Museum</title><main><h1>Tides of Light</h1><p>Until October 31, 2026</p>
+      <a href="/tides">Tides of Light</a>${filler}<a href="/last">Last page</a></main>`;
+
+    expect(listingText(html)).toMatch(/^Exhibitions \| Museum\nTides of Light Until October 31, 2026/);
+    expect(showPage(html).singleShow?.heading).toBe("Tides of Light");
+    expect(listingLinks(html, PAGE)).toEqual([{ url: "https://museum.example/tides", text: "Tides of Light" }]);
+  });
+
   it("names the site from og:site_name, else the last part of the title", () => {
     expect(siteName(`<meta property="og:site_name" content="SFMOMA"><title>Exhibitions | Ignored</title>`)).toBe(
       "SFMOMA",

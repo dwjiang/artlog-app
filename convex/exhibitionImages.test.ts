@@ -301,7 +301,7 @@ describe("exhibition image lookups", () => {
       const museumIds = [await museumOf(t, deadly)];
       const batchId = await t.run(async (ctx) => {
         const id = await ctx.scheduler.runAfter(DAY, internal.exhibitionImages.lookUpBatch, { museumIds, asOf: NOW });
-        await ctx.db.patch(id as never, { state } as never);
+        await ctx.db.patch("_scheduled_functions" as never, id as never, { state } as never);
         return id;
       });
       await t.mutation(internal.exhibitionImages.checkBatch, {

@@ -33,6 +33,20 @@ describe("host request slots", () => {
   });
 });
 
+it("obeys the first rules of a robots.txt far longer than crawlers need to read", async () => {
+  const rules = `User-agent: *\nDisallow: /private\n${"# padding\n".repeat(100_000)}Disallow: /show\n`;
+  const { follow } = politeClient({
+    userAgent: "artlog-bot/test",
+    sleep: async () => {},
+    reserveHost: async () => 0,
+    fetchImpl: async (url) => new Response(url.endsWith("/robots.txt") ? rules : "page"),
+  });
+  const read = (path: string) => follow(new URL(path, "https://museum.example"), "text/html", 1024, () => true);
+
+  expect(await read("/private")).toEqual({ reason: "robots" });
+  expect(await read("/show")).toHaveProperty("response");
+});
+
 describe("response bodies", () => {
   /** A site whose every page is `chunks` chunks of 100 bytes with no declared length, counting those it sent. */
   function streamed(chunks: number) {

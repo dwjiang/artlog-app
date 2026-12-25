@@ -256,6 +256,14 @@ describe("show pictures", () => {
     }
   });
 
+  it("accepts a large picture within the size limit by its header", async () => {
+    const body = new Uint8Array(4 * 1024 * 1024);
+    body.set(png(1200, 630));
+    const { images } = lookUp({ ...ownPages, [TIDES_IMAGE]: { type: "image/png", body } }, { due: [TIDES] });
+
+    expect(await images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+  });
+
   it("rejects pictures that are small, oversized, vector, missing or not images", async () => {
     const oversized = new Uint8Array(5 * 1024 * 1024 + 1);
     oversized.set(png(1200, 630));

@@ -180,8 +180,9 @@ export const checkBatch = internalMutation({
     for (const museumId of museumIds) {
       const due = (await currentShows(ctx, museumId, now)).filter((show) => show.imageCheckedAt === undefined);
       if (due.length === 0) continue;
-      if (museumIds.length > 1) left.push(museumId);
-      else if (STOPPED_BY_WORK.test(state.error)) {
+      if (museumIds.length > 1) {
+        left.push(museumId);
+      } else if (STOPPED_BY_WORK.test(state.error)) {
         for (const show of due) {
           await ctx.db.patch("exhibitions", show._id, { imageCheckedAt: now, imagePending: undefined });
         }
