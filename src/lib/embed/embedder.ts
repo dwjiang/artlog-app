@@ -6,7 +6,7 @@ import model from "@/shared/model/model-version.json";
 import { getCoremlEmbed, type CoremlEmbed, type WarmUpResult } from "../../../modules/coreml-embed/src";
 
 export type ModelEmbedder = Embedder & {
-  /** Loads the model before a scan needs it. Never rejects: a scan loads the model itself if this did not. */
+  /** Loads the model before a scan needs it, trying once. Never rejects: a scan loads the model itself if this failed. */
   loadAhead(): Promise<void>;
   warmUp(): Promise<WarmUpResult>;
 };
@@ -20,7 +20,6 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
   let checked: CoremlEmbed | undefined;
   let warming: Promise<WarmUpResult> | undefined;
   let loading: Promise<void> | undefined;
-  let loadFailureReported = false;
 
   function nativeModule(): CoremlEmbed {
     if (checked) return checked;
@@ -45,12 +44,7 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
     loadAhead() {
       loading ??= Promise.resolve()
         .then(() => nativeModule().load())
-        .catch((error: unknown) => {
-          loading = undefined;
-          if (loadFailureReported) return;
-          loadFailureReported = true;
-          reportError(error, "embedding.load_ahead", { level: "warning" });
-        });
+        .catch((error: unknown) => reportError(error, "embedding.load_ahead", { level: "warning" }));
       return loading;
     },
     warmUp() {

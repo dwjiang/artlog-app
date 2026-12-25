@@ -84,6 +84,7 @@ const mockDemoPlay = jest.fn();
 const mockCopyForImport = jest.fn();
 const mockCameraRender = jest.fn();
 const mockLoadAhead = jest.fn();
+let mockTotalMemory: number | null;
 
 jest.mock("@shopify/react-native-skia", () => {
   const { View } = jest.requireActual("react-native");
@@ -199,6 +200,11 @@ jest.mock("@/lib/capture/use-capture", () => ({
   },
 }));
 jest.mock("@/lib/embed/embedder", () => ({ embedder: { loadAhead: () => mockLoadAhead() } }));
+jest.mock("expo-device", () => ({
+  get totalMemory() {
+    return mockTotalMemory;
+  },
+}));
 jest.mock("@/lib/venue/use-venue", () => ({
   resolveVenueForScan: () => mockResolveVenue(),
   useVenue: () => mockVenueView,
@@ -691,7 +697,10 @@ it("pauses and resumes the camera, detector, and orientation updates with screen
 });
 
 describe("loading the recognition model ahead", () => {
-  beforeEach(() => jest.useFakeTimers());
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockTotalMemory = 8 * 1024 ** 3;
+  });
   afterEach(() => jest.useRealTimers());
   const settle = () => act(() => jest.advanceTimersByTime(CAMERA_SETTLE_MS));
 
@@ -722,6 +731,18 @@ describe("loading the recognition model ahead", () => {
       expect(mockLoadAhead).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["does not start on a phone with 4 GB", 4 * 1024 ** 3, 0],
+    ["starts on a phone with 6 GB that reports less", 5.5e9, 1],
+    ["does not start when the memory is unknown", null, 0],
+  ])("%s", async (_name, memory, loads) => {
+    mockTotalMemory = memory;
+    await render(<ScanScreen />);
+    await act(() => mockCameraProps.onStarted());
+    await settle();
+    expect(mockLoadAhead).toHaveBeenCalledTimes(loads);
+  });
 
   it("does not start for a Scan tab that is only mounted, or without camera access", async () => {
     mockFocused = false;

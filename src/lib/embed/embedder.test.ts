@@ -110,20 +110,15 @@ it("hands a scan to the native module while the model still loads instead of hol
   await loading;
 });
 
-it("reports a failed load ahead once and leaves scans and later loads working", async () => {
-  const load = jest.fn().mockRejectedValue(new Error("Core ML load failed"));
-  const embedder = createEmbedder(() => fakeNative({ load }));
+it("reports a failed load ahead once, does not repeat it at the next camera start, and leaves scans working", async () => {
+  const native = fakeNative({ load: jest.fn().mockRejectedValue(new Error("Core ML load failed")) });
+  const embedder = createEmbedder(() => native);
   await embedder.loadAhead();
-  await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
   await embedder.loadAhead();
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(native.load).toHaveBeenCalledTimes(1);
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(reportError).toHaveBeenCalledWith(expect.any(Error), "embedding.load_ahead", { level: "warning" });
-
-  load.mockResolvedValue(undefined);
-  await embedder.loadAhead();
-  await embedder.loadAhead();
-  expect(load).toHaveBeenCalledTimes(3);
+  await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
 });
 
 it("rejects a scan whose own load fails after a failed load ahead, as it does without one", async () => {
