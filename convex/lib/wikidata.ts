@@ -235,15 +235,29 @@ export function entityNames(entity: WikidataEntity): string[] {
   return [...new Set([...labels, ...aliases])];
 }
 
-function values(entity: WikidataEntity, property: string): unknown[] {
-  return (entity.claims?.[property] ?? []).flatMap((claim) => {
+/** Every statement except those Wikidata's editors rejected, preferred ones first. */
+export function acceptedClaims(entity: WikidataEntity, property: string): Claim[] {
+  return (entity.claims?.[property] ?? [])
+    .filter((claim) => claim.rank !== "deprecated")
+    .toSorted((a, b) => Number(b.rank === "preferred") - Number(a.rank === "preferred"));
+}
+
+/** The statements SPARQL's wdt: prefix reads: preferred ones when there are any, else every accepted one. */
+export function bestClaims(entity: WikidataEntity, property: string): Claim[] {
+  const claims = acceptedClaims(entity, property);
+  const preferred = claims.filter((claim) => claim.rank === "preferred");
+  return preferred.length > 0 ? preferred : claims;
+}
+
+function values(entity: WikidataEntity, property: string, claims = bestClaims): unknown[] {
+  return claims(entity, property).flatMap((claim) => {
     const snak = claim.mainsnak;
     return snak?.snaktype === "value" || snak?.datavalue ? [snak.datavalue?.value] : [];
   });
 }
 
-export function itemValues(entity: WikidataEntity, property: string): string[] {
-  return values(entity, property).flatMap((value) => {
+export function itemValues(entity: WikidataEntity, property: string, claims = bestClaims): string[] {
+  return values(entity, property, claims).flatMap((value) => {
     const id = value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
     return typeof id === "string" ? [id] : [];
   });
@@ -253,8 +267,8 @@ export function stringValues(entity: WikidataEntity, property: string): string[]
   return values(entity, property).flatMap((value) => (typeof value === "string" ? [value] : []));
 }
 
-export function monolingualValues(entity: WikidataEntity, property: string): string[] {
-  return values(entity, property).flatMap((value) => {
+export function monolingualValues(entity: WikidataEntity, property: string, claims = bestClaims): string[] {
+  return values(entity, property, claims).flatMap((value) => {
     const text = value && typeof value === "object" ? (value as { text?: unknown }).text : undefined;
     return typeof text === "string" ? [text] : [];
   });
@@ -286,8 +300,9 @@ export function yearValues(entity: WikidataEntity, property: string): number[] {
   });
 }
 
+// A preferred class, occupation or collection leaves the other accepted ones true, so these checks read them all.
 export function isPainting(entity: WikidataEntity): boolean {
-  return itemValues(entity, INSTANCE_OF).includes(PAINTING);
+  return itemValues(entity, INSTANCE_OF, acceptedClaims).includes(PAINTING);
 }
 
 export function creators(entity: WikidataEntity): string[] {
@@ -295,7 +310,7 @@ export function creators(entity: WikidataEntity): string[] {
 }
 
 export function isArtist(entity: WikidataEntity): boolean {
-  return itemValues(entity, OCCUPATION).some((occupation) => ARTIST_OCCUPATIONS.includes(occupation));
+  return itemValues(entity, OCCUPATION, acceptedClaims).some((occupation) => ARTIST_OCCUPATIONS.includes(occupation));
 }
 
 export type Lifespan = { birth?: number; death?: number };
@@ -308,7 +323,7 @@ export function lifespan(entity: WikidataEntity): Lifespan {
 }
 
 export function collections(entity: WikidataEntity): string[] {
-  return [...new Set(itemValues(entity, IN_COLLECTIONS))];
+  return [...new Set(itemValues(entity, IN_COLLECTIONS, acceptedClaims))];
 }
 
 export function countries(entity: WikidataEntity): string[] {

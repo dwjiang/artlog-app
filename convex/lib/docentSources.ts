@@ -22,6 +22,7 @@ import {
 } from "./textMatch";
 import { fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 import {
+  acceptedClaims,
   commonsFileHtml,
   entityLabel,
   findEntityByStatement,
@@ -393,7 +394,8 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
           if (label) titles.add(label);
           for (const alias of entity.aliases?.[language] ?? []) titles.add(alias.value);
         }
-        for (const title of monolingualValues(entity, "P1476")) titles.add(title);
+        // A museum may title its page with an accepted title other than the preferred one, such as a translation.
+        for (const title of monolingualValues(entity, "P1476", acceptedClaims)) titles.add(title);
       }
       articles = researchPolicy.languages.flatMap((language) => {
         const title = entity?.sitelinks?.[`${language}wiki`]?.title;

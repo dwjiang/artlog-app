@@ -165,6 +165,28 @@ describe("Wikidata client", () => {
     ).toEqual([-500]);
   });
 
+  it("never reads a rejected statement and takes the preferred one as the fact", () => {
+    const item = (id: string, rank = "normal") => ({
+      rank,
+      mainsnak: { snaktype: "value", datavalue: { value: { id } } },
+    });
+    const born = (year: number, rank = "normal") => ({
+      rank,
+      mainsnak: { snaktype: "value", datavalue: { value: { time: `+${year}-01-01T00:00:00Z` } } },
+    });
+    const unknown = { rank: "normal", mainsnak: { snaktype: "somevalue" } };
+    const painting = (...P170: NonNullable<WikidataEntity["claims"]>[string]) => ({ id: "Q1", claims: { P170 } });
+    expect(creators(painting(unknown, item("Q5598", "deprecated")))).toEqual([]);
+    expect(creators(painting(item("Q9342", "deprecated"), item("Q47551")))).toEqual(["Q47551"]);
+    expect(creators(painting(item("Q9342"), item("Q47551", "preferred")))).toEqual(["Q47551"]);
+    expect(lifespan({ id: "Q1", claims: { P569: [born(1598), born(1597, "preferred")] } }).birth).toBe(1597);
+
+    // A preferred occupation doesn't make a person's other ones untrue.
+    const sculptor = item("Q1281618", "preferred");
+    expect(isArtist({ id: "Q1", claims: { P106: [sculptor, item("Q1028181")] } })).toBe(true);
+    expect(isArtist({ id: "Q1", claims: { P106: [sculptor, item("Q1028181", "deprecated")] } })).toBe(false);
+  });
+
   it("returns every requested entity across batches and propagates later failures", async () => {
     const ids = Array.from({ length: 101 }, (_, i) => `Q${1000 + i}`);
     fetchMock.mockImplementation(async (input) => {
