@@ -24,6 +24,10 @@ function drawn(photo: typeof portrait, slot: typeof portrait, contentFit: "cover
 
 afterEach(() => jest.restoreAllMocks());
 
+it("keeps the small decode where a larger view of the same photo is not handed it", () => {
+  expect(drawnPhotoProps(portrait, { width: 58, height: 58 }, "cover").cachePolicy).toBe("memory");
+});
+
 // The visit tile on 402, 393, 375 and 390 point phones, and the strip in Add Photos.
 it.each([
   [3, portrait, { width: 179, height: 179 / 1.04 }],

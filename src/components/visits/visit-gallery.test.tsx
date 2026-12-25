@@ -38,7 +38,7 @@ it("omits the photo badge for a single photo", async () => {
 it("fills the tile with the photo, cropped equally above and below", async () => {
   await render(<VisitGalleryArtwork title="Garden" artist="Artist" photoCount={1} width={156} path="garden.jpg" />);
   const image = screen.getByLabelText("Your photo of Garden");
-  expect(image.props.enforceEarlyResizing).toBe(true);
+  expect(image.props).toMatchObject({ enforceEarlyResizing: true, contentFit: "contain", contentPosition: "top left" });
   // The tile is 156 by 150. This 3:4 photo is drawn 156 by 208, from the top left of a square.
   expect(StyleSheet.flatten(image.props.style)).toMatchObject({ width: 208, height: 208, left: 0, top: -29 });
 });
