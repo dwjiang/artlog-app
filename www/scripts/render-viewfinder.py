@@ -91,10 +91,7 @@ def font(size: int, bold=False, italic=False):
         (True, False): "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
         (False, True): "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
     }
-    try:
-        return ImageFont.truetype(names[(bold, italic)], size)
-    except OSError:
-        return ImageFont.load_default(size)
+    return ImageFont.truetype(names[(bold, italic)], size)
 
 
 GOLD = np.array([0.42, 0.27, 0.085], np.float32)
@@ -281,8 +278,6 @@ class Gallery:
         light = 0.22 + 0.25 * np.exp(-z / 1.4)
         return (wood[None, None, :] * (shade * light)[..., None]).astype(np.float32)
 
-    # Camera path -----------------------------------------------------------------------------------------------
-
     def anchor_pose(self, index: int):
         x, y, distance, side, lift = self.anchors[index]
         position = np.array([x + side * distance, EYE + (y - 1.55) * 0.6 + lift * distance, -distance])
@@ -442,7 +437,7 @@ def render(gallery: Gallery, pose, width: int, height: int) -> np.ndarray:
     return out
 
 
-def develop(linear: np.ndarray, rng: np.random.Generator | None) -> np.ndarray:
+def develop(linear: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Phone camera look: vignette, soft highlight roll-off, a little lens softness and sensor noise."""
     height, width = linear.shape[:2]
     ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
@@ -452,8 +447,7 @@ def develop(linear: np.ndarray, rng: np.random.Generator | None) -> np.ndarray:
     x = x * (1 + x / 2.2**2) / (1 + x)
     x = cv2.GaussianBlur(x, (0, 0), 0.55)
     srgb = to_srgb(x)
-    if rng is not None:
-        srgb = srgb + rng.normal(0, 0.006, (height, width, 1)) + rng.normal(0, 0.002, (height, width, 3))
+    srgb = srgb + rng.normal(0, 0.006, (height, width, 1)) + rng.normal(0, 0.002, (height, width, 3))
     return (np.clip(srgb, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
