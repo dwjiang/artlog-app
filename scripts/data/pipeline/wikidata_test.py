@@ -181,6 +181,35 @@ def test_sparql_posts_json_accept_and_retries_retry_after(monkeypatch):
     monkeypatch.setattr(wikidata.httpx, "Client", real_client)
 
 
+@pytest.mark.parametrize(
+    "cut_off", [b'{"results": {"bindings": [{"m": {"va', '{"results": "Musé'.encode()[:-1]]
+)
+def test_a_cut_off_response_is_retried_and_then_sliced_like_a_timeout(monkeypatch, cut_off):
+    queries = []
+    areas = [{"admin": {"value": "http://www.wikidata.org/entity/Q10"}}]
+    slices = iter([areas, [binding("Q1")], [binding("Q2")]])
+
+    def handle(request):
+        queries.append(request.content)
+        if len(queries) <= 3:
+            return httpx.Response(200, content=cut_off)
+        return httpx.Response(200, json={"results": {"bindings": next(slices)}})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        wikidata.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    monkeypatch.setattr(wikidata.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(wikidata, "_next_request", 0)
+
+    venues = list(wikidata.iter_museums({"IS": ["Q189"]}, user_agent="artlog-test/1"))
+
+    assert [row.qid for row in venues] == ["Q1", "Q2"]
+    assert queries[0] == queries[1] == queries[2] != queries[3]
+
+
 def test_rejects_invalid_country_ids_before_network():
     with pytest.raises(ValueError, match="Invalid Wikidata"):
         list(wikidata.iter_museums({"IS": ["Q189 } UNION { ?x ?y ?z"]}, user_agent="test"))
