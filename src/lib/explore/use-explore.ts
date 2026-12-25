@@ -9,9 +9,9 @@ import { reportError } from "@/lib/observability";
 import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
 import { useBatchedSocialQuery, useSocialQuery } from "@/lib/social/use-social-query";
 import { useDeviceReady } from "@/lib/use-device-ready";
-import type { Coordinate, VenueRow } from "@/lib/venue/resolve";
+import type { Coordinate } from "@/lib/venue/resolve";
 import { useVenue, type Located } from "@/lib/venue/use-venue";
-import { museumsInRegion, museumsNear, onVenueMetadataChange, regionAt } from "@/lib/venue/venue-db";
+import { museumsNear, onVenueMetadataChange, regionAt } from "@/lib/venue/venue-db";
 import { regionName } from "@/lib/venue/venue-location";
 import { calendarDate } from "@/shared/journal/limits";
 
@@ -28,7 +28,9 @@ import {
   type FriendSaves,
 } from "./catalog";
 import { exploreView, type ExploreRead, type ExploreView } from "./explore-view";
+import { inBatches } from "./in-batches";
 import type { ExploreCatalog, ExploreData } from "./types";
+import { useCityMuseums } from "./use-city-museums";
 
 type Catalog = FunctionReturnType<typeof api.exhibitions.inRegion>;
 
@@ -108,49 +110,11 @@ function useHomeRegion(fix: Coordinate | undefined): string | null | undefined {
   return fix ? region : null;
 }
 
-const NO_MUSEUMS: VenueRow[] = [];
 // Museums this close to the phone join its own region's lists whatever their region, so a metro's edge or a border
 // doesn't hide the museum next door.
 const NEARBY_RADIUS_M = 100_000;
 // `exhibitions.atMuseums` reads at most this many museums at a time.
 const MUSEUM_BATCH = 20;
-
-/** `ids` in slices of at most `size`, one per backend read. */
-function inBatches<T>(ids: readonly T[], size: number): T[][] {
-  const batches = [];
-  for (let index = 0; index < ids.length; index += size) batches.push(ids.slice(index, index + size));
-  return batches;
-}
-
-/** Local candidates appear only after the server confirms they are still discoverable in this region. */
-function useCityMuseums(cityId: string | undefined) {
-  const [read, setRead] = useState<{ cityId: string; museums: VenueRow[] }>();
-  useEffect(() => {
-    if (!cityId) return;
-    let current = true;
-    const refresh = () => {
-      museumsInRegion(cityId).then(
-        (museums) => {
-          if (current) setRead({ cityId, museums });
-        },
-        (cause: unknown) => reportError(cause, "explore.city.museums"),
-      );
-    };
-    refresh();
-    const unsubscribe = onVenueMetadataChange(refresh);
-    return () => {
-      current = false;
-      unsubscribe();
-    };
-  }, [cityId]);
-  const candidates = read && read.cityId === cityId ? read.museums : NO_MUSEUMS;
-  const batches = cityId
-    ? inBatches(candidates, 100).map((batch) => ({ region: cityId, museumIds: batch.map((museum) => museum.id) }))
-    : [];
-  const visibility = useBatchedSocialQuery(api.exhibitions.discoverableMuseumIds, batches, "explore");
-  const allowed = new Set(visibility.data?.flat());
-  return { ...visibility, museums: candidates.filter((museum) => allowed.has(museum.id)) };
-}
 
 /**
  * While Explore browses the phone's own region, the discoverable museums of other regions within reach of the phone,

@@ -203,10 +203,18 @@ export async function museumsNear(origin: Coordinate, radiusM: number): Promise<
   return nearest(await openVenueDb(), origin, radiusM);
 }
 
+export type RegionMuseum = VenueRow & {
+  /** The change version the table held when this was read; the rows are at least as new. */
+  tableVersion: number;
+  /** 1 for a row the journal wrote. Its sync answers carry no version, so a late one can be older than the table. */
+  fromJournal: 0 | 1;
+};
+
 /** Every discoverable museum in Explore's `region`, whether or not it lists shows. */
-export async function museumsInRegion(region: string): Promise<VenueRow[]> {
-  return (await openVenueDb()).getAllAsync<VenueRow>(
-    `SELECT ${VENUE_COLUMNS} FROM venues WHERE region = ? AND excludedFromDiscovery = 0`,
+export async function museumsInRegion(region: string): Promise<RegionMuseum[]> {
+  return (await openVenueDb()).getAllAsync<RegionMuseum>(
+    `SELECT ${VENUE_COLUMNS}, (SELECT changeVersion FROM meta) AS tableVersion, id IN (SELECT id FROM journalVenues) AS fromJournal
+    FROM venues WHERE region = ? AND excludedFromDiscovery = 0`,
     region,
   );
 }

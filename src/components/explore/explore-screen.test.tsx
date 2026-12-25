@@ -179,6 +179,12 @@ jest.mock("convex/react", () => ({
             mockDiscoverable === undefined
               ? undefined
               : args.museumIds!.filter((id) => mockDiscoverable === null || mockDiscoverable?.has(id));
+        } else if (name === "exhibitions:unlistedMuseumIds") {
+          const listed = (mockCityMuseums[args.region!] ?? []).map((museum) => museum.id);
+          data =
+            mockDiscoverable === undefined
+              ? undefined
+              : listed.filter((id) => mockDiscoverable !== null && !mockDiscoverable?.has(id));
         } else if (name === "exhibitions:atMuseums") {
           if (args.museumIds!.length > 20) return [key, new Error("batch_too_large")];
           if (mockNeighborsPending) return [key, undefined];

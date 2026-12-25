@@ -44,7 +44,11 @@ jest.mock("@/lib/social/use-social-query", () => ({
     if (args === "skip") return { data: undefined, refresh: jest.fn() };
     const { getFunctionName } = jest.requireActual("convex/server");
     const { bayArea, regions } = jest.requireActual("./__fixtures__/catalog");
-    const data = { "exhibitions:regions": regions, "wantToSee:museums": [] }[getFunctionName(query) as string];
+    const data = {
+      "exhibitions:regions": regions,
+      "exhibitions:unlistedMuseumIds": [],
+      "wantToSee:museums": [],
+    }[getFunctionName(query) as string];
     return { data: data ?? bayArea, refresh: jest.fn() };
   },
 }));

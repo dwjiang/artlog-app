@@ -155,6 +155,9 @@ it("applies changed and new venues to the live table, searchable at once and kep
   expect((await searchVenues("Harbor", live)).map((row) => row.id)).toEqual(["new-gallery"]);
   expect((await searchVenues("Renamed", live)).map((row) => row.id)).toEqual(["museum-1"]);
   expect(await venueDb.venueNameById("museum-1" as never)).toBe("Renamed Museum");
+  expect(await venueDb.museumsInRegion("US")).toEqual([
+    expect.objectContaining({ id: "new-gallery", tableVersion: 7, fromJournal: 0 }),
+  ]);
 
   await live.closeAsync();
   loadModules();
@@ -301,8 +304,12 @@ it("applies discovery status from journal sync and clears it when the flag is ab
   await venueDb.applyVenueMetadata(live, [{ ...gallery, excludedFromDiscovery: true }]);
   expect(await searchVenues("Harbor", live)).toEqual([]);
   expect(await venueDb.venueNameById(gallery.id)).toBe(gallery.name);
+  expect(await venueDb.museumsInRegion("US")).toEqual([]);
   await venueDb.applyVenueMetadata(live, [gallery]);
   expect((await searchVenues("Harbor", live)).map((row) => row.id)).toEqual([gallery.id]);
+  expect(await venueDb.museumsInRegion("US")).toEqual([
+    expect.objectContaining({ id: gallery.id, tableVersion: 1, fromJournal: 1 }),
+  ]);
 });
 
 it("filters known excluded places by normalized name and distance offline without changing retained records", async () => {

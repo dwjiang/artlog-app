@@ -7,7 +7,7 @@ import { projectJournalVenue } from "./lib/journalVenue";
 
 export const CHANGES_PAGE_SIZE = 500;
 
-async function latestChangeVersion(ctx: QueryCtx): Promise<number> {
+export async function latestChangeVersion(ctx: QueryCtx): Promise<number> {
   const latest = await ctx.db.query("venueChanges").withIndex("by_changeVersion").order("desc").first();
   return latest?.changeVersion ?? 0;
 }
