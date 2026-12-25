@@ -37,7 +37,7 @@ describe("Wikidata client", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ entities: { Q1: { id: "Q1" } } }));
     await getEntity("Q1", "labels|aliases|sitelinks", ["en", "fr"]);
     const query = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
-    expect(query.get("languages")).toBe("en|fr");
+    expect(query.get("languages")).toBe("en|fr|mul");
     expect(query.get("sitefilter")).toBe("enwiki|frwiki");
     fetchMock.mockResolvedValueOnce(jsonResponse({ query: { pages: [{ extract: "Un tableau." }] } }));
     expect(await wikipediaArticle("Le Port", "fr")).toBe("Un tableau.");
@@ -109,6 +109,34 @@ describe("Wikidata client", () => {
     expect(url.origin + url.pathname).toBe("https://en.wikipedia.org/w/api.php");
     expect(url.searchParams.get("titles")).toBe("The Bohemian (Bouguereau)");
     expect(url.searchParams.get("explaintext")).toBe("1");
+  });
+
+  it("names an item by its multilingual label when Wikidata has no English one", async () => {
+    const labels: Record<string, Record<string, string>> = {
+      Q46408: { mul: "Georgia O'Keeffe" },
+      Q5597: { mul: "Rafael", en: "Raphael" },
+    };
+    fetchMock.mockImplementation(async (input) => {
+      const languages = new URL(String(input)).searchParams.get("languages")!.split("|");
+      return jsonResponse({
+        entities: Object.fromEntries(
+          Object.entries(labels).map(([id, names]) => [
+            id,
+            {
+              id,
+              labels: Object.fromEntries(
+                languages
+                  .filter((language) => names[language])
+                  .map((language) => [language, { value: names[language] }]),
+              ),
+            },
+          ]),
+        ),
+      });
+    });
+    const entities = await getEntities(["Q46408", "Q5597"]);
+    expect(entityLabel(entities.Q46408)).toBe("Georgia O'Keeffe");
+    expect(entityLabel(entities.Q5597)).toBe("Raphael");
   });
 
   it("batches entity lookups into one call and drops missing entities", async () => {

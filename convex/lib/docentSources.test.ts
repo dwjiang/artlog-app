@@ -9,7 +9,7 @@ import { applyReferenceReview, referenceReviewInput } from "./referenceReview";
 import { sourceScore } from "./sourceScores";
 import { extractWithCredit, searchWithCredit } from "./tavilySpend";
 import { fetchVenuePage } from "./venueFetch";
-import { commonsFileHtml, findEntityByStatement, getEntity, wikipediaArticle } from "./wikidata";
+import { commonsFileHtml, findEntityByStatement, getEntity, wikipediaArticle, type WikidataEntity } from "./wikidata";
 
 vi.mock("./artic", () => ({ articDescription: vi.fn<typeof articDescription>() }));
 vi.mock("./observability", () => ({ reportBackendError: vi.fn<typeof reportBackendError>() }));
@@ -476,11 +476,15 @@ it("does not retry a failed first search or accept unbound results from the fall
   expect((await gatherSources({} as ActionCtx, bare)).sources).toEqual([]);
 });
 
-it("uses a linked local-language article and alternate title when English research is missing", async () => {
+it.each<Partial<WikidataEntity>>([
+  { labels: { en: { value: "Harbor" }, fr: { value: "Le Port" } } },
+  { labels: { mul: { value: "Le Port" } } },
+  { labels: { en: { value: "Harbor" } }, aliases: { mul: [{ value: "Le Port" }] } },
+])("uses a linked local-language article and alternate title when English research is missing: %j", async (names) => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
   vi.mocked(getEntity).mockResolvedValue({
     id: "Q1",
-    labels: { en: { value: "Harbor" }, fr: { value: "Le Port" } },
+    ...names,
     sitelinks: { frwiki: { title: "Le Port (tableau)" } },
   });
   vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
