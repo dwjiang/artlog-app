@@ -66,15 +66,12 @@ it("lets the user refine and clear a search while browsing visits", async () => 
   expect(clearSearch).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  ["paris", "paris"],
-  [undefined, "venue:m"],
-])("opens a museum's visit history with city key %s", async (cityKey, placeKey) => {
-  await render(<CollectionVisits {...props} visits={[{ ...visit, cityKey }]} search="" />);
+it("opens a museum's visit history", async () => {
+  await render(<CollectionVisits {...props} search="" />);
   await fireEvent.press(screen.getByRole("button", { name: "View visits to Museum" }));
   expect(router.push).toHaveBeenCalledWith({
     pathname: "/visit-place",
-    params: { venueId: "m", name: "Museum", placeKey },
+    params: { venueId: "m", name: "Museum" },
   });
 });
 

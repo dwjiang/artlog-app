@@ -2,7 +2,7 @@ import type { ArtworkEncounter, Visit, SavedWork } from "@/db/schema";
 import type { VenueRow } from "@/lib/venue/resolve";
 
 import { groupHistoryByMonth } from "./history";
-import { searchVisitSummaries, visitSummaries, visitsAtPlace } from "./visit-summaries";
+import { searchVisitSummaries, visitSummaries } from "./visit-summaries";
 
 const visit = (localId: string, visitedOn: string, venueId = "museum"): Visit =>
   ({
@@ -106,8 +106,7 @@ it("searches museum, country, place, date, and saved art while retaining whole v
   expect(searchVisitSummaries(summaries(), "x")).toEqual([]);
 });
 
-it("finds a place's visits and keeps visits without place metadata", () => {
-  expect(visitsAtPlace(summaries(), "paris")).toHaveLength(2);
+it("keeps visits without place metadata", () => {
   expect(summaries()).toHaveLength(3);
 });
 
@@ -123,6 +122,5 @@ it("uses bundled region labels when a museum has no city metadata", () => {
     "a",
   );
   expect(rows[0].location).toBe("New York, United States");
-  expect(visitsAtPlace(rows, "region:new-york")).toHaveLength(1);
   expect(searchVisitSummaries(rows, "new york")).toHaveLength(1);
 });

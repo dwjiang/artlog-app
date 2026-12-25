@@ -3,7 +3,7 @@ import { filterWorks } from "@/lib/collection/search";
 import type { VenueRow } from "@/lib/venue/resolve";
 import { venueLocation } from "@/lib/venue/venue-location";
 
-import { filterVisits, groupHistoryByMonth, placeIdentity } from "./history";
+import { filterVisits, groupHistoryByMonth } from "./history";
 
 export type VisitSummary = Visit & {
   city?: string | null;
@@ -55,8 +55,4 @@ export function visitSummaries(
 export function searchVisitSummaries(visits: VisitSummary[], search: string): VisitSummary[] {
   const matches = new Set(filterVisits(visits, search).map((visit) => visit.localId));
   return visits.filter((visit) => matches.has(visit.localId) || filterWorks(visit.works, search).length > 0);
-}
-
-export function visitsAtPlace(visits: VisitSummary[], key: string) {
-  return visits.filter((visit) => placeIdentity(visit).key === key);
 }
