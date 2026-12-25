@@ -3,6 +3,8 @@ import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 
 import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
+import type { GuideStream } from "../../../modules/audio-seeking/src";
+import type { ArrivingGuide, ListeningFrom } from "./arriving-guide";
 import { reachedEnd, researchKey, trackKey, type ListeningTrack } from "./narration";
 import { playbackDiagnostics, reportWhenOnline } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
@@ -84,8 +86,11 @@ export type ListeningDependencies = {
   render(
     track: ListeningTrack,
     onStage?: (stage: NarrationPreparationStage) => void,
+    from?: ListeningFrom,
   ): Promise<{
     uri: string;
+    /** What has come of a guide whose file is still downloading, and is played meanwhile. */
+    arriving?: ArrivingGuide;
     sentences: GuideSentence[];
     renderId: string;
     duration?: number;
@@ -98,7 +103,7 @@ export type ListeningDependencies = {
   /** Readies the guide up next without paying for one; without a track, drops the last. */
   prepare?(track?: ListeningTrack): void;
   invalidate?(renderId: string): void;
-  create(uri: string): AudioHandle;
+  create(uri: string, stream?: GuideStream): AudioHandle;
   configure(): Promise<void>;
 };
 
@@ -195,17 +200,25 @@ export class ListeningController {
     }
     if (availableDuration !== this.state.availableDuration) this.update({ availableDuration });
   }
-  private watchProgress(player: AudioHandle, onStatus: (status: Playback) => void, live: boolean) {
+  private watchProgress(
+    player: AudioHandle,
+    onStatus: (status: Playback) => void,
+    { live, arriving }: { live?: boolean; arriving?: ArrivingGuide },
+  ) {
     let position = player.currentStatus.currentTime;
+    let received = arriving?.received;
     let progressedAt = Date.now();
     this.progressWatch = setInterval(() => {
       // AVPlayer can stop sending events while an HLS playlist returns 404. Read native state
       // so a lock-screen pause or background playback with delayed JS events is not a failure.
       const status = player.currentStatus;
       onStatus(status);
-      if (this.player !== player || !live) return;
-      if (status.timeControlStatus === "paused" || status.didJustFinish || status.currentTime !== position) {
+      if (this.player !== player || !(live || arriving)) return;
+      // Audio that has run dry is still on its way while bytes arrive.
+      const moved = status.currentTime !== position || arriving?.received !== received;
+      if (status.timeControlStatus === "paused" || status.didJustFinish || moved) {
         position = status.currentTime;
+        received = arriving?.received;
         progressedAt = Date.now();
       } else if (Date.now() - progressedAt >= 15_000) {
         this.update({ position: status.currentTime, duration: status.duration || this.state.duration });
@@ -242,16 +255,21 @@ export class ListeningController {
     try {
       await this.dependencies.configure();
       if (generation !== this.generation) return;
-      const rendered = await this.dependencies.render(track, (stage) => {
-        if (generation === this.generation) this.update({ preparationStage: stage });
-      });
+      const rendered = await this.dependencies.render(
+        track,
+        (stage) => {
+          if (generation === this.generation) this.update({ preparationStage: stage });
+        },
+        { position, rate: this.state.rate },
+      );
       if (generation !== this.generation) return;
       if (Date.now() - requestedAt > LATE_RENDER_MS && this.desiredPlaying) {
         this.desiredPlaying = false;
         this.update({ waiting: true });
       }
       const local = rendered.uri.startsWith("file:");
-      const player = this.dependencies.create(rendered.uri);
+      const source = rendered.arriving ? "arriving" : local ? "file" : "live";
+      const player = this.dependencies.create(rendered.uri, rendered.arriving?.open());
       this.player = player;
       this.awaitingLength = rendered.live === true;
       player.setPlaybackRate(this.awaitingLength ? 1 : this.state.rate);
@@ -267,7 +285,7 @@ export class ListeningController {
         if (generation === this.generation && !started) {
           const data = {
             watchdog: "load",
-            source: local ? "file" : "live",
+            source,
             starting,
             ...playbackDiagnostics(player.currentStatus),
           };
@@ -306,7 +324,7 @@ export class ListeningController {
               reportError(error, "narration.cache");
             }
           }
-          const data = { source: local ? "file" : "live", ...playbackDiagnostics(status) };
+          const data = { source, ...playbackDiagnostics(status) };
           if (local) reportError(new Error("Narration player failed"), "narration.playback", { data });
           else void reportWhenOnline("Narration player failed", "narration.playback", data);
           this.fail("Couldn’t play audio.");
@@ -326,7 +344,7 @@ export class ListeningController {
               clearTimeout(this.loadTimeout);
               player.setActiveForLockScreen(true, nowPlaying);
               this.update({ phase: "ready", preparationStage: undefined });
-              this.watchProgress(player, onStatus, rendered.live === true);
+              this.watchProgress(player, onStatus, rendered);
               if (this.desiredPlaying) player.play();
               onStatus(player.currentStatus);
             })
@@ -372,7 +390,7 @@ export class ListeningController {
         }
         if (finished && !status.didJustFinish && status.currentTime < duration - 0.2) {
           finished = false;
-          this.watchProgress(player, onStatus, rendered.live === true);
+          this.watchProgress(player, onStatus, rendered);
         }
         if (status.didJustFinish && !finished) {
           finished = true;
@@ -408,6 +426,7 @@ export class ListeningController {
   private fail(message: string) {
     const generation = ++this.generation;
     this.release();
+    this.dependencies.cancel();
     this.update({ phase: "error", preparationStage: undefined, playing: false });
     // Narration fails long after a tap, during queue advances or playback stalls, so it never buzzes.
     showErrorToast(

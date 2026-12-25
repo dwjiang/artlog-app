@@ -1,8 +1,8 @@
 Pod::Spec.new do |s|
   s.name           = 'AudioSeeking'
   s.version        = '1.0.0'
-  s.summary        = 'Native seekable duration for Artlog narration'
-  s.description    = 'Reads the AVPlayer seekable range through the Expo Audio shared reference.'
+  s.summary        = 'Native playback support for Artlog narration'
+  s.description    = 'Reads the AVPlayer seekable range and plays a guide while it downloads, through the Expo Audio shared reference.'
   s.author         = 'artlog'
   s.homepage       = 'https://github.com/dwjiang/artlog-app'
   s.license        = 'UNLICENSED'

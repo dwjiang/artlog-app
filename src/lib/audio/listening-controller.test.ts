@@ -7,6 +7,7 @@ import { showErrorToast } from "@/lib/ui/toast";
 import { openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
 
 import type { GuideSentence } from "../../../convex/lib/validators";
+import { ArrivingGuide } from "./arriving-guide";
 import {
   ListeningController,
   type AudioHandle,
@@ -912,6 +913,7 @@ it("keeps the learned render identity for cached replay and retries", async () =
   expect(deps.render).toHaveBeenLastCalledWith(
     { work: { ...track("a").work, renderId: "stored-render" } },
     expect.any(Function),
+    { position: 0, rate: 1 },
   );
   controller.dispose();
 });
@@ -1197,6 +1199,82 @@ it("keeps a preparing guide's autoplay when play or pause is pressed before it i
   expect(player.pause).not.toHaveBeenCalled();
   expect(player.play).toHaveBeenCalledTimes(1);
   controller.dispose();
+});
+
+describe("a guide that is still downloading", () => {
+  const arrivingAudio = () => {
+    const stream = { append: jest.fn(), attach: jest.fn() };
+    const arriving = Object.assign(new ArrivingGuide("stored-render"), { open: () => stream });
+    return {
+      stream,
+      arriving,
+      guide: {
+        uri: "file:///audio.mp3",
+        renderId: "stored-render",
+        sentences: [{ sentence: "A spoken guide.", factIds: ["f1"], section: "hook" as const }],
+        arriving,
+      },
+    };
+  };
+  const dry = { playing: false, timeControlStatus: "waitingToPlayAtSpecifiedRate" };
+  beforeEach(() => jest.useFakeTimers());
+
+  it("plays what has come, asking for it from where the listener left off at the chosen speed", async () => {
+    const { controller, deps, play, players } = setup();
+    const first = await play(track("a"));
+    first.emit({ currentTime: 22, playing: true });
+    controller.setRate(1.5);
+    const { guide, stream } = arrivingAudio();
+    deps.render.mockResolvedValueOnce(guide);
+    await controller.play(track("a"));
+    expect(deps.render).toHaveBeenLastCalledWith(expect.anything(), expect.any(Function), { position: 22, rate: 1.5 });
+    expect(deps.create).toHaveBeenLastCalledWith("file:///audio.mp3", stream);
+    players.at(-1)!.emit();
+    await Promise.resolve();
+    expect(controller.snapshot()).toMatchObject({ phase: "ready", duration: 100 });
+    controller.dispose();
+  });
+
+  it("waits while bytes still come, and offers Retry 15 seconds after both sound and bytes stop", async () => {
+    const { controller, deps, players } = setup();
+    const { guide, arriving } = arrivingAudio();
+    deps.render.mockResolvedValue(guide);
+    await controller.play(track("a"));
+    const player = players.at(-1)!;
+    player.emit();
+    await Promise.resolve();
+    player.emit({ currentTime: 9, playing: true });
+    player.currentStatus = { ...player.currentStatus, ...dry };
+    for (let second = 0; second < 40; second++) {
+      arriving.add(new Uint8Array(100));
+      await jest.advanceTimersByTimeAsync(1000);
+    }
+    expect(controller.snapshot().phase).toBe("ready");
+    deps.cancel.mockClear();
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(controller.snapshot()).toMatchObject({ phase: "error", position: 9 });
+    expect(deps.cancel).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).toHaveBeenCalledWith("Audio stopped responding.", expect.any(Function), { quiet: true });
+    controller.toggle();
+    expect(deps.render).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(deps.render).toHaveBeenLastCalledWith(expect.anything(), expect.any(Function), { position: 9, rate: 1 });
+    controller.dispose();
+  });
+
+  it("does not offer Retry while the listener has it paused without a connection", async () => {
+    const { controller, deps, players } = setup();
+    deps.render.mockResolvedValue(arrivingAudio().guide);
+    await controller.play(track("a"));
+    const player = players.at(-1)!;
+    player.emit();
+    await Promise.resolve();
+    player.emit({ currentTime: 9, playing: true });
+    controller.toggle();
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(controller.snapshot().phase).toBe("ready");
+    controller.dispose();
+  });
 });
 
 describe("audio that never finishes loading", () => {

@@ -12,5 +12,19 @@ public class AudioSeekingModule: Module {
       let end = CMTimeRangeGetEnd(range).seconds
       return end.isFinite ? max(0, end) : 0
     }
+
+    Class(GuideStream.self) {
+      Constructor { (length: Int) -> GuideStream in
+        GuideStream(GuideLoader(length: length))
+      }
+
+      Function("append") { (stream: GuideStream, bytes: Data) in
+        stream.ref.append(bytes)
+      }
+
+      Function("attach") { (stream: GuideStream, player: SharedRef<AVPlayer>) in
+        player.ref.replaceCurrentItem(with: stream.ref.makeItem())
+      }
+    }
   }
 }
