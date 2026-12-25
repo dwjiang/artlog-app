@@ -40,6 +40,7 @@ import {
 } from "./result/__fixtures__/scan";
 import { DOCENT_RETRY } from "./result/docent-section";
 import { LABEL_BUTTON } from "./result/save-bar";
+import { RETRY_BUTTON } from "./states/failed-card";
 
 jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/audio/use-cached-narration-duration", () => ({
@@ -953,7 +954,7 @@ it("waits for the device before querying and shows the unsupported, failed and q
     params: expect.objectContaining({ draftId: "photos/c1.jpg" }),
   });
   expect(screen.queryByText("bad_features")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.getByRole("button", { name: RETRY_BUTTON })).toBeEnabled();
   await view.rerender(result("local-capture-9"));
   expect(await screen.findByText("Waiting for signal")).toBeOnTheScreen();
   await waitFor(() =>
@@ -1205,6 +1206,8 @@ it("explains an invalid scan link without exposing server details and offers a w
   await render(result("invalid-scan"));
   expect(await screen.findByText("This scan link is invalid or no longer available.")).toBeOnTheScreen();
   expect(screen.queryByText(/Request ID|Called by client/)).toBeNull();
+  // The scan's photo is not on this phone, so there is nothing to try again with.
+  expect(screen.queryByRole("button", { name: RETRY_BUTTON })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Scan another artwork" }));
   expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(mockReplace).not.toHaveBeenCalled();
