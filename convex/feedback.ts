@@ -152,7 +152,6 @@ export const resolveRejection = mutation({
         await proposePlacementFromScan(ctx, {
           scan,
           objectId: resolution.objectId,
-          proposedVenueId: scan.venueId,
           deviceId: device._id,
         });
       }

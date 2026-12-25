@@ -13,7 +13,6 @@ import { revokeContributionMedia } from "./lib/displayMedia";
 import { fileStorage } from "./lib/fileStorage";
 import { patchObjectDetails, readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced } from "./lib/orbStorage";
 import { evidenceDeviceIds, loadProposalEvidence } from "./lib/proposalEvidence";
 import { deleteVector } from "./lib/vectorStore";
 import { dropLinkedView } from "./linkedViews";
@@ -103,7 +102,7 @@ async function cleanupPage(
       const reference = await readObjectOrb(ctx, object);
       if (reference) {
         await patchObjectDetails(ctx, object, { orb: undefined });
-        await deleteOrbIfUnreferenced(ctx, reference.storageId);
+        await fileStorage.delete(ctx, reference.storageId);
         await bumpCounter(ctx, "descriptors", -1);
       }
       return null;

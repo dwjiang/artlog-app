@@ -548,9 +548,8 @@ export const contribute = action({
         }
         throw new ConvexError({ code: "contribution_busy" });
       } finally {
-        await ctx.runMutation(internal.orbFiles.discard, {
-          storageIds: [orb.storageId],
-        });
+        // A lost action response can follow a successful commit; only an unreferenced file is deleted.
+        await fileStorage.delete(ctx, orb.storageId);
       }
     }),
 });

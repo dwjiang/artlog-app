@@ -82,7 +82,6 @@ async function fixture(
       await proposePlacementFromScan(ctx, {
         scan: (await ctx.db.get("scans", scanId))!,
         objectId: seeded.objectId,
-        proposedVenueId: seeded.venueId,
         deviceId: users[deviceIndex].deviceId,
       });
       return scanId;
@@ -115,7 +114,6 @@ it("excludes a match supported only by another crop from a new copy's indexed ev
     await proposePlacementFromScan(ctx, {
       scan: (await ctx.db.get("scans", id))!,
       objectId,
-      proposedVenueId: venueId,
       deviceId,
     });
   });
@@ -408,7 +406,6 @@ it("uses recorded scan times for delayed and out-of-order proposal submissions",
       scan: (await ctx.db.get("scans", delayed))!,
       deviceId: users[1].deviceId,
       objectId,
-      proposedVenueId: venueId,
     }),
   );
   const p = (await proposal())!;
@@ -449,7 +446,6 @@ it("retains both ends of the observation window when the older scan arrives last
       scan: (await ctx.db.get("scans", older))!,
       deviceId: users[0].deviceId,
       objectId,
-      proposedVenueId: venueId,
     }),
   );
   expect(await proposal()).toMatchObject({
@@ -483,7 +479,6 @@ it("keeps approval within transaction limits however many repeat scans agree", a
           scan: (await ctx.db.get("scans", scanId))!,
           deviceId: users[0].deviceId,
           objectId,
-          proposedVenueId: venueId,
         });
       }
     });
@@ -531,7 +526,6 @@ it.each(["device", "venue"] as const)(
           scan: (await ctx.db.get("scans", scanId))!,
           deviceId: device.deviceId,
           objectId,
-          proposedVenueId: nextVenue,
         });
       });
     }

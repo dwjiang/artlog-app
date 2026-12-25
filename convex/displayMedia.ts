@@ -149,14 +149,6 @@ export const attach = internalMutation({
     return true;
   },
 });
-export const discard = internalMutation({
-  args: { storageId: v.id("files") },
-  returns: v.null(),
-  handler: async (ctx, { storageId }) => {
-    await fileStorage.delete(ctx, storageId);
-    return null;
-  },
-});
 export const revokeSave = internalMutation({
   args: { saveId: v.id("collections") },
   returns: v.null(),

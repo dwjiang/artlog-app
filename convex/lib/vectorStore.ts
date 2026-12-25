@@ -97,7 +97,6 @@ export async function replaceArchivedVector(
       await queueVectorSync(ctx, row);
       await queueVectorSync(ctx, { ...fields, _id: row._id });
     }
-    if (row.archiveId !== archiveId) await expireVectorArchiveIfUnreferenced(ctx, row.archiveId);
   }
   if (identity.archiveId !== archiveId) {
     await expireVectorArchiveIfUnreferenced(ctx, identity.archiveId);
@@ -107,7 +106,6 @@ export async function replaceArchivedVector(
 export async function deleteVector(ctx: MutationCtx, row: Doc<"vectors">): Promise<void> {
   await ctx.db.delete("vectors", row._id);
   await queueVectorSync(ctx, row);
-  await expireVectorArchiveIfUnreferenced(ctx, row.archiveId);
 }
 
 export async function withVectorArchives<T>(

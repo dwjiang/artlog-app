@@ -183,7 +183,6 @@ export const proposeFromScan = mutation({
     return proposePlacementFromScan(ctx, {
       scan,
       objectId: scan.best.objectId,
-      proposedVenueId: scan.venueId,
       deviceId: device._id,
       beforeWrite: () => limitDevice(ctx, "placementProposal", device._id),
     });

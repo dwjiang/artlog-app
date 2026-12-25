@@ -8,7 +8,7 @@ import {
   OrbFormatError,
 } from "../../shared/orb/features";
 import type { Id } from "../_generated/dataModel";
-import type { ActionCtx, MutationCtx } from "../_generated/server";
+import type { ActionCtx } from "../_generated/server";
 import { fileStorage } from "./fileStorage";
 import { sha256Hex } from "./sha256";
 
@@ -57,8 +57,4 @@ export async function loadOrb(ctx: Parameters<typeof fileStorage.get>[0], storag
     throw error;
   }
   return { descriptors, keypoints };
-}
-
-export async function deleteOrbIfUnreferenced(ctx: MutationCtx, storageId: Id<"files">) {
-  await fileStorage.delete(ctx, storageId);
 }

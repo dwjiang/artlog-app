@@ -5,12 +5,12 @@ import { action, internalQuery } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { decodeQuery, matchArtwork } from "./identify";
 import { requireDeviceFromAction } from "./lib/auth";
-import { retainFile } from "./lib/fileStorage";
+import { fileStorage, retainFile } from "./lib/fileStorage";
 import { writeStamps } from "./lib/journal";
 import { recordArtworkScore } from "./lib/leaderboard";
 import { isSupported, validateVector } from "./lib/modelVersion";
 import { withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced, loadOrb, storeOrb } from "./lib/orbStorage";
+import { loadOrb, storeOrb } from "./lib/orbStorage";
 import { requireJournalOwner, requireOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { findSavedRecognition } from "./lib/savedRecognition";
@@ -55,16 +55,7 @@ export const attach = internalMutation({
       await retainFile(ctx, payload.orbStorageId);
       await ctx.db.insert("savedRecognition", { ...payload, saveId: save._id, attempt: 0, candidateIds: [] });
     }
-    await deleteOrbIfUnreferenced(ctx, payload.orbStorageId);
-    return null;
-  },
-});
-
-export const discard = internalMutation({
-  args: { storageId: v.id("files") },
-  returns: v.null(),
-  handler: async (ctx, { storageId }) => {
-    await deleteOrbIfUnreferenced(ctx, storageId);
+    await fileStorage.delete(ctx, payload.orbStorageId);
     return null;
   },
 });
@@ -105,7 +96,7 @@ export const upload = action({
           }),
         );
       } finally {
-        await ctx.runMutation(internal.savedRecognition.discard, { storageId: orb.storageId });
+        await fileStorage.delete(ctx, orb.storageId);
       }
       return null;
     }),

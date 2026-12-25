@@ -112,14 +112,14 @@ export async function proposePlacementFromScan(
   input: {
     scan: Doc<"scans">;
     objectId: Id<"objects">;
-    proposedVenueId: Id<"museums">;
     deviceId: Id<"devices">;
     beforeWrite?: () => Promise<void>;
   },
 ): Promise<null> {
-  const { scan, objectId, proposedVenueId, deviceId } = input;
+  const { scan, objectId, deviceId } = input;
+  const proposedVenueId = scan.venueId;
   const object = await ctx.db.get("objects", objectId);
-  if (!object || !isLiveObject(object) || scan.deviceId !== deviceId || scan.venueId !== proposedVenueId) {
+  if (!object || !isLiveObject(object) || scan.deviceId !== deviceId || !proposedVenueId) {
     throw new ConvexError({ code: "invalid_scan" });
   }
   if (object.identityStatus !== "established") return null;

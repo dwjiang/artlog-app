@@ -189,7 +189,6 @@ import type * as narration from "../narration.js";
 import type * as nativeLogin from "../nativeLogin.js";
 import type * as notifications from "../notifications.js";
 import type * as observability from "../observability.js";
-import type * as orbFiles from "../orbFiles.js";
 import type * as photoVisibility from "../photoVisibility.js";
 import type * as placements from "../placements.js";
 import type * as profilePhotoData from "../profilePhotoData.js";
@@ -410,7 +409,6 @@ declare const fullApi: ApiFromModules<{
   nativeLogin: typeof nativeLogin;
   notifications: typeof notifications;
   observability: typeof observability;
-  orbFiles: typeof orbFiles;
   photoVisibility: typeof photoVisibility;
   placements: typeof placements;
   profilePhotoData: typeof profilePhotoData;

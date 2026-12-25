@@ -202,7 +202,7 @@ it.each(["source-replaced", "save-deleted", "revoked"] as const)(
         height: 100,
       }),
     ).toBe(false);
-    await f.t.mutation(internal.displayMedia.discard, { storageId });
+    await f.t.mutation(internal.files.discard, { id: storageId });
     await f.t.action(internal.displayMediaPrepare.prepare, {
       saveId: f.a.saveId,
     });

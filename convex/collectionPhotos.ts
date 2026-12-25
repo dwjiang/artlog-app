@@ -173,22 +173,9 @@ export const upload = httpAction(async (ctx, request) => {
     return Response.json(result);
   } catch (error) {
     await reportBackendError(error, "collectionPhotos.upload");
-    if (uploaded) {
-      await ctx.runMutation(internal.collectionPhotos.discard, {
-        storageId: uploaded,
-      });
-    }
+    if (uploaded) await fileStorage.delete(ctx, uploaded);
     return failure(error);
   }
-});
-
-export const discard = internalMutation({
-  args: { storageId: v.id("files") },
-  returns: v.null(),
-  handler: async (ctx, { storageId }) => {
-    await fileStorage.delete(ctx, storageId);
-    return null;
-  },
 });
 
 export const download = httpAction(async (ctx, request) => {

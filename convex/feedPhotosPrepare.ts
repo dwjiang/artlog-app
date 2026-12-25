@@ -32,7 +32,7 @@ async function makeFeedPhoto(ctx: ActionCtx, { photoId, storageId }: Infer<typeo
   } catch (error) {
     await reportBackendError(error, "feedPhotosPrepare.makeFeedPhoto");
   } finally {
-    if (feedStorageId) await ctx.runMutation(internal.collectionPhotos.discard, { storageId: feedStorageId });
+    if (feedStorageId) await fileStorage.delete(ctx, feedStorageId);
   }
 }
 
