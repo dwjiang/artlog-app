@@ -28,6 +28,8 @@ import { harness, promoteGroup } from "./test.helpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -380,6 +382,9 @@ describe("applyTakedown", () => {
 describe("object cleanup resumption", () => {
   it("reports a revert whose cleanup chain stopped instead of waiting for it forever", async () => {
     vi.useFakeTimers();
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", sentry);
     const t = harness();
     const work = await t.run((ctx) => seedArtworkWithObject(ctx));
     await t.run((ctx) =>
@@ -392,6 +397,11 @@ describe("object cleanup resumption", () => {
     await expect(
       whileAdvancing(t.action(internal.revert.revertObjectById, { objectId: work.objectId, reason: "retry" })),
     ).rejects.toThrow("object_revert_stalled");
+    expect(sentry).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(sentry.mock.calls[0][1]?.body).split("\n")[2]).tags).toMatchObject({
+      operation: "revert.revertObjectById",
+      error_code: "object_revert_stalled",
+    });
     expect((await t.run((ctx) => ctx.db.get("objects", work.objectId)))?.revertCompletedAt).toBeUndefined();
   });
 

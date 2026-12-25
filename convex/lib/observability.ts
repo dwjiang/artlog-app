@@ -136,6 +136,8 @@ const diagnosticCodes = new Set([
   "photo_file_missing",
   "storage_failed",
   "attest_failed",
+  "purge_stalled",
+  "object_revert_stalled",
 ]);
 const errorTypes = new Set([
   "Error",
@@ -274,7 +276,7 @@ export async function reportBackendError(
     const safeCode = code && diagnosticCodes.has(code) ? code : undefined;
     const safeReason =
       reason
-      && /^(http_[45]\d\d|bad_response|bad_json|schema|truncated|timeout|network|fetch_failed|invalid_output|sources_unavailable|no_facts|prose_rejected|catalogue_only|first_segment_timeout|invalid_client|invalid_grant|size|decode|unconfigured)$/.test(
+      && /^(http_[2-5]\d\d|empty_page|redirect_off_host|too_many_redirects|api_error|bad_commons_response|invalid_language|bad_response|bad_json|schema|truncated|timeout|network|fetch_failed|invalid_output|sources_unavailable|no_facts|prose_rejected|catalogue_only|first_segment_timeout|invalid_client|invalid_grant|size|decode|unconfigured)$/.test(
         reason,
       )
         ? reason

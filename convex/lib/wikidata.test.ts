@@ -245,7 +245,7 @@ describe("Wikidata client", () => {
     });
   });
 
-  it.each(["timeout", "body_timeout", "size", "fetch_failed", "untyped_size"])(
+  it.each(["timeout", "body_timeout", "size", "fetch_failed", "untyped_size", "api_error"])(
     "reports a bounded %s reason without request or error content",
     async (failure) => {
       const reason = failure === "body_timeout" ? "timeout" : failure === "untyped_size" ? "fetch_failed" : failure;
@@ -267,6 +267,7 @@ describe("Wikidata client", () => {
             }),
           );
         }
+        if (failure === "api_error") return jsonResponse({ error: { code: "ratelimited", info: "private_error" } });
         if (failure === "untyped_size") throw new Error("Response too large");
         if (failure === "timeout") {
           return new Promise<Response>((_, reject) => {
