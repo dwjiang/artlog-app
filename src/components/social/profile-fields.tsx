@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
   field: { paddingTop: Spacing.compact, paddingBottom: Spacing.two },
   label: { ...Typography.metadata, fontWeight: "500", color: Gallery.muted },
   input: { minHeight: 44, paddingVertical: Spacing.two, paddingHorizontal: 0, color: Gallery.ink, fontSize: 17 },
-  multiline: { minHeight: 88, textAlignVertical: "top" },
+  multiline: { minHeight: 88 },
   usernameInput: { flexDirection: "row", alignItems: "center" },
   at: { fontSize: 17, color: Gallery.ink },
   usernameText: { flex: 1, paddingRight: Spacing.two },

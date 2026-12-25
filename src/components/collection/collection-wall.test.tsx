@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
-import { addArtworkPhoto, editArtworkPhoto } from "@/db/repos/artwork-album";
+import { editArtworkPhoto } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork, getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
@@ -72,7 +73,6 @@ jest.mock("@/lib/files/photos", () => ({
 jest.mock("./wall-gallery", () => {
   const { View, Pressable, Text } = jest.requireActual("react-native");
   return {
-    WallArtwork: () => null,
     WallGallery: ({
       pieces,
       onSelect,
@@ -129,14 +129,8 @@ jest.mock("./wall-profile-sheet", () => {
     WallProfileSheet: () => <Text accessibilityRole="header">Your Public Wall</Text>,
   };
 });
-jest.mock("@expo/ui", () => ({
-  ...jest.requireActual("@/__mocks__/@expo/ui"),
-  Picker: Object.assign(() => null, { Item: () => null }),
-  Slider: () => null,
-}));
 let mockFocus: (() => void) | undefined;
 jest.mock("expo-router", () => {
-  const { View, Pressable, Text } = jest.requireActual("react-native");
   const { useEffect } = jest.requireActual("react");
   // Runs the effect while focused, as the real hook does, and keeps it so a test can bring the screen back into focus.
   const useFocusEffect = (effect: () => void) => {
@@ -150,26 +144,6 @@ jest.mock("expo-router", () => {
     useLocalSearchParams: () => ({}),
     useFocusEffect,
     useRouter: () => ({ push: mockPush, navigate: mockPush }),
-    Stack: {
-      Toolbar: Object.assign(View, {
-        Button: ({
-          children,
-          hidden,
-          disabled,
-          onPress,
-        }: {
-          children: ReactNode;
-          hidden: boolean;
-          disabled: boolean;
-          onPress: () => void;
-        }) =>
-          hidden ? null : (
-            <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}>
-              <Text>{children}</Text>
-            </Pressable>
-          ),
-      }),
-    },
   };
 });
 

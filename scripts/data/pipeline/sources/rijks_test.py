@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 import httpx
 import pytest
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from . import rijks
 from .rijks import parse_records, room_name
 
@@ -135,13 +135,7 @@ def test_fetch_pages_the_feed_and_reads_rooms_for_works_on_view(tmp_path, monkey
                 ),
             )
 
-        return PoliteClient(
-            user_agent="test",
-            robots=False,
-            transport=httpx.MockTransport(handler),
-            per_host_rps=1000,
-            sleep=lambda _: None,
-        )
+        return mock_client(handler)
 
     monkeypatch.setattr(rijks, "write_snapshot", lambda out, rows, minimum_on_view: rows)
     rows = rijks.fetch(client(3), tmp_path / "complete")

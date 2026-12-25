@@ -89,7 +89,6 @@ jest.mock("./sync", () => ({
 }));
 jest.mock("@/lib/observability", () => ({
   reportError: (...args: unknown[]) => mockReportError(...args),
-  addBreadcrumb: jest.fn(),
 }));
 
 beforeEach(() => {
@@ -201,7 +200,6 @@ it.each([
 ])(
   "reports bounded storage for album SQLite open failures (crop failure: %s, space: %s)",
   async (cropFails, space, bucket) => {
-    jest.replaceProperty(Platform, "OS", "ios");
     jest.spyOn(console, "warn").mockImplementation(() => {});
     mockAvailableDiskSpace.mockImplementation(() => {
       if (space === "throws") throw new Error("private diagnostic failure");
@@ -232,8 +230,26 @@ it.each([
   },
 );
 
+it("probes storage for matching album SQLite failures on non-iOS platforms", async () => {
+  jest.replaceProperty(Platform, "OS", "android");
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  mockAvailableDiskSpace.mockReturnValue(0);
+  const failure = Object.assign(new Error("Error code 14: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+  });
+  mockAlbums.mockRejectedValueOnce(failure);
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
+  expect(mockReportError).toHaveBeenCalledWith(failure, "sync.photos", {
+    data: { stage: "albums", failures: 1, freeStorage: "under-10-mib" },
+    alwaysReport: ["album_full"],
+  });
+  expect(mockPhotos).toHaveBeenCalledTimes(1);
+});
+
 it("does not probe storage for album failures with another error code", async () => {
-  jest.replaceProperty(Platform, "OS", "ios");
   jest.spyOn(console, "warn").mockImplementation(() => {});
   const failure = Object.assign(new Error("Error code 14: unable to open database file"), { code: "OTHER" });
   mockAlbums.mockRejectedValueOnce(failure);
@@ -615,7 +631,6 @@ it.each([
   [NaN, "unavailable"],
   [-1, "unavailable"],
 ])("adds only a storage bucket to the existing SQLite open-failure report (%s)", async (space, bucket) => {
-  jest.replaceProperty(Platform, "OS", "ios");
   jest.spyOn(console, "warn").mockImplementation(() => {});
   mockAvailableDiskSpace.mockReturnValue(space);
   const nativeError = Object.assign(new Error("Error code 14: unable to open database file"), {
@@ -641,13 +656,11 @@ it.each([
   expect(mockSync).toHaveBeenCalledTimes(3);
 });
 
-it.each([
-  ["ios", "Error code 140: unable to open database file"],
-  ["web", "Error code 14: unable to open database file"],
-] as const)("does not probe storage outside the matching iOS failure (%s, %s)", async (platform, message) => {
-  jest.replaceProperty(Platform, "OS", platform);
+it("does not probe storage for another SQLite error number", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  const failure = Object.assign(new Error(message), { code: "ERR_INTERNAL_SQLITE_ERROR" });
+  const failure = Object.assign(new Error("Error code 140: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+  });
   await render(<CollectionSync />);
   await tick();
   mockSync.mockRejectedValueOnce(failure);

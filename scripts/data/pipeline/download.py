@@ -5,7 +5,6 @@ import argparse
 import hashlib
 import json
 import logging
-import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -19,8 +18,9 @@ from urllib.parse import quote, unquote, urlencode
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .config import Settings, get_settings, setup_logging
+from .config import Settings
 from .polite_http import BandwidthLimiter, PoliteClient, RetryLater
+from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class DownloadIncomplete(RuntimeError):
 
 
 class SourceBlocked(DownloadIncomplete):
-    """A source answered with consecutive 403/429s; halve its rate and report (STOP)."""
+    """A source answered with consecutive 403/429s, so the run stops instead of retrying."""
 
 
 @dataclass(frozen=True)
@@ -220,7 +220,7 @@ def order_key(key: str) -> str:
 
 
 def iter_tasks(objects_path: Path) -> Iterator[ImageTask]:
-    with Path(objects_path).open() as body:
+    with objects_path.open() as body:
         for line in body:
             row = json.loads(line)
             if row.get("imageRef"):
@@ -266,8 +266,8 @@ class ShardState:
     """Per-source progress and terminal failures; missing images remain pending on resume."""
 
     def __init__(self, state_dir: Path, shard: int):
-        self.path = Path(state_dir) / f"shard-{shard}.json"
-        self.failed_path = Path(state_dir) / f"shard-{shard}-failed.jsonl"
+        self.path = state_dir / f"shard-{shard}.json"
+        self.failed_path = state_dir / f"shard-{shard}-failed.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.data.setdefault("shard", shard)
@@ -341,9 +341,7 @@ class ShardState:
             self._save()
 
     def _save(self) -> None:
-        temporary = self.path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(self.data, indent=2) + "\n")
-        temporary.replace(self.path)
+        write_json(self.path, self.data)
 
 
 ClientFactory = Callable[[str], PoliteClient]
@@ -357,7 +355,6 @@ def default_client_factory(settings: Settings, rates: dict[str, float]) -> Clien
             user_agent=settings.user_agent,
             per_host_rps=rates[source],
             robots=False,
-            cache_max_bytes=0,
             timeout=60,
         )
 
@@ -419,21 +416,19 @@ def download_source(
     client: PoliteClient,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
-    stop: threading.Event | None = None,
+    stop: threading.Event,
     streams: int = 1,
     limiter: BandwidthLimiter | None = None,
 ) -> SourceReport:
     """Each chunk is resolved once (one API call, never concurrent), then fetched by
     `streams` workers sharing the client and the bandwidth limiter."""
-    if streams < 1:
-        raise ValueError("streams must be at least 1")
     report = SourceReport()
     started = clock()
     denials = 0
     halt = threading.Event()
 
     def fetch(task: ImageTask, url: str | None) -> tuple[ImageTask, str, str | None, int | None]:
-        if halt.is_set() or (stop is not None and stop.is_set()):
+        if halt.is_set() or stop.is_set():
             return task, "skipped", None, None
         if url is None:
             return task, "failed", "commons_missing", None
@@ -453,7 +448,7 @@ def download_source(
                 yield future.result()
 
     for chunk_start in range(0, len(tasks), RESOLVE_BATCH):
-        if stop is not None and stop.is_set():
+        if stop.is_set():
             break
         chunk = tasks[chunk_start : chunk_start + RESOLVE_BATCH]
         pending = [
@@ -490,7 +485,7 @@ def download_source(
         if halt.is_set():
             state.save_source(source, report, complete=False)
             raise blocked
-        if stop is not None and stop.is_set():
+        if stop.is_set():
             break
         log.info(
             "%s shard progress %d/%d done=%d failed=%d skipped=%d %.2f req/s",
@@ -504,7 +499,7 @@ def download_source(
         )
         state.save_source(source, report, complete=False)
     report.seconds = clock() - started
-    stopped = stop is not None and stop.is_set()
+    stopped = stop.is_set()
     complete = not stopped and not report.retryable
     state.save_source(source, report, complete=complete)
     if report.retryable and not stopped:
@@ -527,7 +522,7 @@ def download_shard(
     mbps: float = WIKIMEDIA_MBPS,
 ) -> dict[str, SourceReport]:
     """Sources run concurrently so the slow Commons queue never holds up the Met."""
-    shard_dir = Path(images_dir) / f"shard-{shard}"
+    shard_dir = images_dir / f"shard-{shard}"
     shard_dir.mkdir(parents=True, exist_ok=True)
     state = ShardState(state_dir, shard)
     state.bind_inputs(tasks, shard_dir)
@@ -603,52 +598,3 @@ def parse_streams(value: str | None) -> dict[str, int]:
             )
         streams[source] = int(count)
     return streams
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Download one shard of corpus images to scratch")
-    parser.add_argument("--metadata", type=Path, help="02.03 output directory (objects.jsonl)")
-    parser.add_argument("--out", type=Path, help="images directory (default SCRATCH_DIR/images)")
-    parser.add_argument(
-        "--state", type=Path, help="progress directory (default SCRATCH_DIR/downloads)"
-    )
-    parser.add_argument("--shard", type=int, help="shard number; omit for every shard in order")
-    parser.add_argument("--shard-size", type=int, default=SHARD_SIZE)
-    parser.add_argument("--limit", type=int, help="only the first N downloadable objects")
-    parser.add_argument(
-        "--rate", type=parse_rates, default=dict(SOURCE_RATES), help="met=8,wikidata=10"
-    )
-    parser.add_argument(
-        "--streams", type=parse_streams, default=dict(SOURCE_STREAMS), help="wikidata=2"
-    )
-    parser.add_argument(
-        "--mbps", type=float, default=WIKIMEDIA_MBPS, help="Wikimedia media bandwidth cap"
-    )
-    args = parser.parse_args(argv)
-    settings = get_settings()
-    setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    metadata = args.metadata or settings.scratch_dir / "metadata"
-    shards = plan_shards(
-        iter_tasks(metadata / "objects.jsonl"), shard_size=args.shard_size, limit=args.limit
-    )
-    selected = range(len(shards)) if args.shard is None else [args.shard]
-    factory = default_client_factory(settings, args.rate)
-    for shard in selected:
-        if shard >= len(shards):
-            parser.error(f"shard {shard} does not exist; {len(shards)} shards planned")
-        reports = download_shard(
-            shard,
-            shards[shard],
-            images_dir=args.out or settings.scratch_dir / "images",
-            state_dir=args.state or settings.scratch_dir / "downloads",
-            client_factory=factory,
-            streams=args.streams,
-            mbps=args.mbps,
-        )
-        print(json.dumps({"shard": shard, **{s: r.as_dict() for s, r in reports.items()}}))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

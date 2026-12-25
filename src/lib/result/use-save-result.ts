@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 
 import { isArtworkInVisit } from "@/db/repos/artwork-album";
 import type { CaptureCompletion } from "@/lib/capture/completion";
@@ -105,7 +106,7 @@ export function useSaveResult() {
     try {
       saved = await withEndVisitPrompt((withoutVisit) => saveResult({ ...input, capture }, { withoutVisit }));
     } catch (cause) {
-      const freeStorage = sqliteOpenFailureStorage(cause);
+      const freeStorage = saveFailureStorage(cause);
       if (freeStorage) reportError(cause, "result.save", { data: { freeStorage } });
       else reportError(cause, "result.save");
       console.warn("Could not save the work", cause);
@@ -134,4 +135,12 @@ export function useSaveResult() {
     error: state.status === "editing" ? state.error : undefined,
     save,
   };
+}
+
+function saveFailureStorage(error: unknown): string | undefined {
+  try {
+    if (Platform.OS === "ios") return sqliteOpenFailureStorage(error);
+  } catch {
+    // A diagnostic must not interfere with reporting the original save failure.
+  }
 }

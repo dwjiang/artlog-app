@@ -13,13 +13,9 @@ jest.mock("@shopify/react-native-skia", () => {
   return { Canvas: View, Path: View };
 });
 jest.mock("react-native-reanimated", () => {
-  const { View } = jest.requireActual("react-native");
   const { useRef } = jest.requireActual("react");
   return {
     __esModule: true,
-    default: { View },
-    createAnimatedComponent: (component: unknown) => component,
-    cubicBezier: () => "ease-out",
     useSharedValue: (value: number) => useRef({ get: () => value, set: (next: number) => mockRing.push(next) }).current,
     withTiming: (value: number) => value,
     cancelAnimation: jest.fn(),

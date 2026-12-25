@@ -193,12 +193,7 @@ export function citedLabel(sentence: string, markers: number[], sources: Numbere
 /** Inline source numbers after a sentence; its label speaks the source names, so VoiceOver skips the digits. */
 export function SourceMarkers({ markers }: { markers: number[] }) {
   return markers.map((number) => (
-    <View
-      key={number}
-      style={styles.marker}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
+    <View key={number} style={styles.marker} accessibilityElementsHidden>
       <SourceNumber number={number} />
     </View>
   ));

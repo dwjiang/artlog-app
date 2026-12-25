@@ -12,9 +12,7 @@ export type VerifyOptions = MatchOptions
   };
 
 export type VerifyResult = {
-  matchCount: number;
   inlierCount: number;
-  homography: number[] | null;
   corners: Point[] | null;
   verified: boolean;
 };
@@ -31,24 +29,12 @@ export function hasEnoughOrbFeatures({ descriptors }: { descriptors: ArrayBuffer
 export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOptions): VerifyResult {
   const minInliers = opts.minInliers ?? MIN_INLIERS;
   if (query.count < 4 || ref.count < 4) {
-    return {
-      matchCount: 0,
-      inlierCount: 0,
-      homography: null,
-      corners: null,
-      verified: false,
-    };
+    return { inlierCount: 0, corners: null, verified: false };
   }
   const matches = (opts.match ?? matchDescriptors)(query, ref, opts);
   const { H, inlierCount, inlierMask } = ransacHomography(matches, query, ref, opts);
   if (H === null) {
-    return {
-      matchCount: matches.length,
-      inlierCount,
-      homography: null,
-      corners: null,
-      verified: false,
-    };
+    return { inlierCount, corners: null, verified: false };
   }
   const size = opts.inputSize;
   const corners: Point[] = [
@@ -59,9 +45,7 @@ export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOpti
   ];
   const { inlierInRegion } = opts;
   return {
-    matchCount: matches.length,
     inlierCount,
-    homography: Array.from(H),
     corners,
     verified:
       inlierCount >= minInliers

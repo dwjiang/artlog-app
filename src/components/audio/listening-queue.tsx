@@ -167,12 +167,7 @@ function QueuedRow({
       onSwipeableClose={() => (open.current = false)}
       renderRightActions={() => (
         // VoiceOver reaches Remove through the row's actions instead of this hidden button.
-        <Pressable
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          onPress={remove}
-          style={styles.remove}
-        >
+        <Pressable accessibilityElementsHidden onPress={remove} style={styles.remove}>
           <AudioIcon name="trash" size={18} color={Gallery.surface} />
           <Text variant="metadata" style={styles.removeText}>
             Remove

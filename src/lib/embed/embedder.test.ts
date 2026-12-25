@@ -6,10 +6,7 @@ import { createEmbedder } from "./embedder";
 function fakeNative(overrides: Partial<CoremlEmbed> = {}) {
   return {
     modelVersion: model.modelVersion,
-    inputSize: model.inputSize,
-    embeddingDim: model.embeddingDim,
-    weightsSha256: "weights",
-    warmUp: jest.fn().mockResolvedValue({ loadMs: 4100, predictMs: 66, alreadyLoaded: false }),
+    warmUp: jest.fn().mockResolvedValue({ loadMs: 4100, predictMs: 66 }),
     embed: jest.fn().mockResolvedValue(Array.from({ length: model.embeddingDim }, (_, i) => (i === 0 ? 1 : 0))),
     ...overrides,
   };
@@ -49,11 +46,7 @@ it("rejects warm-up when the native module is missing and allows a later retry",
     .mockReturnValue(native);
   const embedder = createEmbedder(loadNative);
   await expect(embedder.warmUp()).rejects.toThrow("Native module unavailable");
-  await expect(embedder.warmUp()).resolves.toEqual({
-    loadMs: 4100,
-    predictMs: 66,
-    alreadyLoaded: false,
-  });
+  await expect(embedder.warmUp()).resolves.toEqual({ loadMs: 4100, predictMs: 66 });
   expect(native.warmUp).toHaveBeenCalledTimes(1);
 });
 
@@ -68,7 +61,7 @@ it("warms up once for concurrent callers and again after a failure", async () =>
   const warmUp = jest
     .fn()
     .mockRejectedValueOnce(new Error("Neural Engine unavailable"))
-    .mockResolvedValue({ loadMs: 4100, predictMs: 66, alreadyLoaded: false });
+    .mockResolvedValue({ loadMs: 4100, predictMs: 66 });
   const embedder = createEmbedder(() => fakeNative({ warmUp }));
   await expect(embedder.warmUp()).rejects.toThrow("Neural Engine unavailable");
   const [first, second] = await Promise.all([embedder.warmUp(), embedder.warmUp()]);

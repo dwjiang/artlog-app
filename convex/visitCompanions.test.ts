@@ -4,7 +4,7 @@ import type { VisitVisibility } from "../shared/journal/contracts";
 import { api, internal } from "./_generated/api";
 import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
 import { seedMuseum } from "./lib/testFactories";
-import { harness, type Harness } from "./test.helpers";
+import { harness, type Harness, removeSave } from "./test.helpers";
 
 afterEach(() => vi.useRealTimers());
 
@@ -361,7 +361,7 @@ describe("went with", () => {
       });
     }
 
-    await author.as.mutation(api.collections.remove, { scope: author.scope, localId: save.localId });
+    await removeSave(t, author, save.localId);
 
     expect(await t.run(async (ctx) => (await ctx.db.get("collections", save.id))?.deletedAt)).toBeDefined();
     expect(

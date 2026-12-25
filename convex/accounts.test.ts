@@ -270,18 +270,14 @@ it("links a device whose account row is gone as a guest and moves its scope", as
   });
 });
 
-it("aggregates trust on linking while leaving rate limits per device", async () => {
+it("leaves rate limits per device on linking", async () => {
   const t = harness();
   const a = await seedDevice(t);
   const b = await seedDevice(t);
-  await t.run((ctx) => ctx.db.patch("devices", a.deviceId, { trustWeight: 0.9 }));
   await appleSignIn(a);
   await link(a);
   await appleSignIn(b);
   await link(b);
-  expect(await t.run((ctx) => ctx.db.get("devices", b.deviceId))).toMatchObject({
-    trustWeight: 0.9,
-  });
   vi.spyOn(Date, "now").mockReturnValue(Date.now());
   for (let i = 0; i < 60; i++) {
     await t.run((ctx) => limitDevice(ctx, "sync", a.deviceId));

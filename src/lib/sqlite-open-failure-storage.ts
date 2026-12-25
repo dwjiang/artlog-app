@@ -1,9 +1,7 @@
 import { Paths } from "expo-file-system";
-import { Platform } from "react-native";
 
 export function sqliteOpenFailureStorage(error: unknown): string | undefined {
   try {
-    if (Platform.OS !== "ios") return;
     for (let depth = 0; depth < 5 && error instanceof Error; depth++, error = error.cause) {
       if (
         "code" in error

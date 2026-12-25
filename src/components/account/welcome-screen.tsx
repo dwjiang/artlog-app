@@ -325,7 +325,6 @@ export function WelcomeScreen() {
                     {/* The text button below is the accessible way to change the picture. */}
                     <MotionPressable
                       accessibilityElementsHidden
-                      importantForAccessibility="no-hide-descendants"
                       disabled={profileLocked}
                       onPress={() => setPicking(true)}
                     >
@@ -407,7 +406,6 @@ export function WelcomeScreen() {
         <Animated.View
           pointerEvents={index === 0 ? "none" : "box-none"}
           accessibilityElementsHidden={index === 0}
-          importantForAccessibility={index === 0 ? "no-hide-descendants" : "auto"}
           style={[styles.headerRow, headerPadding, controls]}
         >
           <View style={styles.back}>
@@ -573,11 +571,7 @@ function WelcomePage({
   const minArt = Math.max(Math.min(300, height / 2), header + 100) + CAST_CLIP;
   const stage: Stage = { width, sheet: artHeight - CAST_CLIP, header: header - (span - artHeight) };
   return (
-    <View
-      style={{ width, backgroundColor: tone.ground }}
-      accessibilityElementsHidden={!active}
-      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
-    >
+    <View style={{ width, backgroundColor: tone.ground }} accessibilityElementsHidden={!active}>
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         alwaysBounceVertical={false}

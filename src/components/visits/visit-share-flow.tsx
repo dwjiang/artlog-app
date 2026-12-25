@@ -514,7 +514,7 @@ export function VisitShareScreen() {
               <Text accessibilityRole="header" style={styles.heading}>
                 Artworks
               </Text>
-              <Text style={styles.fine}>
+              <Text style={styles.caption}>
                 {visit.works.length === 0
                   ? "You can share a visit with no artworks."
                   : `${selected.size} of ${visit.works.length} · drag to reorder`}

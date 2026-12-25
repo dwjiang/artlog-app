@@ -17,7 +17,7 @@ import { projectArtwork, projectWallArtwork } from "./lib/projections";
 import { requirePublicWallItem, requireSharedVisit } from "./lib/publicationAccess";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
-import { harness } from "./test.helpers";
+import { harness, removeSave } from "./test.helpers";
 
 async function fixture() {
   const t = harness();
@@ -382,10 +382,7 @@ it("invalidates reverse save references and revisions while keeping the visit an
     await ctx.db.patch("profiles", profile.profileId, { publishedWallCount: 1 });
     return { localId, visitId, wallId, itemId, post };
   });
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: ids.localId,
-  });
+  await removeSave(t, user, ids.localId);
   await expect(t.run((ctx) => requirePublicWallItem(ctx, ids.itemId))).rejects.toMatchObject({
     data: { code: "not_found" },
   });

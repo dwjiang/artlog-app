@@ -62,17 +62,6 @@ export function EmptyMap() {
   );
 }
 
-export function EmptyViewfinder() {
-  return (
-    <View accessibilityElementsHidden style={styles.viewfinder}>
-      {(["topLeft", "topRight", "bottomLeft", "bottomRight"] as const).map((corner) => (
-        <View key={corner} style={[styles.corner, styles[corner]]} />
-      ))}
-      <Canvas width={80} height={96} />
-    </View>
-  );
-}
-
 export function EmptyFrames() {
   return (
     <View accessibilityElementsHidden style={styles.frames}>
@@ -245,17 +234,6 @@ const styles = StyleSheet.create({
     borderColor: Gallery.surface,
     borderRadius: 8,
   },
-  viewfinder: {
-    width: 160,
-    height: 136,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  corner: { position: "absolute", width: 28, height: 28, borderColor: Gallery.accent },
-  topLeft: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 10 },
-  topRight: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 10 },
-  bottomLeft: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 10 },
-  bottomRight: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 10 },
   canvas: { borderRadius: 2, backgroundColor: Gallery.highlight, overflow: "hidden" },
   hill: { position: "absolute", backgroundColor: Gallery.accentBorder },
   sun: { position: "absolute", backgroundColor: Gallery.accent },

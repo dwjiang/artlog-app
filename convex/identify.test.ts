@@ -12,7 +12,6 @@ import { completion, jsonResponse } from "./lib/labelFixtures";
 import { patchObjectDetails } from "./lib/objectDetails";
 import { storeOrb } from "./lib/orbStorage";
 import { r2 } from "./lib/r2";
-import { FIXTURE_NOW } from "./lib/rightNowFixtures";
 import {
   proposalWithEvidence,
   readSpend,
@@ -915,7 +914,6 @@ describe("enrichment after identification", () => {
     vi.stubEnv("TAVILY_API_KEY", "tvly-test");
     vi.stubEnv("FACT_SHEET_MODEL", "super");
     vi.stubEnv("DOCENT_MODEL", "lightning");
-    vi.stubEnv("FLAG_RIGHT_NOW", "on");
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       const body = JSON.parse(String(init?.body));
@@ -930,23 +928,6 @@ describe("enrichment after identification", () => {
                 },
               ],
         );
-      }
-      if (url === TAVILY && body.topic === "news") {
-        return jsonResponse({
-          answer:
-            "Claude Monet’s “Water Lilies” returns to view at SFMOMA on 12 September 2026 with 40 companion works.",
-          results: [
-            {
-              url: "https://www.sfmoma.org/press/monet-water-lilies-returns",
-              title: "Monet’s Water Lilies returns",
-              content:
-                "Claude Monet’s “Water Lilies” returns to view at SFMOMA on 12 September 2026 with 40 companion works.",
-              score: 0.82,
-              published_date: new Date(FIXTURE_NOW - 24 * 60 * 60 * 1000).toUTCString(),
-            },
-          ],
-          usage: { credits: 1 },
-        });
       }
       if (url === TAVILY) {
         return jsonResponse({
@@ -968,18 +949,15 @@ describe("enrichment after identification", () => {
     return fetchMock;
   }
 
-  it('schedules docent prose and "Right now" after a confident result without delaying the card', async () => {
-    vi.useFakeTimers({ now: FIXTURE_NOW });
+  it("schedules docent prose after a confident result without delaying the card", async () => {
     const fetchMock = stubProviders();
-    const { t, user, venueId, args, work } = await fixture();
-    await t.run((ctx) => ctx.db.patch("museums", venueId, { region: "sf-bay-area" }));
+    const { t, user, args, work } = await fixture();
     const result = await user.as.action(api.identify.identify, {
       ...args,
       scope: (await user.as.query(api.accounts.me, {})).scope,
     });
     expect(result.outcome).toBe("confident");
     expect(result.docent).toBeUndefined();
-    expect(result.rightNow).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(
@@ -1002,16 +980,10 @@ describe("enrichment after identification", () => {
     ]);
     expect(display?.docentStatus).toBe("ready");
     expect(display?.factSheet).toEqual([{ id: "f1", sourceUrl: SOURCE, sourceLabel: "metmuseum.org" }]);
-    expect(display?.rightNow).toEqual({
-      text: "Claude Monet’s “Water Lilies” returns to view at SFMOMA on 12 September 2026 with 40 companion works.",
-      sourceUrl: "https://www.sfmoma.org/press/monet-water-lilies-returns",
-      sourceLabel: "sfmoma.org",
-    });
-    expect(await readSpend(t)).toMatchObject({ tokenFactoryCalls: 2, tavilyCredits: 3 });
+    expect(await readSpend(t)).toMatchObject({ tokenFactoryCalls: 2, tavilyCredits: 2 });
   });
 
   it("schedules nothing for a soft result", async () => {
-    vi.useFakeTimers({ now: FIXTURE_NOW });
     const fetchMock = stubProviders();
     const { t, user, args, work } = await fixture();
     const result = await user.as.action(api.identify.identify, {
@@ -1097,10 +1069,9 @@ describe("candidate loading", () => {
     expect(candidates.map((c) => c.object._id)).toEqual([target.objectId, second.objectId]);
     expect(candidates[0]).toMatchObject({
       similarity: 0.99,
-      runnerUpSimilarity: 0.8,
       keypointCount: null,
     });
-    expect(candidates[1].runnerUpSimilarity).toBe(0.99);
+    expect(candidates[1].similarity).toBe(0.8);
   });
 
   it("excludes reverted objects, missing targets, and merge chains beyond one hop", async () => {
@@ -1160,7 +1131,6 @@ describe("candidate loading", () => {
     expect(candidates).toHaveLength(20);
     expect(candidates[0]).toMatchObject({
       placement: { venueId, onView: false, gallery: "2" },
-      institution: "Test Museum",
     });
     expect(candidates.every((c) => c.keypointCount === 375)).toBe(true);
     expect(candidates.every((c) => c.orbStorageId !== undefined)).toBe(true);

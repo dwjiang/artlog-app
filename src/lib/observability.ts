@@ -16,14 +16,9 @@ type ReportOptions = {
 
 const expectedCodes = new Set([
   "ERR_REQUEST_CANCELED",
-  "ERR_CANCELED",
-  "ERR_CANCELLED",
-  "ERR_CAMERA_PERMISSION",
-  "ERR_LOCATION_UNAUTHORIZED",
   "ERR_LOCATION_SERVICES_DISABLED",
   // The person turned Live Activities off in Settings.
   "ERR_LIVE_ACTIVITIES_NOT_SUPPORTED",
-  "permission/camera-permission-denied",
   "not_found",
   "profile_required",
   "username_taken",
@@ -46,7 +41,6 @@ const expectedCodes = new Set([
   "nothing_read",
   "label_flagged",
   "feature_off",
-  "opted_out",
   "rate_limited",
   "network",
   "qr_host_not_allowed",
@@ -54,17 +48,13 @@ const expectedCodes = new Set([
   "scan_restarted",
   "scan_not_found",
   "spend_cap",
-  "no_venue_site",
   "venue_opted_out",
   "venue_unavailable",
-  "identity_unresolved",
-  "image_mismatch",
   "search_superseded",
   "unknown_candidate",
   "page_unavailable",
   "bad_lines",
   "album_full",
-  "note_too_long",
   "label_unverified",
   "field_mismatch",
   "invalid_scan",
@@ -118,7 +108,7 @@ function expected(error: unknown, alwaysReport: readonly string[] | "all" = []):
     || expectedCodes.has(message(error))
     || (error instanceof Error && error.name === "AbortError")
     || expectedMessages.has(message(error))
-    || /^(Allow photo access in Settings\b|This visit is no longer available\b)/.test(message(error))
+    || /^This visit is no longer available\b/.test(message(error))
   );
 }
 

@@ -47,7 +47,6 @@ jest.mock("react-native-sortables", () => ({ __esModule: true, default: { Grid: 
 jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: [] }),
 }));
-jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => jest.fn() }));
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => ({ key: "a", status: "ready", profileId: "me", offline: false }),
 }));

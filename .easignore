@@ -3,9 +3,7 @@ node_modules/
 coverage/
 .expo/
 dist/
-web-build/
 expo-env.d.ts
-.kotlin/
 *.orig.*
 *.jks
 *.p8
@@ -20,7 +18,6 @@ yarn-error.*
 *.pem
 .env*.local
 *.tsbuildinfo
-example
 /ios
 /android
 

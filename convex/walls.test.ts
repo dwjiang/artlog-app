@@ -13,7 +13,7 @@ import { upsertJournalSave } from "./lib/journal";
 import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { wallFixture } from "./lib/wallFixtures";
-import { type Harness, harness } from "./test.helpers";
+import { type Harness, harness, removeSave } from "./test.helpers";
 
 async function syncNote(t: Harness, a: Awaited<ReturnType<typeof wallFixture>>, note: string) {
   await t.run(async (ctx) => {
@@ -330,16 +330,10 @@ it("invalidates deleted selections atomically and removal retries do not advance
   const t = harness();
   const a = await wallFixture(t, "a");
   await a.as.mutation(api.walls.setLayout, a.input);
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: a.saveLocalId,
-  });
+  await removeSave(t, a, a.saveLocalId);
   const before = await a.as.query(api.walls.getMine, {});
   expect(before).toMatchObject({ revision: 2, items: [] });
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: a.saveLocalId,
-  });
+  await removeSave(t, a, a.saveLocalId);
   expect(await a.as.query(api.walls.getMine, {})).toEqual(before);
   expect(await t.query(api.profiles.getPublic, { profileId: a.profile.profileId })).toMatchObject({
     publishedWallCount: 0,

@@ -9,7 +9,7 @@ from convex import ConvexError
 from convex.http_client import ConvexExecutionError
 
 from pipeline.config import Settings
-from pipeline.convex_writer import MAX_BATCH_ROWS, ConvexWriter
+from pipeline.convex_writer import MAX_BATCH_ROWS, ConvexWriter, feature_payload
 from pipeline.model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION
 
 
@@ -267,18 +267,6 @@ def test_malformed_features_fail_before_any_remote_request(stage):
     assert client.calls == []
 
 
-def test_feature_checkpoints_only_acknowledge_successful_batches():
-    client = UploadClient()
-    completed = []
-    result = upload_writer(client).upsert(
-        "ingest:upsertVectors",
-        feature_rows("vectors", 3),
-        batch_size=2,
-        on_batch=lambda _, ids: completed.extend(ids),
-    )
-    assert set(completed) == set(result)
-
-
 class FakeClient:
     def __init__(self, failures=()):
         self.calls: list[tuple[str, dict]] = []
@@ -318,20 +306,6 @@ def test_upsert_splits_rows_into_batches_and_merges_ids():
     assert ids == {f"k{i}": f"id-k{i}" for i in range(7)}
 
 
-def test_on_batch_receives_each_batch_and_its_ids():
-    seen = []
-    writer(FakeClient()).upsert(
-        "ingest:upsertArtworks",
-        rows(4),
-        batch_size=2,
-        on_batch=lambda batch, ids: seen.append(([r["key"] for r in batch], ids)),
-    )
-    assert seen == [
-        (["k0", "k1"], {"k0": "id-k0", "k1": "id-k1"}),
-        (["k2", "k3"], {"k2": "id-k2", "k3": "id-k3"}),
-    ]
-
-
 @pytest.mark.parametrize(
     "message",
     [
@@ -356,21 +330,14 @@ def test_convex_errors_are_not_retried():
 
 @pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit])
 @pytest.mark.parametrize("operation", ["query", "upsert"])
-def test_cancellation_stops_without_retrying_or_checkpointing(error_type, operation):
+def test_cancellation_stops_without_retrying(error_type, operation):
     client = FakeClient(failures=[error_type()])
-    checkpoints = []
     with pytest.raises(error_type):
         if operation == "query":
             writer(client).query("ingest:counts")
         else:
-            writer(client).upsert(
-                "ingest:upsertMuseums",
-                rows(2),
-                batch_size=1,
-                on_batch=lambda batch, ids: checkpoints.append(ids),
-            )
+            writer(client).upsert("ingest:upsertMuseums", rows(2), batch_size=1)
     assert len(client.calls) == 1
-    assert checkpoints == []
 
 
 def test_gives_up_after_the_configured_attempts():
@@ -429,8 +396,6 @@ def test_upload_preparation_overlaps_but_commits_follow_input_order(stage):
             row["vector"][0] = index // 100 + 1.0
         else:
             row["descriptors"] = bytes([index // 100]) * 32
-    from pipeline.convex_writer import feature_payload
-
     fn = "ingest:upsertVectors" if stage == "vectors" else "ingest:upsertDescriptors"
     last_hash = hashlib.sha256(feature_payload(fn, rows[-1])[0]).hexdigest()
     client = ConcurrentClient()
@@ -450,19 +415,15 @@ def test_later_upload_failure_never_acknowledges_or_commits_past_failed_batch():
                     raise ConvexError("bad upload", {"code": "import_upload_mismatch"})
             return super().action(name, args)
 
-    from pipeline.convex_writer import feature_payload
-
     rows = feature_rows("vectors", 300)
     for index, row in enumerate(rows):
         row["vector"][0] = index // 100 + 1.0
     failed_hash = hashlib.sha256(feature_payload("ingest:upsertVectors", rows[100])[0]).hexdigest()
     client = FailedClient()
-    checkpoints = []
     job = upload_writer(client)
     with pytest.raises(ConvexError):
-        job.upsert("ingest:upsertVectors", rows, on_batch=lambda *args: checkpoints.append(args))
+        job.upsert("ingest:upsertVectors", rows)
     assert list(client.stored) == [row["viewKey"] for row in rows[:100]]
-    assert checkpoints == []
     client.action = lambda name, args: UploadClient.action(client, name, args)
     result = job.upsert("ingest:upsertVectors", rows)
     assert len(result) == len(client.stored) == 300

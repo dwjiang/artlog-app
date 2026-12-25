@@ -7,7 +7,6 @@ import { getOpenCVFeatures, type OpenCVFeatures, type OrbDetection } from "../..
 export type OrbFeatureBuffers = {
   descriptors: ArrayBuffer;
   keypoints: ArrayBuffer;
-  count: number;
 };
 
 /** ORB features of a letterboxed square crop in the wire format, capped like `scripts/data/pipeline/orb.py`. */
@@ -38,6 +37,5 @@ export function toOrbFeatures(
   return {
     descriptors: descriptors.slice(0, count * DESCRIPTOR_BYTES).buffer,
     keypoints: keypoints.slice(0, count * KEYPOINT_BYTES).buffer,
-    count,
   };
 }

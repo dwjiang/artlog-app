@@ -107,7 +107,7 @@ describe("chatJson", () => {
     });
   });
 
-  it("returns the provider's token counts and logs them without the content", async () => {
+  it("logs the provider's token counts without the content", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
@@ -115,11 +115,7 @@ describe("chatJson", () => {
         usage: { prompt_tokens: 673, completion_tokens: 124, total_tokens: 797 },
       }),
     );
-    await expect(chatJson(request)).resolves.toEqual({
-      value: { ok: true },
-      calls: 1,
-      usage: { promptTokens: 673, completionTokens: 124 },
-    });
+    await chatJson(request);
     expect(log).toHaveBeenCalledWith(
       "tokenFactory usage",
       expect.stringContaining(

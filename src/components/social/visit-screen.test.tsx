@@ -47,11 +47,7 @@ jest.mock("@/lib/social/use-social-query", () => ({
       : { data: undefined, refresh: mockRefresh },
 }));
 jest.mock("@/lib/social/use-block", () => ({ useBlock: () => ({ block: jest.fn() }) }));
-jest.mock("@/components/settings/account-section", () => ({
-  AccountSection: () => null,
-}));
 jest.mock("expo-router", () => ({
-  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
   router: { push: (...args: unknown[]) => mockPush(...args), dismissTo: jest.fn() },
   useRouter: () => ({ push: mockPush }),
 }));

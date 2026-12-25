@@ -6,7 +6,7 @@ import type { Doc } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
 import { r2 } from "./lib/r2";
 import { seedArtworkWithObject, testVector } from "./lib/testFactories";
-import { deleteVector, insertArchivedVector, packVector, replaceVector } from "./lib/vectorStore";
+import { deleteVector, insertArchivedVector, packVector, replaceArchivedVector, vectorHash } from "./lib/vectorStore";
 import { searchRecordId } from "./lib/vectorSyncQueue";
 import { harness } from "./test.helpers";
 
@@ -179,13 +179,13 @@ it("rejects old embedding revisions, preserves new ones, and skips unchanged rei
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));
   const updatedId = await t.run(async (ctx) => {
     const row = (await ctx.db.get("vectors", work.vectorId))!;
-    const { _id, _creationTime: _time, contentHash: _hash, ...identity } = row;
-    await replaceVector(ctx, row, { ...identity, vector: testVector() });
+    const { _id, _creationTime: _time, ...fields } = row;
+    await replaceArchivedVector(ctx, row, { ...fields, contentHash: await vectorHash(testVector()) });
     expect(await ctx.db.query("vectorSyncJobs").collect()).toHaveLength(1);
-    await replaceVector(ctx, row, {
-      ...identity,
+    await replaceArchivedVector(ctx, row, {
+      ...fields,
       archiveId: await fileStorage.store(ctx, packVector(testVector(0.7))),
-      vector: testVector(0.7),
+      contentHash: await vectorHash(testVector(0.7)),
     });
     return searchRecordId((await ctx.db.get("vectors", _id))!);
   });

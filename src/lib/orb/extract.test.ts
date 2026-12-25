@@ -18,7 +18,6 @@ function opencv(detection: Partial<OrbDetection> = {}) {
 describe("toOrbFeatures", () => {
   it("returns descriptors and keypoints in output order", () => {
     const features = toOrbFeatures({ keypoints, descriptors }, 500);
-    expect(features.count).toBe(3);
     const decoded = decodeOrbFeatures(features.descriptors, features.keypoints);
     expect(Array.from(decoded.descriptors)).toEqual(Array.from(descriptors));
     expect(Array.from(decoded.keypoints)).toEqual(keypointValues);
@@ -26,7 +25,6 @@ describe("toOrbFeatures", () => {
 
   it("truncates ties past the cap in output order, like orb.py", () => {
     const features = toOrbFeatures({ keypoints, descriptors }, 2);
-    expect(features.count).toBe(2);
     expect(features.descriptors.byteLength).toBe(2 * DESCRIPTOR_BYTES);
     expect(features.keypoints.byteLength).toBe(2 * KEYPOINT_BYTES);
     expect(Array.from(new Uint8Array(features.descriptors))).toEqual(Array.from(descriptors.subarray(0, 64)));
@@ -34,7 +32,6 @@ describe("toOrbFeatures", () => {
 
   it("returns empty buffers when nothing was detected", () => {
     expect(toOrbFeatures({ keypoints: new Uint8Array(0), descriptors: new Uint8Array(0) }, 500)).toEqual({
-      count: 0,
       descriptors: new ArrayBuffer(0),
       keypoints: new ArrayBuffer(0),
     });

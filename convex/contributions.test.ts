@@ -937,7 +937,7 @@ describe("immediate tentative recognition", () => {
   });
 
   it.each(["ocr", "qr", "tavily+image"] as const)(
-    "publishes %s evidence immediately without certifying it or changing trust",
+    "publishes %s evidence immediately without certifying it",
     async (evidence) => {
       const { t, venueId, user } = await fixture();
       const shared = await shareAs(t, venueId, {
@@ -956,9 +956,6 @@ describe("immediate tentative recognition", () => {
         identityStatus: "tentative",
         source: "user",
         sourceContributionId: shared.contributionId,
-      });
-      expect(await t.run((ctx) => ctx.db.get("devices", user.deviceId))).toMatchObject({
-        trustWeight: 0.5,
       });
       const visitor = await seedDevice(t);
       const identify = async (museum?: Id<"museums">) =>
@@ -1277,7 +1274,6 @@ describe("precise contribution removal", () => {
           },
         }),
       });
-      await t.run((ctx) => ctx.db.patch("scans", bob.scanId, { gallery: "Bob gallery" }));
       const corpus = await t.run((ctx) =>
         seedArtworkWithObject(ctx, {
           vector: testVector(0),
@@ -1326,7 +1322,7 @@ describe("precise contribution removal", () => {
             .withIndex("by_objectId", (q) => q.eq("objectId", objectId))
             .unique(),
         ),
-      ).toMatchObject({ gallery: "Bob gallery" });
+      ).toMatchObject({ source: "contribution" });
       expect(await t.run((ctx) => readTestOrb(ctx, objectId))).toMatchObject({
         contributionId: bob.contributionId,
         storageId: bob.row.orbStorageId,
@@ -1444,7 +1440,7 @@ it("finishes a multi-page ban, tolerates a restarted worker, and keeps another d
     deviceId: alice.deviceId,
     reason: "abuse",
   });
-  await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+  await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
   const partial = await t.query(internal.revert.removalProgress, {
     deviceId: alice.deviceId,
   });

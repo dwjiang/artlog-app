@@ -550,7 +550,7 @@ describe("ORB file imports", () => {
     expect(after.storageId).not.toBe(before.storageId);
     expect(await t.run((ctx) => fileStorage.getMetadata(ctx, before.storageId))).toBeNull();
     expect(
-      await t.run(async (ctx) => (await ctx.db.query("files").collect()).filter((file) => file.state === "ready")),
+      await t.run(async (ctx) => (await ctx.db.query("files").collect()).filter((file) => file.refCount > 0)),
     ).toHaveLength(1);
     expect(await t.query(internal.ingest.counts, {})).toMatchObject({
       descriptors: 1,

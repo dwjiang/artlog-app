@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import { api } from "./_generated/api";
 import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { harness } from "./test.helpers";
+import { harness, removeSave } from "./test.helpers";
 
 async function fixture() {
   const t = harness();
@@ -148,7 +148,7 @@ it.each(["inactive-profile", "removed-profile", "removed-post", "removed-placeme
 );
 
 it("omits deleted photos and stops counting a visit after its encounter is unlinked", async () => {
-  const { owner, visit, photos, args, items } = await fixture();
+  const { t, owner, visit, photos, args, items } = await fixture();
   await owner.as.mutation(api.walls.setLayout, {
     scope: owner.scope,
     revision: 0,
@@ -187,10 +187,7 @@ it("omits deleted photos and stops counting a visit after its encounter is unlin
     ],
   });
   expect((await owner.as.query(api.photoVisibility.forArtwork, args)).map((row) => row.sharedVisits)).toEqual([0, 0]);
-  await owner.as.mutation(api.collections.remove, {
-    scope: owner.scope,
-    localId: args.savedLocalId,
-  });
+  await removeSave(t, owner, args.savedLocalId);
   expect(await owner.as.query(api.photoVisibility.forArtwork, args)).toEqual([]);
 });
 

@@ -14,7 +14,7 @@ from .normalize import RecordTriple, merge_records, qid
 from .owner_map import OwnerMap
 from .polite_http import PoliteClient
 from .sources import aic, cma, fng, met, onview, wikidata_artworks
-from .sources.feeds import FEEDS
+from .sources.feeds import FEEDS, SOURCES
 from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ def build(
                 else:
                     cache = dumps / "met" / "objects"
                     with PoliteClient(
-                        user_agent=user_agent, per_host_rps=1, robots=False, cache_max_bytes=0
+                        user_agent=user_agent, per_host_rps=1, robots=False
                     ) as client:
                         hydrate = met.MetHydrator(cache, client, retry_denied=retry_met_denied)
                         yield from measured(
@@ -214,7 +214,6 @@ def build(
         "unmappedOwners": dict(sorted(owners.unmapped.items())),
         "coverage": coverage,
         "rightsPolicyYear": datetime.now(UTC).year,
-        "aicImageAccess": "blocked",
         "venues": {
             "count": len(owners.keys),
             "keySetSha256": hashlib.sha256(json.dumps(sorted(owners.keys)).encode()).hexdigest(),
@@ -277,18 +276,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     sources = args.sources.split(",")
-    if (
-        not sources
-        or len(set(sources)) != len(sources)
-        or set(sources) - {"met", "aic", "wikidata", "cma", "fng", *FEEDS}
-    ):
-        parser.error(
-            "--sources must be a unique comma-separated selection of "
-            + ",".join(("met", "aic", "wikidata", "cma", "fng", *FEEDS))
-        )
+    if not sources or len(set(sources)) != len(sources) or set(sources) - set(SOURCES):
+        parser.error("--sources must be a unique comma-separated selection of " + ",".join(SOURCES))
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     if args.venues:
         owners = OwnerMap(set(json.loads(args.venues.read_text())))
     elif args.fixtures:

@@ -189,7 +189,7 @@ export async function deleteSave(
   owner: JournalOwner,
   deviceId: Id<"devices">,
   save: Doc<"collections">,
-  mergedInto?: Id<"collections">,
+  mergedInto: Id<"collections">,
 ): Promise<Doc<"collections">> {
   if (save.deletedAt !== undefined) return save;
   await ctx.db.patch("collections", save._id, {
@@ -240,7 +240,7 @@ async function saveStamps(
   };
 }
 
-// Journal sync, removal and merge all settle here, so every tombstone moves the leaderboard and cascades alike.
+// Journal sync and merge both settle here, so every tombstone moves the leaderboard and cascades alike.
 async function settleSaveWrite(
   ctx: MutationCtx,
   owner: JournalOwner,

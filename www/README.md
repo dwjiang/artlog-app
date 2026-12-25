@@ -66,7 +66,8 @@ the production Convex site.
 
 `scripts/render-viewfinder.py` renders `media/phone/` from the reproductions in `media/paintings/` (about 4 minutes):
 the viewfinder video, its segment list, painting thumbnails and gallery stills. Paintings, frames, labels and the
-camera path are set in the script; `--preview` renders single frames for checking a change.
+camera path are set in the script; `--preview` renders single frames for checking a change. It needs a Mac, because it uses
+the system Georgia fonts.
 
 ```sh
 uv run www/scripts/render-viewfinder.py

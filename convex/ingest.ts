@@ -10,14 +10,14 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { fileStorage, retainFile } from "./lib/fileStorage";
+import { fileStorage } from "./lib/fileStorage";
 import { moveMuseumRegion } from "./lib/museumRegion";
 import { registerMuseumObject } from "./lib/museumWorkIdentity";
 import { patchContributionState } from "./lib/objectContributionState";
 import { newObjectCounters } from "./lib/objectCounters";
 import { patchObjectDetails, readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced, loadOrb, ORB_CONTENT_TYPE } from "./lib/orbStorage";
+import { loadOrb, ORB_CONTENT_TYPE } from "./lib/orbStorage";
 import { findPlacement } from "./lib/placements";
 import { recognitionPartition } from "./lib/recognitionEligibility";
 import { multiplicity, objectSource, placementSource, rightsStatus, seedSource } from "./lib/validators";
@@ -491,7 +491,6 @@ export const commitDescriptors = internalMutation({
   handler: async (ctx, { rows }) => {
     checkBatch(rows);
     const ids: Record<string, Id<"objects">> = {};
-    const replaced: Id<"files">[] = [];
     let inserted = 0;
     for (const { objectKey, ...reference } of rows) {
       const file = await fileStorage.getMetadata(ctx, reference.storageId);
@@ -511,18 +510,9 @@ export const commitDescriptors = internalMutation({
         });
       }
       const object = await requireByKey(ctx, "objects", objectKey);
-      const existing = await readObjectOrb(ctx, object);
-      await retainFile(ctx, reference.storageId);
+      if (!(await readObjectOrb(ctx, object))) inserted += 1;
       await patchObjectDetails(ctx, object, { orb: reference });
       ids[objectKey] = object._id;
-      if (existing) {
-        if (existing.storageId !== reference.storageId) replaced.push(existing.storageId);
-      } else {
-        inserted += 1;
-      }
-    }
-    for (const storageId of replaced) {
-      await deleteOrbIfUnreferenced(ctx, storageId);
     }
     await bumpCounter(ctx, "descriptors", inserted);
     return { ids };

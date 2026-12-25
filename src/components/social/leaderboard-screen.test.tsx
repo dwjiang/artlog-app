@@ -49,9 +49,6 @@ jest.mock("@expo/ui/swift-ui", () => {
   const { View } = jest.requireActual("react-native");
   return {
     ...jest.requireActual("@/__mocks__/@expo/ui/swift-ui"),
-    Host: ({ children }: { children: ReactNode }) => <View>{children}</View>,
-    VStack: View,
-    ScrollView: View,
     Group: ({ modifiers, children }: { modifiers: typeof mockSheetModifiers; children: ReactNode }) => {
       mockSheetModifiers = modifiers;
       return <View>{children}</View>;
@@ -135,9 +132,6 @@ jest.mock("@/lib/social/use-social-query", () => ({
   },
 }));
 jest.mock("convex/react", () => ({ useMutation: () => mockChange }));
-jest.mock("@/components/settings/account-section", () => ({
-  AccountSection: () => null,
-}));
 
 beforeEach(() => {
   jest.clearAllMocks();

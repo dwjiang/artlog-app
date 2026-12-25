@@ -11,7 +11,7 @@ import { limitDevice, type RateLimitName } from "./lib/rateLimits";
 import { socialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
 import { readVector } from "./lib/vectorStore";
-import { harness } from "./test.helpers";
+import { harness, removeSave } from "./test.helpers";
 
 afterEach(() => vi.unstubAllEnvs());
 const pair = makeSyntheticPair({ count: 120 });
@@ -113,7 +113,7 @@ it("removes private recognition data and verification files when the saved artwo
   const { t, user, localId, payload } = await fixture();
   await user.as.action(api.savedRecognition.upload, payload);
   const row = (await t.run((ctx) => ctx.db.query("savedRecognition").unique()))!;
-  await user.as.mutation(api.collections.remove, { scope: user.scope, localId });
+  await removeSave(t, user, localId);
   expect(await t.run((ctx) => ctx.db.get("savedRecognition", row._id))).toBeNull();
   expect(await t.run((ctx) => fileStorage.getMetadata(ctx, row.archiveId))).toHaveProperty("expiresAt");
   expect(await t.run((ctx) => fileStorage.get(ctx, row.orbStorageId))).toBeNull();
@@ -131,7 +131,7 @@ it.each(["upload", "deleted save"] as const)(
       async (id, blob) => {
         if (blob.type === "application/vnd.artlog.embedding") {
           if (failure === "upload") throw new Error("R2 unavailable");
-          await user.as.mutation(api.collections.remove, { scope: user.scope, localId });
+          await removeSave(t, user, localId);
         }
         return put(id, blob);
       },
@@ -273,7 +273,7 @@ it("scores an accepted match as the matched artwork on the leaderboard", async (
     objectId: work.objectId,
   });
   expect(await score()).toBe(1);
-  await user.as.mutation(api.collections.remove, { scope: user.scope, localId: earlierLocalId });
+  await removeSave(t, user, earlierLocalId);
   expect(await score()).toBe(1);
 });
 

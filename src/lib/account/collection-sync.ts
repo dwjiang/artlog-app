@@ -5,11 +5,10 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 
 import { albumMediaPending, selectArtworkPhotos } from "@/db/repos/artwork-album";
-import { createJournalRepository } from "@/db/repos/journal";
 import { claimLocalJournal } from "@/db/repos/journal-claim";
 import * as savedWorks from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
-import { listUnsyncedVisits } from "@/db/repos/visits";
+import * as visits from "@/db/repos/visits";
 import { convex } from "@/lib/convex-client";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import {
@@ -24,6 +23,7 @@ import { reportError } from "@/lib/observability";
 import { sqliteOpenFailureStorage } from "@/lib/sqlite-open-failure-storage";
 import { createStuckRetryTracker } from "@/lib/stuck-retry-tracker";
 import { useDeviceReady } from "@/lib/use-device-ready";
+import { applyVenueMetadata, openVenueDb } from "@/lib/venue/venue-db";
 
 import { api } from "../../../convex/_generated/api";
 import { syncArtworkAlbums } from "./album-sync";
@@ -279,7 +279,12 @@ const sync: Queue = {
       await syncJournal(
         {
           ...savedWorks,
-          ...createJournalRepository(context.owner, isCurrent),
+          ...visits,
+          applyVenues: async (venues) => {
+            if (venues.length === 0 || !isCurrent()) return;
+            const db = await openVenueDb();
+            if (isCurrent()) await applyVenueMetadata(db, venues);
+          },
           getCheckpoint: () => getSetting(`journalSync:${context.owner}`),
           setCheckpoint: async (value) => {
             await setSetting(`journalSync:${context.owner}`, value);
@@ -368,7 +373,7 @@ export async function flushJournal(): Promise<void> {
 }
 
 async function journalPending(owner: string): Promise<boolean> {
-  return (await savedWorks.listUnsynced(owner)).length > 0 || (await listUnsyncedVisits(owner)).length > 0;
+  return (await savedWorks.listUnsynced(owner)).length > 0 || (await visits.listUnsyncedVisits(owner)).length > 0;
 }
 
 /**

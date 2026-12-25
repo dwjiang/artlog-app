@@ -5,7 +5,7 @@ import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
-import { harness } from "./test.helpers";
+import { harness, removeSave } from "./test.helpers";
 
 afterEach(() => vi.useRealTimers());
 
@@ -143,19 +143,8 @@ it("serves each private photo only to its owner and revokes bytes when the artwo
   expect(uploaded.status).toBe(200);
   expect((await owner.as.fetch(path(owner.scope))).status).toBe(200);
   expect((await outsider.as.fetch(path(outsider.scope))).status).toBe(404);
-  await owner.as.mutation(api.collections.remove, {
-    scope: owner.scope,
-    localId: first.saves[0].localId,
-  });
+  await removeSave(t, owner, first.saves[0].localId);
   expect((await owner.as.fetch(path(owner.scope))).status).toBe(404);
-  expect(
-    await t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    ),
-  ).toEqual([]);
   const deleted = await owner.as.mutation(api.artworkAlbums.sync, {
     ...input,
     photos: [],
@@ -164,6 +153,7 @@ it("serves each private photo only to its owner and revokes bytes when the artwo
   expect(deleted.photos.every((row) => row.deletedAt !== undefined)).toBe(true);
   expect(deleted.encounters.every((row) => row.deletedAt !== undefined)).toBe(true);
   await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.query("files").collect())).toEqual([]);
 });
 
 it("publishes only explicitly selected photos, permits repeated wall placements, and revokes deleted photos", async () => {
@@ -384,7 +374,7 @@ it("keeps a photo that left an artwork before it was deleted when an older edit 
     photos: [{ ...photo, savedLocalId: target.localId }],
     encounters: [],
   });
-  await owner.as.mutation(api.collections.remove, { scope: owner.scope, localId: photo.savedLocalId });
+  await removeSave(t, owner, photo.savedLocalId);
   const reply = await pushLate({ photos: [{ ...photo, kind: "detail" }] });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   const [row] = reply.photos.filter(({ localId }) => localId === photo.localId);
@@ -493,10 +483,7 @@ it("merges and deletes live photos even after more than 100 older photos were de
   expect(result.photos.filter((row) => row.saveId === target.saves[0].id && row.deletedAt === undefined)).toHaveLength(
     3,
   );
-  await owner.as.mutation(api.collections.remove, {
-    scope: owner.scope,
-    localId: target.saves[0].localId,
-  });
+  await removeSave(t, owner, target.saves[0].localId);
   expect(
     (await t.run((ctx) => ctx.db.query("artworkPhotos").collect())).every((row) => row.deletedAt !== undefined),
   ).toBe(true);

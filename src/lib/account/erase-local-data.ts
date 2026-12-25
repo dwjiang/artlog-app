@@ -6,9 +6,11 @@ import { cropCacheDirectory } from "@/lib/files/camera-temp";
 import { PHOTO_FOLDERS } from "@/lib/files/photo-folders";
 import { clearImageCaches } from "@/lib/image-cache";
 import { startNewInstallation } from "@/lib/installation-storage";
-import { MUSEUM_PACKAGES_FOLDER } from "@/lib/museum-downloads/model";
 
 import { initializeOwner } from "./owner-store";
+
+/** Museum packages that earlier builds downloaded. */
+const MUSEUM_PACKAGES_FOLDER = "museum-downloads";
 
 const listeners = new Set<(error: unknown) => void>();
 

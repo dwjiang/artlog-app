@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 import { act, renderHook, waitFor } from "@testing-library/react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert, Platform, type AlertButton } from "react-native";
 
 import type { CaptureCompletion } from "@/lib/capture/completion";
 import { CONTRIBUTION_MESSAGES } from "@/lib/label/contribute";
@@ -321,6 +321,43 @@ it.each([
   expect(saveResult).toHaveBeenCalledTimes(2);
   expect(hook.result.current.savedId).toBe("saved-1");
   expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
+});
+
+it.each(["android", "throws"])("preserves save failure reporting when platform is %s", async (platform) => {
+  const descriptor = Object.getOwnPropertyDescriptor(Platform, "OS")!;
+  const error = Object.assign(new Error("Error code 14: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+  });
+  jest.mocked(saveResult).mockReset().mockRejectedValueOnce(error);
+  const hook = await renderHook(useSaveResult);
+  const report = jest.mocked(reportError).getMockImplementation();
+  Object.defineProperty(Platform, "OS", {
+    configurable: true,
+    get: () => {
+      if (platform === "throws") throw new Error("private platform failure");
+      return platform;
+    },
+  });
+  // Restore before reporting so the renderer and reporter retain their normal platform.
+  jest.mocked(reportError).mockImplementationOnce((...args) => {
+    Object.defineProperty(Platform, "OS", descriptor);
+    return report?.(...args);
+  });
+  try {
+    await act(() =>
+      hook.result.current.save({
+        capture,
+        draft: { title: "Private title", artist: "", date: "", medium: "", institution: "" },
+      }),
+    );
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(error, "result.save");
+    expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
+    expect(hook.result.current).toMatchObject({ saving: false, error: "Couldn’t save. Try again." });
+    expect(saveResult).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.defineProperty(Platform, "OS", descriptor);
+  }
 });
 
 it.each([
