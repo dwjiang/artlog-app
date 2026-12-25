@@ -123,7 +123,6 @@ def load_index(directory: Path) -> Index:
                 "objectId": row["key"],
                 "key": row["key"],
                 "artworkKey": row["artworkKey"],
-                "source": row["source"],
                 "imageRef": row.get("imageRef"),
                 "rightsStatus": works[row["artworkKey"]]["rightsStatus"],
                 # Training uses the zero corpus penalties written by the importer.
@@ -149,7 +148,6 @@ def select_objects(index: Index, *, count: int = 5000, seed: int) -> list[dict]:
         source = obj["key"].split(":", 1)[0]
         if (
             obj["rightsStatus"] == "public_domain"
-            and obj["source"] == "corpus"
             and obj.get("imageRef")
             and object_id in index.descriptors
             and source in SOURCE_RATES
@@ -251,13 +249,12 @@ def write_samples(
                         out_of_index = bool(rng.random() < OUT_OF_INDEX_RATE)
                         rows = candidate_rows(
                             index,
-                            embeddings[i],
+                            np.ascontiguousarray(scores[:, i]),
                             extract_orb(to_gray(image)),
                             source_object_id=obj["objectId"],
                             query_id=f"{obj['objectId']}:{name}",
                             rng=rng,
                             out_of_index=out_of_index,
-                            scores=np.ascontiguousarray(scores[:, i]),
                         )
                         for row in rows:
                             body.write(json.dumps(row, allow_nan=False) + "\n")

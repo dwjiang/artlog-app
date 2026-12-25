@@ -6,6 +6,7 @@ from scipy.special import expit
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
+from ..model import sha256_of
 from .features import FEATURE_NAMES, featurize
 from .features_test import signals
 from .report import write_report
@@ -17,6 +18,7 @@ from .train import (
     eligible,
     evaluate,
     fit_coefficients,
+    main,
     train,
 )
 
@@ -181,13 +183,6 @@ def test_failed_retrieval_counts_against_recall_even_with_separable_candidates()
     assert any("recall" in error for error in result.errors)
 
 
-def test_rejects_feature_drift_before_fitting():
-    rows = separable_rows()
-    rows[0]["features"][0] = -42
-    with pytest.raises(ValueError, match="features"):
-        train(rows)
-
-
 MIN_SIMILARITY = RULES["lowTexture"]["minSimilarity"]
 MIN_MARGIN = RULES["lowTexture"]["minMargin"]
 
@@ -220,9 +215,6 @@ def test_tied_probabilities_choose_the_more_similar_candidate():
 
 
 def test_report_keeps_manifest_provenance_without_the_sampled_object_list(tmp_path):
-    from ..model import sha256_of
-    from .train import main
-
     features = tmp_path / "features.jsonl"
     features.write_text("".join(json.dumps(row) + "\n" for row in separable_rows()))
     manifest = {
@@ -239,9 +231,7 @@ def test_report_keeps_manifest_provenance_without_the_sampled_object_list(tmp_pa
     assert json.loads(features.with_suffix(".manifest.json").read_text()) == manifest
 
 
-def test_stop_exit_removes_stale_artifacts_and_metrics(tmp_path):
-    from .train import main
-
+def test_feature_drift_stops_and_removes_stale_artifacts_and_metrics(tmp_path):
     features = tmp_path / "features.jsonl"
     rows = separable_rows()
     rows[0]["features"][0] = -42
@@ -256,9 +246,6 @@ def test_stop_exit_removes_stale_artifacts_and_metrics(tmp_path):
 
 
 def test_training_rejects_a_feature_manifest_from_another_model_before_emitting_weights(tmp_path):
-    from ..model import sha256_of
-    from .train import main
-
     features = tmp_path / "features.jsonl"
     features.write_text("".join(json.dumps(row) + "\n" for row in separable_rows()))
     features.with_suffix(".manifest.json").write_text(

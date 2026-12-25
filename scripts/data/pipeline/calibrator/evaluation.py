@@ -78,14 +78,12 @@ def summarize(rows: list[dict], *, min_inliers: int = 15) -> dict:
     }
 
 
-def evaluate(*, fixture: Path = FIXTURE, seeds: tuple[int, ...] = SEEDS) -> dict:
-    if not seeds or len(set(seeds)) != len(seeds):
-        raise ValueError("evaluation seeds must be nonempty and unique")
-    with Image.open(fixture) as image:
+def evaluate() -> dict:
+    with Image.open(FIXTURE) as image:
         rgb = image.convert("RGB")
     reference = extract_orb(to_gray(letterbox(rgb, INPUT_SIZE)))
     rows = []
-    for seed in seeds:
+    for seed in SEEDS:
         for condition, known, image in cases(rgb, seed=seed):
             boxed = letterbox(image, INPUT_SIZE)
             query = extract_orb(to_gray(boxed))
@@ -109,13 +107,13 @@ def evaluate(*, fixture: Path = FIXTURE, seeds: tuple[int, ...] = SEEDS) -> dict
             "No independent camera photos, look-alike artworks, model inference, or accuracy estimate.",
         ],
         "provenance": {
-            "fixtureSha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+            "fixtureSha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
             "modelVersion": MODEL_VERSION,
             "inputSize": INPUT_SIZE,
             "opencvVersion": cv2.__version__,
             "numpyVersion": np.__version__,
             "pillowVersion": pillow_version,
-            "seeds": list(seeds),
+            "seeds": list(SEEDS),
             "referenceKeypoints": reference.count,
         },
         **summarize(rows),
