@@ -11,6 +11,11 @@ import { LIMITS } from "@/shared/journal/limits";
 
 import { IdentifyArtworkScreen } from "./identify-artwork-screen";
 
+// At the standard text size, where only buttons asked to fill the width do.
+jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => ({
+  __esModule: true,
+  default: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }),
+}));
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
@@ -155,6 +160,13 @@ it("searches saved artworks by artist and title", async () => {
   expect(await screen.findByText("No matching artworks. Try another title or artist.")).toBeOnTheScreen();
   await fireEvent.changeText(search, "monet nymph");
   expect(screen.getByRole("button", { name: "Nymphéas · Claude Monet" })).toBeOnTheScreen();
+});
+
+it("gives each artwork to combine the full width, so a long title wraps", async () => {
+  await open();
+  await chooseSaved();
+  const artwork = await screen.findByRole("button", { name: "Nymphéas · Claude Monet" });
+  expect(artwork.parent).toHaveStyle({ width: "100%" });
 });
 
 it("clears the search with the first tap while the keyboard shows", async () => {

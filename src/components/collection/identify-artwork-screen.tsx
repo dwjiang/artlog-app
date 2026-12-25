@@ -194,6 +194,8 @@ function Editor({ work }: { work: SavedWork }) {
                 <GalleryButton
                   key={target.localId}
                   label={`${target.title} · ${target.artist}`}
+                  contentAlignment="leading"
+                  fullWidth
                   maskInReplay
                   busy={mergingInto === target.localId}
                   busyLabel="Combining artworks…"
