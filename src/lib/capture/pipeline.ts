@@ -26,9 +26,6 @@ export async function runCapture(
   deps: CaptureDependencies,
   opts: CaptureOptions,
 ): Promise<CaptureResult> {
-  if (deps.embedder.modelVersion !== opts.modelVersion) {
-    throw new Error(`Capture model version mismatch: ${deps.embedder.modelVersion} != ${opts.modelVersion}`);
-  }
   const current = captureOwner();
   function checkCurrent() {
     if (deps.isCurrent?.() === false) throw new Error("Capture cancelled");

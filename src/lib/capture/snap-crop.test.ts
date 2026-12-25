@@ -1,13 +1,8 @@
+import { wholePhoto } from "./crop-geometry";
 import { snapToReference, squareInCrop } from "./snap-crop";
 import type { PreparedPainting, Quad } from "./stages";
 
 const SIZE = 512;
-const wholePhoto: Quad = [
-  [0, 0],
-  [1, 0],
-  [1, 1],
-  [0, 1],
-];
 const fullContent = { x: 0, y: 0, width: SIZE, height: SIZE };
 const square = (left: number, top: number, side: number) => [
   [left, top],

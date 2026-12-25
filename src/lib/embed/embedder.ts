@@ -31,10 +31,6 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
   }
 
   return {
-    get modelVersion() {
-      nativeModule();
-      return model.modelVersion;
-    },
     warmUp() {
       warming ??= Promise.resolve()
         .then(() => nativeModule().warmUp())
@@ -45,11 +41,7 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
       return warming;
     },
     async embed(cropUri) {
-      const values = await nativeModule().embed(filePath(cropUri));
-      if (values.length !== model.embeddingDim) {
-        throw new Error(`The embedding has ${values.length} values, expected ${model.embeddingDim}`);
-      }
-      return Float32Array.from(values);
+      return Float32Array.from(await nativeModule().embed(filePath(cropUri)));
     },
   };
 }

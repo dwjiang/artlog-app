@@ -9,7 +9,7 @@ export const STABLE_WINDOW_MS = 500;
  * steady. Smoothing tolerates hand-held motion and Vision's per-frame corner wobble.
  */
 export const STABLE_MAX_DISPLACEMENT = 0.06;
-/** Weight of the newest detection in the tracked corners; Vision's per-frame corner wobble is the rest. */
+/** Weight of the newest detection in the tracked corners. */
 export const SMOOTHING = 0.5;
 /** A candidate farther than this fraction of the diagonal from the tracked box is a miss, not a move. */
 export const TRACK_MAX_JUMP = 0.2;
@@ -57,10 +57,7 @@ export type TrackerResult = {
   quad: Quad | null;
   /** Latest accepted detection; smoothing would move capture corners off the artwork. */
   captureQuad: Quad | null;
-  stable: boolean;
   guidance: Guidance;
-  /** Largest corner movement within the window as a fraction of the frame diagonal. */
-  jitter: number;
   progress: number;
 };
 
@@ -108,20 +105,6 @@ export function quadArea(quad: Quad, size: FrameSize = unitSize): number {
   return Math.abs(twiceArea) / 2;
 }
 
-export function largestObservation(observations: RectObservation[]): RectObservation | undefined {
-  let best: RectObservation | undefined;
-  let bestArea = -1;
-  for (const observation of observations) {
-    if (observation.corners.length !== 4) continue;
-    const area = quadArea(toQuad(observation.corners));
-    if (area > bestArea) {
-      best = observation;
-      bestArea = area;
-    }
-  }
-  return best;
-}
-
 function distance(a: [number, number], b: [number, number], size: FrameSize): number {
   return Math.hypot((a[0] - b[0]) * size.width, (a[1] - b[1]) * size.height);
 }
@@ -130,7 +113,7 @@ export function maxCornerDistance(a: Quad, b: Quad, size: FrameSize): number {
   return Math.max(...a.map((corner, index) => distance(corner, b[index], size)));
 }
 
-function largestQuad(quads: Quad[]): Quad | undefined {
+export function largestQuad(quads: Quad[]): Quad | undefined {
   return quads.reduce<Quad | undefined>(
     (best, quad) => (!best || quadArea(quad) > quadArea(best) ? quad : best),
     undefined,
@@ -216,9 +199,7 @@ export function framingGuidance(
 const searching: TrackerResult = {
   quad: null,
   captureQuad: null,
-  stable: false,
   guidance: "searching",
-  jitter: 0,
   progress: 0,
 };
 
@@ -317,7 +298,7 @@ export class RectTracker {
     const steadySince = this.history[Math.min(lastMovement + 1, this.history.length - 1)].at;
     const progress =
       guidance === "ready" ? 1 : guidance === "hold-still" ? Math.min((now - steadySince) / STABLE_WINDOW_MS, 1) : 0;
-    this.last = { quad, captureQuad, stable, guidance, jitter, progress };
+    this.last = { quad, captureQuad, guidance, progress };
     return this.last;
   }
 }
@@ -422,8 +403,8 @@ export function visibleFrame(still: FrameSize, view?: FrameSize): Quad {
 
 /**
  * Crops recognition may choose among, likeliest first, and the whole frame when it is not one of them: searched for a
- * boundary cut inside or past the artwork, but too rough to stand for the scan. Empty when a guided capture's boundary
- * is not on the still.
+ * boundary cut inside or past the artwork, but too rough to stand for the scan. Empty when a guided capture's still
+ * has no usable boundary.
  *
  * A guided capture keeps the boundary it tracked. An unguided photo, from the shutter without a tracked boundary or an
  * import, tries the whole frame first when its boundary is missing or covers under WHOLE_FRAME_BELOW of the frame:

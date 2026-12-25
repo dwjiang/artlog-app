@@ -1,10 +1,12 @@
 import type { ImageRef } from "expo-image-manipulator";
 
 import { loadLocalImage } from "@/lib/files/local-image";
+import { reportError } from "@/lib/observability";
 
 import { PRESENTATION_LOAD_TIMEOUT_MS, PresentationImages } from "./presentation-images";
 
 jest.mock("@/lib/files/local-image", () => ({ loadLocalImage: jest.fn() }));
+jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 const load = jest.mocked(loadLocalImage);
 const image = () => ({ release: jest.fn() }) as unknown as ImageRef;
 
@@ -54,4 +56,5 @@ it("bounds a stalled image load and releases its eventual result", async () => {
   resolve(photo);
   await jest.advanceTimersByTimeAsync(0);
   expect(photo.release).toHaveBeenCalledTimes(1);
+  expect(reportError).not.toHaveBeenCalled();
 });

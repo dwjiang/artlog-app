@@ -67,18 +67,8 @@ export function readPhotoSession(owner: string, draftId: string): PhotoSessionDr
     const parsed = JSON.parse(value) as PhotoSessionDraft;
     return {
       ...parsed,
-      photos: Array.isArray(parsed.photos)
-        ? parsed.photos
-            .filter(
-              (photo) =>
-                typeof photo?.localId === "string"
-                && typeof photo?.path === "string"
-                && ["full", "detail", "label"].includes(photo?.kind)
-                && Number.isFinite(photo?.capturedAt),
-            )
-            // Only a full view carries a review, and no check outlives the operation that started it.
-            .map((photo) => (photo.kind === "full" ? settleInterruptedCheck(photo) : keepPhoto(photo)))
-        : [],
+      // Only a full view carries a review, and no check outlives the operation that started it.
+      photos: parsed.photos.map((photo) => (photo.kind === "full" ? settleInterruptedCheck(photo) : keepPhoto(photo))),
     };
   } catch (error) {
     reportError(error, "capture.restore_photo_draft");

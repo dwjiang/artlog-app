@@ -42,7 +42,6 @@ function dependencies() {
     },
     triage: { check: jest.fn(async () => ({ ok: true as const })) },
     embedder: {
-      modelVersion: "test-model",
       embed: jest.fn(async () => new Float32Array([0.1234567, -0.9876543])),
     },
     orb: {
@@ -355,13 +354,6 @@ it.each([
   fail(deps);
   const error = await runCapture(input, deps, options).catch((cause: unknown) => cause);
   expect(failureDetails(error)).toEqual({ step });
-});
-
-it("rejects a model mismatch before processing the photo", async () => {
-  const deps = dependencies();
-  deps.embedder.modelVersion = "other-model";
-  await expect(runCapture(input, deps, options)).rejects.toThrow("model version");
-  expect(deps.warper.warpCandidates).not.toHaveBeenCalled();
 });
 
 it("keeps a capture made before registration when the same installation becomes ready", async () => {

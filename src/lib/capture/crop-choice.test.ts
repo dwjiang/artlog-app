@@ -32,7 +32,6 @@ const wholePhoto: PreparedPainting = {
 const phone = crop("phone");
 const painting = crop("painting");
 const embedder = {
-  modelVersion: "test-model",
   embed: jest.fn(async (uri: string) => new Float32Array([uri.includes("phone") ? 0.1234567 : 0.7654321])),
 };
 const features = { descriptors: new ArrayBuffer(32), keypoints: new ArrayBuffer(16) };

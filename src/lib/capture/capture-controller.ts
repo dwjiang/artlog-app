@@ -6,7 +6,7 @@ import {
   containsPoint,
   framingGuidance,
   isUsableQuad,
-  largestObservation,
+  largestQuad,
   maxCornerDistance,
   MISS_GRACE_MS,
   previewQuad,
@@ -38,7 +38,7 @@ export type CaptureAttempt = {
   /** Started by holding the phone still; nobody asked for it, so it fails silently. */
   steady: boolean;
 };
-/** What resumes automatic scanning after a camera failure: moving the failed corners, or the shutter (a shutter attempt has none). */
+/** The retry hint after a failed camera attempt: reframe the corners it detected, or tap the shutter if it had none. */
 export type Rearm = "reframe" | "shutter";
 export type CaptureState = {
   phase: CapturePhase;
@@ -261,15 +261,14 @@ export class CaptureController {
       this.tracker.reset();
       // A painting inside a mat, screen or wall panel that runs off screen gets its own hint: fitting that whole
       // boundary in view would only shrink the painting.
-      const framed =
-        largestObservation(centered.filter((o) => showsWhole(toQuad(o.corners), detection, preview)))
-        ?? largestObservation(centered);
+      const quads = centered.map((o) => toQuad(o.corners));
+      const framed = largestQuad(quads.filter((quad) => showsWhole(quad, detection, preview))) ?? largestQuad(quads);
       if (framed) {
         this.lastFramedAt = now;
         this.showFeedback({
-          quad: previewQuad(toQuad(framed.corners), detection, preview),
+          quad: previewQuad(framed, detection, preview),
           progress: 0,
-          guidance: framingGuidance(toQuad(framed.corners), detection, preview) ?? "hold-still",
+          guidance: framingGuidance(framed, detection, preview) ?? "hold-still",
         });
       } else if (now - this.lastFramedAt > MISS_GRACE_MS) {
         this.showFeedback(null);
@@ -288,10 +287,6 @@ export class CaptureController {
         : null,
     );
     if (!tracked.captureQuad || tracked.guidance !== "ready") return;
-    const quad = tracked.captureQuad;
-    if (!candidates.some((o) => maxCornerDistance(toQuad(o.corners), quad, detection) < 0.001)) {
-      return;
-    }
-    return this.begin("camera", quad);
+    return this.begin("camera", tracked.captureQuad);
   }
 }

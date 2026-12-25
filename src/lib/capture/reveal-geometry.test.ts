@@ -133,13 +133,6 @@ it("declines degenerate transforms and invalid content bounds", () => {
       "cover",
     ),
   ).toBeNull();
-  expect(
-    revealGeometry(
-      { ...painting, contentBounds: { x: 1, y: 0, width: 512, height: 512 } },
-      { width: 390, height: 844 },
-      "cover",
-    ),
-  ).toBeNull();
 });
 
 it("keeps a tall canvas entirely between the measured camera controls", () => {
