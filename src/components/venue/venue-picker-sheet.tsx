@@ -291,6 +291,7 @@ function ChooserSheet({
           accessibilityLabel="Nearby museums"
           style={styles.pickerScroll}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[styles.content, pinned && styles.pinnedContent]}
           bounces={false}
@@ -342,6 +343,7 @@ function ChooserSheet({
     <SafeAreaScrollView
       style={sheetStyle}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
       bounces={false}
       contentContainerStyle={styles.content}
