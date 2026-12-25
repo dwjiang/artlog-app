@@ -23,8 +23,7 @@ relationships; catalog artwork IDs are not journal ownership credentials.
 
 ## Publication
 
-A wall publishes only selected artwork items. Notes remain private, including
-notes attached to artworks visible on a wall or visit. A visit has a selected
+A wall publishes only selected artwork items. A visit has a selected
 `private`, `friends`, or `public` audience, selected artworks/photos, and a shared
 reflection. Publication must not copy private reflection text without a user's
 selection.

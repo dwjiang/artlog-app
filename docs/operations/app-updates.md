@@ -4,8 +4,7 @@ At launch, `appCompatibility:check` checks the iOS build minimum and support
 for the app's bundled recognition model before navigation and sync start.
 Either requirement blocks the whole app, including the saved collection and
 deep links. Deploy this query before distributing a build that calls it.
-Older clients and the deploy check still use `appCompatibility:get` for the
-build minimum.
+Older clients still use `appCompatibility:get` for the build minimum.
 
 The newest row of `minimumIosBuilds` sets the minimum. No row means no minimum.
 Use increasing native build numbers across releases. Numeric dotted builds

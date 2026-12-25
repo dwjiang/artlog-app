@@ -33,15 +33,17 @@ ITEMS_QUERY = """SELECT ?item ?itemLabel ?inv ?creatorLabel WHERE {
 
 
 def fetch(client: PoliteClient, out: Path) -> dict:
-    index = BeautifulSoup(get(client, f"{SITE}/experience/rooms"), "html.parser")
+    rooms = client.get(f"{SITE}/experience/rooms").raise_for_status()
+    index = BeautifulSoup(rooms.text, "html.parser")
     entries = []
     for path in sorted({a["href"] for a in index.select('a[href^="/experience/rooms/"]')}):
-        room = BeautifulSoup(get(client, SITE + path), "html.parser")
+        room = BeautifulSoup(client.get(SITE + path).raise_for_status().text, "html.parser")
         guide = room.find("a", href=re.compile(r"/isgm_rooms/modals/room/\d+/guide/nojs$"))
         if guide is None:
             continue
         name = room.find("h1").get_text(" ", strip=True)
-        entries += parse_guide(name, SITE + path, get(client, guide["href"]))
+        listing = client.get(guide["href"]).raise_for_status().text
+        entries += parse_guide(name, SITE + path, listing)
     items = defaultdict(lambda: {"titles": set(), "accessions": set(), "artists": set()})
     for binding in sparql(ITEMS_QUERY, user_agent=client.user_agent):
         item = items[binding["item"]["value"].rsplit("/", 1)[1]]
@@ -51,12 +53,6 @@ def fetch(client: PoliteClient, out: Path) -> dict:
         if "creatorLabel" in binding and not is_unknown_value(binding["creatorLabel"]):
             item["artists"].add(binding["creatorLabel"]["value"])
     return write_snapshot(out, match(entries, items), minimum_on_view=100)
-
-
-def get(client: PoliteClient, url: str) -> str:
-    response = client.get(url)
-    response.raise_for_status()
-    return response.text
 
 
 def parse_guide(room: str, url: str, html: str) -> list[dict]:

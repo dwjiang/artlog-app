@@ -1,7 +1,11 @@
 import json
 from pathlib import Path
 
-from .met import iter_records
+import httpx
+
+from ..conftest import mock_client
+from .fetch import write_json
+from .met import MetHydrator, iter_records
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 
@@ -136,50 +140,14 @@ def test_met_places_works_where_the_api_shows_them_now_over_the_older_csv():
     assert placements["met:1"].gallery == "101"
 
 
-def test_unavailable_met_image_metadata_is_reported_and_checkpointed(tmp_path):
-    import httpx
-
-    from ..polite_http import PoliteClient
-    from .met import MetHydrator
-
-    calls = []
-
-    def handler(request):
-        calls.append(request.url.path)
-        return httpx.Response(403)
-
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(handler),
-        sleep=lambda _: None,
-    ) as client:
-        hydrate = MetHydrator(tmp_path / "objects", client, sleep=lambda _: None)
-        data = hydrate("123")
-        assert hydrate("123") == data
-    assert data["httpStatus"] == 403
-    assert len(calls) == 3
-
-
 def test_met_stops_network_requests_after_repeated_denials_and_reports_unchecked_rows(tmp_path):
-    import httpx
-
-    from ..polite_http import PoliteClient
-    from .met import MetHydrator
-
     calls = []
 
     def handler(request):
         calls.append(request.url.path)
         return httpx.Response(403)
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        per_host_rps=20,
-        sleep=lambda _: None,
-        transport=httpx.MockTransport(handler),
-    ) as client:
+    with mock_client(handler) as client:
         hydrate = MetHydrator(tmp_path / "objects", client, sleep=lambda _: None)
         for id in range(1, 6):
             hydrate(str(id))
@@ -194,16 +162,11 @@ def test_met_stops_network_requests_after_repeated_denials_and_reports_unchecked
         assert len(calls) == 3
         retry = MetHydrator(tmp_path / "objects", client)
         assert retry("6")["notRequested"] is True
+        assert retry("1")["httpStatus"] == 403
         assert len(calls) == 3
 
 
 def test_explicit_met_recovery_retries_denials_preserves_successes_and_fills_missing_rows(tmp_path):
-    import httpx
-
-    from ..polite_http import PoliteClient
-    from .fetch import write_json
-    from .met import MetHydrator
-
     cache = tmp_path / "objects"
     good = {"objectID": 1, "isPublicDomain": True, "primaryImage": "https://example.org/1.jpg"}
     write_json(cache / "1.json", good)
@@ -219,12 +182,7 @@ def test_explicit_met_recovery_retries_denials_preserves_successes_and_fills_mis
             return httpx.Response(403, headers={"Retry-After": "20"})
         return httpx.Response(200, json={"objectID": id, "isPublicDomain": True})
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        sleep=lambda _: None,
-        transport=httpx.MockTransport(handler),
-    ) as client:
+    with mock_client(handler) as client:
         hydrate = MetHydrator(cache, client, retry_denied=True, sleep=sleeps.append)
         assert hydrate("1") == good
         assert hydrate("2")["objectID"] == 2
@@ -240,12 +198,6 @@ def test_explicit_met_recovery_retries_denials_preserves_successes_and_fills_mis
 
 
 def test_failed_met_recovery_keeps_cached_denials_and_stops_after_bounded_cooldowns(tmp_path):
-    import httpx
-
-    from ..polite_http import PoliteClient
-    from .fetch import write_json
-    from .met import MetHydrator
-
     for id in [1, 2]:
         write_json(tmp_path / "objects" / f"{id}.json", {"objectID": id, "httpStatus": 403})
     calls, sleeps = [], []
@@ -254,12 +206,7 @@ def test_failed_met_recovery_keeps_cached_denials_and_stops_after_bounded_cooldo
         calls.append(request.url.path)
         return httpx.Response(403)
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        sleep=lambda _: None,
-        transport=httpx.MockTransport(handler),
-    ) as client:
+    with mock_client(handler) as client:
         hydrate = MetHydrator(tmp_path / "objects", client, retry_denied=True, sleep=sleeps.append)
         assert hydrate("1")["httpStatus"] == 403
         assert hydrate("2")["httpStatus"] == 403
@@ -270,20 +217,13 @@ def test_failed_met_recovery_keeps_cached_denials_and_stops_after_bounded_cooldo
 
 
 def test_met_stops_without_ignoring_a_long_server_cooldown(tmp_path):
-    import httpx
-
-    from ..polite_http import PoliteClient
-    from .met import MetHydrator
-
     calls, sleeps = [], []
 
     def handler(request):
         calls.append(request.url.path)
         return httpx.Response(403, headers={"Retry-After": "3600"})
 
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(handler)
-    ) as client:
+    with mock_client(handler) as client:
         hydrate = MetHydrator(tmp_path / "objects", client, retry_denied=True, sleep=sleeps.append)
         assert hydrate("1")["httpStatus"] == 403
         assert hydrate("2")["notRequested"] is True

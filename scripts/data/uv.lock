@@ -38,13 +38,11 @@ dependencies = [
     { name = "pillow" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "pyyaml" },
     { name = "requests" },
     { name = "scikit-learn" },
     { name = "tenacity" },
     { name = "timm" },
     { name = "torch" },
-    { name = "torchvision" },
 ]
 
 [package.dev-dependencies]
@@ -64,13 +62,11 @@ requires-dist = [
     { name = "pillow", specifier = ">=11,<12" },
     { name = "pydantic", specifier = ">=2.9,<3" },
     { name = "pydantic-settings", specifier = ">=2.6,<3" },
-    { name = "pyyaml", specifier = ">=6,<7" },
     { name = "requests", specifier = ">=2.32,<3" },
     { name = "scikit-learn", specifier = ">=1.7,<2" },
     { name = "tenacity", specifier = ">=9,<10" },
     { name = "timm", specifier = ">=1.0,<2" },
     { name = "torch", specifier = ">=2.6,<3" },
-    { name = "torchvision", specifier = ">=0.21,<1" },
 ]
 
 [package.metadata.requires-dev]

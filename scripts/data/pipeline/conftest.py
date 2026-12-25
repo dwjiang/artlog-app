@@ -1,12 +1,13 @@
+import httpx
 import numpy as np
 import pytest
 
 from pipeline.dedupe import run as dedupe
-from pipeline.dedupe import run_delta
 from pipeline.download import iter_tasks, task_fingerprint
 from pipeline.features import write_jsonl
 from pipeline.hubs import run as hubs
 from pipeline.model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
+from pipeline.polite_http import PoliteClient
 from pipeline.sources.fetch import write_json
 
 
@@ -14,7 +15,6 @@ from pipeline.sources.fetch import write_json
 def merged_corpus(tmp_path):
     def build(count=3):
         metadata, features, merged = (tmp_path / p for p in ("metadata", "features", "merged"))
-        features.mkdir(exist_ok=True)
         artworks = [
             {
                 "key": f"art:{i}",
@@ -62,30 +62,7 @@ def merged_corpus(tmp_path):
             {"artworks": count, "objects": count + 1, "placements": count + 1},
         )
         keys = [o["key"] for o in objects if o["key"] != f"met:{count - 1}"]
-        matrix = np.zeros((len(keys), EMBEDDING_DIM), dtype=np.float32)
-        matrix[:, 0] = 1
-        np.save(features / "vectors-0.npy", matrix)
-        write_json(features / "keys-0.json", keys)
-        write_json(
-            features / "descriptors-0.json",
-            [{"key": key, "offset": i * 48, "keypointCount": 1} for i, key in enumerate(keys)],
-        )
-        (features / "descriptors-0.bin").write_bytes(bytes(48 * len(keys)))
-        write_json(
-            features / "manifest.json",
-            {
-                "modelVersion": MODEL_VERSION,
-                "inputSize": INPUT_SIZE,
-                "embeddingDim": EMBEDDING_DIM,
-                "orbMaxKeypoints": ORB_MAX_KEYPOINTS,
-                "shardSize": 10000,
-                "limit": None,
-                "downloadInputsSha256": task_fingerprint(iter_tasks(metadata / "objects.jsonl")),
-                "shards": {"0": {"vectors": len(keys)}},
-                "counts": {"vectors": len(keys)},
-                "driftCheck": {"passed": True, "mean": 1, "min": 1},
-            },
-        )
+        write_features(features, metadata, {key: axis(0) for key in keys})
         dedupe(features, metadata, merged)
         hubs(merged, merged / "penalties.jsonl")
         return merged
@@ -119,6 +96,23 @@ def write_features(directory, metadata, vectors):
             "counts": {"vectors": len(keys)},
             "driftCheck": {"passed": True, "mean": 1, "min": 1},
         },
+    )
+
+
+def mock_client(handler, *, robots=False):
+    """A PoliteClient over canned responses; its waits advance a fake clock, so no test really waits."""
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    return PoliteClient(
+        user_agent="test",
+        robots=robots,
+        transport=httpx.MockTransport(handler),
+        clock=lambda: now,
+        sleep=sleep,
     )
 
 
@@ -218,8 +212,6 @@ def delta_package(merged_corpus, tmp_path):
         )
         out = tmp_path / "delta"
 
-        return out, run_delta(
-            [base], tmp_path / "addition-features", metadata, out, owner_corrections
-        )
+        return out, dedupe(tmp_path / "addition-features", metadata, out, [base], owner_corrections)
 
     return build

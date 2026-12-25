@@ -6,8 +6,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ..conftest import mock_client
 from ..owner_map import ATENEUM_KEY, KIASMA_KEY, SINEBRYCHOFF_KEY
-from ..polite_http import PoliteClient
 from .fng import MIN_ROWS, fetch_fng, iter_records
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
@@ -21,16 +21,6 @@ COLLECTION_DISPLAY = (
 def records(today=TODAY):
     rows = json.loads((FIXTURES / "fng-sample.json").read_text())
     return {triple[0].key: triple for triple in iter_records(rows, today=today)}
-
-
-def client(handler):
-    return PoliteClient(
-        user_agent="test",
-        robots=False,
-        per_host_rps=1000,
-        transport=httpx.MockTransport(handler),
-        sleep=lambda _: None,
-    )
 
 
 def dump(count):
@@ -135,7 +125,7 @@ def test_fng_fetch_decompresses_the_dump_once_and_writes_a_manifest(tmp_path, se
         calls.append(str(request.url))
         return httpx.Response(200, content=body, headers=headers)
 
-    with client(handler) as http:
+    with mock_client(handler) as http:
         result = fetch_fng(http, tmp_path)
         assert fetch_fng(http, tmp_path) == result
     assert calls == ["https://www.kansallisgalleria.fi/api/v1/objects"]
@@ -147,12 +137,12 @@ def test_fng_fetch_decompresses_the_dump_once_and_writes_a_manifest(tmp_path, se
 
 def test_fng_fetch_rejects_an_implausibly_small_dump_and_retries_next_run(tmp_path):
     with (
-        client(lambda _: httpx.Response(200, content=dump(10))) as http,
+        mock_client(lambda _: httpx.Response(200, content=dump(10))) as http,
         pytest.raises(RuntimeError, match="more than 50,000"),
     ):
         fetch_fng(http, tmp_path)
     stats = json.loads((tmp_path / "stats.json").read_text())
     assert stats["complete"] is False and "50,000" in stats["error"]
     assert not (tmp_path / "objects.json").exists()
-    with client(lambda _: httpx.Response(200, content=dump(MIN_ROWS + 1))) as http:
+    with mock_client(lambda _: httpx.Response(200, content=dump(MIN_ROWS + 1))) as http:
         assert fetch_fng(http, tmp_path)["complete"] is True

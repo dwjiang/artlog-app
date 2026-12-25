@@ -6,6 +6,7 @@ import moment from "moment-timezone";
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { catalogSearchText, normalizeText } from "../shared/catalog/text";
 import { exhibitionDescription } from "../shared/exhibitions/description";
+import { sameSite } from "../shared/exhibitions/polite-client";
 import { isCalendarDate, isTimeZone, isTimestamp, utf8Bytes } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -62,14 +63,14 @@ function httpsUrl(value: string): URL {
   return url;
 }
 
-function venueHost(venue: Doc<"museums">): string {
+function venueHome(venue: Doc<"museums">): URL {
   if (!venue.website) invalidMetadata();
   try {
     const url = new URL(venue.website);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || !url.hostname) {
       invalidMetadata();
     }
-    return url.hostname.replace(/^www\./, "");
+    return url;
   } catch {
     invalidMetadata();
   }
@@ -95,11 +96,9 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
   ) {
     invalidMetadata();
   }
-  const host = venueHost(venue);
-  const sourceHost = httpsUrl(record.sourceUrl).hostname.replace(/^www\./, "");
+  if (!sameSite(httpsUrl(record.sourceUrl), venueHome(venue))) invalidMetadata();
   // Preview images often live on a CDN, so only the scheme and form are checked.
   if (record.imageUrl !== undefined) httpsUrl(record.imageUrl);
-  if (sourceHost !== host && !sourceHost.endsWith(`.${host}`)) invalidMetadata();
   let previousEnd: string | undefined;
   for (const period of record.viewingPeriods) {
     if (

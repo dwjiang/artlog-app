@@ -28,8 +28,6 @@
     "test:conductor": "node --experimental-strip-types --test .conductor/*.test.mts",
     "test:ios-build": "node --experimental-strip-types --test scripts/ios/*.test.mts",
     "test:exhibitions": "node --experimental-strip-types --test scripts/exhibitions/*.test.mts shared/exhibitions/*.test.mts",
-    "exhibitions:extract": "node --experimental-strip-types scripts/exhibitions/extract.mts",
-    "exhibitions:pilot": "node --experimental-strip-types scripts/exhibitions/pilot.mts",
     "exhibitions:import": "node --experimental-strip-types scripts/exhibitions/import.mts",
     "eas-build-pre-install": "npm run model:check"
   },
