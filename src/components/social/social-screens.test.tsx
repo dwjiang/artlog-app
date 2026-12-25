@@ -42,7 +42,7 @@ jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: (...args: unknown[]) => mockQuery(...args),
 }));
 const mockDismissSuggestion = jest.fn();
-let mockSuggestions: { people: Suggestion[]; friendCount?: number };
+let mockSuggestions: { people: Suggestion[]; fewFriends?: boolean };
 jest.mock("@/lib/social/use-suggestions", () => ({
   useSuggestions: () => ({
     ...mockSuggestions,
@@ -562,7 +562,7 @@ const queryData = (data: Record<string, unknown>) =>
   }));
 
 it("leads Explore with requests and suggestions, each saying why, above the newest profiles", async () => {
-  mockSuggestions = { people: [maya, priya], friendCount: 3 };
+  mockSuggestions = { people: [maya, priya] };
   queryData({
     "profiles:requests": [
       {
@@ -617,7 +617,7 @@ it("narrows your friends as you type, highlighting the match, and opens a friend
 });
 
 it("shows suggestion cards above a short Friends feed, ending with an invitation", async () => {
-  mockSuggestions = { people: [maya], friendCount: 2 };
+  mockSuggestions = { people: [maya], fewFriends: true };
   queryData({ "profiles:requests": [] });
   mockPages.mockReturnValue(pages({ items: [visit] }));
   const view = await render(<HomeScreen />);
@@ -629,14 +629,14 @@ it("shows suggestion cards above a short Friends feed, ending with an invitation
   await fireEvent.press(screen.getByRole("button", { name: "See all" }));
   expect(mockPush).toHaveBeenLastCalledWith("/people");
 
-  mockSuggestions = { people: [maya], friendCount: 5 };
+  mockSuggestions = { people: [maya], fewFriends: false };
   await view.rerender(<HomeScreen />);
   expect(screen.queryByText("Invite friends")).toBeNull();
   expect(screen.getByText(visit.reflection)).toBeOnTheScreen();
 });
 
 it("fills an empty Friends feed with suggestions and counts requests on the friends button", async () => {
-  mockSuggestions = { people: [priya], friendCount: 0 };
+  mockSuggestions = { people: [priya] };
   queryData({ "profiles:requests": [profile("Ben Carter"), profile("Lucía Romero")] });
   await render(<HomeScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
