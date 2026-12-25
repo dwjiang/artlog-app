@@ -72,6 +72,10 @@ it("preserves medium settings while previewing the small widget", async () => {
 it("selects the actual visit or artwork and returns to the editor", async () => {
   await render(<WidgetsScreen />);
   await fireEvent.press(screen.getByRole("button", { name: /^Artwork source,/ }));
+  // Reads the same with one saved artwork, as here, as with many.
+  expect(
+    screen.getByRole("button", { name: "Whole collection, Rotates through all your saved artworks." }),
+  ).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: /^A visit,/ }));
   expect(
     screen

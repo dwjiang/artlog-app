@@ -304,7 +304,7 @@ export function WidgetsScreen() {
                   <SettingsGroup>
                     <WidgetSettingRow
                       title="Whole collection"
-                      subtitle={`Rotate through all ${allArtworks.length} saved artworks.`}
+                      subtitle="Rotates through all your saved artworks."
                       selected={preferences.source.kind === "collection"}
                       onPress={() => {
                         update({ source: { kind: "collection" } });
