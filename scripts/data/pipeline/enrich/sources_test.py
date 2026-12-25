@@ -117,6 +117,31 @@ def test_accession_fallback_accepts_only_the_owners_matching_essay():
     assert '"1987.1"' in search.call_args.args[0]
 
 
+def test_an_all_digit_accession_matches_only_where_the_essay_calls_it_one():
+    essays = {
+        "accession": "Harbor by Jane Painter. Accession number: 1912. Painted outdoors.",
+        "inventory": "Harbor by Jane Painter, inv. no. 1912, was painted outdoors.",
+        "year": "Harbor by Jane Painter was repeated in 1912 as a second version now in Oslo.",
+        "edition": "Harbor by Jane Painter was printed in an edition of 1912 impressions.",
+        "other-number": "Harbor by Jane Painter. Accession number: 19120.",
+    }
+    results = [
+        {"url": f"https://www.sfmoma.org/read/{name}", "content": text}
+        for name, text in essays.items()
+    ]
+    with PoliteClient(user_agent="test", robots=False) as http:
+        sources = SourceGatherer(
+            http, Mock(side_effect=[[], results]), extract=Mock(return_value=[])
+        ).gather(
+            {"title": "Harbor", "artist": "Jane Painter"},
+            {
+                "accession": "1912",
+                "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
+            },
+        )
+    assert [s["url"].rsplit("/", 1)[-1] for s in sources] == ["accession", "inventory"]
+
+
 @pytest.mark.parametrize(
     "names",
     [

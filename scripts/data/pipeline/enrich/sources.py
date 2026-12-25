@@ -293,6 +293,9 @@ def identity_text(value: str) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in plain).split())
 
 
+ACCESSION_FIELD = r"\b(?:accession|inventory|inv\.?|object)(?:\s+(?:no|number))?[.:\s#]+"
+
+
 def identifies_owner_work(
     text: str,
     url: str,
@@ -303,9 +306,9 @@ def identifies_owner_work(
 ) -> bool:
     if not accession or not any(host(url) == d or host(url).endswith("." + d) for d in owner_hosts):
         return False
-    accession_pattern = re.compile(
-        r"(^|[^\w./-])" + re.escape(accession) + r"(?!\w|[./-]\w)", re.IGNORECASE
-    )
+    # Bare numbers also occur in dates, dimensions and edition sizes (convex/lib/textMatch.ts).
+    prefix = ACCESSION_FIELD if accession.isdigit() else r"(^|[^\w./-])"
+    accession_pattern = re.compile(prefix + re.escape(accession) + r"(?!\w|[./-]\w)", re.IGNORECASE)
     artist = identity_text(artwork["artist"])
     if not accession or not artist:
         return False
