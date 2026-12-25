@@ -154,10 +154,10 @@ async function readPage(follow: Follow, url: URL): Promise<Page> {
   }
 }
 
-async function loadsAsPicture(follow: Follow, imageUrl: string): Promise<ShowImage> {
+async function loadsAsPicture(follow: Follow, imageUrl: string, keepBytes = IMAGE_HEADER_BYTES): Promise<ShowImage> {
   let followed: Awaited<ReturnType<Follow>>;
   try {
-    followed = await follow(new URL(imageUrl), "image/*", MAX_IMAGE_BYTES, () => true, IMAGE_HEADER_BYTES);
+    followed = await follow(new URL(imageUrl), "image/*", MAX_IMAGE_BYTES, () => true, keepBytes);
   } catch (error) {
     return unread(error);
   }
@@ -170,7 +170,9 @@ async function loadsAsPicture(follow: Follow, imageUrl: string): Promise<ShowIma
     const { width, height } = imageSize(body);
     return width >= MIN_WIDTH && height >= MIN_HEIGHT ? { imageUrl } : "none";
   } catch {
-    return "none";
+    // A few files keep their size further in than the header, so a file cut there is read once more in full.
+    const cut = keepBytes === IMAGE_HEADER_BYTES && body.byteLength === keepBytes;
+    return cut ? loadsAsPicture(follow, imageUrl, MAX_IMAGE_BYTES) : "none";
   }
 }
 
