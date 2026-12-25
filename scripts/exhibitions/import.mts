@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { isExhibitionCategory, type ExhibitionCategory } from "../../shared/exhibitions/category.ts";
 import { exhibitionDescription, MAX_DESCRIPTION_CHARS } from "../../shared/exhibitions/description.ts";
+import { convexCliEnv } from "../convex-cli-env.mts";
 
 type ViewingPeriod = { startDate: string | null; endDate: string };
 export type ImportRecord = {
@@ -288,16 +289,8 @@ async function protectInputs(config: Options) {
   }
 }
 
-function childEnvironment(): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) =>
-        !/^(?:CONVEX_(?:DEPLOYMENT|DEPLOY_KEY|SELF_HOSTED|AGENT_MODE|AUTH|ADMIN)|OPENAI_|CODEX_API_KEY|ANTHROPIC_|TAVILY_)/.test(
-          key,
-        ),
-    ),
-  );
-}
+const isolatedVariables =
+  /^(?:CONVEX_(?:DEPLOYMENT|DEPLOY_KEY|SELF_HOSTED|AGENT_MODE|AUTH|ADMIN)|OPENAI_|CODEX_API_KEY|ANTHROPIC_|TAVILY_)/;
 
 async function matchingDeployKey(config: Options): Promise<string> {
   let key = process.env.CONVEX_DEPLOY_KEY;
@@ -326,7 +319,7 @@ async function runConvex(functionName: string, args: unknown, envFile: string): 
       ["--no-install", "convex", "run", functionName, JSON.stringify(args), "--env-file", envFile],
       {
         cwd: root,
-        env: childEnvironment(),
+        env: convexCliEnv(isolatedVariables),
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

@@ -75,6 +75,7 @@ const expected = "CONVEX_DEPLOYMENT=dev:usable-test-256\nCONVEX_DEPLOY_KEY=dev:u
 if (auth !== expected || (fs.statSync(envPath).mode & 0o777) !== 0o600) throw Error("Incorrect isolated auth file");
 const forbidden = ["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT", "CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TAVILY_API_KEY"];
 if (forbidden.some(key => process.env[key])) throw Error("Credential env was not isolated");
+if (Object.entries(process.env).some(([key, value]) => key.startsWith("ey") && value === "")) throw Error("Quotes are required around environment variable values by your shell");
 if (args.some(arg => arg.includes("synthetic-private-key"))) throw Error("Credential exposed in command args");
 fs.appendFileSync(process.env.ARTLOG_IMPORT_TEST_LOG, JSON.stringify({ fn, value, args, envPath }) + "\n");
 let state = fs.existsSync(process.env.ARTLOG_IMPORT_TEST_STATE) ? JSON.parse(fs.readFileSync(process.env.ARTLOG_IMPORT_TEST_STATE,"utf8")) : [];
@@ -162,6 +163,8 @@ async function run(mode = "success", key = secret, extraArgs: string[] = []) {
         OPENAI_API_KEY: "synthetic-secret",
         ANTHROPIC_API_KEY: "synthetic-secret",
         TAVILY_API_KEY: "synthetic-secret",
+        // What zsh exports when a sourced .env.local holds an unquoted deploy key.
+        eyJ2MiI6InN5bnRoZXRpYyJ9: "",
         PATH: `${join(directory, "bin")}:${process.env.PATH ?? ""}`,
         ARTLOG_IMPORT_TEST_CONFIG: configPath,
         ARTLOG_IMPORT_TEST_LOG: logPath,
