@@ -48,6 +48,7 @@ export function ExploreScreen() {
   const timing = chosenTiming ?? defaultTiming(data.exhibitions, data.today);
   const museums = nearbyMuseums(data);
   const shows = cityExhibitions(data, timing);
+  const friendsRoom = shows.some((exhibition) => exhibition.friends.length > 0);
   const picks = friendPicks(data).slice(0, FRIEND_PICKS_SHOWN);
   return (
     <>
@@ -92,7 +93,12 @@ export function ExploreScreen() {
                 data={shows}
                 keyExtractor={(exhibition) => exhibition.id}
                 renderItem={({ item }) => (
-                  <ExhibitionCard exhibition={item} museum={museumById(data, item.museumId)} today={data.today} />
+                  <ExhibitionCard
+                    exhibition={item}
+                    museum={museumById(data, item.museumId)}
+                    today={data.today}
+                    friendsRoom={friendsRoom}
+                  />
                 )}
               />
             ) : (
