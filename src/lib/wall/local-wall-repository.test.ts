@@ -31,7 +31,7 @@ it("starts a signed-out wall empty and keeps saved layouts on this iPhone", asyn
   expect(initial.items).toEqual([]);
   expect(STARTER_WALLS).toContainEqual({ color: initial.color, pattern: initial.pattern });
   await first.refresh();
-  expect(first.getSnapshot().acknowledged).toEqual(initial);
+  expect(first.getSnapshot().acknowledged).toBe(initial);
   const concurrent = open();
   await concurrent.refresh();
   expect(concurrent.getSnapshot().acknowledged).toEqual(initial);
@@ -44,6 +44,9 @@ it("starts a signed-out wall empty and keeps saved layouts on this iPhone", asyn
   });
   await first.publishLayout();
   expect(first.getSnapshot()).toMatchObject({ layoutDraft: null, pending: false });
+  const saved = first.getSnapshot().acknowledged;
+  await first.refresh();
+  expect(first.getSnapshot().acknowledged).toBe(saved);
   first.dispose();
 
   const reopened = open();

@@ -1,5 +1,5 @@
 import { useAuthToken } from "@convex-dev/auth/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Image } from "react-native";
 
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
@@ -86,37 +86,43 @@ export function useCollectionWall(works: SavedWork[]) {
     const session = captureOwner();
     setError(undefined);
     setRefreshing(true);
-    try {
-      await state.repository.refresh();
-      if (session.isCurrent()) {
+    // No try/finally here: the React Compiler skips a hook that has one, and every read would redraw the whole wall.
+    await state.repository
+      .refresh()
+      .then(() => {
+        if (!session.isCurrent()) return;
         setProfileRequired(false);
         void publishClaimedWall(state.repository);
-      }
-    } catch (cause) {
-      if (!session.isCurrent()) return;
-      reportError(cause, "wall.load");
-      const failure = loadFailure(cause, signedIn);
-      setProfileRequired(failure.profileRequired);
-      setError(failure.error);
-    } finally {
-      if (session.isCurrent()) setRefreshing(false);
-    }
+      })
+      .catch((cause: unknown) => {
+        if (!session.isCurrent()) return;
+        reportError(cause, "wall.load");
+        const failure = loadFailure(cause, signedIn);
+        setProfileRequired(failure.profileRequired);
+        setError(failure.error);
+      });
+    if (session.isCurrent()) setRefreshing(false);
   }
 
-  const draft =
-    state.layoutDraft
-    ?? (state.acknowledged
-      ? {
-          color: state.acknowledged.color,
-          pattern: state.acknowledged.pattern,
-          items: state.acknowledged.items.map(({ placementId, photoLocalId, saveLocalId, layout }) => ({
-            placementId,
-            photoLocalId,
-            saveLocalId,
-            layout,
-          })),
-        }
-      : null);
+  // Memoized by hand: the hooks called below keep the React Compiler from doing it.
+  const { acknowledged, layoutDraft } = state;
+  const draft = useMemo(
+    () =>
+      layoutDraft
+      ?? (acknowledged
+        ? {
+            color: acknowledged.color,
+            pattern: acknowledged.pattern,
+            items: acknowledged.items.map(({ placementId, photoLocalId, saveLocalId, layout }) => ({
+              placementId,
+              photoLocalId,
+              saveLocalId,
+              layout,
+            })),
+          }
+        : null),
+    [acknowledged, layoutDraft],
+  );
 
   const frameOf = useArtworkFrames(owner, (state.layoutDraft ?? state.acknowledged)?.items);
 

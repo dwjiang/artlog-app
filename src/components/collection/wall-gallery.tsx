@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { PixelRatio, Pressable, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -80,7 +80,7 @@ export function WallGallery({
   pieces,
   wallpaper,
   width,
-  minHeight = pieces.length > 0 ? 580 : 440,
+  minHeight,
   editing = false,
   locked = false,
   bottomInset = 0,
@@ -159,7 +159,8 @@ export function WallGallery({
     if (!onArrange?.(next)) arrangement.set({});
   }
 
-  const canvasMinHeight = minHeight - (header ? headerHeight : 0);
+  // Kept out of the parameters: the React Compiler skips a component with a conditional default.
+  const canvasMinHeight = (minHeight ?? (pieces.length > 0 ? 580 : 440)) - (header ? headerHeight : 0);
   return (
     <View style={{ width: left + width + right }}>
       <WallBackdrop wallpaper={wallpaper} joined={joined} bottomInset={backgroundBottomInset} />
@@ -230,7 +231,7 @@ function usePlacement(layout: WallLayout) {
 
 type HangingPlacement = ReturnType<typeof usePlacement>;
 
-function Hanging({
+const Hanging = memo(function Hanging({
   piece,
   pieces,
   scrollGesture,
@@ -452,7 +453,7 @@ function Hanging({
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 function ResizeCorner({
   corner,
