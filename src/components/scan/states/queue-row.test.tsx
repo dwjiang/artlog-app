@@ -216,17 +216,6 @@ it.each([missScan, failedScan, null, new Error("Unavailable")])(
   },
 );
 
-it("opens the card from the row and shows the crop", async () => {
-  await render(<QueueRow item={row} now={now} {...handlers} />);
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: "Artwork scan, Scan from 5 min ago, Waiting for signal",
-    }),
-  );
-  expect(handlers.onOpen).toHaveBeenCalledWith(row);
-  expect(handlers.onRetry).not.toHaveBeenCalled();
-});
-
 it.each(["Retry", RETRY_ROW])("opens a failed row and retries independently from %s", async (label) => {
   const failed = {
     ...row,

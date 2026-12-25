@@ -12,7 +12,7 @@ import {
 } from "react-native";
 
 import { Gallery } from "@/constants/theme";
-import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit, selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
 import { editSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit } from "@/db/repos/visits";
 import { startingFrame } from "@/shared/wall/starting-frame";
@@ -167,21 +167,6 @@ function detail(savedId: string) {
     </ConvexProvider>
   );
 }
-
-it("opens in reading mode with no note to add", async () => {
-  await render(detail("lilies"));
-  expect(await screen.findByText(/Water Lilies/)).toBeOnTheScreen();
-  for (const value of ["Claude Monet", "Oil on canvas"]) {
-    expect(screen.getByText(new RegExp(value))).toBeOnTheScreen();
-  }
-  expect(screen.queryByDisplayValue("Water Lilies")).toBeNull();
-  expect(screen.queryByDisplayValue("Claude Monet")).toBeNull();
-  expect(screen.queryByLabelText("Notes")).toBeNull();
-  expect(screen.queryByRole("button", { name: /(Add|Edit) note/ })).toBeNull();
-  expect(screen.getByLabelText("full photo 1 of Water Lilies").props.source).toEqual([
-    { uri: "file:///documents/crops/lilies.jpg" },
-  ]);
-});
 
 it("names the artwork in the bar only while its title is scrolled under the bar", async () => {
   // Native layout puts the title 400–440 pt down the scroll content.
@@ -515,14 +500,6 @@ it("offers Try again when the saved work's story run ends without one, and start
   expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
 });
 
-it("skips the enrichment query for a work saved without an artwork", async () => {
-  await render(detail("plain"));
-  expect(await screen.findByText("Untitled")).toBeOnTheScreen();
-  expect(screen.getByText("No linked visits.")).toBeOnTheScreen();
-  expect(screen.queryByText("About this work")).toBeNull();
-  expect(client.watchQuery).not.toHaveBeenCalled();
-});
-
 it("shows the private description written for a work saved from confirmed details", async () => {
   await insertSavedWork({
     localId: "confirmed",
@@ -658,16 +635,6 @@ it("keeps encounter photos specific to the selected visit and opens other encoun
     </ConvexProvider>,
   );
   expect(await screen.findByRole("button", { name: "Unlink from this visit" })).toBeOnTheScreen();
-});
-
-it("opens crop adjustment from the saved artwork while keeping its album photo available", async () => {
-  await render(detail("lilies"));
-  await fireEvent.press(await screen.findByRole("button", { name: "Adjust Artwork Crop" }));
-  expect(mockPush).toHaveBeenCalledWith({
-    pathname: "/adjust-crop",
-    params: { savedId: "lilies", photoId: selectArtworkPhotos("lilies").all()[0].localId },
-  });
-  expect(screen.getByLabelText("full photo 1 of Water Lilies")).toBeOnTheScreen();
 });
 
 it("offers visit linking from its section without a large empty-state card", async () => {

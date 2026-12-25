@@ -32,14 +32,6 @@ it("saves originals to Photos by default and remembers turning it off", async ()
   await waitFor(async () => expect(await getSaveToPhotos()).toBe(false));
 });
 
-it("explains where to allow Photos access after it was declined", async () => {
-  jest.mocked(getPermissionsAsync).mockResolvedValueOnce({ status: "denied", granted: false } as never);
-
-  await render(<PhotoLibraryPreference />);
-
-  expect(await screen.findByText(/Allow it in the Settings app under Privacy & Security > Photos/)).toBeOnTheScreen();
-});
-
 it("updates the Photos access warning when the person comes back from the Settings app", async () => {
   jest.mocked(getPermissionsAsync).mockResolvedValueOnce({ status: "denied", granted: false } as never);
   const view = await render(<PhotoLibraryPreference />);

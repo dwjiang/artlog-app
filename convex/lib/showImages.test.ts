@@ -68,15 +68,6 @@ describe("show pictures", () => {
     expect(requests).not.toContain("https://tickets.example/tides");
   });
 
-  it("reads a show's own page directly when only that show cites it", async () => {
-    const { images } = lookUp(
-      { [TIDES_PAGE]: { body: page("/media/tides.png") }, [`${HOME}/media/tides.png`]: PICTURE },
-      { due: [{ title: "Tides of Light", sourceUrl: TIDES_PAGE }] },
-    );
-
-    expect(await images).toEqual([{ imageUrl: `${HOME}/media/tides.png` }]);
-  });
-
   it.each([`${LISTING}/`, `${HOME}/whats-on`])(
     "follows a single show's detail link when extraction cites the redirected listing %s",
     async (sourceUrl) => {

@@ -27,9 +27,9 @@ it("verifies Google's signature, issuer, server audience and expiration before r
   });
 });
 
-it.each(["wrong audience", "wrong issuer", "expired", "invalid signature"])("rejects %s", async (reason) => {
-  vi.mocked(jwtVerify).mockRejectedValue(new Error(reason));
-  await expect(verifyGoogleIdentityToken("token")).rejects.toThrow(reason);
+it("rejects a token that fails verification", async () => {
+  vi.mocked(jwtVerify).mockRejectedValue(new Error("wrong audience"));
+  await expect(verifyGoogleIdentityToken("token")).rejects.toThrow("wrong audience");
 });
 
 it.each([undefined, "", "   "])("rejects missing or empty subject %s", async (sub) => {

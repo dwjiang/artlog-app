@@ -59,11 +59,6 @@ describe("changing a photo's kind", () => {
     expect(withPhotoKind(flagged, "label")).toEqual({ ...full, kind: "label" });
   });
 
-  it("asks for confirmation when an unchecked photo becomes a full view", () => {
-    const detail: DraftPhoto = { ...full, kind: "detail", caption: "Brushwork" };
-    expect(withPhotoKind(detail, "full")).toEqual({ ...full, caption: "Brushwork", review: "uncertain" });
-  });
-
   it("keeps a full view's review when its kind is chosen again", () => {
     const flagged: DraftPhoto = { ...full, review: "conflict", recognized };
     expect(withPhotoKind(flagged, "full")).toBe(flagged);

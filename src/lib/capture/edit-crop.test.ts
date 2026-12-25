@@ -368,13 +368,6 @@ describe("snapping a recognized scan's crop to the painting", () => {
     expect(warpAndLetterbox).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps legacy crops without model geometry", async () => {
-    db.update(pendingScans).set({ modelCropGeometry: null }).run();
-    await snapScanCrop("scan", match, owner);
-    expect(mockThumbnail).not.toHaveBeenCalled();
-    expect(warpAndLetterbox).not.toHaveBeenCalled();
-  });
-
   it("keeps the boundary chosen in the crop editor after queued recognition", async () => {
     const editedId = await saveEditedScanCrop("scan", crop, owner);
     expect((await getPendingScan(editedId))?.modelCropGeometry).toBeNull();

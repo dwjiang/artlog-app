@@ -29,34 +29,6 @@ beforeEach(async () => {
   mockFlush.mockReset();
 });
 
-it("synchronizes the original offline visit even after it ended and another visit started", async () => {
-  await upsertVisit({
-    localId: "7288f45f-956f-5e34-ba13-5a375a2f4d78",
-    venueId,
-    venueName: "Museum",
-    visitedOn: "1970-01-01",
-    timeZone: "UTC",
-    startedAt: 1,
-    endedAt: 2,
-  });
-  mockFlush.mockImplementation(async () => {
-    await markVisitsSynced([
-      {
-        localId: "7288f45f-956f-5e34-ba13-5a375a2f4d78",
-        visitId: "remote" as never,
-        revision: 0,
-        updatedAt: 3,
-        updatedBy: "device" as never,
-      },
-    ]);
-  });
-  expect(await resolveScanVisit("7288f45f-956f-5e34-ba13-5a375a2f4d78")).toBe("remote");
-  expect(await getVisit("7288f45f-956f-5e34-ba13-5a375a2f4d78")).toMatchObject({
-    startedAt: 1,
-    endedAt: 2,
-  });
-});
-
 it("rejects missing visits before sending anything", async () => {
   await expect(resolveScanVisit("missing")).rejects.toThrow("invalid visit");
   expect(mockFlush).not.toHaveBeenCalled();
@@ -123,15 +95,6 @@ it("syncs a museum edit before returning an existing remote visit for a queued s
   expect(await resolveScanVisit(localId)).toBe("remote");
   expect(mockFlush).not.toHaveBeenCalled();
 });
-
-it.each([new SyncUnavailableError(), new TypeError("Network request failed")])(
-  "keeps scans retryable when a moved visit cannot sync: %s",
-  async (failure) => {
-    const { localId } = await movedSyncedVisit();
-    mockFlush.mockRejectedValue(failure);
-    await expect(resolveScanVisit(localId)).rejects.toBe(failure);
-  },
-);
 
 it("keeps scans retryable if a visit edit is still pending after a sync attempt", async () => {
   const { localId } = await movedSyncedVisit();

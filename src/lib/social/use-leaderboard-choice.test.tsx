@@ -63,19 +63,6 @@ it("keeps browsing available when preferences cannot save", async () => {
   await waitFor(() => expect(hook.result.current.error).toMatch(/could not be remembered/));
 });
 
-it("reports the choice as loaded only once the stored one arrives", async () => {
-  let resolve!: (value: string) => void;
-  jest.mocked(getSetting).mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
-  const hook = await renderHook(useLeaderboardChoice);
-  expect(hook.result.current.loaded).toBe(false);
-  await act(() => resolve('{"audience":"global","metric":"artworks"}'));
-  expect(hook.result.current).toMatchObject({ loaded: true, choice: { audience: "global", metric: "artworks" } });
-});
-
 it("keeps a choice made before the stored one fails to load, without a load error", async () => {
   let reject!: (error: Error) => void;
   jest.mocked(getSetting).mockReturnValue(

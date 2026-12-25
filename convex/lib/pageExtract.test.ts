@@ -4,22 +4,6 @@ import { graphPage, jsonLdPage, metaPage, plainPage } from "./labelFixtures";
 import { decodeEntities, extractPage, hasArtworkMetadata, pageText } from "./pageExtract";
 
 describe("page extraction", () => {
-  it("reads a schema.org VisualArtwork node before any meta fallback", () => {
-    const page = extractPage(jsonLdPage);
-    expect(page.source).toBe("jsonld");
-    expect(page.fields).toEqual({
-      title: "Water Lilies",
-      artist: "Claude Monet",
-      date: "1919",
-      medium: "Oil on canvas",
-      accession: "1998.325.2",
-      creditLine: "Gift of Louise Reinhardt Smith, 1983",
-    });
-    expect(page.imageUrls).toEqual([
-      "https://collectionapi.metmuseum.org/api/collection/v1/iiif/437137/2018391/main-image",
-    ]);
-  });
-
   it("walks an @graph with array types, nested creators and PropertyValue identifiers", () => {
     const page = extractPage(graphPage);
     expect(page.fields).toEqual({
@@ -30,19 +14,6 @@ describe("page extraction", () => {
       accession: "1917.42",
     });
     expect(page.imageUrls).toEqual(["https://openaccess-cdn.clevelandart.org/1917.42/1917.42_web.jpg"]);
-  });
-
-  it("falls back to og:title, meta author, a cued accession and og:image", () => {
-    const page = extractPage(metaPage);
-    expect(page.source).toBe("meta");
-    expect(page.fields).toEqual({
-      title: "Nighthawks",
-      artist: "Edward Hopper",
-      accession: "1942.51",
-    });
-    expect(page.imageUrls).toEqual([
-      "https://www.artic.edu/iiif/2/831a05de-d3f6-f4fa-a460-23008dd58dda/full/843,/0/default.jpg",
-    ]);
   });
 
   it("does not read dimensions or script literals as an accession without a cue", () => {

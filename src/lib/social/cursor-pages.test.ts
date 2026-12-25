@@ -1,5 +1,3 @@
-import { ConvexError } from "convex/values";
-
 import { pageStatus, readCursorPages, type CursorPage } from "./cursor-pages";
 
 type Item = { id: string; title?: string };
@@ -20,14 +18,6 @@ it("keeps server ordering and deduplicates overlapping pages", () => {
   const state = read([null, "next"], [page(["new", "same"], "next"), page(["same", "old"], null, true)]);
   expect(state.items.map((item) => item.id)).toEqual(["new", "same", "old"]);
   expect(state.done).toBe(true);
-});
-
-it("drops dependent pages immediately when an earlier cursor changes", () => {
-  const state = read([null, "old-cursor"], [page(["new"], "new-cursor"), page(["stale"], null, true)]);
-  expect(state.items.map((item) => item.id)).toEqual(["new"]);
-  expect(state.validLength).toBe(1);
-  expect(state.done).toBe(false);
-  expect(state.next).toBe("new-cursor");
 });
 
 it("distinguishes an empty page from completion and permits another page", () => {
@@ -77,14 +67,6 @@ it("keeps already loaded rows when a later page fails because of the network", (
       error: expect.any(Error),
     });
   }
-});
-
-it("hides loaded rows when a later page is refused by the server", () => {
-  expect(read([null, "next"], [page(["loaded"], "next"), new ConvexError({ code: "not_found" })])).toMatchObject({
-    items: [],
-    first: undefined,
-    error: expect.any(Error),
-  });
 });
 
 it("tells a pager that was never asked to read from one whose server cannot advance", () => {

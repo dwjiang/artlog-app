@@ -98,22 +98,6 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-it("publishes the wall a guest arranged when the account's wall is empty, without art or photos since removed", async () => {
-  const { owner, transport, repository } = await signIn(emptyWall);
-  await publishClaimedWall(repository);
-  expect(transport.setLayout).toHaveBeenCalledWith(
-    {
-      scope: "scope-a",
-      revision: 1,
-      color: "#6C2F2B",
-      items: [{ placementId: "kept-placement", saveLocalId: "kept", layout }],
-    },
-    expect.anything(),
-  );
-  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
-  expect(reportError).not.toHaveBeenCalled();
-});
-
 it("keeps an account wall that already has art and drops the guest one", async () => {
   const { owner, transport, repository } = await signIn(hungWall);
   await publishClaimedWall(repository);

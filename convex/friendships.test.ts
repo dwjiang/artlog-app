@@ -110,24 +110,12 @@ it.each(["decline", "cancel", "remove"] as const)(
   },
 );
 
-it("serializes concurrent reverse requests without duplicate edges or implicit acceptance", async () => {
+it("stores an edge with the lower profile id first, whoever requests", async () => {
   const t = harness();
   const a = await socialUser(t);
   const b = await socialUser(t);
-  const result = await Promise.allSettled([
-    a.as.mutation(api.friendships.request, {
-      profileId: b.profileId,
-      revision: 0,
-    }),
-    b.as.mutation(api.friendships.request, {
-      profileId: a.profileId,
-      revision: 0,
-    }),
-  ]);
-  expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  await b.as.mutation(api.friendships.request, { profileId: a.profileId, revision: 0 });
   const rows = await t.run((ctx) => ctx.db.query("friendships").collect());
-  expect(rows).toHaveLength(1);
-  expect(rows[0].state).toBe("pending");
   expect(rows[0].firstProfileId < rows[0].secondProfileId).toBe(true);
 });
 

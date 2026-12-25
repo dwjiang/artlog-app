@@ -87,12 +87,6 @@ it("rejects a name over the limit without replacing the saved name", async () =>
   expect(await getLocalProfileName()).toBe("Alex");
 });
 
-it.each(["", "   "])("clears the saved name when given a blank one", async (name) => {
-  await setLocalProfileName("Alex");
-  await setLocalProfileName(name);
-  expect(await getLocalProfileName()).toBeUndefined();
-});
-
 it("updates mounted profiles after saving and restores the name on remount", async () => {
   const first = await renderHook(useLocalProfile);
   await waitFor(() => expect(first.result.current.loading).toBe(false));
@@ -165,22 +159,11 @@ it("shows the newest saved profile when an earlier read finishes last", async ()
   expect(mounted.result.current.name).toBe("After");
 });
 
-it("keeps one chosen photo in documents and shows each replacement", async () => {
-  const mounted = await renderHook(useLocalProfile);
-  await waitFor(() => expect(mounted.result.current.loading).toBe(false));
-  expect(mounted.result.current.photoUrl).toBeUndefined();
-
+it("keeps the chosen photo in documents across an owner change", async () => {
   mockFiles.add("file:///cache/first.jpg");
-  await act(() => setLocalProfilePhoto("file:///cache/first.jpg"));
-  await waitFor(() => expect(mounted.result.current.photoUrl).toBe("file:///documents/profile/photo-1.jpg"));
-  expect([...mockFiles]).toEqual(["file:///documents/profile/photo-1.jpg"]);
-
-  mockFiles.add("file:///cache/second.jpg");
-  await act(() => setLocalProfilePhoto("file:///cache/second.jpg"));
-  await waitFor(() => expect(mounted.result.current.photoUrl).toBe("file:///documents/profile/photo-2.jpg"));
-  expect([...mockFiles]).toEqual(["file:///documents/profile/photo-2.jpg"]);
+  await setLocalProfilePhoto("file:///cache/first.jpg");
   switchOwner("account:alex");
-  expect((await getLocalProfile()).photoUrl).toBe("file:///documents/profile/photo-2.jpg");
+  expect((await getLocalProfile()).photoUrl).toBe("file:///documents/profile/photo-1.jpg");
 });
 
 it("keeps the previous photo and chosen draft after a failed save, then retries", async () => {

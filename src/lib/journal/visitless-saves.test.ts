@@ -45,6 +45,31 @@ it("keeps today’s saves that no visit holds and that were not set aside, in th
   expect(visitlessToday(works, [], [], noon, "Europe/London")).toHaveLength(4);
 });
 
+it.each([
+  ["America/New_York", "2026-11-01", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z"],
+  ["America/New_York", "2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"],
+  ["Australia/Lord_Howe", "2026-04-05", "2026-04-04T13:00:00Z", "2026-04-05T13:30:00Z"],
+])("keeps the whole day in %s when the clocks change on %s", (timeZone, _day, start, end) => {
+  const midnight = Date.parse(start);
+  const last = Date.parse(end) - 1;
+  const works = [save("day-before", midnight - 1), save("first", midnight), save("last", last), save("next", last + 1)];
+  for (const now of [midnight, last]) {
+    expect(visitlessToday(works, [], [], now, timeZone).map((work) => work.localId)).toEqual(["first", "last"]);
+  }
+});
+
+it("reads dates only for saves from around today, however many there are", () => {
+  const works = Array.from({ length: 1000 }, (_, index) => save(`save-${index}`, noon - index * 6 * HOUR));
+  const formatted = jest.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+  expect(visitlessToday(works, [], [], noon, "America/Chicago").map((work) => work.localId)).toEqual([
+    "save-0",
+    "save-1",
+    "save-2",
+  ]);
+  expect(formatted.mock.calls.length).toBeLessThan(20);
+  formatted.mockRestore();
+});
+
 it("names the museum only when every save agrees on one", () => {
   expect(sharedMuseum([save("a", 1), save("b", 2)])).toEqual({
     venueId: "id-aic",
@@ -132,8 +157,8 @@ describe("filing saved artworks into visits", () => {
     ]);
   });
 
-  it.each([museum, null])("stops if ownership changes while artworks are loading (museum %s)", async (venueId) => {
-    await savedWorksRepo.insertSavedWork({ ...save("loading", second, venueId), title: "Loading", artist: "Artist" });
+  it("stops if ownership changes while artworks are loading", async () => {
+    await savedWorksRepo.insertSavedWork({ ...save("loading", second, null), title: "Loading", artist: "Artist" });
     const read = savedWorksRepo.getSavedWork;
     jest.spyOn(savedWorksRepo, "getSavedWork").mockImplementationOnce(async (...args) => {
       const work = await read(...args);

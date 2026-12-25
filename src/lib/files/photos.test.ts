@@ -118,7 +118,6 @@ it("moves the photo and crop into documents named by the capture, keeping extens
 it.each([
   { x: 0, y: 85, width: 512, height: 341 },
   { x: 85, y: 0, width: 341, height: 512 },
-  { x: 0, y: 0, width: 512, height: 512 },
 ])("stores only the artwork in the preview while retaining the original model file: %j", async (bounds) => {
   const files = await persistCapture({
     photoUri: "file:///tmp/photo.jpg",

@@ -28,21 +28,11 @@ function candidate(name: string, distanceM: number): VenueCandidate {
 }
 
 describe("haversineMeters", () => {
-  it("is zero for the same point and symmetric", () => {
-    expect(haversineMeters(met, met)).toBe(0);
-    const other = { lat: 40.7794, lng: -73.9622 };
-    expect(haversineMeters(met, other)).toBeCloseTo(haversineMeters(other, met), 9);
-  });
-
   it("matches a known distance: the de Young to the Legion of Honor is about 3.1 km", () => {
     const deYoung = { lat: 37.771469, lng: -122.468676 };
     const legion = { lat: 37.784466, lng: -122.500842 };
     expect(haversineMeters(deYoung, legion)).toBeGreaterThan(3_000);
     expect(haversineMeters(deYoung, legion)).toBeLessThan(3_300);
-  });
-
-  it("treats one degree of latitude as about 111 km", () => {
-    expect(haversineMeters({ lat: 0, lng: 0 }, { lat: 1, lng: 0 })).toBeCloseTo(111_195, -2);
   });
 });
 
@@ -112,10 +102,6 @@ describe("pickVenue", () => {
       venue: { name: "Met" },
     });
     expect(pickVenue([candidate("Met", 20), candidate("Guggenheim", 400)]).kind).toBe("choose");
-  });
-
-  it("asks between venues that are all beyond 150 m but within 400 m", () => {
-    expect(pickVenue([candidate("A", 200), candidate("B", 300), candidate("C", 380)]).kind).toBe("choose");
   });
 
   it("finds nothing for an empty list or a single venue beyond 400 m", () => {

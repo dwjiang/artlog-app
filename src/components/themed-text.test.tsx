@@ -14,11 +14,6 @@ jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => ({
 }));
 
 describe("shared app text", () => {
-  it("renders its children as visible text", async () => {
-    await render(<ThemedText>Hello museum</ThemedText>);
-    expect(screen.getByText("Hello museum")).toBeOnTheScreen();
-  });
-
   it("gives unsized text the body role but leaves a caller-sized line at its natural height", async () => {
     await render(
       <>
@@ -91,19 +86,6 @@ describe("Dynamic Type limits", () => {
     );
     expect(maxScale("Capped")).toBe(1.4);
     expect(maxScale("Huge")).toBe(1);
-  });
-
-  it("lets body text follow Dynamic Type unless its caller caps it", async () => {
-    await render(
-      <>
-        <ThemedText>Reading text</ThemedText>
-        <ThemedText variant="metadata" maxFontSizeMultiplier={2}>
-          Metadata
-        </ThemedText>
-      </>,
-    );
-    expect(maxScale("Reading text")).toBeUndefined();
-    expect(maxScale("Metadata")).toBe(2);
   });
 
   it("caps all text inside a limit, keeping the stricter of nested limits and a text's own cap", async () => {

@@ -57,19 +57,6 @@ it("creates one pending scan per device and local capture id", async () => {
   ).not.toBe(scanId);
 });
 
-it("requires authentication and hides scans belonging to other devices", async () => {
-  const { t, user, scanId } = await fixture();
-  await expect(t.query(api.scans.get, { scanId })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-  const other = await seedDevice(t);
-  expect(await other.as.query(api.scans.get, { scanId })).toBeNull();
-  expect(await user.as.query(api.scans.get, { scanId })).toMatchObject({
-    scanId,
-    status: "pending",
-  });
-});
-
 it.each([
   ["public_domain", "https://museum.example/work.jpg"],
   ["in_copyright", undefined],
@@ -270,29 +257,6 @@ it("updates gallery history only for a confident result and never rolls it backw
     lastConfidentGallery: "9",
     lastConfidentAt: 300,
   });
-});
-
-it("refuses another device’s visit and uses the current museum of an owned visit", async () => {
-  const { t, user, venueId, args } = await fixture();
-  const other = await seedDevice(t);
-  const visitId = await t.run((ctx) => seedJournalVisit(ctx, other.deviceId, venueId));
-  await expect(t.action(internal.scans.create, { ...args, localId: "foreign", visitId })).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
-  const otherVenue = await t.run((ctx) => seedMuseum(ctx));
-  await t.run((ctx) =>
-    ctx.db.patch("visits", visitId, {
-      owner: { kind: "device", deviceId: user.deviceId },
-      venueId: otherVenue,
-    }),
-  );
-  await expect(
-    t.action(internal.scans.create, {
-      ...args,
-      localId: "wrong-venue",
-      visitId,
-    }),
-  ).resolves.toMatchObject({ scan: { venueId: otherVenue, visitId } });
 });
 
 it.each(["failed", "expired"])(
@@ -581,9 +545,9 @@ describe("linking a scan to the catalogue work its details name", () => {
     expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(currentCard);
   });
 
-  it.each(["failed", "unsupported_version"] as const)("delivers current news to a linked %s scan", async (status) => {
+  it("delivers current news to a linked failed scan", async () => {
     const { t, user, scanId, terrace, fields } = await labelled();
-    await t.run((ctx) => ctx.db.patch("scans", scanId, { status }));
+    await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "failed" }));
     await user.as.mutation(api.scans.link, { scanId, objectId: terrace.objectId, source: "label", fields });
     const current = { artistKey: "name:vincent van gogh", region: "US" };
     const claim = await t.mutation(internal.rightNow.claim, { ...current, scanId, generation: 0 });

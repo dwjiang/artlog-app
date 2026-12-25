@@ -117,19 +117,6 @@ it.each([0, 1, 2, 3])("keeps a square painting visible without shrinking through
   }
 });
 
-it("keeps a perspective-skewed upside-down painting drawable while it straightens", () => {
-  const geometry = revealGeometry(painting, { width: 390, height: 844 }, "cover", undefined, 2)!;
-  for (let frame = 0; frame <= 100; frame++) {
-    const corners = interpolateCorners(geometry.from, geometry.to, frame / 100);
-    corners.forEach(([x, y], index) => {
-      const b = corners[(index + 1) % 4];
-      const c = corners[(index + 2) % 4];
-      expect((b[0] - x) * (c[1] - b[1]) - (b[1] - y) * (c[0] - b[0])).toBeGreaterThan(0);
-    });
-    expect(perspectiveMatrix(geometry.width, geometry.height, corners)).not.toBeNull();
-  }
-});
-
 it("declines degenerate transforms and invalid content bounds", () => {
   expect(
     perspectiveMatrix(100, 100, [

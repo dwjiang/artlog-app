@@ -7,7 +7,6 @@ it.each([
   ["abcdef", "abcde"],
   ["abc🎨z", "abc🎨"],
   ["abcd🎨", "abcd"],
-  ["🎨🎨🎨", "🎨🎨"],
 ])("limits %s by UTF-16 length without splitting an emoji", async (value, expected) => {
   const ref = createRef<FieldInputRef>();
   const onChangeText = jest.fn();

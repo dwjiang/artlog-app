@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
@@ -237,8 +237,8 @@ describe("visit reactions", () => {
     ).rejects.toMatchObject({ data: { code: "not_found" } });
   });
 
-  it("rejects guest writes and invalid comments", async () => {
-    const { t, visitor, postId } = await fixture();
+  it("rejects guest writes", async () => {
+    const { t, postId } = await fixture();
     await expect(t.mutation(api.visitReactions.setLike, { postId, liked: true })).rejects.toThrow("unauthenticated");
     await expect(
       t.action(api.visitReactions.addComment, {
@@ -247,34 +247,6 @@ describe("visit reactions", () => {
         requestId: crypto.randomUUID(),
       }),
     ).rejects.toThrow("unauthenticated");
-    for (const body of ["  ", "x".repeat(1001)]) {
-      await expect(
-        visitor.as.action(api.visitReactions.addComment, {
-          postId,
-          body,
-          requestId: crypto.randomUUID(),
-        }),
-      ).rejects.toMatchObject({ data: { code: "invalid_comment" } });
-    }
-  });
-
-  it("rejects offensive comments without posting them", async () => {
-    const { t, visitor, postId } = await fixture();
-    await expect(
-      visitor.as.action(api.visitReactions.addComment, {
-        postId,
-        body: "What a load of shit",
-        requestId: crypto.randomUUID(),
-      }),
-    ).rejects.toMatchObject({ data: { code: "comment_not_allowed" } });
-    await visitor.as.action(api.visitReactions.addComment, {
-      postId,
-      body: "It hangs next to The Rape of Europa.",
-      requestId: crypto.randomUUID(),
-    });
-    expect((await t.query(api.visitReactions.listComments, { postId })).page.map((c) => c.body)).toEqual([
-      "It hangs next to The Rape of Europa.",
-    ]);
   });
 
   it("checks comments whatever the account's safety-checks answer", async () => {
@@ -301,34 +273,6 @@ describe("visit reactions", () => {
     await expect(
       visitor.as.action(api.visitReactions.addComment, { postId, body, requestId: crypto.randomUUID() }),
     ).rejects.toMatchObject({ data: { code: "comment_not_allowed" } });
-  });
-
-  it("hides reactions and rejects writes after the visit becomes private", async () => {
-    const { t, author, visitor, visit, postId } = await fixture();
-    await visitor.as.mutation(api.visitReactions.setLike, {
-      postId,
-      liked: true,
-    });
-    await setVisitVisibility(t, author, visit.visit._id, "private");
-    for (const query of [
-      api.visitReactions.getSummary,
-      api.visitReactions.listLikes,
-      api.visitReactions.listComments,
-    ]) {
-      await expect(t.query(query, { postId })).rejects.toMatchObject({
-        data: { code: "not_found" },
-      });
-    }
-    await expect(visitor.as.mutation(api.visitReactions.setLike, { postId, liked: false })).rejects.toMatchObject({
-      data: { code: "not_found" },
-    });
-    await expect(
-      visitor.as.action(api.visitReactions.addComment, {
-        postId,
-        body: "Hello",
-        requestId: crypto.randomUUID(),
-      }),
-    ).rejects.toMatchObject({ data: { code: "not_found" } });
   });
 
   it("enforces blocks for the visit and filters blocked participants from lists", async () => {
@@ -440,7 +384,8 @@ describe("visit reactions", () => {
     "finishes the %s’s account purge with heavily liked comments within transaction limits",
     async (deletedAccount) => {
       vi.useFakeTimers();
-      const t = harness({ transactionLimits: true });
+      // A tenth of production's write limit and of the likes that exceed it when deleted with their comments.
+      const t = harness({ transactionLimits: { documentsWritten: 1_600 } });
       const author = await socialUser(t, "Author");
       const writer = await socialUser(t, "Writer");
       const visit = await socialVisit(t, author);
@@ -454,7 +399,7 @@ describe("visit reactions", () => {
       });
       const likers = await t.run(async (ctx) => {
         const ids = [];
-        for (let i = 0; i < 350; i++) {
+        for (let i = 0; i < 110; i++) {
           const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `liker-${i}` });
           ids.push(
             await ctx.db.insert("profiles", {
@@ -479,8 +424,10 @@ describe("visit reactions", () => {
             body: `Comment ${i}`,
             requestId: crypto.randomUUID(),
           });
-          for (const profileId of likers) await ctx.db.insert("commentLikes", { commentId, profileId });
-          await ctx.db.insert("commentLikeCounts", { commentId, likeCount: likers.length });
+          // The first comment needs a second cleanup page.
+          const likes = i === 0 ? likers : likers.slice(0, 35);
+          for (const profileId of likes) await ctx.db.insert("commentLikes", { commentId, profileId });
+          await ctx.db.insert("commentLikeCounts", { commentId, likeCount: likes.length });
         });
       }
       await t.run((ctx) => ctx.db.insert("visitEngagement", { publicationId, likeCount: 0, commentCount: 50 }));

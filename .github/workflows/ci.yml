@@ -110,7 +110,7 @@ jobs:
           path: ${{ runner.temp }}/jest
           key: jest-${{ hashFiles('package.json', 'package-lock.json', 'babel.config.js', 'src/**/*.sql') }}-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: jest-${{ hashFiles('package.json', 'package-lock.json', 'babel.config.js', 'src/**/*.sql') }}-${{ matrix.shard }}-
-      - run: npm run test:app -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --cacheDirectory="$RUNNER_TEMP/jest"
+      - run: npm run test:app -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./jest.sequencer.js --cacheDirectory="$RUNNER_TEMP/jest"
         if: steps.diff.outputs.code != 'false'
       # Pull requests can read what main saves, but not the reverse.
       - uses: actions/cache/save@v6

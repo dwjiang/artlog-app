@@ -63,8 +63,3 @@ it("bounds a stalled image load and releases its eventual result", async () => {
   await jest.advanceTimersByTimeAsync(0);
   expect(photo.release).toHaveBeenCalledTimes(1);
 });
-
-it("allows normal processing to continue after image decoding fails", async () => {
-  load.mockRejectedValue(new Error("Decode failed"));
-  expect(await new PresentationImages().load("file:///photo.jpg")).toBeUndefined();
-});

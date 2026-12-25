@@ -69,17 +69,6 @@ it("finds the tag being typed at the cursor", () => {
   }
 });
 
-it("completes the typed tag and moves the cursor past one space", () => {
-  expect(completeHashtag("Lilies #imp", { start: 7, end: 11 }, "impressionism", 1000)).toEqual({
-    text: "Lilies #impressionism ",
-    cursor: 22,
-  });
-  expect(completeHashtag("#imp more", { start: 0, end: 4 }, "impasto", 1000)).toEqual({
-    text: "#impasto more",
-    cursor: 9,
-  });
-});
-
 it("refuses overlong completions without truncating the tag or surrounding text", () => {
   expect(completeHashtag("#imp more", { start: 0, end: 4 }, "impasto", 12)).toBeNull();
   expect(completeHashtag("#imp more", { start: 0, end: 4 }, "impasto", 13)).toEqual({

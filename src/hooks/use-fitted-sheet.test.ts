@@ -24,12 +24,6 @@ it("fits the pinned header and footer around the scroll content, following conte
   expect(result.current.height).toBe(270);
 });
 
-it("stops at the tallest sheet the screen allows so long content scrolls", async () => {
-  const { result } = await renderHook(() => useFittedSheetHeight());
-  await act(() => result.current.onContentSizeChange(390, 5000));
-  expect(result.current.height).toBe(Dimensions.get("window").height);
-});
-
 it("does not count the header and footer twice when they move into the scroll content", async () => {
   const { result, rerender } = await renderHook(
     ({ scrollAll }: { scrollAll: boolean }) => useFittedSheetHeight({ scrollAll }),

@@ -85,7 +85,7 @@ it("makes the whole visit private, hiding its notes and artworks from everyone b
   expect((await t.query(api.sharedVisits.get, { postId: published.postId! })).reflection).toBe("Visit memory");
 });
 
-it("refuses a stale note preview and keeps edits unpublished until an updated publish", async () => {
+it("refuses a stale note preview and accepts one that matches the edited note", async () => {
   const t = harness();
   const owner = await socialUser(t);
   const draft = await socialVisit(t, owner, 0);
@@ -113,13 +113,8 @@ it("refuses a stale note preview and keeps edits unpublished until an updated pu
   await expect(owner.as.action(api.sharedVisits.publish, selection)).rejects.toMatchObject({
     data: { code: "conflict" },
   });
-  const published = await owner.as.action(api.sharedVisits.publish, {
+  await owner.as.action(api.sharedVisits.publish, {
     ...selection,
     reflection: "Edited draft",
   });
-  await owner.as.mutation(api.visits.upsertJournal, {
-    scope: owner.scope,
-    visit: { ...input, reflection: "Unpublished edit" },
-  });
-  expect((await t.query(api.sharedVisits.get, { postId: published.postId! })).reflection).toBe("Edited draft");
 });

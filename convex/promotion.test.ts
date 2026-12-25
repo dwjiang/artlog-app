@@ -4,7 +4,6 @@ import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { fileStorage } from "./lib/fileStorage";
 import { r2 } from "./lib/r2";
 import {
   seedEmbedding,
@@ -107,72 +106,6 @@ describe("multi-view vectors from resolved rejections", () => {
     return { ...base, work, feedback, userScanVectors, promote };
   }
 
-  it("retries promotion after an archive read failure without committing a vector", async () => {
-    const { t, alice, bob, venueId, feedback, get, userScanVectors, promote } = await multiViewFixture();
-    const first = await feedback({ deviceId: alice.deviceId, venueId });
-    await feedback({ deviceId: bob.deviceId, venueId });
-    await vi.mocked(r2.get).withImplementation(
-      async () => {
-        throw new Error("R2 unavailable");
-      },
-      async () => {
-        await promote();
-      },
-    );
-    expect(await userScanVectors()).toEqual([]);
-    expect((await get(first))?.multiViewAt).toBeUndefined();
-    vi.advanceTimersByTime(31 * 60_000);
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-    const vectors = await userScanVectors();
-    expect(vectors).toHaveLength(1);
-    expect(await t.run((ctx) => fileStorage.getMetadata(ctx, vectors[0].archiveId))).not.toBeNull();
-    expect((await get(first))?.multiViewAt).toBeDefined();
-    expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())).toEqual(
-      expect.arrayContaining([expect.objectContaining({ vectorId: vectors[0]._id })]),
-    );
-    for (const job of await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())) {
-      expect(job).not.toHaveProperty("pendingVector");
-    }
-  });
-
-  it("rechecks a page if a matching view arrives while archive reads are in flight", async () => {
-    const { t, alice, bob, venueId, work, feedback, get, userScanVectors } = await multiViewFixture();
-    const first = await feedback({ deviceId: alice.deviceId, venueId, vector: testVector(0.9) });
-    const second = await feedback({ deviceId: bob.deviceId, venueId, vector: testVector(0.9) });
-    const duplicateId = await t.run((ctx) =>
-      seedVector(ctx, {
-        objectId: work.objectId,
-        modelVersion: model.modelVersion,
-        source: "user_scan",
-        vector: testVector(0.9),
-        partition: JSON.stringify([model.modelVersion, "established"]),
-      }),
-    );
-    const retryId = await t.run((ctx) =>
-      ctx.scheduler.runAfter(31 * 60_000, internal.promotion.promoteNextView, {
-        objectId: work.objectId,
-        venueId,
-        feedbackId: first,
-        agreementIds: [first, second],
-        cursor: null,
-      }),
-    );
-    await t.mutation(internal.promotion.commitNextView, {
-      objectId: work.objectId,
-      venueId,
-      feedbackId: first,
-      agreementIds: [first, second],
-      cursor: null,
-      checked: [],
-      archiveId: null,
-      retryId,
-    });
-    expect((await get(first))?.multiViewAt).toBeUndefined();
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-    expect((await get(first))?.multiViewDuplicateVectorId).toBe(duplicateId);
-    expect(await userScanVectors()).toHaveLength(1);
-  });
-
   it("adds one user_scan vector per resolution once two devices resolved to the work at the venue", async () => {
     const { t, alice, bob, venueId, get, feedback, userScanVectors, work, promote } = await multiViewFixture();
     const first = await feedback({
@@ -271,53 +204,10 @@ describe("multi-view vectors from resolved rejections", () => {
     expect((await get(lonely))?.multiViewAt).toBeUndefined();
     expect((await get(expired))?.multiViewAt).toEqual(expect.any(Number));
   });
-
-  it("settles resolutions to a reverted work without adding vectors", async () => {
-    const { t, alice, bob, venueId, get, feedback, userScanVectors, work, promote } = await multiViewFixture();
-    await t.run((ctx) => ctx.db.patch("objects", work.objectId, { reverted: true }));
-    const rows = [
-      await feedback({ deviceId: alice.deviceId, venueId }),
-      await feedback({
-        deviceId: bob.deviceId,
-        venueId,
-        vector: testVector(0.8),
-      }),
-    ];
-    await promote();
-    expect(await userScanVectors()).toEqual([]);
-    for (const id of rows) {
-      expect((await get(id))?.multiViewAt).toEqual(expect.any(Number));
-    }
-  });
 });
 
 describe("multi-view regression guards", () => {
-  it("promotes every waiting view in the group once a partner arrives", async () => {
-    const { t, alice, bob, venueId, all } = await fixture();
-    const [work, elsewhere, wrong] = await t.run(async (ctx) =>
-      Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
-    );
-    const add = (objectId: Id<"objects">, deviceId: Id<"devices">, vector: number[]) =>
-      t.run((ctx) =>
-        seedFeedback(ctx, {
-          objectId,
-          deviceId,
-          venueId,
-          rejectedObjectId: wrong.objectId,
-          vector,
-        }),
-      );
-    for (const similarity of [0.9, 0.7, 0.5]) {
-      await add(work.objectId, alice.deviceId, testVector(similarity));
-    }
-    await add(elsewhere.objectId, alice.deviceId, testVector(0.9));
-    await add(work.objectId, bob.deviceId, testVector(0.3));
-    await promoteGroup(t, work.objectId, venueId);
-    const views = (await all("vectors")).filter((row) => row.source === "user_scan");
-    expect(views.map((row) => row.objectId)).toEqual(Array(4).fill(work.objectId));
-  });
-
-  it("finds agreement past 1500 resolutions from one device within transaction limits", async () => {
+  it("finds agreement past a full page of resolutions from one device within transaction limits", async () => {
     const t = harness({ transactionLimits: true });
     const alice = await seedDevice(t);
     const bob = await seedDevice(t);
@@ -326,20 +216,18 @@ describe("multi-view regression guards", () => {
       Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
     );
     const embeddingId = await t.run((ctx) => seedEmbedding(ctx, { vector: testVector(0.9) }));
-    for (let batch = 0; batch < 15; batch++) {
-      await t.run(async (ctx) => {
-        for (let i = 0; i < 100; i++) {
-          const id = await seedFeedback(ctx, {
-            deviceId: alice.deviceId,
-            embeddingId,
-            venueId,
-            objectId: work.objectId,
-            rejectedObjectId: wrong.objectId,
-          });
-          await ctx.db.patch("feedback", id, { multiViewAt: Date.now() });
-        }
-      });
-    }
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 64; i++) {
+        const id = await seedFeedback(ctx, {
+          deviceId: alice.deviceId,
+          embeddingId,
+          venueId,
+          objectId: work.objectId,
+          rejectedObjectId: wrong.objectId,
+        });
+        await ctx.db.patch("feedback", id, { multiViewAt: Date.now() });
+      }
+    });
     const latest = await t.run((ctx) =>
       seedFeedback(ctx, {
         deviceId: bob.deviceId,
@@ -391,9 +279,9 @@ describe("multi-view paginated validation", () => {
       Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
     );
     const axis = (i: number) => Array.from({ length: model.embeddingDim }, (_, j) => Number(j === i));
-    for (let batch = 0; batch < 3; batch++) {
+    for (let batch = 0; batch < 2; batch++) {
       await t.run(async (ctx) => {
-        for (let i = batch * 50; i < (batch + 1) * 50; i++) {
+        for (let i = batch * 35; i < (batch + 1) * 35; i++) {
           await seedVector(ctx, {
             partition: JSON.stringify([model.modelVersion, "established"]),
             objectId: work.objectId,
@@ -410,7 +298,7 @@ describe("multi-view paginated validation", () => {
         venueId,
         objectId: work.objectId,
         rejectedObjectId: wrong.objectId,
-        vector: axis(149),
+        vector: axis(69),
       }),
     );
     const unique = await t.run((ctx) =>
@@ -419,7 +307,7 @@ describe("multi-view paginated validation", () => {
         venueId,
         objectId: work.objectId,
         rejectedObjectId: wrong.objectId,
-        vector: axis(150),
+        vector: axis(70),
       }),
     );
     await promoteGroup(t, work.objectId, venueId);

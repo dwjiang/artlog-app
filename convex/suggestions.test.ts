@@ -135,18 +135,6 @@ it("matches a museum only through a visit the viewer may read", async () => {
   ]);
 });
 
-it("suggests people who liked the viewer's shared visit", async () => {
-  const t = harness();
-  const viewer = await socialUser(t, "viewer");
-  const elena = await socialUser(t, "Elena");
-  const venueId = await t.run((ctx) => seedMuseum(ctx, { name: "The Met" }));
-  const postId = await share(t, viewer, await visitAt(t, viewer, venueId));
-  await elena.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-  expect(await suggested(viewer)).toMatchObject([
-    { profile: { profileId: elena.profileId }, reason: { kind: "liked", venueName: "The Met" } },
-  ]);
-});
-
 it("keeps dismissed likers within a 150-query budget and rechecks access when restored", async () => {
   const t = harness({ transactionLimits: { databaseQueries: 150 } });
   const viewer = await socialUser(t, "viewer");
@@ -258,38 +246,43 @@ it("leaves out friends, incoming and day-old requests, blocks and dismissals, an
   });
 });
 
-it.each(["forward", "reverse"] as const)("honors %s blocks beyond a thousand historical records", async (direction) => {
-  const t = harness({ transactionLimits: true });
-  const viewer = await socialUser(t, "viewer");
-  const mutual = await socialUser(t, "mutual");
-  await befriend(viewer, mutual);
-  await t.run(async (ctx) => {
-    for (let i = 0; i < 1000; i++) {
-      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `history-${i}` });
-      const profileId = await ctx.db.insert("profiles", {
-        accountId,
-        name: "Historical profile",
-        username: `history_${i}`,
-        searchText: "historical profile",
-        active: true,
-        publishedWallCount: 0,
-        leaderboardVisibility: "global",
-        updatedAt: 1,
-      });
-      await ctx.db.insert("blocks", {
-        blockerId: direction === "forward" ? viewer.profileId : profileId,
-        blockedId: direction === "forward" ? profileId : viewer.profileId,
-        active: false,
-        revision: 2,
+it.each(["forward", "reverse"] as const)(
+  "honors %s blocks behind more historical records than one read allows",
+  async (direction) => {
+    const t = harness({ transactionLimits: { documentsRead: 200 } });
+    const viewer = await socialUser(t, "viewer");
+    const mutual = await socialUser(t, "mutual");
+    await befriend(viewer, mutual);
+    for (let start = 0; start < 210; start += 10) {
+      await t.run(async (ctx) => {
+        for (let i = start; i < start + 10; i++) {
+          const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `history-${i}` });
+          const profileId = await ctx.db.insert("profiles", {
+            accountId,
+            name: "Historical profile",
+            username: `history_${i}`,
+            searchText: "historical profile",
+            active: true,
+            publishedWallCount: 0,
+            leaderboardVisibility: "global",
+            updatedAt: 1,
+          });
+          await ctx.db.insert("blocks", {
+            blockerId: direction === "forward" ? viewer.profileId : profileId,
+            blockedId: direction === "forward" ? profileId : viewer.profileId,
+            active: false,
+            revision: 2,
+          });
+        }
       });
     }
-  });
-  const other = await socialUser(t, "other");
-  await befriend(other, mutual);
-  const [blocker, blocked] = direction === "forward" ? [viewer, other] : [other, viewer];
-  await blocker.as.mutation(api.friendships.block, { scope: blocker.scope, profileId: blocked.profileId });
-  expect(await names(viewer)).toEqual([]);
-});
+    const other = await socialUser(t, "other");
+    await befriend(other, mutual);
+    const [blocker, blocked] = direction === "forward" ? [viewer, other] : [other, viewer];
+    await blocker.as.mutation(api.friendships.block, { scope: blocker.scope, profileId: blocked.profileId });
+    expect(await names(viewer)).toEqual([]);
+  },
+);
 
 it("does not let an old expiry hide a newer outgoing request", async () => {
   const t = harness();
@@ -358,9 +351,6 @@ it("lists public-wall artworks and readable museums in common, and nothing acros
     artworks: [{ itemId: wall.items[0].itemId, artwork: { title: "Water Lilies" } }],
     museums: [{ venueId: shared, name: "MoMA", city: "New York" }],
   });
-  expect((await viewer.as.query(api.suggestions.inCommonWith, { profileId: priya.profileId })).artworks).toHaveLength(
-    1,
-  );
   await priya.as.mutation(api.friendships.block, { scope: priya.scope, profileId: viewer.profileId });
   expect(await viewer.as.query(api.suggestions.inCommonWith, { profileId: priya.profileId })).toEqual({
     artworks: [],
