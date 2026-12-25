@@ -1102,7 +1102,7 @@ it("offers a retry for a scan the server keeps identifying online, and follows t
   }
 });
 
-it("follows a retried scan only while its result is in front", async () => {
+it("holds the save during a retry without blaming the details, and follows it only while its result is in front", async () => {
   const localId = "retried-then-left";
   await identifiedCapture(localId);
   results.set("scans:get", failedScan);
@@ -1111,6 +1111,8 @@ it("follows a retried scan only while its result is in front", async () => {
   const view = await render(result(localId));
   await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
   await waitFor(() => expect(retryPendingScan).toHaveBeenCalledWith(localId));
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeDisabled();
+  expect(screen.queryByText("Shorten these details to save this work.")).toBeNull();
   mockFocused = false;
   await view.rerender(result(localId));
   await act(async () => settle());
