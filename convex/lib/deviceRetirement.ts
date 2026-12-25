@@ -2,6 +2,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { findClaim } from "./ownership";
+import type { PurgeProgress } from "./validators";
 
 const AUTH_ACCOUNT_BATCH = 10;
 
@@ -16,7 +17,7 @@ export async function deleteAuthAccountBatch(ctx: MutationCtx, userId: Id<"users
 
 /**
  * Deleting data retires the phone's identity: the auth user and its sign-in records go, so the same device secret now
- * signs in as a new user, and nothing on the devices row leads back to a person. `accounts.purgeRetiredDevice` then
+ * signs in as a new user, and nothing on the devices row leads back to a person. `accounts.advancePurge` then
  * removes any remaining sign-in records, sessions, journal leftovers and contribution crops.
  */
 export async function retireDevice(ctx: MutationCtx, device: Doc<"devices">): Promise<void> {
@@ -42,9 +43,10 @@ export async function retireDevice(ctx: MutationCtx, device: Doc<"devices">): Pr
   if (push) await ctx.db.delete("pushTokens", push._id);
   const claim = await findClaim(ctx, device._id);
   if (claim) await ctx.db.delete("journalClaims", claim._id);
-  await ctx.scheduler.runAfter(0, internal.accounts.purgeRetiredDevice, {
-    deviceId: device._id,
-    userId,
-    phase: "sessions",
-  });
+  await startPurge(ctx, { kind: "device", deviceId: device._id, userId, phase: "sessions" });
+}
+
+export async function startPurge(ctx: MutationCtx, progress: PurgeProgress): Promise<void> {
+  const jobId = await ctx.db.insert("purgeJobs", { progress, updatedAt: Date.now() });
+  await ctx.scheduler.runAfter(0, internal.accounts.advancePurge, { jobId });
 }

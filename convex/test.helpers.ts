@@ -76,6 +76,14 @@ export async function removeSave(t: Harness, user: Pick<SignedIn, "as"> & { scop
   });
 }
 
+/** Points error reports at a fetch mock that returns 200, and hands back that mock. */
+export function stubSentry() {
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  const sentry = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", sentry);
+  return sentry;
+}
+
 // Runs the promotion pass a runner-up resolution queues for its work and venue. Needs fake timers.
 export async function promoteGroup(t: Harness, objectId: Id<"objects">, venueId: Id<"museums">): Promise<void> {
   await t.mutation(internal.promotion.findGroupAgreement, { objectId, venueId, cursor: null, witnesses: [] });

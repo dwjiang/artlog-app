@@ -10,7 +10,7 @@ import { requireAttestedWrite } from "./devices";
 import { internalMutation, mutation } from "./functions";
 import { revokeAppleAuthorization } from "./lib/appleRevocation";
 import { findDeviceForUser, requireAuthUserId, requireDevice } from "./lib/auth";
-import { deleteAuthAccountBatch, retireDevice } from "./lib/deviceRetirement";
+import { deleteAuthAccountBatch, retireDevice, startPurge } from "./lib/deviceRetirement";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import {
   deviceScope,
@@ -24,7 +24,7 @@ import {
 } from "./lib/ownership";
 import { deleteSavedRecognition } from "./lib/savedRecognition";
 import { clearAttributionBatch, purgeSaveMediaBatch, purgeSocialBatch } from "./lib/socialCleanup";
-import { accountProvider, devicePurgePhase, type PurgeProgress } from "./lib/validators";
+import { accountProvider, type PurgeProgress } from "./lib/validators";
 
 export const MAX_DEVICES = 20;
 const PURGE_BATCH = 50;
@@ -183,26 +183,10 @@ export const purgeJournal = internalMutation({
   returns: v.null(),
   handler: async (ctx, { accountId }) => {
     if (await ctx.db.get("accounts", accountId)) return null;
-    return startPurge(ctx, { kind: "account", accountId, phase: "social" });
+    await startPurge(ctx, { kind: "account", accountId, phase: "social" });
+    return null;
   },
 });
-
-export const purgeRetiredDevice = internalMutation({
-  args: {
-    deviceId: v.id("devices"),
-    userId: v.optional(v.id("users")),
-    phase: devicePurgePhase,
-    cursor: v.optional(v.string()),
-  },
-  returns: v.null(),
-  handler: (ctx, args) => startPurge(ctx, { kind: "device", ...args }),
-});
-
-async function startPurge(ctx: MutationCtx, progress: PurgeProgress): Promise<null> {
-  const jobId = await ctx.db.insert("purgeJobs", { progress, updatedAt: Date.now() });
-  await ctx.scheduler.runAfter(0, internal.accounts.advancePurge, { jobId });
-  return null;
-}
 
 export const advancePurge = internalMutation({
   args: { jobId: v.id("purgeJobs") },
@@ -221,7 +205,6 @@ export const advancePurge = internalMutation({
   },
 });
 
-// Runs one batch and returns where the purge continues, or null once nothing is left.
 async function purgeBatch(ctx: MutationCtx, progress: PurgeProgress): Promise<PurgeProgress | null> {
   if (progress.kind === "account") {
     const { accountId } = progress;
