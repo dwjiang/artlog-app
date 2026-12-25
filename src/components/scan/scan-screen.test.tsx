@@ -912,6 +912,18 @@ it("asks for another shutter press after a shutter failure, which holding steady
   expect(screen.queryByText("Move the camera to reframe, then hold steady.")).toBeNull();
 });
 
+it.each(["camera", "library"] as const)(
+  "tells how to restart the app when only that helps, after a %s capture",
+  async (source) => {
+    mockMessage = "Scanning got stuck.";
+    mockState = { phase: "retry", source, occupied: false, rearm: "restart" };
+    await render(<ScanScreen />);
+    await act(() => mockCameraProps.onStarted());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Scanning got stuck\./);
+    expect(screen.getByText("Close Artlog in the App Switcher, then open it again.")).toBeOnTheScreen();
+  },
+);
+
 it("offers both explicit actions after a failed import and keeps scanning paused", async () => {
   mockMessage = "Fit all corners";
   mockState = { phase: "retry", source: "library", occupied: false };

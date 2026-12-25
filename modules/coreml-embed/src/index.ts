@@ -12,7 +12,7 @@ export type CoremlEmbed = {
   readonly inputSize: number | null;
   readonly embeddingDim: number | null;
   readonly weightsSha256: string | null;
-  /** Loads the model if needed, without a prediction, and without holding up `embed` if it never finishes. */
+  /** Loads the model if needed, without a prediction. If it hangs inside Core ML, `embed` can hang as well. */
   loadAhead(): Promise<void>;
   /** Loads the model if needed and runs one prediction on a black image. */
   warmUp(): Promise<WarmUpResult>;

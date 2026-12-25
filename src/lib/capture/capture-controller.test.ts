@@ -427,6 +427,21 @@ describe("holding the phone still", () => {
     expect(keepStill(controller, 5200, 5200 + STEADY_CAPTURE_MS)).toMatchObject({ steady: true });
   });
 
+  it("shows a failure only a restart fixes and scans nothing by itself until the shutter is pressed", () => {
+    const controller = new CaptureController();
+    const attempt = keepStill(controller, 0, STEADY_CAPTURE_MS)!;
+    controller.fail(attempt, "Scanning got stuck", true);
+    controller.finish(attempt);
+    const stuck = { phase: "retry", occupied: false, message: "Scanning got stuck", rearm: "restart" };
+    expect(controller.getSnapshot()).toMatchObject(stuck);
+    keepStill(controller, STEADY_CAPTURE_MS + 100, 5000);
+    observe(controller, 5100, [], frame, { rotationRate: 0.5, upright: true });
+    expect(keepStill(controller, 5200, 9000, [shifted(0.1, 0.1)])).toBeUndefined();
+    expect(controller.getSnapshot()).toMatchObject(stuck);
+    expect(controller.begin("camera")).toBeDefined();
+    expect(controller.getSnapshot()).toMatchObject({ message: undefined, rearm: undefined });
+  });
+
   it("keeps capturing framed outlines while it waits for the phone to move", () => {
     const controller = new CaptureController();
     const attempt = keepStill(controller, 0, STEADY_CAPTURE_MS)!;

@@ -4,6 +4,7 @@ import { AccessibilityInfo } from "react-native";
 
 import { confidentScan, missScan, softScan } from "@/components/scan/result/__fixtures__/scan";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
+import { StuckLoadError } from "@/lib/embed/stuck-load";
 import { tagFailure } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
 import { handOffAnswer } from "@/lib/result/use-scan";
@@ -656,6 +657,36 @@ it.each([
   expect(hook.result.current.state).toMatchObject({ phase: "searching", occupied: false, message: undefined });
   expect(hook.result.current.presentation).toBeUndefined();
   expect(playErrorHaptic).not.toHaveBeenCalled();
+});
+
+describe("when the recognition model is stuck loading", () => {
+  const stuck = { phase: "retry", occupied: false, message: "Scanning got stuck.", rearm: "restart" };
+  beforeEach(() => mockPipeline.mockRejectedValue(new StuckLoadError()));
+
+  it.each([true, false])("says so after a camera capture, also one nobody asked for (%s)", async (steady) => {
+    const hook = await renderHook(useCapture);
+    await act(async () => {
+      const attempt = hook.result.current.controller.begin("camera", null, steady)!;
+      await hook.result.current.captureAutomatically(attempt, async () => ({ filePath: "/photo.jpg", turns: 0 }));
+    });
+    expect(hook.result.current.state).toMatchObject(stuck);
+    expect(playErrorHaptic).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(expect.any(StuckLoadError), "capture.process", expect.anything());
+  });
+
+  it("still says so after an import and a second one that is cancelled", async () => {
+    mockPicker.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///library.jpg" }] });
+    const hook = await renderHook(useCapture);
+    await act(async () => {
+      await hook.result.current.importPhoto();
+    });
+    expect(hook.result.current.state).toMatchObject({ ...stuck, source: "library" });
+    mockPicker.mockResolvedValueOnce({ canceled: true, assets: null });
+    await act(async () => {
+      await hook.result.current.importPhoto();
+    });
+    expect(hook.result.current.state).toMatchObject({ ...stuck, source: "library" });
+  });
 });
 
 it("hands the turn of a photo taken with the phone turned to the crop and the reveal", async () => {

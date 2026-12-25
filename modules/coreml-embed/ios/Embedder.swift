@@ -78,8 +78,9 @@ final class Embedder {
     self.init(modelURL: modelsDirectory.appendingPathComponent("\(manifest.modelName).mlmodelc"), manifest: manifest)
   }
 
-  /// Reads the model without holding the lock, so `embed` never waits for a load that hangs here. An `embed` that comes
-  /// meanwhile reads the model too; Core ML compiles a model once and gives both the result.
+  /// Reads the model without holding the lock. An `embed` that comes meanwhile reads the model too; Core ML compiles a
+  /// model once and gives both the result. A load that hangs inside Core ML can hold up that `embed` as well, so the
+  /// caller has to limit the wait.
   /// The first prediction after a load is no slower than later ones, so loading is all a scan needs done ahead.
   func loadAhead() throws {
     guard lock.withLock({ model == nil }) else { return }

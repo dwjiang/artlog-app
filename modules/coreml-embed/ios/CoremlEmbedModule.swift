@@ -25,7 +25,7 @@ public final class CoremlEmbedModule: Module {
   private let embedder = Result { try ModelBundle.embedder() }
   // Model loading and prediction must not occupy Expo's shared async queue (including SecureStore).
   private let inferenceQueue = DispatchQueue(label: "app.artlog.coreml-embed", qos: .userInitiated)
-  // Its own queue, so an early load that never returns does not block the scans behind it.
+  // Its own queue, so a scan does not line up behind an early load. Core ML itself can still make the scan wait for it.
   private let loadAheadQueue = DispatchQueue(label: "app.artlog.coreml-embed.load-ahead", qos: .userInitiated)
   private var memoryWarning: NSObjectProtocol?
 

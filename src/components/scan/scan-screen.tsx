@@ -147,11 +147,10 @@ export function ScanScreen() {
   const busy = !canStart(capture.state);
   const cameraActive = active && (searching || (phase === "capturing" && source === "camera"));
   const failedImport = phase === "retry" && source === "library";
-  const retryHint = failedImport
-    ? undefined
-    : rearm === "shutter"
-      ? "Reframe the artwork and tap the shutter."
-      : "Move the camera to reframe, then hold steady.";
+  let retryHint: string | undefined;
+  if (rearm === "restart") retryHint = "Close Artlog in the App Switcher, then open it again.";
+  else if (rearm === "shutter") retryHint = "Reframe the artwork and tap the shutter.";
+  else if (!failedImport) retryHint = "Move the camera to reframe, then hold steady.";
   const shutterDisabled = busy || !active || !cameraReady || (!!demoVideo && !demoTargeted);
   const viewfinderError = demoVideo === null ? "No sample video is loaded. You can import a photo." : cameraError;
   const { endResultTransition } = capture;

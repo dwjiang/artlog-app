@@ -9,6 +9,7 @@ import { AccessibilityInfo } from "react-native";
 import { getVisit } from "@/db/repos/visits";
 import { captureOwner, subscribeOwnerChange } from "@/lib/account/owner-store";
 import { connectionDiagnostics } from "@/lib/convex-connection";
+import { StuckLoadError } from "@/lib/embed/stuck-load";
 import { failureDetails, tagFailure } from "@/lib/failure-step";
 import { removeCameraTempFile } from "@/lib/files/camera-temp";
 import { shrinkLibraryPhoto } from "@/lib/files/kept-photos";
@@ -298,8 +299,14 @@ export function useCapture({
         setPresentation((value) =>
           value?.source === "library" ? { attempt, photoUri: value.photoUri, source: "library" } : undefined,
         );
-        if (!attempt.steady) playErrorHaptic();
-        controller.fail(attempt, isBackendError(error) ? failureCopy(errorMessage(error)) : failureMessage);
+        const needsRestart = error instanceof StuckLoadError;
+        if (needsRestart) failureMessage = "Scanning got stuck.";
+        if (!attempt.steady || needsRestart) playErrorHaptic();
+        controller.fail(
+          attempt,
+          isBackendError(error) ? failureCopy(errorMessage(error)) : failureMessage,
+          needsRestart,
+        );
       }
     } finally {
       // Successful captures move the file into Documents; every other exit leaves it here.
@@ -344,7 +351,7 @@ export function useCapture({
     // The controller's state at the press, not the render's, decides what a cancelled pick restores.
     const shown = controller.getSnapshot();
     const previous = shown.phase === "retry" && presentation?.source === "library" ? presentation : undefined;
-    const previousMessage = shown.message;
+    const { message: previousMessage, rearm: previousRearm } = shown;
     const attempt = controller.begin("library");
     if (!attempt) return;
     let position: { lat: number; lng: number } | undefined;
@@ -382,7 +389,7 @@ export function useCapture({
       }),
       previous
         ? () => {
-            controller.fail(attempt, previousMessage!);
+            controller.fail(attempt, previousMessage!, previousRearm === "restart");
             setPresentation({
               attempt,
               photoUri: previous.photoUri,

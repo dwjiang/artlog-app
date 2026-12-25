@@ -6,11 +6,10 @@ import model from "@/shared/model/model-version.json";
 
 import { getCoremlEmbed, type CoremlEmbed, type WarmUpResult } from "../../../modules/coreml-embed/src";
 import { beginLoadAhead, endLoadAhead } from "./load-ahead-marker";
-
-const LOAD_STALL_MS = 30_000;
+import { rejectIfStuck, STUCK_LOAD_MS } from "./stuck-load";
 
 export type ModelEmbedder = Embedder & {
-  /** Loads the model before a scan needs it, once per launch. Never rejects, and scans do not depend on it. */
+  /** Loads the model before a scan needs it, once per launch. Never rejects; `embed` gives up on one that hangs. */
   loadAhead(): Promise<void>;
   warmUp(): Promise<WarmUpResult>;
 };
@@ -24,6 +23,7 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
   let checked: CoremlEmbed | undefined;
   let warming: Promise<WarmUpResult> | undefined;
   let loadingAhead: Promise<void> | undefined;
+  let isLoadingAhead = false;
 
   function nativeModule(): CoremlEmbed {
     if (checked) return checked;
@@ -44,9 +44,11 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
     try {
       const coreml = nativeModule();
       if (!beginLoadAhead()) return;
+      isLoadingAhead = true;
       try {
-        await reportIfStalled(coreml.loadAhead(), "embedding.load_ahead_stalled", LOAD_STALL_MS);
+        await reportIfStalled(coreml.loadAhead(), "embedding.load_ahead_stalled", STUCK_LOAD_MS);
       } finally {
+        isLoadingAhead = false;
         endLoadAhead();
       }
     } catch (error) {
@@ -73,7 +75,8 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
       return warming;
     },
     async embed(cropUri) {
-      const values = await nativeModule().embed(filePath(cropUri));
+      const embedding = nativeModule().embed(filePath(cropUri));
+      const values = await (isLoadingAhead ? rejectIfStuck(embedding, () => isLoadingAhead) : embedding);
       if (values.length !== model.embeddingDim) {
         throw new Error(`The embedding has ${values.length} values, expected ${model.embeddingDim}`);
       }

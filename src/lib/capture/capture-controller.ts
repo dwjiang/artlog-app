@@ -33,11 +33,14 @@ export type CaptureAttempt = {
   source: CaptureInput["source"];
   quad: Quad | null;
   valid: boolean;
-  /** Started by holding the phone still; nobody asked for it, so it fails silently. */
+  /** Started by holding the phone still; nobody asked for it, so it fails silently unless only a restart helps. */
   steady: boolean;
 };
-/** What resumes automatic scanning after a camera failure: moving the failed corners, or the shutter (a shutter attempt has none). */
-export type Rearm = "reframe" | "shutter";
+/**
+ * What resumes automatic scanning after a camera failure: moving the failed corners, or the shutter (a shutter attempt
+ * has none). After any failure that only a restart of the app fixes, nothing else does.
+ */
+export type Rearm = "reframe" | "shutter" | "restart";
 export type CaptureState = {
   phase: CapturePhase;
   occupied: boolean;
@@ -165,9 +168,9 @@ export class CaptureController {
     this.advance(attempt, ["processing"], { phase: "revealing" });
   }
 
-  fail(attempt: CaptureAttempt, message: string) {
+  fail(attempt: CaptureAttempt, message: string, needsRestart = false) {
     if (!attempt.valid) return;
-    if (attempt.steady) {
+    if (attempt.steady && !needsRestart) {
       this.resetDetection();
       this.update({ phase: "searching", message: undefined, rearm: undefined });
       return;
@@ -175,11 +178,10 @@ export class CaptureController {
     this.failedQuad = attempt.quad;
     this.absentSince = undefined;
     this.resetDetection();
-    this.update({
-      phase: "retry",
-      message,
-      rearm: attempt.source === "camera" ? (attempt.quad ? "reframe" : "shutter") : undefined,
-    });
+    let rearm: Rearm | undefined;
+    if (needsRestart) rearm = "restart";
+    else if (attempt.source === "camera") rearm = attempt.quad ? "reframe" : "shutter";
+    this.update({ phase: "retry", message, rearm });
   }
 
   result(attempt: CaptureAttempt): boolean {
@@ -207,6 +209,7 @@ export class CaptureController {
     if (
       !this.active
       || !canDetect(this.state)
+      || this.state.rearm === "restart"
       || preview.width <= 0
       || preview.height <= 0
       || detection.width <= 0

@@ -1,8 +1,11 @@
+import { AppState, type AppStateStatus } from "react-native";
+
 import { reportError } from "@/lib/observability";
 import model from "@/shared/model/model-version.json";
 
 import type { CoremlEmbed } from "../../../modules/coreml-embed/src";
 import { createEmbedder } from "./embedder";
+import { STUCK_LOAD_MS, StuckLoadError } from "./stuck-load";
 
 const mockFiles = new Map<string, string>();
 const mockWrite = jest.fn((uri: string, text: string) => void mockFiles.set(uri, text));
@@ -144,10 +147,68 @@ describe("loading the model ahead", () => {
     expect(reportError).not.toHaveBeenCalled();
   });
 
-  it("never holds a scan back, not even when it does not return", async () => {
+  it("does not make a scan wait for it, not even when it does not return", async () => {
     const { native, embedder } = await launch(neverReturns);
     await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
     expect(native.embed).toHaveBeenCalledTimes(1);
+  });
+
+  describe("when Core ML holds the scan's own load behind it", () => {
+    let changeAppState: (state: AppStateStatus) => void;
+    beforeEach(() => {
+      const listeners = new Set<(state: AppStateStatus) => void>();
+      changeAppState = (state) => listeners.forEach((listener) => listener(state));
+      jest.spyOn(AppState, "addEventListener").mockImplementation((_, listener) => {
+        listeners.add(listener);
+        return { remove: () => listeners.delete(listener) };
+      });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    /** A scan whose native call ends only when the test ends it. */
+    async function scanBehind(loadAhead?: CoremlEmbed["loadAhead"]) {
+      const { native, embedder } = await launch(loadAhead);
+      let finish!: () => void;
+      const vector = Array.from({ length: model.embeddingDim }, () => 0);
+      jest.mocked(native.embed).mockReturnValue(new Promise((resolve) => (finish = () => resolve(vector))));
+      const ended = jest.fn();
+      void embedder.embed("file:///tmp/crop.jpg").then(
+        () => ended("embedded"),
+        (error: unknown) => ended(error),
+      );
+      return { ended, finish };
+    }
+
+    it("ends the scan after a while", async () => {
+      const { ended } = await scanBehind(neverReturns);
+      await jest.advanceTimersByTimeAsync(STUCK_LOAD_MS - 1);
+      expect(ended).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(ended).toHaveBeenCalledWith(expect.any(StuckLoadError));
+    });
+
+    it("starts the wait over after time in the background, because iOS pauses the load too", async () => {
+      const { ended } = await scanBehind(neverReturns);
+      await jest.advanceTimersByTimeAsync(STUCK_LOAD_MS - 1);
+      changeAppState("background");
+      await jest.advanceTimersByTimeAsync(10 * STUCK_LOAD_MS);
+      changeAppState("active");
+      await jest.advanceTimersByTimeAsync(STUCK_LOAD_MS - 1);
+      expect(ended).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(ended).toHaveBeenCalledWith(expect.any(StuckLoadError));
+    });
+
+    it("leaves a scan alone once the load has ended, however long the scan takes", async () => {
+      let endLoad!: () => void;
+      const { ended, finish } = await scanBehind(() => new Promise<void>((resolve) => (endLoad = resolve)));
+      endLoad();
+      await jest.advanceTimersByTimeAsync(10 * STUCK_LOAD_MS);
+      expect(ended).not.toHaveBeenCalled();
+      finish();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(ended).toHaveBeenCalledWith("embedded");
+    });
   });
 
   it("reports a failure once, does not repeat it in this launch, and leaves scans working", async () => {
