@@ -5,13 +5,9 @@ import type { ReactNode } from "react";
 import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
-<<<<<<< HEAD
+import { scrollViewHolding } from "@/components/scroll-view.testing";
 import { editArtworkPhoto } from "@/db/repos/artwork-album";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
-=======
-import { scrollViewHolding } from "@/components/scroll-view.testing";
-import { addArtworkPhoto, editArtworkPhoto } from "@/db/repos/artwork-album";
->>>>>>> 9d676f79 (fix(wall): keep a failed edit's message and retry in view while editing)
 import { insertSavedWork, getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
