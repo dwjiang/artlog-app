@@ -8,7 +8,6 @@ import { r2 } from "./lib/r2";
 import {
   seedEmbedding,
   seedArtworkWithObject,
-  seedContribution,
   seedDevice,
   seedFeedback,
   seedMuseum,
@@ -19,7 +18,7 @@ import {
 import { readVector } from "./lib/vectorStore";
 import { queueMultiView } from "./promotion";
 import { resetMultiView } from "./revert";
-import { harness, promoteGroup } from "./test.helpers";
+import { harness, promoteGroup, stubSentry } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -34,8 +33,7 @@ async function fixture() {
   const get = (id: Id<"feedback">) => t.run((ctx) => ctx.db.get("feedback", id));
   const all = <T extends "objects" | "artworks" | "vectors" | "placements" | "contributions">(table: T) =>
     t.run((ctx) => ctx.db.query(table).collect()) as Promise<Doc<T>[]>;
-  const seed = (overrides: Parameters<typeof seedContribution>[1]) => t.run((ctx) => seedContribution(ctx, overrides));
-  return { t, alice, bob, venueId, get, all, seed };
+  return { t, alice, bob, venueId, get, all };
 }
 
 async function seedResolution(
@@ -60,6 +58,27 @@ async function seedResolution(
     embeddingId: scan.embeddingId,
     resolution: { kind: "runner_up", objectId },
   });
+}
+
+async function groupFixture() {
+  const base = await fixture();
+  const carol = await seedDevice(base.t);
+  const [work, wrong] = await base.t.run(async (ctx) =>
+    Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
+  );
+  const add = (deviceId: Id<"devices">, vector: number[]) =>
+    base.t.run((ctx) =>
+      seedResolution(ctx, {
+        deviceId,
+        venueId: base.venueId,
+        objectId: work.objectId,
+        rejectedObjectId: wrong.objectId,
+        vector,
+      }),
+    );
+  const views = async () => (await base.all("vectors")).filter((row) => row.source === "user_scan");
+  const finish = () => base.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  return { ...base, carol, work, add, views, finish };
 }
 
 describe("multi-view vectors from resolved rejections", () => {
@@ -228,29 +247,16 @@ describe("multi-view regression guards", () => {
   });
 
   it("requeues a view whose witnesses were reloaded without its partners", async () => {
-    const { t, alice, bob, venueId, all } = await fixture();
-    const [work, wrong] = await t.run(async (ctx) =>
-      Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
-    );
-    const add = (deviceId: Id<"devices">, vector: number[]) =>
-      t.run((ctx) =>
-        seedResolution(ctx, {
-          deviceId,
-          venueId,
-          objectId: work.objectId,
-          rejectedObjectId: wrong.objectId,
-          vector,
-        }),
-      );
+    const { t, alice, bob, venueId, work, add, views, finish } = await groupFixture();
     await add(alice.deviceId, testVector(0.9));
     const second = await add(bob.deviceId, testVector(0.8));
     await promoteGroup(t, work.objectId, venueId);
     await t.mutation(internal.promotion.replaceWitnesses, { feedbackId: second, agreementIds: [] });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    await finish();
     expect(await t.run((ctx) => ctx.db.get("feedback", second))).toMatchObject({
       multiViewVectorId: expect.any(String),
     });
-    expect((await all("vectors")).filter((row) => row.source === "user_scan")).toHaveLength(2);
+    expect(await views()).toHaveLength(2);
   });
 });
 
@@ -306,22 +312,7 @@ describe("multi-view paginated validation", () => {
   });
 
   it("reloads witnesses when one is banned after agreement was found", async () => {
-    const { t, alice, bob, venueId, all } = await fixture();
-    const carol = await seedDevice(t);
-    const [work, wrong] = await t.run(async (ctx) =>
-      Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
-    );
-    const add = (deviceId: Id<"devices">, vector: number[]) =>
-      t.run((ctx) =>
-        seedResolution(ctx, {
-          deviceId,
-          venueId,
-          objectId: work.objectId,
-          rejectedObjectId: wrong.objectId,
-          vector,
-        }),
-      );
-    const views = async () => (await all("vectors")).filter((row) => row.source === "user_scan");
+    const { t, alice, bob, carol, venueId, work, add, views, finish } = await groupFixture();
     const first = await add(alice.deviceId, testVector(0.9));
     const second = await add(bob.deviceId, testVector(0.8));
     await t.run((ctx) => ctx.db.patch("devices", bob.deviceId, { banned: true }));
@@ -331,7 +322,7 @@ describe("multi-view paginated validation", () => {
       agreementIds: [first, second],
       cursor: null,
     });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    await finish();
     expect(await views()).toEqual([]);
     expect((await t.run((ctx) => ctx.db.get("feedback", first)))?.multiViewAt).toBeUndefined();
     await add(carol.deviceId, testVector(0.7));
@@ -344,27 +335,6 @@ describe("multi-view paginated validation", () => {
 });
 
 describe("multi-view chain lifecycle", () => {
-  async function groupFixture() {
-    const base = await fixture();
-    const carol = await seedDevice(base.t);
-    const [work, wrong] = await base.t.run(async (ctx) =>
-      Promise.all([seedArtworkWithObject(ctx), seedArtworkWithObject(ctx)]),
-    );
-    const add = (deviceId: Id<"devices">, vector: number[]) =>
-      base.t.run((ctx) =>
-        seedResolution(ctx, {
-          deviceId,
-          venueId: base.venueId,
-          objectId: work.objectId,
-          rejectedObjectId: wrong.objectId,
-          vector,
-        }),
-      );
-    const views = async () => (await base.all("vectors")).filter((row) => row.source === "user_scan");
-    const finish = () => base.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-    return { ...base, carol, work, add, views, finish };
-  }
-
   it("runs one chain per group when resolutions arrive together, rescanning for late arrivals", async () => {
     const { t, alice, bob, carol, add, views, finish } = await groupFixture();
     const queue = (id: Id<"feedback">) =>
@@ -471,9 +441,7 @@ describe("multi-view chain lifecycle", () => {
   });
 
   it("compares around a damaged existing view so the views resolved after it are still promoted", async () => {
-    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
-    vi.stubGlobal("fetch", sentry);
+    const sentry = stubSentry();
     const read = vi.mocked(r2.get).getMockImplementation()!;
     try {
       const { t, alice, bob, get, add, views, work, venueId } = await groupFixture();

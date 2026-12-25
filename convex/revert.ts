@@ -818,13 +818,14 @@ export const applyOptOut = internalMutation({
   },
 });
 
+const venueStepArgs = {
+  venueId: v.id("museums"),
+  optOutId: v.id("optOuts"),
+  cursor: cursorArg,
+  revision: v.number(),
+};
 export const revertVenueFeedback = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: cursorArg,
-    revision: v.number(),
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const target = { kind: "venue", venueId, optOutId } as const;
@@ -851,12 +852,7 @@ export const revertVenueFeedback = internalMutation({
 });
 
 export const revertVenueLinkedViews = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: cursorArg,
-    revision: v.number(),
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const target = { kind: "venue", venueId, optOutId } as const;
@@ -878,12 +874,7 @@ export const revertVenueLinkedViews = internalMutation({
 });
 
 export const revertVenueObjects = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: v.union(v.string(), v.null()),
-    revision: v.number(),
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const current = await rightsRevision(ctx, { kind: "venue", venueId, optOutId }, revision);

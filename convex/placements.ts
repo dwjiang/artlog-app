@@ -70,8 +70,6 @@ async function isValidEvidence(
   venueId: Id<"museums">,
   needsVector: boolean,
 ): Promise<boolean> {
-  const object = await ctx.db.get("objects", objectId);
-  if (!object || object.identityStatus !== "established") return false;
   if (scan.venueId !== venueId || scan.status !== "identified") return false;
   const device = await ctx.db.get("devices", scan.deviceId);
   if (!device || device.banned) return false;

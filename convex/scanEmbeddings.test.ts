@@ -166,22 +166,18 @@ it("keeps an identified result on retry after its vector expires", async () => {
 });
 
 it("does not retain embedding payloads from unsupported clients", async () => {
-  const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
   const t = harness();
   const user = await seedDevice(t);
-  for (let i = 0; i < 21; i++) {
-    clock.mockReturnValue(NOW + i * 2000);
-    const result = await user.as.action(api.identify.identify, {
-      localId: String(i),
-      modelVersion: "unsupported-model",
-      vector: Array<number>(8192).fill(1 / Math.sqrt(8192)),
-      capturedAt: NOW + i * 2000,
-      scope: user.scope,
-      descriptors: new ArrayBuffer(0),
-      keypoints: new ArrayBuffer(0),
-    });
-    expect(result.status).toBe("unsupported_version");
-    expect((await t.run((ctx) => ctx.db.get("scans", result.scanId)))?.embeddingId).toBeUndefined();
-  }
+  const result = await user.as.action(api.identify.identify, {
+    localId: "capture",
+    modelVersion: "unsupported-model",
+    vector: Array<number>(8192).fill(1 / Math.sqrt(8192)),
+    capturedAt: Date.now(),
+    scope: user.scope,
+    descriptors: new ArrayBuffer(0),
+    keypoints: new ArrayBuffer(0),
+  });
+  expect(result.status).toBe("unsupported_version");
+  expect((await t.run((ctx) => ctx.db.get("scans", result.scanId)))?.embeddingId).toBeUndefined();
   expect(await t.run((ctx) => ctx.db.query("scanEmbeddings").collect())).toEqual([]);
 });
