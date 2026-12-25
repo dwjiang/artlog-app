@@ -44,9 +44,6 @@ export async function beginRevert(ctx: MutationCtx, object: Doc<"objects">, reas
     thumbnailStorageId: undefined,
     ...(details?.thumbnailStorageId ? { imageRef: undefined } : {}),
   });
-  if (details?.thumbnailStorageId && (await fileStorage.getMetadata(ctx, details.thumbnailStorageId))) {
-    await fileStorage.delete(ctx, details.thumbnailStorageId);
-  }
   // Convex runs a scheduled mutation exactly once, so cleanup does not depend on the caller surviving.
   await ctx.scheduler.runAfter(0, internal.revert.cleanupObjectPage, { objectId: object._id });
 }
