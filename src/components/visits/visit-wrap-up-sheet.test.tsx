@@ -271,13 +271,14 @@ it("stays open when the note cannot be saved", async () => {
   expect(mockBack).not.toHaveBeenCalled();
 });
 
-it("explains a visit that is gone and clears the wrap-up on Done", async () => {
+it("explains a visit that is gone and clears the wrap-up once Done closes the sheet", async () => {
   mockVisits = [];
-  await render(<VisitWrapUpSheet />);
+  const view = await render(<VisitWrapUpSheet />);
   expect(screen.getByText("This visit is unavailable.")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Done" }));
-  expect(mockClearWrapUp).toHaveBeenCalledTimes(1);
   expect(mockBack).toHaveBeenCalledTimes(1);
+  await view.unmount();
+  expect(mockClearWrapUp).toHaveBeenCalledTimes(1);
 });
 
 it("clears the displayed wrap-up when the native sheet is swiped away", async () => {
@@ -295,16 +296,19 @@ describe("a typed note", () => {
     alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
 
-  it("makes Skip or a swipe ask before throwing the note away", async () => {
-    await render(<VisitWrapUpSheet />);
+  it("makes Skip or a swipe ask before throwing the note away, and keeps the review pending until it closes", async () => {
+    const view = await render(<VisitWrapUpSheet />);
     await fireEvent.changeText(screen.getByLabelText("Notes"), "The blue room.");
     await fireEvent.press(screen.getByRole("button", { name: "Skip" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
     await act(() => alertButton("Keep Editing").onPress?.());
     expect(mockBack).not.toHaveBeenCalled();
     expect(mockSaveNotes).not.toHaveBeenCalled();
+    expect(mockClearWrapUp).not.toHaveBeenCalled();
     await act(() => alertButton("Discard Edits").onPress?.());
     expect(mockBack).toHaveBeenCalledTimes(1);
+    await view.unmount();
+    expect(mockClearWrapUp).toHaveBeenCalledWith("device:test", "550e8400-e29b-41d4-a716-446655440000");
   });
 
   it.each([
