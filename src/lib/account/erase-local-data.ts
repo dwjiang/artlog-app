@@ -2,6 +2,7 @@ import { Directory, File, Paths } from "expo-file-system";
 
 import { deleteAllLocalData } from "@/db/repos/local-data";
 import { forgetDeviceIdentity } from "@/lib/device-identity";
+import { cropCacheDirectory } from "@/lib/files/camera-temp";
 import { PHOTO_FOLDERS } from "@/lib/files/photo-folders";
 import { clearImageCaches } from "@/lib/image-cache";
 import { startNewInstallation } from "@/lib/installation-storage";
@@ -45,9 +46,9 @@ export async function eraseLocalData(): Promise<void> {
   const beforeRotation = failures.length;
   await erase(() => initializeOwner(startNewInstallation()));
   await erase(deleteAllLocalData);
-  for (const folder of Object.values(PHOTO_FOLDERS)) {
+  const folders = Object.values(PHOTO_FOLDERS).map((folder) => new Directory(Paths.document, folder));
+  for (const directory of [...folders, cropCacheDirectory()]) {
     await erase(() => {
-      const directory = new Directory(Paths.document, folder);
       if (directory.exists) directory.delete();
     });
   }

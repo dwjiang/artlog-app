@@ -140,6 +140,17 @@ it("returns a retake for glare before extracting features", async () => {
   expect(deps.orb.extract).not.toHaveBeenCalled();
   expect(deps.identify).not.toHaveBeenCalled();
   expect(deps.store.enqueue).not.toHaveBeenCalled();
+  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
+});
+
+it.each([
+  ["its features fail", (deps: ReturnType<typeof dependencies>) => deps.orb.extract],
+  ["storing it fails", (deps: ReturnType<typeof dependencies>) => deps.store.enqueue],
+])("deletes the crop of a scan still on screen when %s", async (_case, stage) => {
+  const deps = dependencies();
+  stage(deps).mockRejectedValue(new Error("Disk full"));
+  await expect(runCapture(input, { ...deps, isCurrent: () => true }, options)).rejects.toThrow("Disk full");
+  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
 });
 
 const visitContext: VenueContext = {

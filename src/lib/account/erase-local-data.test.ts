@@ -22,7 +22,7 @@ jest.mock("./owner-store", () => ({
 jest.mock("@/db/repos/local-data", () => ({ deleteAllLocalData: () => mockDeleteRows() }));
 jest.mock("@/lib/image-cache", () => ({ clearImageCaches: () => mockClearImages() }));
 jest.mock("expo-file-system", () => ({
-  Paths: { document: "documents" },
+  Paths: { document: "documents", cache: "caches" },
   File: class {
     get exists() {
       return mockPendingErase;
@@ -36,8 +36,8 @@ jest.mock("expo-file-system", () => ({
   },
   Directory: class {
     name: string;
-    constructor(_parent: string, name: string) {
-      this.name = name;
+    constructor(parent: string, name: string) {
+      this.name = parent === "documents" ? name : `${parent}/${name}`;
     }
     get exists() {
       return mockExistingFolders.has(this.name);
@@ -64,9 +64,18 @@ beforeEach(() => {
 });
 
 it("retires the device identity and installation before erasing the journal, photos and caches", async () => {
+  mockExistingFolders.add("caches/crops");
   await eraseLocalData();
   expect(hasPendingErase()).toBe(false);
-  expect(mockSteps).toEqual(["forget", "rotate", "owner:install-b", "rows", "folder:photos", "images"]);
+  expect(mockSteps).toEqual([
+    "forget",
+    "rotate",
+    "owner:install-b",
+    "rows",
+    "folder:photos",
+    "folder:caches/crops",
+    "images",
+  ]);
 });
 
 it("leaves the installation rotated when erasing the journal fails", async () => {

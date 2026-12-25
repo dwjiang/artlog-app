@@ -18,8 +18,8 @@ type ReadCrop = { crop: PreparedPainting } & ({ vector: number[]; orb: OrbFeatur
 
 /**
  * Embeds every candidate crop and keeps the one `rank` picks, else the first. The other crops and the whole frame
- * become alternates, which the search tries too, and their files are deleted. The chosen crop's `features` come along
- * when they were read during ranking.
+ * become alternates, which the search tries too, and their files are deleted. A failure deletes every crop's file.
+ * The chosen crop's `features` come along when they were read during ranking.
  * Ranking waits for `ready`, such as the lookup of the venue it ranks at, outside its timeout.
  */
 export async function chooseCrop(
@@ -29,6 +29,7 @@ export async function chooseCrop(
   { timed = (_stage, task) => task(), ready }: { timed?: Timed; ready?: Promise<unknown> } = {},
 ): Promise<{ painting: PreparedPainting; vector: number[]; features?: OrbFeatures; alternates: AlternateCrop[] }> {
   let chosen = 0;
+  let kept: PreparedPainting | undefined;
   try {
     const vectors = await timed("embed", async () => {
       const embedded: number[][] = [];
@@ -49,8 +50,11 @@ export async function chooseCrop(
       if (__DEV__) console.debug("Crop choice", { candidates: vectors.length, chosen });
     }
     const painting = candidates[chosen];
-    if (crops.length === 1) return { painting, vector: vectors[chosen], alternates: [] };
-    return await timed("alternates", async () => {
+    if (crops.length === 1) {
+      kept = painting;
+      return { painting, vector: vectors[chosen], alternates: [] };
+    }
+    const choice = await timed("alternates", async () => {
       const read = await (reading ?? readFeatures(crops.slice(1), stages));
       const own = read.find(({ crop }) => crop === painting);
       return {
@@ -60,9 +64,11 @@ export async function chooseCrop(
         alternates: placeAlternates(painting, read),
       };
     });
+    kept = painting;
+    return choice;
   } finally {
     for (const crop of [...candidates, wholeFrame]) {
-      if (crop && crop !== candidates[chosen]) removeFileIfExists(crop.cropUri);
+      if (crop && crop !== kept) removeFileIfExists(crop.cropUri);
     }
   }
 }
