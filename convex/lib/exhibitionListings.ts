@@ -30,8 +30,8 @@ export const MAX_MUSEUM_CHARS = 40_000;
 
 const CHROME = /<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi;
 
-// Parsing a region takes many times its size in memory. Real museum pages measured up to 340,000 characters and 4,700
-// tags, closing tags included, so the rest of a longer region is left out.
+// Parsing a region takes many times its size in memory, so the rest of an extreme one is left out: the fullest of ten
+// real museum pages had 340,000 characters and 4,700 tags, closing tags included.
 const MAX_REGION_CHARS = 1_000_000;
 const MAX_REGION_TAGS = 40_000;
 
