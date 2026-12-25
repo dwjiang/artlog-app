@@ -47,6 +47,90 @@ it("obeys the first rules of a robots.txt far longer than crawlers need to read"
   expect(await read("/show")).toHaveProperty("response");
 });
 
+it("ignores the rule a long robots.txt is cut off in, since its start would forbid more", async () => {
+  const start = "User-agent: *\nDisallow: /members\n";
+  const cut = "\nDisallow: /";
+  const rules = `${start}${"#".repeat(500 * 1024 - start.length - cut.length)}${cut}private\n`;
+  const { follow } = politeClient({
+    userAgent: "artlog-bot/test",
+    sleep: async () => {},
+    reserveHost: async () => 0,
+    fetchImpl: async (url) => new Response(url.endsWith("/robots.txt") ? rules : "page"),
+  });
+  const read = (path: string) => follow(new URL(path, "https://museum.example"), "text/html", 1024, () => true);
+
+  expect(await read("/members")).toEqual({ reason: "robots" });
+  expect(await read("/show")).toHaveProperty("response");
+});
+
+describe("requests that take too long", () => {
+  /** Answers after an hour, unless the request is given up first. */
+  const late = (signal: AbortSignal) =>
+    new Promise<Response>((resolve, reject) => {
+      setTimeout(() => resolve(new Response("page")), 3_600_000);
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+  /** Answers at once with a body that sends a byte every `everyMs` and never ends. */
+  const unending = (signal: AbortSignal, everyMs: number) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(1));
+          const timer = setInterval(() => controller.enqueue(new Uint8Array(1)), everyMs);
+          signal.addEventListener("abort", () => {
+            clearInterval(timer);
+            controller.error(signal.reason);
+          });
+        },
+      }),
+    );
+  const slowSites: [string, (signal: AbortSignal) => Response | Promise<Response>][] = [
+    ["answers too late", late],
+    ["stops halfway", (signal) => unending(signal, 3_600_000)],
+    ["trickles", (signal) => unending(signal, 500)],
+  ];
+
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick", "setImmediate"] }));
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  // Convex's runtime ends the whole action when a request is aborted a second time, which Node ignores.
+  it.each(slowSites)("gives up once on a page that %s", async (_, answer) => {
+    const abort = jest.spyOn(AbortController.prototype, "abort");
+    const { follow } = politeClient({
+      userAgent: "artlog-bot/test",
+      reserveHost: async () => 0,
+      fetchImpl: async (url, { signal }) =>
+        url.endsWith("/robots.txt") ? new Response("", { status: 404 }) : answer(signal!),
+    });
+
+    const read = follow(new URL("https://museum.example/show"), "text/html", 1024, () => true).catch(
+      (error: unknown) => error,
+    );
+    await jest.advanceTimersByTimeAsync(15_000);
+
+    expect(await read).toMatchObject({ name: "AbortError" });
+    expect(abort.mock.contexts).toHaveLength(new Set(abort.mock.contexts).size);
+  });
+
+  it.each(slowSites)("treats a robots.txt that %s as unreadable", async (_, answer) => {
+    const abort = jest.spyOn(AbortController.prototype, "abort");
+    const { follow } = politeClient({
+      userAgent: "artlog-bot/test",
+      reserveHost: async () => 0,
+      fetchImpl: async (_url, { signal }) => answer(signal!),
+    });
+
+    const read = follow(new URL("https://museum.example/show"), "text/html", 1024, () => true);
+    await jest.advanceTimersByTimeAsync(15_000);
+
+    expect(await read).toEqual({ reason: "robots_unavailable" });
+    expect(abort.mock.contexts).toHaveLength(1);
+  });
+});
+
 describe("response bodies", () => {
   /** A site whose every page is `chunks` chunks of 100 bytes with no declared length, counting those it sent. */
   function streamed(chunks: number) {

@@ -48,6 +48,13 @@ async function readBody(response: Response, maxBytes: number, keepBytes: number)
   return body;
 }
 
+/** The rules of a robots.txt, without the one its first `ROBOTS_RULES_BYTES` cut short: its start would forbid more. */
+function wholeRules(body: Uint8Array): string {
+  const rules = new TextDecoder().decode(body);
+  if (body.byteLength < ROBOTS_RULES_BYTES) return rules;
+  return rules.slice(0, Math.max(rules.lastIndexOf("\n"), rules.lastIndexOf("\r")) + 1);
+}
+
 /**
  * Claims a host's request slot at `now`, or says how long until the current slot frees. A busy host never hands out a
  * future slot, so a reader that stops waiting leaves no reservation behind.
@@ -117,8 +124,9 @@ export function politeClient({
       return { status: response.status, headers: response.headers, body };
     } finally {
       clearTimeout(timer);
-      // Ends the download of a body left unread.
-      controller.abort();
+      // Ends the download of a body left unread. A timeout has already done so, and a second abort makes Convex's runtime
+      // stop the whole action.
+      if (!controller.signal.aborted) controller.abort();
     }
   }
 
@@ -135,7 +143,7 @@ export function politeClient({
       }
       if (response.status >= 200 && response.status < 300) {
         const html = response.headers.get("content-type")?.includes("text/html");
-        return robotsParser(url.href, html ? "" : new TextDecoder().decode(response.body));
+        return robotsParser(url.href, html ? "" : wholeRules(response.body));
       }
       if (response.status >= 400 && response.status < 500 && response.status !== 429) return robotsParser(url.href, "");
     } catch {
