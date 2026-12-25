@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from ..normalize import UNTITLED, clean
-from ..wikidata import sparql
+from ..wikidata import is_unknown_value, sparql
 from .fetch import write_json
 
 log = logging.getLogger(__name__)
@@ -336,11 +336,7 @@ def iter_records(bindings, *, owners, current_year=None):
     titles = defaultdict(set)
     artist_labels = defaultdict(lambda: defaultdict(set))
     for binding in bindings:
-        unknown_fields = {
-            key
-            for key, entry in binding.items()
-            if entry.get("type") == "bnode" or "/.well-known/genid/" in entry["value"]
-        }
+        unknown_fields = {key for key, entry in binding.items() if is_unknown_value(entry)}
         if qid(binding.get("artist", {}).get("value")) == ANONYMOUS_CREATOR_ID:
             unknown_fields.add("artist")
         if "artist" in unknown_fields:
