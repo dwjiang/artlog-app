@@ -6,6 +6,7 @@ import { confidentScan, missScan, softScan } from "@/components/scan/result/__fi
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
+import { handOffAnswer } from "@/lib/result/use-scan";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type {
@@ -27,6 +28,7 @@ jest.mock("@/lib/observability", () => ({
 jest.mock("@/db/repos/visits", () => ({
   getVisit: (...args: unknown[]) => mockVisit(...args),
 }));
+jest.mock("@/lib/result/use-scan", () => ({ handOffAnswer: jest.fn() }));
 const mockIdentify = jest.fn();
 const mockPush = jest.fn();
 const mockPipeline = jest.fn();
@@ -172,6 +174,8 @@ it.each([
   await act(() => hook.result.current.completeReveal(hook.result.current.presentation!.attempt));
   expect(mockPush).toHaveBeenCalledTimes(1);
   expect(playSuccessHaptic).toHaveBeenCalledTimes(successes);
+  expect(handOffAnswer).toHaveBeenCalledWith(response);
+  expect(jest.mocked(handOffAnswer).mock.invocationCallOrder[0]).toBeLessThan(mockPush.mock.invocationCallOrder[0]);
 });
 
 it("shows retake guidance without navigating", async () => {
@@ -464,6 +468,8 @@ it("holds the revealed artwork during slow recognition and navigates exactly onc
     pathname: "/result/[scanId]",
     params: { scanId: "local-offline" },
   });
+  // The queue sends it later; its result loads like any earlier scan's.
+  expect(handOffAnswer).not.toHaveBeenCalled();
   await hook.unmount();
   expect(mockRelease).toHaveBeenCalledTimes(1);
 });
