@@ -856,7 +856,7 @@ it("suggests mentions for the draft's private → public audience change", async
 it("saves only the note before posting and returns Home on success", async () => {
   mockPatchVisit.mockResolvedValue(undefined);
   mockSharing.draft = { ...mockSharing.draft!, audience: "friends" };
-  mockController.publish.mockResolvedValueOnce("failed").mockResolvedValueOnce("published");
+  mockController.publish.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await render(<VisitShareLayout />);
   expect(screen.getByLabelText("Notes")).toHaveTextContent("PRIVATE REFLECTION");
   expect(screen.queryByRole("button", { name: /Edit note|Save note/ })).toBeNull();
@@ -907,7 +907,7 @@ it("previews the refreshed note when the author includes it again after a confli
 });
 
 it("saves edits to the journal when the author leaves the note out of the post", async () => {
-  mockController.publish.mockResolvedValueOnce("published");
+  mockController.publish.mockResolvedValueOnce(true);
   const view = await render(<VisitShareLayout />);
   await fireEvent.changeText(screen.getByLabelText("Notes"), "Just for me.");
   await fireEvent.press(screen.getByRole("switch", { name: "Include visit note" }));
@@ -924,7 +924,7 @@ it("updates an already shared visit and posts a private visit without changing i
   mockVisit.visibility = "private";
   mockSharing.draft = { ...mockSharing.draft!, audience: "private" };
   mockSharing.acknowledged = { ...mockSharing.acknowledged!, status: "active", postId: "post" as never };
-  mockController.publish.mockResolvedValueOnce("published");
+  mockController.publish.mockResolvedValueOnce(true);
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Update" }));
   expect(mockPatchVisit).not.toHaveBeenCalled();
@@ -938,14 +938,14 @@ it("updates an already shared visit and posts a private visit without changing i
 });
 
 it("holds the Post slot with a busy indicator and disables Cancel until posting settles", async () => {
-  let settle!: (outcome: string) => void;
-  mockController.publish.mockReturnValueOnce(new Promise<string>((resolve) => (settle = resolve)));
+  let settle!: (posted: boolean) => void;
+  mockController.publish.mockReturnValueOnce(new Promise<boolean>((resolve) => (settle = resolve)));
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Post" }));
   expect(screen.getByRole("progressbar", { name: "Posting", busy: true })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await act(async () => settle("failed"));
+  await act(async () => settle(false));
   expect(screen.queryByRole("progressbar", { name: "Posting" })).toBeNull();
   expect(screen.getByRole("button", { name: "Post" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();

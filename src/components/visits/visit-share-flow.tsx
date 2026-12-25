@@ -214,7 +214,7 @@ async function publishVisit(
 ) {
   if (!notes) return false;
   const reviewed = notes.text().trim();
-  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds)) === "published";
+  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds));
 }
 export function VisitShareScreen() {
   const { sharing, visit, edit, edited } = useShareFlow();

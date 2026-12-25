@@ -73,10 +73,6 @@ export function useVisitSharing(visitLocalId: string, saveLocalIds: string[], in
     session.controller.connect();
     return () => session.controller.dispose();
   }, [session]);
-  const state = useSyncExternalStore(
-    session.controller.subscribe,
-    session.controller.getSnapshot,
-    session.controller.getSnapshot,
-  );
+  const state = useSyncExternalStore(session.controller.subscribe, session.controller.getSnapshot);
   return { ...state, controller: session.controller, token };
 }

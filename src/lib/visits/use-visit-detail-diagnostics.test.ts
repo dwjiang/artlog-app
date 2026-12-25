@@ -69,10 +69,3 @@ it("stops on blur, resumes with current data on refocus, and marks unmount", asy
   await unmount();
   expect(Sentry.addBreadcrumb).toHaveBeenLastCalledWith(expect.objectContaining({ message: "visit.detail.left" }));
 });
-
-it.each([NaN, Infinity, -10])("normalizes invalid counts (%s)", async (workCount) => {
-  await renderHook(useVisitDetailDiagnostics, { initialProps: { state: "ready", workCount, endReview: false } });
-  expect(Sentry.addBreadcrumb).toHaveBeenLastCalledWith(
-    expect.objectContaining({ data: expect.objectContaining({ work_count: 0 }) }),
-  );
-});

@@ -13,7 +13,7 @@ export type WallState<Wall> = {
   savingElsewhere?: boolean;
 };
 type State = WallState<OwnerWall>;
-type Session = {
+export type Session = {
   owner: string;
   scope?: string;
   token: string | null;
