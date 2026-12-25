@@ -19,6 +19,7 @@ import { photoSourceExists } from "@/lib/files/photo-transfer-needed";
 import { scanPreviewPath } from "@/lib/files/photos";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { isTransientError } from "@/lib/network-error";
+import { whenIdle } from "@/lib/when-idle";
 
 import { api } from "../../../convex/_generated/api";
 import { downloadCollectionPhoto, removePhotoFile, uploadCollectionPhoto } from "./photo-transfer";
@@ -54,7 +55,7 @@ export async function syncArtworkAlbums(
   const key = `albumSync:${context.owner}`;
   let since = Number((await getSetting(key)) ?? 0);
   let recovering = hasLegacyAlbumRecovery(context.owner);
-  while (isCurrent()) {
+  for (let page = 0; isCurrent(); page++) {
     const pending = recovering ? { photos: [], encounters: [] } : pendingAlbum(context.owner);
     const result = await convex.mutation(api.artworkAlbums.sync, {
       scope: context.scope,
@@ -62,6 +63,8 @@ export async function syncArtworkAlbums(
       photos: pending.photos.map(photoInput),
       encounters: pending.encounters.map(encounterInput),
     });
+    // As in the journal sync: let the open screens catch up with the last page first.
+    if (page > 0) await whenIdle();
     if (!isCurrent()) return;
     await upsertVisitsFromRemote(result.visits, context.owner);
     if (!isCurrent()) return;

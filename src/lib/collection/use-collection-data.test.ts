@@ -15,6 +15,7 @@ jest.mock("@/db/repos/artwork-album", () => ({
 }));
 jest.mock("@/db/repos/saved-works", () => ({
   listSavedWorks: () => "works",
+  listDeletedSaveIds: () => "deleted",
   softDeleteSavedWork: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock("@/db/repos/visits", () => ({ listVisits: () => "visits" }));
@@ -26,12 +27,12 @@ jest.mock("@/lib/journal/use-venue-metadata", () => ({
 }));
 
 beforeEach(() => {
-  for (const key of ["encounters", "photos", "works", "visits"]) {
+  for (const key of ["encounters", "photos", "works", "deleted", "visits"]) {
     mockReads[key] = { data: [], updatedAt: new Date() };
   }
 });
 
-it.each(["encounters", "photos"])("keeps collection counts pending until %s finish loading", async (key) => {
+it.each(["encounters", "photos", "deleted"])("keeps collection counts pending until %s finish loading", async (key) => {
   mockReads[key].updatedAt = undefined;
   const view = await renderHook(useCollectionData);
   expect(view.result.current.loading).toBe(true);
@@ -40,7 +41,7 @@ it.each(["encounters", "photos"])("keeps collection counts pending until %s fini
   expect(view.result.current.loading).toBe(false);
 });
 
-it.each(["encounters", "photos"])("ends loading and surfaces a failed %s read", async (key) => {
+it.each(["encounters", "photos", "deleted"])("ends loading and surfaces a failed %s read", async (key) => {
   const error = new Error("Local read failed");
   mockReads[key] = { data: [], error };
   const view = await renderHook(useCollectionData);
@@ -135,9 +136,11 @@ it("keeps a removed artwork hidden after Undo expires while the live query catch
     const secondView = await renderHook(useCollectionData);
     expect(secondView.result.current.works.map((row) => row.localId)).toEqual(["kept"]);
 
-    mockReads.works.data = [{ ...work, deletedAt: Date.now() }, kept];
+    mockReads.works.data = [kept];
+    mockReads.deleted.data = [{ owner: work.owner, localId: work.localId }];
     await view.rerender({});
     expect(view.result.current.works.map((row) => row.localId)).toEqual(["kept"]);
+    expect(view.result.current.hiddenIds).toEqual(["removed"]);
     expect(view.result.current.loading).toBe(false);
   } finally {
     jest.useRealTimers();

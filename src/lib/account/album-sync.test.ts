@@ -112,6 +112,20 @@ it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
   },
 );
 
+it("writes nothing when the account changes while an album page waits its turn", async () => {
+  let active = true;
+  const page = { photos: [], encounters: [], saves: [], visits: [], checkpoint: 1, hasMore: true };
+  const remotePhoto = { localId: "late", savedLocalId: "work", kind: "full", capturedAt: 1, updatedAt: 1 };
+  mockMutation.mockResolvedValueOnce(page).mockImplementationOnce(async () => {
+    setTimeout(() => (active = false), 0);
+    return { ...page, photos: [remotePhoto], checkpoint: 2, hasMore: false };
+  });
+  await syncArtworkAlbums(context, "token", () => active);
+  expect(mockMutation).toHaveBeenCalledTimes(2);
+  expect(findArtworkPhoto("late")).toBeUndefined();
+  expect(db.select().from(settings).get()?.value).toBe("1");
+});
+
 it("removes the files of deleted album photos unless a live row still uses them", async () => {
   await insertSavedWork({
     localId: "kept",

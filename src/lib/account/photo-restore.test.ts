@@ -274,6 +274,19 @@ it("discards every download in flight when the person signs out or switches acco
   expect(missing()).toHaveLength(60);
 });
 
+it("lets waiting work run before it stores a round, and stores nothing if that was a sign-out", async () => {
+  remoteWork("a");
+  let current = true;
+  mockDownload.mockImplementation(async (storageId) => {
+    setTimeout(() => (current = false), 0);
+    return `collection-photos/${storageId}.jpg`;
+  });
+  await restore(() => current);
+  expect(missing()).toEqual(["crop-a", "full-a"]);
+  expect(removed()).toEqual(["collection-photos/crop-a.jpg"]);
+  expect(onStored).not.toHaveBeenCalled();
+});
+
 it("leaves another account's pictures on this phone alone, even for the same artwork", async () => {
   const other = "account:other";
   remoteWork("same", 1, { owner: other });

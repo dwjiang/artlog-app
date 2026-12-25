@@ -6,6 +6,7 @@ import { getSetting, listSettings, removeSetting, setSetting } from "@/db/repos/
 import type { ArtworkPhoto } from "@/db/schema";
 import { reportError } from "@/lib/observability";
 import { getSaveToPhotos } from "@/lib/settings/save-to-photos";
+import { whenIdle } from "@/lib/when-idle";
 
 import { enqueuePhotoWork, originalFile } from "./photo-original";
 import { captureFileUri } from "./photos";
@@ -143,7 +144,7 @@ function yieldWhenBusy(): () => Promise<void> {
   let start = performance.now();
   return async () => {
     if (performance.now() - start < MAX_BLOCK_MS) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await whenIdle();
     start = performance.now();
   };
 }
