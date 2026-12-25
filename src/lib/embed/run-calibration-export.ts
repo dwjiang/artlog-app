@@ -27,8 +27,9 @@ export type CalibrationReport = {
 
 /**
  * Dev-only. Embeds the calibration paintings through the production letterbox and model, writes
- * `iphone-embeddings.json` and a report to the cache, and opens the share sheet so the file can be
- * committed as `scripts/data/calibration/iphone-embeddings.json` for the index build's drift check.
+ * `iphone-embeddings.json` and a report to the cache, and opens the share sheet. Not a source for the
+ * index build's drift-check reference: that one uses black-padded pixels from `scripts/model/benchmark`,
+ * while the production letterbox pads with the mean color.
  */
 export async function runCalibrationExport(
   onProgress?: (done: number, total: number) => void,
