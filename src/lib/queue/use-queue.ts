@@ -28,7 +28,7 @@ export function useQueue(): QueueState {
 }
 
 /** Runs the flushers once the anonymous session exists; identify and contribute reject callers before that. */
-export function useQueueFlusher(): void {
+export function QueueFlusher(): null {
   const generation = useOwnerGeneration();
   const { isAuthenticated } = useConvexAuth();
   useEffect(() => {
@@ -40,9 +40,5 @@ export function useQueueFlusher(): void {
       stopShares();
     };
   }, [isAuthenticated, generation]);
-}
-
-export function QueueFlusher(): null {
-  useQueueFlusher();
   return null;
 }

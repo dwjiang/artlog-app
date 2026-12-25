@@ -287,13 +287,8 @@ it("lets a pushed answer replace a check still in flight", async () => {
 });
 
 it("keeps a pushed answer over a saved one that loads later", async () => {
-  let loadCache!: (policy: AppPolicy) => void;
-  readCacheMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        loadCache = resolve;
-      }),
-  );
+  const { promise, resolve: loadCache } = Promise.withResolvers<AppPolicy>();
+  readCacheMock.mockReturnValue(promise);
   fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
   await pushPolicy({ ...supported("11"), off: ["guideStreaming"] });

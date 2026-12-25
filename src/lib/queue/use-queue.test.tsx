@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react-native";
+import { render } from "@testing-library/react-native";
 
 const mockAuth = { isAuthenticated: false };
 const mockStart = jest.fn();
@@ -16,7 +16,7 @@ jest.mock("@/lib/label/share-saved-label", () => ({
 }));
 
 // oxlint-disable-next-line import/first
-import { useQueueFlusher } from "./use-queue";
+import { QueueFlusher } from "./use-queue";
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -26,14 +26,14 @@ beforeEach(() => {
 });
 
 it("starts the scan and share flushers only once the session is authenticated and stops both on unmount", async () => {
-  const hook = await renderHook(useQueueFlusher);
+  const view = await render(<QueueFlusher />);
   expect(mockStart).not.toHaveBeenCalled();
   expect(mockStartShares).not.toHaveBeenCalled();
   mockAuth.isAuthenticated = true;
-  await hook.rerender(undefined);
+  await view.rerender(<QueueFlusher />);
   expect(mockStart).toHaveBeenCalledTimes(1);
   expect(mockStartShares).toHaveBeenCalledTimes(1);
-  await hook.unmount();
+  await view.unmount();
   expect(mockStop).toHaveBeenCalledTimes(1);
   expect(mockStopShares).toHaveBeenCalledTimes(1);
 });

@@ -47,7 +47,6 @@ export function useDeviceStatus(): { status: DeviceStatus; error?: Error; retry:
   };
 }
 
-/** True once the anonymous session is signed in and the device row exists, so `requireDevice` queries can run. */
 export function useDeviceReady(): boolean {
   return useDeviceStatus().status === "ready";
 }

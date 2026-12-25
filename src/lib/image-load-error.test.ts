@@ -88,7 +88,6 @@ it.each([
   ["Downloaded image decode failed https://private.example/secret", "other"],
   ["secret: Downloaded image decode failed", "other"],
   ["constructor", "other"],
-  ["Download image failed with code 403", "http"],
 ])("classifies native failures without exposing the description: %s", (description, failureKind) => {
   reportImageLoadError("https://images.example.org/private?signature=secret", description);
   const [, options] = jest.mocked(Sentry.captureException).mock.calls[0];

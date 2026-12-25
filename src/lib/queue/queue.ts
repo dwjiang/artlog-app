@@ -97,6 +97,11 @@ export const captureStore: CaptureStore = {
   },
 };
 
+async function clearLabel(localId: string, label: pending.PendingLabel, owner: string) {
+  await pending.clearPendingLabel(localId, label, owner);
+  if (label.labelPhotoPath) removeFile(captureFileUri(label.labelPhotoPath));
+}
+
 function makeFlusher() {
   const current = captureOwner();
   const { owner } = current;
@@ -108,12 +113,7 @@ function makeFlusher() {
     listPendingLabels: () => pending.listPendingLabels(owner),
     recordLabelFailure: (id, error, options) => pending.recordLabelFailure(id, error, options, owner),
     isFinalLabelError: (error) => isFinalLabelCode(errorMessage(error)),
-    clearPendingLabel: async (localId, label) => {
-      await pending.clearPendingLabel(localId, label, owner);
-      if (label.labelPhotoPath) {
-        removeFile(captureFileUri(label.labelPhotoPath));
-      }
-    },
+    clearPendingLabel: (id, label) => clearLabel(id, label, owner),
     markIdentifying: (id) => pending.markIdentifying(id, owner),
     recordResult: (id, response) => recordResult(id, response, owner),
     recordFailure: (id, error, options) => pending.recordAttemptFailure(id, error, options, owner),
@@ -165,15 +165,8 @@ export async function discardPendingLabel(localId: string): Promise<void> {
   const owner = getLocalOwner();
   const row = await pending.getPendingScan(localId, owner);
   if (!row) return;
-  await pending.clearPendingLabel(
-    localId,
-    {
-      labelPhotoPath: row.labelPhotoPath ?? undefined,
-      qrUrl: row.qrUrl ?? undefined,
-    },
-    owner,
-  );
-  if (row.labelPhotoPath) removeFile(captureFileUri(row.labelPhotoPath));
+  const label = { labelPhotoPath: row.labelPhotoPath ?? undefined, qrUrl: row.qrUrl ?? undefined };
+  await clearLabel(localId, label, owner);
 }
 
 /** Flushes now and retries on reconnect and on foreground; the flusher's own backoff covers failures in between. */
