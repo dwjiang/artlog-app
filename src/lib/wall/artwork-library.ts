@@ -1,8 +1,9 @@
 import type { SavedWork } from "@/db/schema";
 import { artworkYear } from "@/lib/collection/search";
-import { compareText, matchesSearch } from "@/lib/journal/query";
+import { matchesSearch } from "@/lib/journal/query";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { artistKey } from "@/shared/catalog/text";
+import { compareText } from "@/shared/compare-text";
 import { normalizeSearch } from "@/shared/journal/limits";
 
 export type ArtworkSort = "recent" | "title" | "artist";

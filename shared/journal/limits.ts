@@ -39,7 +39,7 @@ export function isTimeZone(value: string): boolean {
     return false;
   }
 }
-// Hermes takes a few hundred times longer to build a formatter than to use one, so a list of dates shares one per zone.
+// Hermes takes about 30 times longer to build a formatter than to use one, so a list of dates shares one per zone.
 // The zone has to be named: a formatter built without one would keep the phone's old zone after it travels.
 const dayFormats = new Map<string, Intl.DateTimeFormat>();
 const MAX_DAY_FORMATS = 32;
