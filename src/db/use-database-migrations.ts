@@ -33,9 +33,8 @@ export function useDatabaseMigrations(): MigrationState {
       try {
         const installationId = getInstallationId();
         applied = appliedMigrationCount(db);
-        await migrateDatabase(db, installationId, (next) => {
-          step = next;
-        });
+        step = "migrate";
+        await migrateDatabase(db);
         if (!active) return;
         step = "erase";
         if (hasPendingErase()) {

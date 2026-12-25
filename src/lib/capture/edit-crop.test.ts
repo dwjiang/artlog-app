@@ -1,5 +1,5 @@
 import { db } from "@/db/client";
-import { addArtworkPhoto } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { enqueuePendingScan, getPendingScan, markIdentified, recordAttemptFailure } from "@/db/repos/pending-scans";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { artworkPhotos, savedWorks, pendingScans, settings } from "@/db/schema";

@@ -69,7 +69,6 @@ beforeEach(() => {
   mockInstallationId = "test-installation";
   mockPendingErase = false;
   mockDb = createTestDatabase();
-  db.run(sql`ALTER TABLE savedWorks DROP COLUMN photoUpdatedAt`);
   db.run(sql`INSERT INTO savedWorks (owner, localId, savedAt, title, artist)
     VALUES ('device:test-installation', 'work', 1, 'Test painting', 'Test artist')`);
 });
@@ -111,9 +110,9 @@ it("finishes a failed account erase offline before reopening the journal, then p
   expect(db.select().from(savedWorks).get()?.title).toBe("New work");
 });
 
-it("keeps consumers behind the gate after a failed repair and recovers on relaunch without losing the collection", async () => {
+it("keeps consumers behind the gate after a failed launch and recovers on relaunch without losing the collection", async () => {
   const error = new Error("disk I/O error");
-  jest.spyOn(db, "run").mockImplementationOnce(() => {
+  jest.spyOn(db, "select").mockImplementationOnce(() => {
     throw error;
   });
   const view = await render(<App />);
@@ -122,7 +121,7 @@ it("keeps consumers behind the gate after a failed repair and recovers on relaun
   expect(screen.queryByText(/Photo timestamp:/)).toBeNull();
   expect(reportError).toHaveBeenCalledWith(error, "database.initialize", {
     data: {
-      step: "photo_timestamp",
+      step: "owner_setting",
       applied_migrations: bundledMigrationCount,
       bundled_migrations: bundledMigrationCount,
     },
