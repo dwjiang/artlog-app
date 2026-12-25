@@ -726,12 +726,28 @@ it("moves the artwork below aside when a new frame makes one taller, saving both
   expect(items[1].layout.y).toBeGreaterThan(below.layout.y);
 });
 
-it("shows the empty wall instead of a spinner while the account scope is still missing", async () => {
+it("offers to load the wall instead of a spinner or an empty wall while the account scope is still missing", async () => {
   switchOwner("account:a");
   await render(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
   expect(screen.queryByText("Opening your wall…")).toBeNull();
+  expect(screen.getByRole("header", { name: "Your wall hasn’t loaded yet." })).toBeOnTheScreen();
+  expect(screen.queryByText("Choose saved artworks for your public wall.")).toBeNull();
   expect(screen.getByRole("button", { name: "Load Wall" })).toBeOnTheScreen();
   expect(mockTransport.getMine).not.toHaveBeenCalled();
+});
+
+it("does not call the wall empty when its first read fails, and hangs the artworks after a retry", async () => {
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await render(<CollectionWall works={libraryWorks} />);
+  await fireEvent(await screen.findByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Your wall could not load. Check your connection and try again.");
+  expect(screen.queryByText("No artworks on your wall yet.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load wall" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("treats a missing profile on refresh as a state rather than an error", async () => {

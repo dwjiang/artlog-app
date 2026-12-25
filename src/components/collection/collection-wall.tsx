@@ -496,7 +496,7 @@ export function CollectionWallContent({
                   onArrange={arrange}
                   onSelect={select}
                 >
-                  {!count && (
+                  {!count && wall.draft && (
                     <View style={styles.empty}>
                       <Text variant="display" style={[styles.emptyTitle, { color: wallInk }]}>
                         No artworks on your wall yet.
@@ -504,21 +504,14 @@ export function CollectionWallContent({
                       <Text style={[styles.emptyCaption, { color: wallInk }]}>
                         {editing ? "Tap Add to hang your first artwork." : "Choose from your saved artworks."}
                       </Text>
-                      {!editing && wall.draft ? (
+                      {!editing && (
                         <GalleryButton
                           label="Add artworks"
                           variant="filled"
                           inverse={!isLightWall(color)}
                           onPress={edit}
                         />
-                      ) : !editing ? (
-                        <GalleryButton
-                          label="Load wall"
-                          onPress={() => {
-                            void wall.refresh();
-                          }}
-                        />
-                      ) : null}
+                      )}
                     </View>
                   )}
                 </WallGallery>
