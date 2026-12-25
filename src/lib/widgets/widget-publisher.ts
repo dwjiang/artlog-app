@@ -1,3 +1,5 @@
+import { whenIdle } from "@/lib/when-idle";
+
 import type { PreparedWidgetArtwork, WidgetArtwork, WidgetPhoto } from "./widget-collection";
 import { widgetPresentation, type WidgetPresentation } from "./widget-layout";
 import type { WidgetSettings } from "./widget-settings";
@@ -100,9 +102,7 @@ export function createWidgetPublisher(dependencies: {
       for (const artwork of ready) {
         entries.push(drawn.get(JSON.stringify(artwork)) ?? widgetPresentation(artwork, settings));
         if (performance.now() - sliceStart < DRAWING_SLICE_MS) continue;
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
+        await whenIdle();
         if (!current()) return;
         sliceStart = performance.now();
       }

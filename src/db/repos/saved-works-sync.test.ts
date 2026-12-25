@@ -1,3 +1,5 @@
+import { sql } from "drizzle-orm";
+
 import { db } from "@/db/client";
 import { artworkEncounters, artworkPhotos, savedWorks } from "@/db/schema";
 
@@ -37,6 +39,20 @@ it("imports metadata without a photo, then deduplicates a replay", async () => {
     syncedBy: "sibling",
   });
   expect(await repo.listUnsynced()).toEqual([]);
+});
+
+it("writes nothing for a save this phone already has, and still takes a changed one", async () => {
+  const crop = { ...remote, cropStorageId: "crop" as Id<"files">, cropPhotoLocalId: "source-photo", photoUpdatedAt: 1 };
+  const writes = () => db.get<{ count: number }>(sql`select total_changes() as count`).count;
+  await repo.upsertFromRemote([crop]);
+  await repo.updatePhotoTransfer("work", { cropPath: "crop.jpg" });
+  const before = writes();
+  await repo.upsertFromRemote([crop]);
+  expect(writes()).toBe(before);
+  expect(await repo.getSavedWork("work")).toMatchObject({ cropPath: "crop.jpg" });
+
+  await repo.upsertFromRemote([{ ...crop, photoUpdatedAt: 2 }]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ photoUpdatedAt: 2, cropPath: "crop.jpg" });
 });
 
 it("imports the crop source before its album photo is downloaded and clears a removed source", async () => {

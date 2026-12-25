@@ -99,7 +99,7 @@ it("publishes an authenticated museum download only when all chunks are complete
     ],
   });
   const ranked = rankEntries([testVector()], entries);
-  const result = recognizeEntries(
+  const result = await recognizeEntries(
     {
       modelVersion: model.modelVersion,
       venueId,
@@ -234,7 +234,7 @@ it("rejects incomplete, unverified, and nonmatching references during offline re
   });
   const ranked = rankEntries([testVector(-1)], entries);
   expect(
-    recognizeEntries(
+    await recognizeEntries(
       {
         modelVersion: model.modelVersion,
         ...encodeOrbFeatures(makeSyntheticPair({ seed: 123456, count: 120 }).query),

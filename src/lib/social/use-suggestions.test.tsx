@@ -23,8 +23,18 @@ jest.mock("convex/browser", () => ({
   },
 }));
 let mockPeople: Suggestion[];
+type Answer = { data?: { friendCount: number; people: Suggestion[] }; error?: Error; loading: boolean };
+// What the server says to someone it is asked about only when they have few friends, and to anyone.
+let mockFew: Answer;
+let mockAll: Answer;
+let mockAsked: { fewerThan?: number }[];
 jest.mock("./use-social-query", () => ({
-  useSocialQuery: () => ({ data: { friendCount: 1, people: mockPeople }, loading: false, refresh: jest.fn() }),
+  useSocialQuery: (_: unknown, args: { fewerThan?: number } | "skip") => {
+    if (args === "skip") return { loading: false };
+    // Each question once, however often the hook renders.
+    if (!mockAsked.some(({ fewerThan }) => fewerThan === args.fewerThan)) mockAsked.push(args);
+    return args.fewerThan ? mockFew : mockAll;
+  },
 }));
 
 const session = {
@@ -55,8 +65,65 @@ beforeEach(() => {
   jest.clearAllMocks();
   switchOwner("account:a", "scope-a");
   mockPeople = [person("maya"), person("priya")];
+  mockFew = { data: { friendCount: 1, people: mockPeople }, loading: false };
+  mockAll = { loading: true };
+  mockAsked = [];
   mockMutations["suggestions:dismiss"] = jest.fn().mockResolvedValue(null);
   mockMutations["suggestions:restore"] = jest.fn().mockResolvedValue(null);
+});
+
+it("asks for everyone only when someone with enough friends needs people, and never for someone with few", async () => {
+  const view = await renderHook(({ needed }: { needed: boolean }) => useSuggestions(session, { needed }), {
+    initialProps: { needed: true },
+  });
+  expect(view.result.current).toMatchObject({ people: mockPeople, fewFriends: true, loading: false });
+  expect(mockAsked).toEqual([{ fewerThan: 5 }]);
+
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  mockAsked = [];
+  await view.rerender({ needed: false });
+  expect(view.result.current).toMatchObject({ people: [], fewFriends: false, loading: true });
+  expect(mockAsked).toEqual([{ fewerThan: 5 }]);
+
+  await view.rerender({ needed: true });
+  expect(view.result.current).toMatchObject({ people: [], loading: true });
+  mockAll = { data: { friendCount: 12, people: mockPeople }, loading: false };
+  await view.rerender({ needed: true });
+  expect(view.result.current).toMatchObject({ people: mockPeople, fewFriends: false, loading: false });
+});
+
+it("keeps the people on screen after a fifth friend until everyone's answer, for the same viewer only", async () => {
+  const { result, rerender } = await renderHook(useHarness, { initialProps: session });
+  const shown = () => result.current.suggestions.people.map((p) => p.profile.name);
+  await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
+  const few = mockFew;
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  await rerender({ ...session });
+  expect(shown()).toEqual(["priya"]);
+  mockAll = { data: { friendCount: 5, people: [person("omar")] }, loading: false };
+  await rerender({ ...session });
+  expect(shown()).toEqual(["omar"]);
+
+  mockFew = few;
+  await rerender({ ...session });
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  mockAll = { error: new Error("offline"), loading: false };
+  await rerender({ ...session });
+  expect(shown()).toEqual([]);
+
+  mockFew = few;
+  await rerender({ ...session });
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  mockAll = { loading: true };
+  await rerender({ ...session, key: "b" });
+  expect(shown()).toEqual([]);
+});
+
+it("asks a server that does not know the limit yet for everyone", async () => {
+  mockFew = { error: new Error("ArgumentValidationError"), loading: false };
+  mockAll = { data: { friendCount: 1, people: mockPeople }, loading: false };
+  const { result } = await renderHook(() => useSuggestions(session, { needed: false }));
+  expect(result.current).toMatchObject({ people: mockPeople, fewFriends: true, loading: false });
 });
 
 it("resets dismissals when the viewer changes and ignores the old Undo action", async () => {

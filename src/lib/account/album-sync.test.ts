@@ -3,7 +3,7 @@ import * as Sentry from "@sentry/react-native";
 import { db } from "@/db/client";
 import { editArtworkPhoto, findArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { insertSavedWork } from "@/db/repos/saved-works";
-import { artworkPhotos, artworkEncounters, savedWorks, settings } from "@/db/schema";
+import { artworkPhotos, artworkEncounters, savedWorks, settings, visits } from "@/db/schema";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { syncArtworkAlbums } from "./album-sync";
@@ -111,6 +111,32 @@ it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
     expect(findArtworkPhoto("20")).toMatchObject({ storageId: null });
   },
 );
+
+it("writes nothing when the account changes while an album page waits its turn", async () => {
+  let active = true;
+  const page = { photos: [], encounters: [], saves: [], visits: [], checkpoint: 1, hasMore: true };
+  const remotePhoto = { localId: "late", savedLocalId: "work", kind: "full", capturedAt: 1, updatedAt: 1 };
+  const remoteVisit = {
+    _id: "remote-visit",
+    localId: "00000000-0000-4000-8000-000000000001",
+    venueId: "museum",
+    venueName: "Museum",
+    visibility: "public",
+    visitedOn: "2024-02-29",
+    timeZone: "UTC",
+    updatedAt: 1,
+    updatedBy: "device",
+  };
+  mockMutation.mockResolvedValueOnce(page).mockImplementationOnce(async () => {
+    setTimeout(() => (active = false), 0);
+    return { ...page, visits: [remoteVisit], photos: [remotePhoto], checkpoint: 2, hasMore: false };
+  });
+  await syncArtworkAlbums(context, "token", () => active);
+  expect(mockMutation).toHaveBeenCalledTimes(2);
+  expect(db.select().from(visits).all()).toEqual([]);
+  expect(findArtworkPhoto("late")).toBeUndefined();
+  expect(db.select().from(settings).get()?.value).toBe("1");
+});
 
 it("removes the files of deleted album photos unless a live row still uses them", async () => {
   await insertSavedWork({

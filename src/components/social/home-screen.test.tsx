@@ -5,6 +5,7 @@ import { ConvexError } from "convex/values";
 import type { PropsWithChildren } from "react";
 import { FlatList, Platform, StyleSheet } from "react-native";
 
+import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import { scrollViewHolding } from "@/components/scroll-view.testing";
 import { switchOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
@@ -531,6 +532,36 @@ it("opens Global when friends have no visits and keeps it when a friend posts la
   expect(screen.getByRole("button", { name: "Global", selected: true })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
   expect(screen.getByText("Friends museum")).toBeOnTheScreen();
+});
+
+it("asks for people to add to someone with enough friends only while their Friends feed is empty", async () => {
+  const empty = { page: [], cursor: null, isDone: true };
+  const maya = {
+    profile: {
+      profileId: "maya",
+      name: "Maya Chen",
+      username: "maya",
+      avatar: "klee",
+      relationship: { state: "none" },
+    },
+    reason: { kind: "museum", venueName: "MoMA" },
+  };
+  const asked = () => requests("suggestions:list");
+  await renderHome();
+  await deliver({ "suggestions:list:first": { friendCount: 5, people: [] } });
+  expect(asked()).toEqual([{ fewerThan: 5 }]);
+  await deliver({ "sharedVisits:listFeed:first": page("Friends museum") });
+  expect(asked()).toEqual([{ fewerThan: 5 }]);
+
+  await deliver({ "sharedVisits:listFeed:first": empty });
+  expect(asked()).toEqual([{ fewerThan: 5 }, {}]);
+  await deliver({ "suggestions:list:first": { friendCount: 5, people: [maya] } });
+  expect(screen.getByRole("button", { name: "View Maya Chen’s profile" })).toBeOnTheScreen();
+  await act(async () => void lastRefreshControl().onRefresh?.());
+  expect(asked()).toEqual([{ fewerThan: 5 }, {}]);
+
+  await deliver({ "sharedVisits:listFeed:first": page("Friends museum") });
+  expect(asked()).toEqual([{ fewerThan: 5 }]);
 });
 
 it("lands a newly signed-in account by its own Friends feed, not the feed chosen as a guest", async () => {

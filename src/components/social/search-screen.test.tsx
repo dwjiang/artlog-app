@@ -10,6 +10,7 @@ const mockRefresh = jest.fn();
 const mockMutation = jest.fn();
 const mockSettings = new Map<string, string>();
 let mockOffline = false;
+let mockFocused = true;
 let mockDeviceError: Error | undefined;
 const mockRetryDevice = jest.fn();
 let mockSession: { status: string; key: string; profileId?: string; token?: string; scope?: string };
@@ -35,6 +36,7 @@ jest.mock("expo-router", () => ({
   },
   useRouter: () => ({ push: mockPush }),
 }));
+jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("@/db/repos/settings", () => ({
   getSetting: async (key: string) => mockSettings.get(key),
   setSetting: async (key: string, value: string) => void mockSettings.set(key, value),
@@ -92,6 +94,7 @@ beforeEach(() => {
   mockSaved = new Map();
   mockSearchVenues.mockReset().mockResolvedValue([]);
   mockOffline = false;
+  mockFocused = true;
   mockDeviceError = undefined;
   mockRetryDevice.mockClear();
   mockSession = { status: "signed-out", key: "guest" };
@@ -534,6 +537,26 @@ it("suggests people to add, falling back to the newest profiles without the view
   expect(screen.getByRole("header", { name: "New on Artlog" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View Me’s profile" })).toBeNull();
   expect(screen.getByRole("button", { name: "View Monica Reyes’s profile" })).toBeOnTheScreen();
+});
+
+it("asks whom to suggest to someone with enough friends once its tab is opened, and then stays loaded", async () => {
+  mockSession = { status: "ready", key: "account", profileId: "me", token: "token", scope: "scope" };
+  mockResults["suggestions:list"] = { friendCount: 5, people: [] };
+  mockFocused = false;
+  const view = await render(<SearchScreen />);
+  expect(mockArgs).not.toHaveBeenCalledWith("suggestions:list", {});
+  expect(mockArgs).not.toHaveBeenCalledWith("profiles:discover", expect.anything());
+
+  mockFocused = true;
+  mockResults["suggestions:list"] = {
+    friendCount: 5,
+    people: [{ profile: monica, reason: { kind: "museum", venueName: "MoMA" } }],
+  };
+  await view.rerender(<SearchScreen />);
+  expect(screen.getByRole("header", { name: "Suggested" })).toBeOnTheScreen();
+  mockFocused = false;
+  await view.rerender(<SearchScreen />);
+  expect(screen.getByRole("header", { name: "Suggested" })).toBeOnTheScreen();
 });
 
 it("says how to search when there is nothing to show yet", async () => {
