@@ -7,6 +7,7 @@ import { fetch } from "expo/fetch";
 
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { convex } from "@/lib/convex-client";
+import { readText } from "@/lib/files/read-text";
 import { isOffline } from "@/lib/network-state";
 import model from "@/shared/model/model-version.json";
 import type { MuseumEntry, MuseumSummary, RankedEntry } from "@/shared/offline/types";
@@ -18,11 +19,9 @@ import { withoutPending, type LocalPackage, type MuseumDownload } from "./model"
 const SETTING = "museumDownloads";
 export const packageDirectory = (folder: string) => new Directory(Paths.document, "museum-downloads", folder);
 const partFile = (pack: LocalPackage, index: number) => new File(packageDirectory(pack.folder), `${index}.json`);
-const utf8 = new TextDecoder("utf-8", { fatal: true });
 /** Decodes only the vectors. ORB features fill most of a package, and only the entries that rank highest need theirs. */
 export async function readEntries(pack: LocalPackage, index: number): Promise<RankedEntry[]> {
-  // Not `text()`: Expo hands a string to JavaScript one character at a time, which takes several times longer.
-  const entries: RankedEntry[] = JSON.parse(utf8.decode(await partFile(pack, index).bytes()));
+  const entries: RankedEntry[] = JSON.parse(await readText(partFile(pack, index)));
   return entries.map((entry) => ({ ...entry, vectors: jsonToConvex(entry.vectors) as number[][] }));
 }
 export const decodeEntry = (entry: RankedEntry): MuseumEntry => jsonToConvex(entry) as unknown as MuseumEntry;
