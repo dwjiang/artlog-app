@@ -1,16 +1,12 @@
 import { Image } from "expo-image";
 import { View, type ViewProps } from "react-native";
-import Animated from "react-native-reanimated";
 
 import { Gallery } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+
+import { SpinView } from "../../modules/loading-motion/src";
 
 const arc = {
   uri: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M 12 2 A 10 10 0 1 1 2 12" fill="none" stroke="black" stroke-width="2.5" stroke-linecap="round"/></svg>')}`,
-};
-const rotation = {
-  from: { transform: [{ rotate: "0deg" }] },
-  to: { transform: [{ rotate: "360deg" }] },
 };
 
 export function LoadingRing({
@@ -23,7 +19,6 @@ export function LoadingRing({
   size?: number;
   color?: string;
 }) {
-  const reduced = useReducedMotion();
   const diameter = size;
   return (
     <View
@@ -49,22 +44,9 @@ export function LoadingRing({
             opacity: 0.14,
           }}
         />
-        <Animated.View
-          style={{
-            width: diameter,
-            height: diameter,
-            ...(reduced
-              ? {}
-              : {
-                  animationName: rotation,
-                  animationDuration: "900ms",
-                  animationTimingFunction: "linear",
-                  animationIterationCount: "infinite",
-                }),
-          }}
-        >
+        <SpinView style={{ width: diameter, height: diameter }}>
           <Image source={arc} tintColor={color} accessible={false} style={{ width: diameter, height: diameter }} />
-        </Animated.View>
+        </SpinView>
       </View>
     </View>
   );
