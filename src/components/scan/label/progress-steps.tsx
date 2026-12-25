@@ -57,6 +57,7 @@ export function ProgressSteps({ stage, qr }: { stage: LabelStage; qr: boolean })
           <View
             key={label}
             style={styles.row}
+            accessible
             accessibilityLabel={label}
             accessibilityState={{ checked: done, busy: active }}
           >
