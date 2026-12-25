@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { Alert, Text, type AlertButton } from "react-native";
@@ -25,6 +25,15 @@ jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
 
+function AddPhotosRoute() {
+  const { draftId, savedId } = useLocalSearchParams<{ draftId: string; savedId: string }>();
+  return (
+    <Text>
+      Add {draftId} to {savedId}
+    </Text>
+  );
+}
+
 const renderApp = (initialUrl = "/") =>
   renderRouter(
     {
@@ -33,7 +42,7 @@ const renderApp = (initialUrl = "/") =>
       "identify-artwork": IdentifyArtworkScreen,
       "saved/[savedId]": () => <Text>Combined artwork</Text>,
       "museum/[museumId]": () => <Text>Museum</Text>,
-      "add-photos": () => <Text>Add photos</Text>,
+      "add-photos": AddPhotosRoute,
     },
     { initialUrl },
   );
@@ -190,7 +199,8 @@ const leaveMidMerge = async (...leave: (() => void)[]) => {
 };
 const goBack = () => router.back();
 const openMuseum = () => router.push("/museum/met");
-const openAddPhotos = () => router.push({ pathname: "/add-photos", params: { savedId: "lilies" } });
+const openAddPhotos = () =>
+  router.push({ pathname: "/add-photos", params: { draftId: "saved:lilies", savedId: "lilies" } });
 
 it("leaves the screen in front alone when the person left the duplicate before the merge finished", async () => {
   const view = await leaveMidMerge(goBack, () => router.replace("/museum/met"));
@@ -228,6 +238,14 @@ it("goes back from the combined artwork past the pages of the duplicate it repla
     passed.push(view.getPathname());
   }
   expect(passed).toEqual(["/saved/lilies-earlier", "/museum/met", "/"]);
+});
+
+it.each([
+  ["the duplicate's page", [goBack, openAddPhotos]],
+  ["the collection", [goBack, () => router.replace("/"), openAddPhotos]],
+])("adds photos to the combined artwork from a form opened for the duplicate over %s", async (_, leave) => {
+  await leaveMidMerge(...leave);
+  expect(screen.getByText("Add saved:lilies to lilies-earlier")).toBeOnTheScreen();
 });
 
 it("stays on the artwork with an error when the merge fails", async () => {
