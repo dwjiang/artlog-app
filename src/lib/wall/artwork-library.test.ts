@@ -1,4 +1,5 @@
 import type { SavedWork } from "@/db/schema";
+import * as limits from "@/shared/journal/limits";
 
 import { canHangArtwork, libraryArtworks, sectionWorksByArtist } from "./artwork-library";
 
@@ -90,6 +91,15 @@ it("keeps one artist's works together in date order, then by title", () => {
     filed("Claude Monet", "undated-b", { title: "Bridge" }),
   ];
   expect(shelves(works, 2)).toEqual([[undefined, ["early", "late", "undated-b", "undated"]]]);
+});
+
+it("files an artist's name once, not on every comparison", () => {
+  const normalize = jest.spyOn(limits, "normalizeSearch");
+  const works = Array.from({ length: 100 }, (_, index) => filed("Claude Monet", `work-${index}`));
+  sectionWorksByArtist(works, 1);
+  // Each title is normalized once, and so is each word of the one name.
+  expect(normalize.mock.calls.length).toBeLessThan(2 * works.length);
+  normalize.mockRestore();
 });
 
 it("leaves headings out until the letter sections would fill their grid rows on average", () => {
