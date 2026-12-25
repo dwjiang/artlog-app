@@ -14,7 +14,6 @@ import { CatalogArtworkRow, type CatalogArtwork } from "./catalog-rows";
 
 const workId = (work: CatalogArtwork) => work.artworkId;
 
-/** Every catalog work matching a search, from Search's “See all”. */
 export function ArtworkResultsScreen({ query, onOpen }: { query: string; onOpen?: (work: CatalogArtwork) => void }) {
   const catalog = useCatalogReady();
   const results = useCursorPages(api.artworks.search, catalog.ready ? { query } : "skip", catalog.scope, workId);

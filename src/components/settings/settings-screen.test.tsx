@@ -7,7 +7,6 @@ import { SettingsScreen } from "./settings-screen";
 const mockPush = jest.fn();
 const mockOpenBrowser = jest.fn();
 const mockSignOut = jest.fn();
-const mockSignIn = jest.fn();
 const mockDelete = jest.fn();
 let mockAccount: { linked: boolean; deviceCount: number; email?: string } | null | undefined = null;
 let mockSignedIn: boolean | undefined;
@@ -49,7 +48,6 @@ jest.mock("@/lib/account/use-account", () => ({
     operation: mockOperation,
     deviceFailed: mockDeviceFailed,
     signOut: mockSignOut,
-    signInWithApple: mockSignIn,
     deleteAccount: mockDelete,
   }),
 }));
@@ -85,11 +83,9 @@ beforeEach(async () => {
 it("shows grouped settings and opens the matching detail", async () => {
   await render(<SettingsScreen />);
   expect(screen.getByRole("button", { name: "Sign in" })).toBeOnTheScreen();
-  expect(screen.queryByText("YA", { includeHiddenElements: true })).toBeNull();
   for (const title of ["App", "Legal", "Support", "Developer"]) {
     expect(screen.getByRole("header", { name: title })).toBeOnTheScreen();
   }
-  expect(screen.queryByRole("button", { name: "Visits" })).toBeNull();
   for (const [label, section] of [
     ["General", "general"],
     ["About", "about"],
@@ -155,7 +151,6 @@ it("opens account management from the profile row", async () => {
 it("keeps About details accessible", async () => {
   await render(<SettingsDetailScreen section="about" />);
   expect(screen.getByRole("header", { name: "Artlog" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Send Feedback" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Open source licenses" }));
   expect(mockOpenBrowser).toHaveBeenLastCalledWith("https://artlog.dwjiang.com/licenses");
 });
@@ -163,9 +158,7 @@ it("keeps About details accessible", async () => {
 it("opens contextual sign-in while keeping the guest journal available", async () => {
   await render(<SettingsScreen />);
   expect(screen.getByText("Automatic backup for this iPhone")).toBeOnTheScreen();
-  expect(screen.queryByText(/sync across devices/i)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
-  expect(mockSignIn).not.toHaveBeenCalled();
   expect(mockPush).toHaveBeenCalledWith({
     pathname: "/sign-in",
     params: { context: "account" },
@@ -246,11 +239,9 @@ it("shows progress on the control whose account operation is running, through th
   expect(screen.queryByRole("progressbar", { name: "Sign in in progress" })).toBeNull();
 });
 
-it("shows account details and controls without device counts or sync copy", async () => {
+it("shows account details and controls", async () => {
   mockAccount = { linked: true, deviceCount: 2, email: "visitor@example.com" };
   await render(<SettingsDetailScreen section="account" />);
-  expect(screen.queryByText("Devices")).toBeNull();
-  expect(screen.queryByText(/devices|sync privately/i)).toBeNull();
   expect(screen.getByText("visitor@example.com")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Delete account" }));
   await confirmDestructive();

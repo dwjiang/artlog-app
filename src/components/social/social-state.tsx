@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -28,6 +28,14 @@ export function StateScreen({ scrollEnabled, children }: { scrollEnabled?: boole
     >
       {children}
     </SafeAreaScrollView>
+  );
+}
+
+export function SocialStateScreen(props: ComponentProps<typeof SocialState>) {
+  return (
+    <StateScreen>
+      <SocialState {...props} />
+    </StateScreen>
   );
 }
 

@@ -7,7 +7,7 @@ import { ArtworkFrame } from "@/components/artwork/artwork-frame";
 import { ArtworkIdentity } from "@/components/artwork/artwork-identity";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
-import { SocialState, StateScreen } from "@/components/social/social-state";
+import { SocialStateScreen } from "@/components/social/social-state";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Gallery, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
@@ -33,11 +33,7 @@ export function MatchPreviewScreen({ previewId }: { previewId?: string }) {
   const [preview, setPreview] = useState(() => getMatchPreview(previewId));
   const chosen = useRef(false);
   if (!preview) {
-    return (
-      <StateScreen>
-        <SocialState title="This match is no longer open." action="Go back" onAction={() => router.back()} />
-      </StateScreen>
-    );
+    return <SocialStateScreen title="This match is no longer open." action="Go back" onAction={() => router.back()} />;
   }
   const { candidate, photoUri } = preview;
   return (

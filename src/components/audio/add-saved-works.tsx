@@ -113,7 +113,11 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
               borderColor: Gallery.softBorder,
             }}
           >
-            <ArtworkThumbnail uri={work.cropPath ? captureFileUri(work.cropPath) : undefined} title={work.title} />
+            <ArtworkThumbnail
+              uri={work.cropPath ? captureFileUri(work.cropPath) : undefined}
+              title={work.title}
+              size={44}
+            />
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 14, fontWeight: "600" }}>{work.title}</Text>
               <Text variant="metadata" themeColor="textSecondary">

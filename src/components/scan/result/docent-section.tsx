@@ -23,8 +23,7 @@ export const DOCENT_RETRY = "Try again";
 export type DocentSectionProps = {
   docent?: DocentSentence[];
   factSheet?: FactChip[];
-  /** Rendered above the prose only when the section shows anything. */
-  title?: string;
+  title: string;
   /** The backend's progress on this artwork's sentences; omitted where nothing is being written. */
   status?: DocentStatus;
   onRetry?: () => Promise<unknown>;
@@ -66,7 +65,6 @@ export function citeDocent(docent: DocentSentence[], factSheet: FactChip[] = [])
   return { sentences, sources };
 }
 
-/** Cited docent prose: one paragraph with numbered markers, then the numbered sources. */
 export function DocentSection({
   docent,
   factSheet,
@@ -95,16 +93,13 @@ export function DocentSection({
       setStalled(false);
       setAttempt((current) => current + 1);
     });
-  if (!docent?.length && !title && !writing && status !== "failed") return null;
   return (
-    <View style={[styles.section, title && GroupedPanel]}>
-      {title ? (
-        <ReportableHeading report={docent?.length ? report : undefined}>
-          <ThemedText variant="section" accessibilityRole="header">
-            {title}
-          </ThemedText>
-        </ReportableHeading>
-      ) : null}
+    <View style={[styles.section, GroupedPanel]}>
+      <ReportableHeading report={docent?.length ? report : undefined}>
+        <ThemedText variant="section" accessibilityRole="header">
+          {title}
+        </ThemedText>
+      </ReportableHeading>
       {docent?.length ? (
         <CitedParagraph {...citeDocent(docent, factSheet)} />
       ) : status === "failed" || (writing && stalled) ? (

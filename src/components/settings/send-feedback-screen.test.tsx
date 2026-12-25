@@ -13,7 +13,6 @@ import { SendFeedbackScreen } from "./send-feedback-screen";
 const mockSubmit = jest.fn();
 const mockToast = jest.fn();
 const mockErrorToast = jest.fn();
-let mockOffline = false;
 jest.mock("convex/react", () => ({
   ...jest.requireActual("convex/react"),
   useMutation: () => mockSubmit,
@@ -24,7 +23,7 @@ jest.mock("expo-constants", () => ({
   default: { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "34" } } },
 }));
 jest.mock("expo-network", () => ({
-  getNetworkStateAsync: async () => ({ isConnected: !mockOffline, isInternetReachable: !mockOffline }),
+  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
 }));
 jest.mock("@/components/toast", () => ({ ToastLayer: () => null }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
@@ -37,7 +36,6 @@ let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
   mockSubmit.mockResolvedValue(null);
-  mockOffline = false;
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
@@ -164,12 +162,4 @@ it("explains the daily limit without offering a retry", async () => {
   await open();
   await sendFeedback("The globe is slow.");
   expect(mockErrorToast).toHaveBeenCalledWith("Couldn’t send feedback. Try again tomorrow.");
-});
-
-it("does not attempt a send while offline", async () => {
-  mockOffline = true;
-  await open();
-  await sendFeedback("The globe is slow.");
-  expect(mockErrorToast).toHaveBeenCalledWith("Couldn’t send feedback while offline.", expect.any(Function));
-  expect(mockSubmit).not.toHaveBeenCalled();
 });

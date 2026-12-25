@@ -12,8 +12,6 @@ export const CONFIDENCE_LABELS: Partial<Record<ResultKind, string>> = {
   confident: "Match",
   soft: "Maybe",
   unidentified: "Unidentified",
-  unsupported: "Identification unavailable",
-  failed: "Identification failed",
 };
 // A confirmed card names the work from the owner's details, so its chip says where they came from.
 export const CONFIRMED_LABELS: Record<ConfirmedSource, string> = {
@@ -26,12 +24,11 @@ export const LINKED_DETAILS: Record<ConfirmedSource, string> = {
   manual: "from your details",
 };
 
-type Tone = "neutral" | "match" | "soft" | "failed";
+type Tone = "neutral" | "match" | "soft";
 const TONES: Partial<Record<ResultKind, Tone>> = {
   confident: "match",
   confirmed: "match",
   soft: "soft",
-  failed: "failed",
 };
 
 // The owner chose this work from the other matches, so the chip names their choice instead of a score.
@@ -42,20 +39,18 @@ export function ConfidenceChip({
   probability,
   source,
   picked = false,
-  style,
 }: {
   kind: ResultKind;
   probability?: number;
   source?: ConfirmedSource;
   picked?: boolean;
-  style?: StyleProp<ViewStyle>;
 }) {
-  if (picked) return <StatusChip label={PICKED_LABEL} tone="match" style={style} />;
+  if (picked) return <StatusChip label={PICKED_LABEL} tone="match" />;
   const label = kind === "confirmed" ? source && CONFIRMED_LABELS[source] : CONFIDENCE_LABELS[kind];
   if (!label) return null;
   const named = kind === "confident" || kind === "soft";
   const confidence = !named ? undefined : source ? LINKED_DETAILS[source] : formatConfidence(probability);
-  return <StatusChip label={label} detail={confidence} tone={TONES[kind]} style={style} />;
+  return <StatusChip label={label} detail={confidence} tone={TONES[kind]} />;
 }
 
 export function StatusChip({
@@ -69,14 +64,7 @@ export function StatusChip({
   tone?: Tone;
   style?: StyleProp<ViewStyle>;
 }) {
-  const textStyle =
-    tone === "match"
-      ? styles.matchText
-      : tone === "soft"
-        ? styles.softText
-        : tone === "failed"
-          ? styles.failed
-          : undefined;
+  const textStyle = tone === "match" ? styles.matchText : tone === "soft" ? styles.softText : undefined;
   return (
     <View
       accessible
@@ -111,6 +99,5 @@ const styles = StyleSheet.create({
   matchText: { color: Gallery.accent },
   soft: { backgroundColor: Gallery.pastels.butter.ground },
   softText: { color: Gallery.warning },
-  failed: { color: Gallery.destructive },
   confidence: { fontVariant: ["tabular-nums"] },
 });

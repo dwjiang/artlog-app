@@ -11,6 +11,7 @@ jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("expo-web-browser", () => ({
   openBrowserAsync: (url: string) => mockOpenBrowser(url),
 }));
+jest.mock("@/components/toast", () => ({ ToastLayer: () => null }));
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => mockActive }));
 jest.mock("@/lib/ui/toast", () => ({
   showErrorToast: (...args: unknown[]) => mockToast(...args),
@@ -53,7 +54,7 @@ beforeEach(() => {
 });
 
 it("counts the cited pages and lists each once, in citation order", async () => {
-  await render(<DocentSection docent={docent} factSheet={factSheet} />);
+  await render(<DocentSection title="About this work" docent={docent} factSheet={factSheet} />);
   await fireEvent.press(screen.getByRole("button", { name: "2 sources" }));
   expect(screen.getAllByText("Source text summarized")).toHaveLength(1);
   expect(screen.getByText("It entered the collection in 1959.")).toBeOnTheScreen();
@@ -77,6 +78,7 @@ it.each([
   const { sourceLabel, licence, licenceUrl } = source;
   await render(
     <DocentSection
+      title="About this work"
       docent={[{ sentence: "Monet painted it at Giverny.", factIds: ["f1"] }]}
       factSheet={[{ id: "f1", ...source }]}
     />,
@@ -96,6 +98,7 @@ it("marks only the last sentence of each run that rests on the same pages", asyn
   const sentences = ["One.", "Two.", "Three.", "Four."];
   await render(
     <DocentSection
+      title="About this work"
       docent={[
         { sentence: "One.", factIds: ["f2"] },
         { sentence: "Two.", factIds: ["f3"] },
@@ -117,13 +120,6 @@ it("marks only the last sentence of each run that rests on the same pages", asyn
     .map((marker) => marker.props.children);
   expect(markers).toEqual([1, 2, 1]);
   expect(screen.getAllByRole("link").map((link) => link.props.accessibilityLabel)).toEqual(["Test Museum", "Wikidata"]);
-});
-
-it("renders nothing without sentences", async () => {
-  const empty = await render(<DocentSection docent={[]} factSheet={factSheet} />);
-  expect(empty.toJSON()).toBeNull();
-  const pending = await render(<DocentSection />);
-  expect(pending.toJSON()).toBeNull();
 });
 
 describe("while the backend is still writing", () => {
@@ -228,7 +224,7 @@ describe("after a failed run", () => {
 
 it("keeps the source visible and explains a browser failure", async () => {
   mockOpenBrowser.mockRejectedValueOnce(new Error("Unavailable"));
-  await render(<DocentSection docent={docent} factSheet={factSheet} />);
+  await render(<DocentSection title="About this work" docent={docent} factSheet={factSheet} />);
   await fireEvent.press(screen.getByRole("button", { name: "2 sources" }));
   await fireEvent.press(screen.getByRole("link", { name: "Test Museum" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn’t open this source\./);

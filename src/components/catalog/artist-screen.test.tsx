@@ -74,7 +74,6 @@ it("shows the artist's work count, your saves of their work, then their catalog 
   expect(screen.getByRole("button", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Stacks of Wheat, 1890–91 · Art Institute of Chicago" }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/catalog/[artworkId]", params: { artworkId: "wheat" } });
-  // A catalog work you saved opens your copy.
   await fireEvent.press(screen.getByRole("button", { name: "Water Lilies, 1906, Saved" }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/saved/[savedId]", params: { savedId: "save-1" } });
   await fireEvent.press(screen.getByRole("button", { name: "More works" }));

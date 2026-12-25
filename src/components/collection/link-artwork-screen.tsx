@@ -10,7 +10,7 @@ import { ListRow } from "@/components/list-row";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { SearchField } from "@/components/search-field";
-import { SocialState, StateScreen } from "@/components/social/social-state";
+import { SocialState, SocialStateScreen } from "@/components/social/social-state";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { linkArtworkVisits, linkArtworksVisit, selectArtworkEncounters } from "@/db/repos/artwork-album";
@@ -55,14 +55,12 @@ export function LinkArtworkScreen() {
 
 function LinkUnavailable() {
   return (
-    <StateScreen>
-      <SocialState
-        title="Link unavailable."
-        detail="Open an artwork or visit before linking."
-        action="Go back"
-        onAction={() => router.back()}
-      />
-    </StateScreen>
+    <SocialStateScreen
+      title="Link unavailable."
+      detail="Open an artwork or visit before linking."
+      action="Go back"
+      onAction={() => router.back()}
+    />
   );
 }
 
