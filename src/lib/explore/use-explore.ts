@@ -188,7 +188,8 @@ function useNeighborCatalog(home: string | undefined, fix: Coordinate | undefine
   const key = JSON.stringify([home, fresh]);
   const [held, setHeld] = useState<{ home: string; key: string; catalog: Catalog }>();
   if (home && fresh && held?.key !== key) setHeld({ home, key, catalog: fresh });
-  return { ...result, data: fresh ?? (held && held.home === home ? held.catalog : undefined) };
+  // `fresh` is a new object on every render, and Explore rebuilds its lists whenever this one changes.
+  return { ...result, data: held && held.home === home ? held.catalog : undefined };
 }
 
 /**
