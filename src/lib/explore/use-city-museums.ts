@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { useBatchedSocialQuery, useSocialQuery } from "@/lib/social/use-social-query";
 import { refreshVenueTableInBackground } from "@/lib/venue/refresh";
@@ -46,6 +47,9 @@ function useListedMuseums(read: TableRead | undefined) {
   };
 }
 
+const sameMuseums = (a: RegionMuseum[], b: RegionMuseum[]) =>
+  a.length === b.length && a.every((museum, index) => museum === b[index]);
+
 /** The museums the phone's table lists in the city's region, once the server has said which of them Explore may show. */
 export function useCityMuseums(cityId: string | undefined) {
   const [reads, setReads] = useState<{ shown: TableRead; newer?: TableRead }>();
@@ -83,5 +87,14 @@ export function useCityMuseums(cityId: string | undefined) {
     // Once for each version, so a refresh that fails waits for the next launch or the next time a region opens.
     if (behind !== undefined) refreshVenueTableInBackground({ behind: true });
   }, [behind]);
-  return shown;
+  // When the open table becomes too old for one answer, every museum is checked again. The last list stays for that check
+  // alone: a museum hidden in the meantime goes with its answer, and a failure or another account ends it. Another city
+  // starts from no table, and so from an empty list.
+  const owner = useLocalOwner();
+  const [kept, setKept] = useState<{ owner: string; museums: RegionMuseum[] }>();
+  const { answered, error, museums } = shown;
+  const ended = kept?.owner !== owner || !!error;
+  if (answered && (ended || !sameMuseums(kept.museums, museums))) setKept({ owner, museums });
+  if (!answered && kept && ended) setKept(undefined);
+  return kept ? { ...shown, museums: kept.museums } : shown;
 }

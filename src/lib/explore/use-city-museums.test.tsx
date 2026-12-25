@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react-native";
 
+import { switchOwner } from "@/lib/account/owner-store";
 import type { RegionMuseum } from "@/lib/venue/venue-db";
 
 import { useCityMuseums } from "./use-city-museums";
@@ -24,7 +25,7 @@ jest.mock("@/lib/social/use-query-refresh", () => ({
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 // The server's live answers: what each table version gets wrong, and the museums it lists when asked by ID.
 let mockUnlisted: Record<number, string[] | null | Error>;
-let mockListed: ((id: string) => boolean) | undefined;
+let mockListed: ((id: string) => boolean) | Error | undefined;
 let mockAsked: Request["args"][];
 jest.mock("convex/react", () => ({
   useQueries: (requests: Record<string, Request>) => {
@@ -33,7 +34,11 @@ jest.mock("convex/react", () => ({
     return Object.fromEntries(
       Object.entries(requests).map(([key, { args }]) => [
         key,
-        args.museumIds ? mockListed && args.museumIds.filter(mockListed) : mockUnlisted[args.since!],
+        !args.museumIds
+          ? mockUnlisted[args.since!]
+          : typeof mockListed === "function"
+            ? args.museumIds.filter(mockListed)
+            : mockListed,
       ]),
     );
   },
@@ -103,6 +108,7 @@ beforeEach(() => {
   mockListed = () => true;
   mockAsked = [];
   mockRefreshTable.mockClear();
+  switchOwner("account:a", "scope-a");
 });
 
 it("asks once which of a country's museums to leave out, and by ID only about those the journal wrote", async () => {
@@ -167,6 +173,62 @@ it("keeps the list, still live, while its table is refreshed and until the serve
   expect(city.shown()).toEqual(ids(249, [5]));
   expect(await city.asked()).toEqual([{ region: ITALY, since: 9 }]);
   expect(city.shortest()).toBe(248);
+});
+
+describe("when the open table becomes too old for one answer", () => {
+  async function openThenOutdate() {
+    const city = await openCity();
+    city.shortest();
+    mockUnlisted = { 7: null };
+    mockListed = undefined;
+    await city.answer();
+    expect((await city.asked()).filter((args) => args.museumIds)).toHaveLength(3);
+    return city;
+  }
+
+  it("keeps the list, 250 museums throughout, until the server has checked every one", async () => {
+    const city = await openThenOutdate();
+    expect(city.shown()).toEqual(ids(250));
+    mockListed = () => true;
+    await city.answer();
+    expect(city.shown()).toEqual(ids(250));
+    expect(city.shortest()).toBe(250);
+  });
+
+  it("takes off a museum hidden at that moment once the server has checked every one", async () => {
+    const city = await openThenOutdate();
+    mockListed = (id) => id !== "m5";
+    await city.answer();
+    expect(city.shown()).toEqual(ids(250, [5]));
+    mockListed = undefined;
+    await city.changeTable(museums(250, { tableVersion: 8 }));
+    expect(city.shown()).toEqual(ids(250, [5]));
+  });
+
+  it("drops the list when that check fails, or the city or account changes before it is done", async () => {
+    let city = await openThenOutdate();
+    mockListed = new Error("server error");
+    await city.answer();
+    expect(city.shown()).toEqual([]);
+    mockListed = undefined;
+    await city.answer();
+    expect(city.shown()).toEqual([]);
+
+    mockUnlisted = { 7: [] };
+    city = await openThenOutdate();
+    await act(async () => switchOwner("account:b", "scope-b"));
+    expect(city.shown()).toEqual([]);
+    await act(async () => switchOwner("account:a", "scope-a"));
+    expect(city.shown()).toEqual([]);
+
+    mockUnlisted = { 7: [] };
+    city = await openThenOutdate();
+    mockTables["country:MC"] = [museum(900, { region: "country:MC" })];
+    await city.moveTo("country:MC");
+    expect(city.shown()).toEqual([]);
+    await city.moveTo(ITALY);
+    expect(city.shown()).toEqual([]);
+  });
 });
 
 it("keeps the list while the server checks a museum the visit sync wrote, and leaves out one it had hidden", async () => {
