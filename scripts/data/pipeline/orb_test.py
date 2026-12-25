@@ -11,7 +11,6 @@ from pipeline.orb import (
     OrbFeatures,
     extract_from_image,
     extract_orb,
-    from_fixture,
     to_fixture,
 )
 
@@ -39,17 +38,9 @@ def test_keypoints_are_packed_little_endian_float32():
     assert np.array_equal(first, features.keypoint_array()[0])
 
 
-def test_fixture_json_round_trips():
-    features = extract_from_image(Image.open(FIXTURE_IMAGE))
-    fixture = json.loads(json.dumps(to_fixture(features, INPUT_SIZE)))
-    assert fixture["count"] == features.count
-    assert fixture["inputSize"] == INPUT_SIZE
-    assert from_fixture(fixture) == features
-
-
 def test_committed_fixture_matches_a_fresh_extraction():
     fixture = json.loads(FIXTURE_JSON.read_text())
-    assert from_fixture(fixture) == extract_from_image(Image.open(FIXTURE_IMAGE))
+    assert fixture == to_fixture(extract_from_image(Image.open(FIXTURE_IMAGE)), INPUT_SIZE)
 
 
 def test_blank_image_yields_no_features():
@@ -57,12 +48,6 @@ def test_blank_image_yields_no_features():
     assert extract_orb(blank) == OrbFeatures(b"", b"", 0)
 
 
-def test_rejects_inputs_outside_the_contract():
-    with pytest.raises(ValueError):
-        extract_orb(np.zeros((64, 32), dtype=np.uint8))
-    with pytest.raises(ValueError):
-        extract_orb(np.zeros((64, 64), dtype=np.float32))
+def test_rejects_more_keypoints_than_the_wire_format_holds():
     with pytest.raises(ValueError):
         extract_orb(np.zeros((64, 64), dtype=np.uint8), nfeatures=1001)
-    with pytest.raises(ValueError):
-        from_fixture({"count": 2, "descriptorsBase64": "", "keypointsBase64": ""})

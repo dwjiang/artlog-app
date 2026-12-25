@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .convex_writer import ConvexWriter
 from .normalize import qid
+from .seed_venues import exported_venues
 from .sources.fetch import write_json
 
 MET_KEY = "wikidata:Q160236"
@@ -53,17 +54,7 @@ class OwnerMap:
         path = scratch / "metadata-venues" / f"{scope}.json"
         if path.exists():
             return cls(set(json.loads(path.read_text())))
-        keys, cursor = set(), None
-        cursors = set()
-        while True:
-            result = writer.query("ingest:exportVenues", {"cursor": cursor} if cursor else {})
-            keys.update(row["key"] for row in result["page"])
-            if result["isDone"]:
-                break
-            cursor = result["continueCursor"]
-            if not cursor or cursor in cursors:
-                raise RuntimeError("Venue export pagination did not advance")
-            cursors.add(cursor)
+        keys = {row["key"] for row in exported_venues(writer)}
         if not {MET_KEY, AIC_KEY} <= keys:
             raise RuntimeError(
                 "Met and AIC must exist in the seeded museums before metadata normalization"

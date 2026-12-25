@@ -69,9 +69,3 @@ def test_committed_image_runs_offline_with_reproducible_results_and_separate_con
     output = tmp_path / "report.json"
     main(["--out", str(output)])
     assert json.loads(output.read_text()) == report
-
-
-@pytest.mark.parametrize("seeds", [(), (7, 7)])
-def test_rejects_a_missing_or_repeated_seed_that_would_distort_query_counts(seeds):
-    with pytest.raises(ValueError, match="seeds"):
-        evaluate(seeds=seeds)

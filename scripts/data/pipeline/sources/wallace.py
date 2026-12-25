@@ -41,7 +41,7 @@ FORM_FIELDS = (
 
 
 def fetch(client: PoliteClient, out: Path) -> dict:
-    page = BeautifulSoup(get(client, SEARCH_PAGE), "html.parser")
+    page = BeautifulSoup(client.get(SEARCH_PAGE).raise_for_status().text, "html.parser")
     locations = {
         option["value"]: option.get_text(strip=True)
         for option in page.select(f"select#{LOCATION_FIELD} option")
@@ -74,12 +74,6 @@ def fetch(client: PoliteClient, out: Path) -> dict:
     return write_snapshot(out, rows, minimum_on_view=600)
 
 
-def get(client: PoliteClient, url: str) -> str:
-    response = client.get(url)
-    response.raise_for_status()
-    return response.text
-
-
 def search(client: PoliteClient, location: str) -> list[dict]:
     form = {field: "0" if "$PropertySelection" in field else "" for field in FORM_FIELDS} | {
         "service": "direct/1/SearchPage/search.searchForm",
@@ -92,16 +86,17 @@ def search(client: PoliteClient, location: str) -> list[dict]:
     if response.status_code != 302:
         response.raise_for_status()
         raise RuntimeError(f"Wallace search answered {response.status_code} without results")
-    html = get(client, response.headers["Location"])
+    html = client.get(response.headers["Location"]).raise_for_status().text
     total = result_count(html)
     if not total:
         return []
     if "simpleListItem-0" not in html:
-        html = get(client, SITE + link(html, r"Summary List"))
+        html = client.get(SITE + link(html, r"Summary List")).raise_for_status().text
     items = parse_items(html)
     while len(items) < total:
         # The navigator labels pages by their range, such as "22 - 42".
-        html = get(client, SITE + link(html, rf"{len(items) + 1}(\s*-\s*\d+)?"))
+        next_page = link(html, rf"{len(items) + 1}(\s*-\s*\d+)?")
+        html = client.get(SITE + next_page).raise_for_status().text
         page = parse_items(html)
         if not page:
             raise RuntimeError("Wallace result paging stalled")

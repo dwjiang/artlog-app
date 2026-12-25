@@ -158,8 +158,6 @@ def messages_for(suite, fixture, schema, prompt, ocr=None):
         image = (ROOT / "labels" / fixture["file"]).read_bytes()
         if hashlib.sha256(image).hexdigest() != fixture["sha256"]:
             raise ValueError("Label image hash differs from the manifest")
-        if len(image) > 1_500_000:
-            raise ValueError("Label image exceeds 1.5 MB")
         content = [
             {
                 "type": "text",
@@ -181,8 +179,6 @@ def messages_for(suite, fixture, schema, prompt, ocr=None):
             else fixture["text"]
         )
         content = json.dumps({"input": payload, "schema": schema}, ensure_ascii=False)
-        if len(content.encode()) > 50_000:
-            raise ValueError("Fixture exceeds the evaluation's input bound")
     return [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
 
 
@@ -198,10 +194,8 @@ def summarize(suite, records, fixtures, repeats):
         "api_failures": sum(row.get("failure") == "api" for row in records),
         "truncated": sum(row.get("finish_reason") == "length" for row in records),
         "estimated_usd": sum(row["estimated_usd"] for row in records),
-        "latency_p50_seconds": statistics.median(latencies) if latencies else None,
-        "latency_p95_seconds": latencies[max(0, math.ceil(len(latencies) * 0.95) - 1)]
-        if latencies
-        else None,
+        "latency_p50_seconds": statistics.median(latencies),
+        "latency_p95_seconds": latencies[math.ceil(len(latencies) * 0.95) - 1],
     }
     if suite in LABEL_SUITES:
         summary["fields"] = {}
@@ -231,14 +225,9 @@ def summarize(suite, records, fixtures, repeats):
             value["title"] and value["artist"] for value in matches.values()
         )
         summary["title_artist_field_accuracy"] = (
-            (
-                summary["fields"]["title"]["correct"]
-                + summary["fields"]["artist"]["correct"]
-            )
-            / (2 * len(records))
-            if records
-            else None
-        )
+            summary["fields"]["title"]["correct"]
+            + summary["fields"]["artist"]["correct"]
+        ) / (2 * len(records))
         named = [
             row
             for row in records

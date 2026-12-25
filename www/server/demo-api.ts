@@ -8,8 +8,6 @@ import { MAX_UPLOAD_BYTES } from "./upload-limit.ts";
 export const DEMO_BASE = "/demo/";
 const API_ROOT = `${DEMO_BASE}api`;
 
-const PRIVATE_IP = /^(::1|::ffff:127\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
-
 function send(res: ServerResponse, status: number, body?: unknown) {
   res.statusCode = status;
   if (body === undefined) return void res.end();
@@ -48,9 +46,7 @@ function requestBody(req: IncomingMessage): Readable {
 // A public client IP places the phone in the region nearest the visitor.
 function clientIp(req: IncomingMessage): string | undefined {
   const forwarded = req.headers["x-forwarded-for"];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
-  const ip = first || req.socket.remoteAddress;
-  return ip && !PRIVATE_IP.test(ip) ? ip : undefined;
+  return (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
 }
 
 async function relay(res: ServerResponse, response: Response) {

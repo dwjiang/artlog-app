@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .config import get_settings
 from .model_version import EMBEDDING_DIM, REPO_ROOT
 
 log = logging.getLogger(__name__)
@@ -97,8 +96,6 @@ class Embedder:
         return str(self.dtype).removeprefix("torch.")
 
     def embed(self, batch: torch.Tensor) -> np.ndarray:
-        if batch.ndim != 4 or batch.shape[1] != 3:
-            raise ValueError("embed expects a [B, 3, S, S] batch")
         with torch.inference_mode():
             pixels = batch.to(self.device)
             if pixels.dtype == torch.uint8:
@@ -106,8 +103,6 @@ class Embedder:
             else:
                 pixels = pixels.to(self.dtype)
             output = self.model(pixels).float().cpu().numpy()
-        if output.shape != (batch.shape[0], EMBEDDING_DIM):
-            raise ValueError(f"model returned {output.shape}, expected (B, {EMBEDDING_DIM})")
         if not np.isfinite(output).all():
             raise NonFiniteEmbedding(f"non-finite embedding on {self.device}/{self.dtype_name}")
         norms = np.linalg.norm(output, axis=1, keepdims=True)
@@ -116,21 +111,12 @@ class Embedder:
         return (output / norms).astype(np.float32)
 
 
-def load_embedder(
-    fakequant_path: Path = DEFAULT_FAKEQUANT,
-    *,
-    device: str | None = None,
-    dtype: str = "float16",
-) -> Embedder:
-    if dtype not in DTYPES:
-        raise ValueError(f"dtype must be one of {sorted(DTYPES)}")
-    fakequant_path = Path(fakequant_path)
+def load_embedder(fakequant_path: Path, *, device: str, dtype: str) -> Embedder:
     if not fakequant_path.exists():
         raise FileNotFoundError(
             f"{fakequant_path} is missing; export the model with scripts/model/export_coreml.py "
             "and pass the resulting fakequant_state.pt before building an index"
         )
-    device = device or get_settings().device
     model = build_radio()
     apply_fakequant(model, torch.load(fakequant_path, weights_only=True, map_location="cpu"))
     log.info("embedder ready on %s/%s from %s", device, dtype, fakequant_path.name)
