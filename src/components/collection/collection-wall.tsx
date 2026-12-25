@@ -22,6 +22,7 @@ import { isRemovalPending } from "@/lib/collection/pending-removals";
 import { failureDetails } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
+import { useLiftToasts } from "@/lib/ui/toast";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
@@ -109,6 +110,8 @@ export function CollectionWallContent({
   useHideTabBar(editing);
   const [canvasTop, setCanvasTop] = useState(0);
   const [paletteHeight, setPaletteHeight] = useState(0);
+  const paletteBottom = Math.max(insets.bottom, 12);
+  const [trayHeight, setTrayHeight] = useState(0);
   const [profile, setProfile] = useState(false);
   // Wallpaper remains a preview until Done; artwork edits save as they happen.
   const [wallpaperPreview, setWallpaperPreview] = useState<Wallpaper>();
@@ -152,6 +155,8 @@ export function CollectionWallContent({
   const loadRequired = !wall.draft && !wall.profileRequired;
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
+  const toolsHeight = wallpaperPreview ? trayHeight : paletteHeight && paletteBottom + paletteHeight;
+  useLiftToasts(toolsHeight, editing && focused);
   const pull = usePullToRefresh({ enabled: wall.signedIn && !editing, onRefresh: () => wall.refresh() });
   const available = works.filter((item) => item.owner === owner && !hidden.has(item.localId));
   const hasSavedArt = available.length > 0;
@@ -523,7 +528,7 @@ export function CollectionWallContent({
       {!opening && !editing && <WallTopEdge edge={edge} height={insets.top} />}
       {editing
         && (wallpaperPreview ? (
-          <View style={styles.tray}>
+          <View style={styles.tray} onLayout={(event) => setTrayHeight(event.nativeEvent.layout.height)}>
             <WallpaperEditor value={wallpaperPreview} onChange={setWallpaperPreview} />
           </View>
         ) : (
@@ -531,7 +536,7 @@ export function CollectionWallContent({
             pointerEvents="box-none"
             accessibilityElementsHidden={!!sheetPiece || !!picker}
             onLayout={(event) => setPaletteHeight(event.nativeEvent.layout.height)}
-            style={[styles.palette, { right: insets.right + 16, bottom: Math.max(insets.bottom, 12) }]}
+            style={[styles.palette, { right: insets.right + 16, bottom: paletteBottom }]}
           >
             <WallEditorPalette
               selected={selected}

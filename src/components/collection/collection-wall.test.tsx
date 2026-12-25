@@ -17,6 +17,7 @@ import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
 import { switchOwner } from "@/lib/account/owner-store";
 import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collection/pending-removals";
+import { useToastLift } from "@/lib/ui/toast";
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
@@ -127,7 +128,8 @@ jest.mock("./wall-gallery", () => {
     ),
   };
 });
-jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+let mockFocused = true;
+jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("./wall-profile-sheet", () => {
   const { Text } = jest.requireActual("react-native");
   return {
@@ -189,6 +191,7 @@ it("surfaces a local collection load failure on the wall instead of hiding it in
 beforeEach(() => {
   jest.clearAllMocks();
   mockCollectionError = undefined;
+  mockFocused = true;
   mockToken = "token";
   switchOwner("account:a", "scope-a");
   mockTransport.getMine.mockResolvedValue(published);
@@ -495,6 +498,28 @@ it("saves each color, frame, and placement edit using the latest acknowledged re
     },
     expect.anything(),
   );
+});
+
+it("floats toasts above the editing tools only while the wall is being edited and focused", async () => {
+  const lift = await renderHook(useToastLift);
+  const view = await openWall();
+  const layout = (height: number) => ({ nativeEvent: { layout: { height } } });
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent(screen.getByRole("button", { name: "Add art" }), "layout", layout(136));
+  expect(lift.result.current?.height).toBe(34 + 136);
+
+  await fireEvent.press(screen.getByRole("button", { name: "Wallpaper" }));
+  await fireEvent(screen.getByRole("header", { name: "Wallpaper" }), "layout", layout(400));
+  expect(lift.result.current?.height).toBe(400);
+
+  mockFocused = false;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  expect(lift.result.current).toBeUndefined();
+  mockFocused = true;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  expect(lift.result.current).toBeUndefined();
 });
 
 it("retains a failed edit until an explicit retry saves it", async () => {
