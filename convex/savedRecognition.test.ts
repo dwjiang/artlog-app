@@ -11,13 +11,13 @@ import { limitDevice, type RateLimitName } from "./lib/rateLimits";
 import { socialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
 import { readVector } from "./lib/vectorStore";
-import { harness, removeSave } from "./test.helpers";
+import { harness, removeSave, type Harness } from "./test.helpers";
 
 const pair = makeSyntheticPair({ count: 120 });
 
-async function fixture() {
+async function fixture(seedUser: (t: Harness) => ReturnType<typeof seedDevice> = seedDevice) {
   const t = harness();
-  const user = await seedDevice(t);
+  const user = await seedUser(t);
   const venueId = await t.run((ctx) => seedMuseum(ctx));
   const localId = crypto.randomUUID();
   const saved = await user.as.mutation(api.collections.saveToCollection, {
@@ -224,9 +224,7 @@ it("refuses outdated suggestions after a later search or an edit to the saved ar
 });
 
 it("scores an accepted match as the matched artwork on the leaderboard", async () => {
-  const t = harness();
-  const user = await socialUser(t, "Ada");
-  const venueId = await t.run((ctx) => seedMuseum(ctx));
+  const { t, user, venueId, localId, payload } = await fixture((t) => socialUser(t, "Ada"));
   const work = await t.run((ctx) =>
     seedArtworkWithObject(ctx, {
       descriptors: pair.ref,
@@ -243,26 +241,10 @@ it("scores an accepted match as the matched artwork on the leaderboard", async (
     suggested: null,
     savedAt: Date.now(),
   });
-  const localId = crypto.randomUUID();
-  await user.as.mutation(api.collections.saveToCollection, {
-    scope: user.scope,
-    localId,
-    venueId,
-    snapshot: { title: "Unidentified artwork", artist: "" },
-    suggested: null,
-    savedAt: Date.now(),
-  });
   const score = async () =>
     (await user.as.query(api.leaderboards.list, { audience: "global", metric: "artworks" })).rows[0]?.score;
   expect(await score()).toBe(2);
-  await user.as.action(api.savedRecognition.upload, {
-    scope: user.scope,
-    localId,
-    sourceLocalId: crypto.randomUUID(),
-    vector: testVector(),
-    ...encodeOrbFeatures(pair.query),
-    modelVersion: model.modelVersion,
-  });
+  await user.as.action(api.savedRecognition.upload, payload);
   const result = await user.as.action(api.savedRecognition.identify, { scope: user.scope, localId });
   await user.as.mutation(api.savedRecognition.accept, {
     scope: user.scope,

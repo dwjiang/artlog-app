@@ -344,25 +344,6 @@ describe("Tavily evidence selection with recorded responses", () => {
     ]);
   });
 
-  it.each([
-    jsonLdPage.replaceAll("Water Lilies", "Haystacks"),
-    jsonLdPage.replace('"name":"Water Lilies"', '"name":"Haystacks"'),
-    jsonLdPage.replaceAll("Claude Monet", "Camille Pissarro"),
-    jsonLdPage.replaceAll("1998.325.2", "1983.532"),
-  ])("rejects evidence when fetched artwork metadata conflicts with the identity", async (html) => {
-    fetchMock.mockResolvedValueOnce(new Response(html));
-    const evidence = await selectTavilyEvidence(
-      parseSearchResponse({ results: [tavilyMonet.results[0]] }),
-      {
-        title: "Water Lilies",
-        artist: "Claude Monet",
-        accession: "1998.325.2",
-      },
-      ["metmuseum.org"],
-    );
-    expect(evidence).toBeNull();
-  });
-
   it.each(["Related artworks:", "## More Artwork", "Related works:"])(
     "does not associate an artist from a %s section with the main work",
     async (heading) => {

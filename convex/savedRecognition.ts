@@ -55,7 +55,6 @@ export const attach = internalMutation({
       await retainFile(ctx, payload.orbStorageId);
       await ctx.db.insert("savedRecognition", { ...payload, saveId: save._id, attempt: 0, candidateIds: [] });
     }
-    await fileStorage.delete(ctx, payload.orbStorageId);
     return null;
   },
 });
@@ -151,7 +150,7 @@ export const identify = action({
       await limitDevice(ctx, "identify", device._id);
       const { data, venueId } = await ctx.runMutation(internal.savedRecognition.begin, args);
       const orb = await loadOrb(ctx, data.orbStorageId, data.keypointCount);
-      const { decision, best } = await matchArtwork(ctx, {
+      const { decision, best, runnerUps } = await matchArtwork(ctx, {
         vector: await readVector(ctx, data),
         modelVersion: data.modelVersion,
         venueId,
@@ -161,15 +160,7 @@ export const identify = action({
         ...args,
         attempt: data.attempt,
         outcome: decision.outcome,
-        matches: [
-          ...(best ? [best] : []),
-          ...decision.runnerUps.map(({ candidate, probability }) => ({
-            objectId: candidate.object._id,
-            artworkId: candidate.artwork._id,
-            identityStatus: candidate.object.identityStatus,
-            probability,
-          })),
-        ],
+        matches: [...(best ? [best] : []), ...runnerUps],
       });
     }),
 });

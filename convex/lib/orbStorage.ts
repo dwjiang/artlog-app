@@ -1,12 +1,6 @@
 import { ConvexError } from "convex/values";
 
-import {
-  decodeOrbFeatures,
-  DESCRIPTOR_BYTES,
-  KEYPOINT_BYTES,
-  MAX_KEYPOINTS,
-  OrbFormatError,
-} from "../../shared/orb/features";
+import { decodeOrbFeatures, DESCRIPTOR_BYTES, KEYPOINT_BYTES, OrbFormatError } from "../../shared/orb/features";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { fileStorage } from "./fileStorage";
@@ -36,12 +30,7 @@ export async function storeOrb(ctx: Pick<ActionCtx, "runMutation">, descriptors:
 export async function loadOrb(ctx: Parameters<typeof fileStorage.get>[0], storageId: Id<"files">, count: number) {
   const file = await fileStorage.get(ctx, storageId);
   if (!file) throw new ConvexError({ code: "orb_file_missing", storageId });
-  if (
-    !Number.isInteger(count)
-    || count < 0
-    || count > MAX_KEYPOINTS
-    || file.size !== count * (DESCRIPTOR_BYTES + KEYPOINT_BYTES)
-  ) {
+  if (file.size !== count * (DESCRIPTOR_BYTES + KEYPOINT_BYTES)) {
     // Unlike bad_orb_file, which rejects a client upload, this is a stored reference and is reported.
     throw new ConvexError({ code: "orb_file_invalid", reason: "size", storageId });
   }

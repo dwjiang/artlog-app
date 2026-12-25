@@ -80,7 +80,6 @@ export async function queryPinecone(
   observe?: (measurement: SearchMeasurement) => void,
 ): Promise<SearchMatch[]> {
   validateVector(vector);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 32) throw new ConvexError({ code: "bad_candidates" });
   const data = await request(
     "/query",
     {
@@ -113,14 +112,12 @@ export async function queryPinecone(
 }
 
 export async function upsertPinecone(vectors: SearchRecord[]): Promise<void> {
-  if (vectors.length === 0) return;
-  for (const record of vectors) validateVector(record.values);
   const data = await request("/vectors/upsert", { vectors });
   if (data.upsertedCount !== vectors.length) throw new ConvexError({ code: "search_error", reason: "bad_response" });
 }
 
 export async function deletePinecone(ids: string[]): Promise<void> {
-  if (ids.length > 0) await request("/vectors/delete", { ids });
+  await request("/vectors/delete", { ids });
 }
 
 export async function verifyPinecone(records: SearchRecord[]): Promise<boolean> {

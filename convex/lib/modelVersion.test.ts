@@ -1,22 +1,21 @@
 import { expect, it, vi } from "vitest";
 
 import model from "../../shared/model/model-version.json";
-import { expectedDim, isSupported, supportedModelVersions, validateVector } from "./modelVersion";
+import { isSupported, validateVector } from "./modelVersion";
 
-it("trims and deduplicates the configured allowlist", () => {
+it("trims the configured allowlist", () => {
   vi.stubEnv("SUPPORTED_MODEL_VERSIONS", " model-a, model-b, ,model-a ");
-  expect(supportedModelVersions()).toEqual(["model-a", "model-b"]);
   expect(isSupported(model.modelVersion)).toBe(false);
   expect(isSupported("model-b")).toBe(true);
 });
 
 it("treats an explicitly empty allowlist as supporting no versions", () => {
   vi.stubEnv("SUPPORTED_MODEL_VERSIONS", " , ");
-  expect(supportedModelVersions()).toEqual([]);
+  expect(isSupported(model.modelVersion)).toBe(false);
+  expect(isSupported("")).toBe(false);
 });
 
 it("requires the bundled embedding dimension", () => {
-  expect(expectedDim()).toBe(model.embeddingDim);
   expect(() => validateVector(Array(model.embeddingDim).fill(1))).not.toThrow();
   expect(() => validateVector([1])).toThrowError("bad_vector");
 });

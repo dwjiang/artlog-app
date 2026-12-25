@@ -99,12 +99,8 @@ export const rejectMatch = mutation({
     await feedbackChanged(ctx, objectId, false);
     await ctx.db.patch("objects", objectId, {
       rejectCount,
-      ...(flagged
-        ? {
-            // Keep uncapped contributions so undoing one rejection preserves the others, even at the cap.
-            rejectionPenalty: object.rejectionPenalty + penaltyAdded,
-          }
-        : {}),
+      // Keep uncapped contributions so undoing one rejection preserves the others, even at the cap.
+      rejectionPenalty: object.rejectionPenalty + penaltyAdded,
     });
     if (flagged) await patchContributionState(ctx, objectId, { flaggedForReview: true });
     return { feedbackId, canResolve: true };
