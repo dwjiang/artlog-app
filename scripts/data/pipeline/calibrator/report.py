@@ -57,7 +57,7 @@ def write_report(result: "TrainingResult", *, out: Path, provenance: dict | None
             "artwork counts as wrong."
         ),
         "",
-        "| Outcome | Queries | Correct artwork | Wrong artwork | Precision | Correct / all queries |",
+        "| Outcome | Queries | Correct artwork | Wrong artwork | Precision | Recall |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for name, row in metrics["outcomes"].items():

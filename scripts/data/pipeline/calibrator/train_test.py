@@ -97,10 +97,11 @@ def test_training_holds_out_whole_objects_and_emits_the_typescript_contract(tmp_
 def test_threshold_selection_counts_ties_and_only_eligible_top_one_predictions():
     probabilities = np.array([0.99, 0.95, 0.95, 0.2])
     truth = np.array([1, 1, 0, 0])
-    assert choose_confident(probabilities, truth, np.ones(4, dtype=bool)) == 0.99
-    assert choose_confident(probabilities, truth, np.zeros(4, dtype=bool)) is None
-    assert choose_soft(probabilities, truth, target=0.9) is None
-    assert choose_soft(probabilities, truth, target=0.5) == 0.95
+    no_rivals = np.full(4, -np.inf)
+    assert choose_confident(probabilities, truth, np.ones(4, dtype=bool), no_rivals) == 0.99
+    assert choose_confident(probabilities, truth, np.zeros(4, dtype=bool), no_rivals) is None
+    assert choose_soft(probabilities, truth, answerable=4, target=0.9) is None
+    assert choose_soft(probabilities, truth, answerable=4, target=0.5) == 0.95
 
 
 def test_high_scoring_ineligible_winner_is_soft_and_never_replaced_by_an_eligible_runner_up():
@@ -156,7 +157,7 @@ def test_withheld_artwork_queries_count_against_precision_but_not_recall():
     assert result.metrics["outcomes"]["confident"]["incorrect"] == 0
 
 
-def test_bad_separation_writes_diagnostics_but_removes_stale_v2_artifact(tmp_path):
+def test_bad_separation_writes_diagnostics_but_removes_the_stale_artifact(tmp_path):
     rows = separable_rows()
     constant = signals()
     for row in rows:
