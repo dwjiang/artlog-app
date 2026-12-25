@@ -2,19 +2,11 @@ import { ConvexError } from "convex/values";
 
 import model from "../../shared/model/model-version.json";
 import { env } from "../_generated/server";
+import { envList } from "./envList";
 
 export function supportedModelVersions(): string[] {
   const configured: string | undefined = env.SUPPORTED_MODEL_VERSIONS;
-  return configured === undefined
-    ? [model.modelVersion]
-    : [
-        ...new Set(
-          configured
-            .split(",")
-            .map((version) => version.trim())
-            .filter(Boolean),
-        ),
-      ];
+  return configured === undefined ? [model.modelVersion] : [...new Set(envList(configured))];
 }
 
 export function isSupported(version: string): boolean {

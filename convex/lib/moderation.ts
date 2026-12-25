@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 
 import { isOffensive, isSevere } from "../../shared/social/offensive-text";
 import { env } from "../_generated/server";
+import { envList } from "./envList";
 import { MODERATION_MAX_TOKENS, MODERATION_PROMPT, MODERATION_SCHEMA, parseModeration } from "./labelPrompt";
 import { reportBackendError } from "./observability";
 import { mentions } from "./textMatch";
@@ -23,10 +24,7 @@ const PII_PATTERNS = [
 ];
 
 export function blocklistTerms(): string[] {
-  return (env.MODERATION_BLOCKLIST ?? "")
-    .split(",")
-    .map((term) => term.trim())
-    .filter(Boolean);
+  return envList(env.MODERATION_BLOCKLIST ?? "");
 }
 
 export function blocklistFlags(text: string): boolean {

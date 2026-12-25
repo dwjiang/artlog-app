@@ -19,6 +19,7 @@ CoreML asset and corpus. Keep `FLAG_RIGHT_NOW=off` because source retrieval does
 not establish semantic grounding; see [the evaluation limits](../experiments/README.md#tavily-and-right-now).
 Leave `DEMO_BOT_JWKS` and `FLAG_DEMO_ACTIVITY` unset unless demo activity on
 production was explicitly requested; see [demo activity](../demo-activity.md).
+Set `APP_FEATURES_OFF` only to [switch off an app feature](app-updates.md#switch-off-an-app-feature).
 
 Account deletion revokes Sign in with Apple with a Sign in with Apple key whose
 primary App ID is `app.artlog.ios`: set `APPLE_TEAM_ID=J4UW2CVVY4`, `APPLE_KEY_ID`,
