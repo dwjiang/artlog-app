@@ -1,4 +1,22 @@
+import { getNetworkStateAsync } from "expo-network";
+
+import { reportError } from "@/lib/observability";
+
 import type { Playback } from "./listening-controller";
+
+type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
+
+// Streams and downloads also fail when the connection drops, which is not worth an event.
+export async function reportWhenOnline(message: string, operation: string, data: DiagnosticData) {
+  try {
+    const network = await getNetworkStateAsync();
+    if (network.isConnected && network.isInternetReachable !== false) {
+      reportError(new Error(message), operation, { data });
+    }
+  } catch {
+    // Diagnostics must not prevent playback recovery when connectivity cannot be checked.
+  }
+}
 
 const NATIVE_DOMAINS = new Set([
   "CoreMediaErrorDomain",

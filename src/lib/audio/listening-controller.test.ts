@@ -88,6 +88,7 @@ function setup() {
       }),
     ),
     cancel: jest.fn(),
+    prepare: jest.fn(),
     invalidate: jest.fn(),
     configure: jest.fn(async () => {}),
     create: jest.fn(() => {
@@ -165,6 +166,28 @@ it("plays the next artwork as soon as the current one finishes", async () => {
   expect(controller.snapshot().waiting).toBe(false);
   expect(second.play).toHaveBeenCalled();
   controller.dispose();
+});
+
+it("readies whichever guide is up next while the last 40 seconds of one play, and drops it on stop", async () => {
+  const { controller, deps, play } = setup();
+  const player = await play(track("a"));
+  controller.enqueue(track("b"));
+  controller.enqueue(track("c"));
+  player.emit({ currentTime: 59, playing: true });
+  player.emit({ currentTime: 61, playing: false });
+  expect(deps.prepare).not.toHaveBeenCalled();
+  player.emit({ currentTime: 61, playing: true });
+  expect(deps.prepare).toHaveBeenLastCalledWith(track("b"));
+  controller.move(1, 0);
+  player.emit({ currentTime: 62, playing: true });
+  expect(deps.prepare).toHaveBeenLastCalledWith(track("c"));
+  controller.remove("c");
+  controller.remove("b");
+  player.emit({ currentTime: 63, playing: true });
+  expect(deps.prepare).toHaveBeenLastCalledWith(undefined);
+  deps.prepare.mockClear();
+  controller.stop();
+  expect(deps.prepare.mock.calls).toEqual([[]]);
 });
 
 it("keeps works that stop playing in history, most recent last, until cleared", async () => {
