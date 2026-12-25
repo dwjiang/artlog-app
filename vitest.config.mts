@@ -3,38 +3,31 @@ import { relative } from "node:path";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
-// Seconds each of the slowest files takes on a CI runner. Vitest splits shards by file count, which can put most of
-// these in one. A stale number only unbalances the shards; every file still runs in exactly one.
-const slowFiles: Record<string, number> = {
-  "convex/narration.test.ts": 16,
-  "convex/ingest.test.ts": 11,
-  "convex/sharedVisits.test.ts": 10,
-  "convex/contributions.test.ts": 9,
-  "convex/visitCompanions.test.ts": 9,
-  "convex/feedPhotos.test.ts": 6,
-  "convex/revert.test.ts": 6,
-};
+import { balanceShards } from "./scripts/ci/balance-shards.mts";
+
+const shards = (root: string) =>
+  balanceShards<TestSpecification>(
+    {
+      "convex/narration.test.ts": 16,
+      "convex/ingest.test.ts": 11,
+      "convex/sharedVisits.test.ts": 10,
+      "convex/contributions.test.ts": 9,
+      "convex/visitCompanions.test.ts": 9,
+      "convex/feedPhotos.test.ts": 6,
+      "convex/revert.test.ts": 6,
+    },
+    0.5,
+    (file) => relative(root, file.moduleId),
+  );
 
 class SlowestFirstSequencer extends BaseSequencer {
-  private seconds(file: TestSpecification) {
-    return slowFiles[relative(this.ctx.config.root, file.moduleId)] ?? 0.5;
-  }
-
   override async sort(files: TestSpecification[]) {
-    // Shards split the suite separately, so ties need an order they all agree on.
-    return files.toSorted(
-      (a, b) => this.seconds(b) - this.seconds(a) || (a.moduleId < b.moduleId ? -1 : a.moduleId > b.moduleId ? 1 : 0),
-    );
+    return shards(this.ctx.config.root).slowestFirst(files);
   }
 
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard!;
-    const loads = Array.from({ length: count }, () => 0);
-    return (await this.sort(files)).filter((file) => {
-      const lightest = loads.indexOf(Math.min(...loads));
-      loads[lightest] += this.seconds(file);
-      return lightest === index - 1;
-    });
+    return shards(this.ctx.config.root).shard(files, index, count);
   }
 }
 
