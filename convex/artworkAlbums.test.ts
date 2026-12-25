@@ -1,7 +1,9 @@
+import type { FunctionArgs } from "convex/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { seedDevice } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 afterEach(() => vi.useRealTimers());
@@ -240,6 +242,105 @@ it("merges only on explicit owner request and preserves photos and encounters", 
   ).toHaveLength(2);
   expect(result.saves[0].deletedAt).toBeDefined();
   expect(await t.run((ctx) => ctx.db.get("visits", second.visit._id))).not.toBeNull();
+});
+
+/** One account on two phones: `late` last synced before `owner` combined the first artwork into the target. */
+async function lateMergeFixture() {
+  vi.useFakeTimers();
+  const { t, owner, first, second, photos, input } = await fixture();
+  const late = await seedDevice(t);
+  await t.run((ctx) => ctx.db.patch("devices", late.deviceId, { accountId: owner.accountId }));
+  const target = (await socialVisit(t, owner, 1)).saves[0];
+  const [photo] = photos;
+  const encounters = input.encounters.slice(0, 1);
+  const { checkpoint } = await late.as.mutation(api.artworkAlbums.sync, { ...input, photos: [photo], encounters });
+  const photoFile = (savedLocalId: string) =>
+    `/collection-photo?scope=${encodeURIComponent(owner.scope)}&localId=${savedLocalId}&photoId=${photo.localId}&kind=photo`;
+  const uploaded = await late.as.fetch(photoFile(photo.savedLocalId), {
+    method: "POST",
+    body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+    headers: { "Content-Type": "image/jpeg" },
+  });
+  expect(uploaded.status).toBe(200);
+  const merge = (sourceLocalId: string, targetLocalId: string) =>
+    owner.as.mutation(api.artworkAlbums.merge, { scope: owner.scope, sourceLocalId, targetLocalId });
+  const pushLate = (changes: Partial<FunctionArgs<typeof api.artworkAlbums.sync>>, since = checkpoint) =>
+    late.as.mutation(api.artworkAlbums.sync, { scope: owner.scope, photos: [], encounters: [], ...changes, since });
+  return { t, owner, first, second, target, photo, merge, pushLate, photoFile };
+}
+
+it.each([
+  ["was edited there", { kind: "detail" as const }],
+  ["was sent before without hearing back", {}],
+])("keeps a merged photo when a phone that missed the merge sends it late because it %s", async (_reason, edit) => {
+  const { t, owner, target, photo, merge, pushLate, photoFile } = await lateMergeFixture();
+  const merged = await merge(photo.savedLocalId, target.localId);
+  const seen = Math.max(...[...merged.saves, ...merged.photos, ...merged.encounters].map((row) => row.changeVersion));
+  const reply = await pushLate({ photos: [{ ...photo, ...edit }] }, seen);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  // The late phone still files the photo under the merged-away artwork, so the reply must move it.
+  expect(reply.photos).toEqual([
+    expect.objectContaining({ ...photo, ...edit, savedLocalId: target.localId, saveId: target.id }),
+  ]);
+  expect(reply.photos[0].deletedAt).toBeUndefined();
+  expect(reply.saves.map((save) => save.localId)).toEqual([target.localId]);
+  expect((await owner.as.fetch(photoFile(target.localId))).status).toBe(200);
+});
+
+it("files a photo and visit added on a phone that missed two merges under the artwork that remains", async () => {
+  const { t, owner, second, target, photo, merge, pushLate } = await lateMergeFixture();
+  const survivor = (await socialVisit(t, owner, 1)).saves[0];
+  const merged = await merge(photo.savedLocalId, target.localId);
+  await merge(target.localId, survivor.localId);
+  const added = { ...photo, localId: crypto.randomUUID(), capturedAt: 9, visitLocalId: second.visit.localId };
+  const reply = await pushLate({
+    photos: [added],
+    // Hearing about the merge first makes the phone delete its own unsent visit link along with the artwork.
+    encounters: [
+      {
+        savedLocalId: photo.savedLocalId,
+        visitLocalId: second.visit.localId,
+        deletedAt: merged.saves[0].deletedAt,
+      },
+    ],
+  });
+  const photoRow = reply.photos.find((row) => row.localId === added.localId);
+  expect(photoRow).toMatchObject({ savedLocalId: survivor.localId, saveId: survivor.id });
+  expect(photoRow?.deletedAt).toBeUndefined();
+  const linked = reply.encounters.filter((row) => row.visitId === second.visit._id && row.deletedAt === undefined);
+  expect(linked).toEqual([expect.objectContaining({ savedLocalId: survivor.localId, saveId: survivor.id })]);
+});
+
+it("still deletes a merged photo its owner deleted late, but leaves the remaining artwork in its visits", async () => {
+  const { t, first, target, photo, merge, pushLate } = await lateMergeFixture();
+  await merge(photo.savedLocalId, target.localId);
+  const deletedAt = Date.now() - 1;
+  const reply = await pushLate({
+    photos: [{ ...photo, deletedAt }],
+    encounters: [{ savedLocalId: photo.savedLocalId, visitLocalId: first.visit.localId, deletedAt }],
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(reply.photos).toEqual([expect.objectContaining({ savedLocalId: target.localId, deletedAt })]);
+  const remaining = reply.encounters.filter((row) => row.saveId === target.id);
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].deletedAt).toBeUndefined();
+});
+
+it("keeps a photo that left an artwork before it was deleted when an older edit arrives late", async () => {
+  const { t, owner, target, photo, pushLate, photoFile } = await lateMergeFixture();
+  await owner.as.mutation(api.artworkAlbums.sync, {
+    scope: owner.scope,
+    since: 0,
+    photos: [{ ...photo, savedLocalId: target.localId }],
+    encounters: [],
+  });
+  await owner.as.mutation(api.collections.remove, { scope: owner.scope, localId: photo.savedLocalId });
+  const reply = await pushLate({ photos: [{ ...photo, kind: "detail" }] });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const [row] = reply.photos.filter(({ localId }) => localId === photo.localId);
+  expect(row).toMatchObject({ kind: "detail", savedLocalId: target.localId, saveId: target.id });
+  expect(row.deletedAt).toBeUndefined();
+  expect((await owner.as.fetch(photoFile(target.localId))).status).toBe(200);
 });
 
 it("reuses capacity after deletion and refuses moving a photo into a full album", async () => {
