@@ -9,7 +9,10 @@ import { showErrorToast } from "@/lib/ui/toast";
 import type { useCollectionWall } from "./use-collection-wall";
 import { wallSaveError } from "./wall-save-error";
 
-/** Saves the wall's draft. The save can outlive the screen, so a failure shows on it or, once it has closed, in a toast. */
+/**
+ * Saves the wall's draft. A failure shows on the screen, which keeps the draft to retry. The save can outlive the screen
+ * or a session restart, which drops the draft, so from then on a failure shows in a toast.
+ */
 export function useWallSave({
   repository,
   setError,
@@ -29,7 +32,7 @@ export function useWallSave({
       await repository.publishLayout();
     } catch (cause) {
       reportError(cause, "wall.layout.publish", { data: failureDetails(cause) });
-      if (mounted.current) {
+      if (mounted.current && session.isCurrent()) {
         setError(wallSaveError(cause, "Your wall change was not saved. Tap Retry to save these changes."));
         return;
       }
