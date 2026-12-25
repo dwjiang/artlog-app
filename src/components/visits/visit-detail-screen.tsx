@@ -16,6 +16,7 @@ import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
+import { matchesSearch } from "@/lib/journal/query";
 import { useVisits } from "@/lib/journal/use-visits";
 import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
@@ -31,10 +32,11 @@ import { useVenue } from "@/lib/venue/use-venue";
 import { useVisitDetailDiagnostics } from "@/lib/visits/use-visit-detail-diagnostics";
 import { useVisitSharing } from "@/lib/visits/use-visit-sharing";
 import type { VisitVisibility } from "@/shared/journal/contracts";
+import { normalizeSearch } from "@/shared/journal/limits";
 
 import { VisitActionBar } from "./visit-action-bar";
 import { VisitDetailsFields } from "./visit-details-fields";
-import { matchesVisitSearch, VisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
+import { VisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
 import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
 
@@ -145,7 +147,10 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   useEffect(() => {
     if (photos.error) reportError(photos.error, "visit.photos.load");
   }, [photos.error]);
-  const matches = useMemo(() => visit.works.filter((work) => matchesVisitSearch(work, search)), [visit.works, search]);
+  const matches = useMemo(() => {
+    const term = normalizeSearch(search);
+    return visit.works.filter((work) => matchesSearch([work.title, work.artist], term));
+  }, [visit.works, search]);
   // A long visit opens on the tiles that fit the screen, and the rest follow without holding the page up.
   const filtered = useDeferredValue(matches, matches.slice(0, OPENING_TILES));
   const generation = useOwnerGeneration();

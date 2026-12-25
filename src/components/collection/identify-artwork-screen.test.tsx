@@ -110,9 +110,11 @@ it("saves a focused field when SwiftUI has not delivered its last change event",
   expect((await getSavedWork("lilies"))?.title).toBe("Water Lilies II");
 });
 
+const chooseSaved = () => fireEvent.press(screen.getByRole("button", { name: "This is an artwork I already saved" }));
+
 it("finds the saved artwork to combine without its accents or exact spacing", async () => {
   await open();
-  await fireEvent.press(screen.getByRole("button", { name: "This is an artwork I already saved" }));
+  await chooseSaved();
   await screen.findByRole("button", { name: "Nymphéas · Claude Monet" });
   const search = screen.getByLabelText("Find saved artwork");
   await fireEvent.changeText(search, "Vermeer");
@@ -123,8 +125,18 @@ it("finds the saved artwork to combine without its accents or exact spacing", as
   }
 });
 
+it("searches saved artworks by artist and title", async () => {
+  await open();
+  await chooseSaved();
+  const search = screen.getByLabelText("Find saved artwork");
+  await fireEvent.changeText(search, "monet haystacks");
+  expect(await screen.findByText("No matching artworks. Try another title or artist.")).toBeOnTheScreen();
+  await fireEvent.changeText(search, "monet nymph");
+  expect(screen.getByRole("button", { name: "Nymphéas · Claude Monet" })).toBeOnTheScreen();
+});
+
 const combineInto = async (label: string) => {
-  await fireEvent.press(screen.getByRole("button", { name: "This is an artwork I already saved" }));
+  await chooseSaved();
   await fireEvent.press(await screen.findByRole("button", { name: label }));
   await act(() => alertButton("Combine Artworks").onPress?.());
 };

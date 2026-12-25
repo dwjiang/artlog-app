@@ -20,6 +20,7 @@ import { useLiveQuery } from "@/db/use-live-query";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { formatVisitDate } from "@/lib/journal/history";
+import { matchesSearch } from "@/lib/journal/query";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
@@ -99,9 +100,8 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
           path: row.cropPath,
           syncing: cropSyncing(row),
         }));
-  const filtered = rows.filter((row) =>
-    normalizeSearch(`${row.title} ${row.subtitle}`).includes(normalizeSearch(search)),
-  );
+  const term = normalizeSearch(search);
+  const filtered = rows.filter((row) => matchesSearch([row.title, row.subtitle], term));
   const query = savedId ? visits : works;
   // Sync can remove a selected row before Link is pressed; only rows still listed are linked.
   const chosen = selected.filter((id) => rows.some((row) => row.id === id));

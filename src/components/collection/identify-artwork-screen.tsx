@@ -16,6 +16,7 @@ import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
+import { matchesSearch } from "@/lib/journal/query";
 import { reportError } from "@/lib/observability";
 import { normalizeSearch } from "@/shared/journal/limits";
 
@@ -88,7 +89,7 @@ function Editor({ work }: { work: SavedWork }) {
       target.owner === work.owner
       && target.localId !== work.localId
       && target.deletedAt === null
-      && (!query || normalizeSearch(`${target.title} ${target.artist}`).includes(query)),
+      && matchesSearch([target.title, target.artist], query),
   );
   const merge = async (target: SavedWork) => {
     setMergingInto(target.localId);

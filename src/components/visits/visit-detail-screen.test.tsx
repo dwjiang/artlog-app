@@ -390,7 +390,7 @@ it("opens a long visit on its first artworks and draws the rest right after", as
   expect(screen.getAllByRole("link")).toHaveLength(10);
 });
 
-it("shows all ten artworks and restores them after searching by artist", async () => {
+it("shows all ten artworks and restores them after searching by artist and title", async () => {
   addNineArtworks();
   await renderRouter(
     { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
@@ -400,7 +400,7 @@ it("shows all ten artworks and restores them after searching by artist", async (
   expect(screen.getByText("10 artworks")).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(10);
   expect(screen.queryByRole("button", { name: "Search visit artworks" })).toBeNull();
-  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
+  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet lilies");
   expect(screen.getByRole("link", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(1);
   await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "unmatched");
