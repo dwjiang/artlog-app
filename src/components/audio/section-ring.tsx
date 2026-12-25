@@ -2,9 +2,7 @@ import { Canvas, Path } from "@shopify/react-native-skia";
 import { type SharedValue, useDerivedValue } from "react-native-reanimated";
 
 import { Gallery } from "@/constants/theme";
-import { useSteadyValue } from "@/hooks/use-steady-value";
 import { guideParts, type GuideTimeline } from "@/lib/audio/guide-timeline";
-import { PLAYBACK_UPDATE_MS } from "@/lib/audio/narration";
 import { useGeneratedRange } from "@/lib/audio/use-generated-range";
 
 const STROKE = 2.5;
@@ -26,7 +24,6 @@ export function SectionRing({
   position: number;
   available: number;
 }) {
-  const played = useSteadyValue(position, PLAYBACK_UPDATE_MS);
   const radius = (size - STROKE) / 2;
   const center = size / 2;
   // One clockwise turn from twelve o'clock; trimming it by length draws the arc between any two fractions.
@@ -47,9 +44,8 @@ export function SectionRing({
               circle={circle}
               from={from}
               to={to}
-              played={played}
+              played={position / length}
               generated={generated}
-              length={length}
             />
           )
         );
@@ -64,16 +60,14 @@ function SectionArc({
   to,
   played,
   generated,
-  length,
 }: {
   circle: string;
   from: number;
   to: number;
-  played: SharedValue<number>;
+  /** Moves in steps, once per position report; sweeping between reports would redraw the ring on every frame. */
+  played: number;
   generated: SharedValue<number>;
-  length: number;
 }) {
-  const playedEnd = useDerivedValue(() => Math.min(to, Math.max(from, played.get() / length)));
   const generatedEnd = useDerivedValue(() => Math.min(to, Math.max(from, generated.get())));
   const arc = (end: number | SharedValue<number>, color: string) => (
     <Path path={circle} start={from} end={end} color={color} style="stroke" strokeWidth={STROKE} />
@@ -82,7 +76,7 @@ function SectionArc({
     <>
       {arc(to, TRACK)}
       {arc(generatedEnd, Gallery.accentBorder)}
-      {arc(playedEnd, Gallery.accent)}
+      {arc(Math.min(to, Math.max(from, played)), Gallery.accent)}
     </>
   );
 }
