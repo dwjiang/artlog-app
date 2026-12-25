@@ -20,6 +20,8 @@ const BIRTH = "P569";
 const DEATH = "P570";
 const IN_COLLECTIONS = "P6379";
 const COUNTRY = "P17";
+// Names spelled alike in many languages are often stored only under this code, with no English label.
+export const MULTILINGUAL = "mul";
 
 type Claim = {
   rank?: string;
@@ -119,7 +121,7 @@ export async function getEntities(
       action: "wbgetentities",
       ids: unique.slice(offset, offset + MAX_IDS).join("|"),
       props,
-      ...(languages !== "all" && { languages: languages.join("|") }),
+      ...(languages !== "all" && { languages: [...languages, MULTILINGUAL].join("|") }),
       ...(sitelinks === "languages"
         && languages !== "all" && { sitefilter: languages.map((language) => `${language}wiki`).join("|") }),
     })) as { entities?: Record<string, WikidataEntity> };
@@ -227,7 +229,7 @@ export async function wikipediaLeadImages(titles: string[], language: string): P
 }
 
 export function entityLabel(entity: WikidataEntity, language = "en"): string | undefined {
-  return entity.labels?.[language]?.value;
+  return (entity.labels?.[language] ?? entity.labels?.[MULTILINGUAL])?.value;
 }
 
 /** Every label and alias the entity carries, in any language. */

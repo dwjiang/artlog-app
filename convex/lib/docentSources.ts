@@ -30,6 +30,7 @@ import {
   getEntity,
   itemValues,
   monolingualValues,
+  MULTILINGUAL,
   quantityValues,
   stringValues,
   yearValues,
@@ -389,7 +390,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       if (entity) {
         references.push(...wikidataReferences(entity));
         commonsFile = stringValues(entity, "P18")[0];
-        for (const language of researchPolicy.languages) {
+        for (const language of [...researchPolicy.languages, MULTILINGUAL]) {
           const label = entity.labels?.[language]?.value;
           if (label) titles.add(label);
           for (const alias of entity.aliases?.[language] ?? []) titles.add(alias.value);
