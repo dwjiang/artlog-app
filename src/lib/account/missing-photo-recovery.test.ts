@@ -282,7 +282,7 @@ it("retains an unconfirmed cloud original without requesting an empty album, the
     hasMore: false,
   });
   await syncArtworkAlbums(context, "token", () => true);
-  await restorePhotos(context, "token", () => true);
+  await restorePhotos(context, "token", () => true, jest.fn());
   expect(findArtworkPhoto("legacy-photo", owner)).toMatchObject({
     path: "collection-photos/recovered.jpg",
     storageId: "confirmed-cloud-original",
