@@ -1,5 +1,5 @@
 import { setStringAsync } from "expo-clipboard";
-import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -105,6 +105,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     if (visit.endedAt !== null) markVisitSeen(visit.localId, visit.owner);
   }, [visit.localId, visit.owner, visit.endedAt]);
   const [search, setSearch] = useState("");
+  const searchable = visit.works.length > 8;
+  // Without its field a search could no longer be seen or cleared, so it ends with the field.
+  if (!searchable && search) setSearch("");
   const { end, discard, move, visit: open } = useVenue();
   // The open visit saves only by ending it, whether opened from the visit band or reviewed for ending, and a
   // visibility change waits for that save.
@@ -311,7 +314,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     const session = captureOwner();
     if (session.owner !== visit.owner || !startAction("opening")) return;
     try {
-      if (!(await notes.current?.save()) || !session.isCurrent()) return;
+      if (!(await notes.current?.save()) || !session.isOwnerCurrent()) return;
       open();
     } finally {
       finishAction();
@@ -351,11 +354,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     try {
       if (heldVisibility !== undefined) {
         await patchVisit(visit.localId, { visibility: heldVisibility }, visit.owner);
-        if (!session.isCurrent()) return;
+        if (!session.isOwnerCurrent()) return;
       }
-      if (!(await notes.current?.save()) || !session.isCurrent()) return;
+      if (!(await notes.current?.save()) || !session.isOwnerCurrent()) return;
       await end(visit.localId);
-      if (!session.isCurrent()) return;
+      if (!session.isOwnerCurrent()) return;
       playSuccessHaptic();
       router.setParams({ endVisit: undefined });
       if (shared) {
@@ -366,7 +369,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       }
     } catch (cause) {
       reportError(cause, "visit.save");
-      if (session.isCurrent()) {
+      if (session.isOwnerCurrent()) {
         playErrorHaptic();
         setSaveError("Couldn’t save visit. Try again.");
       }
@@ -395,14 +398,16 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       },
     ]);
   }
+  const navigation = useNavigation();
   async function discardVisit() {
     const session = captureOwner();
     if (session.owner !== visit.owner || !startAction("discarding")) return;
     try {
       await discard(visit.localId);
-      if (!session.isCurrent()) return;
+      if (!session.isOwnerCurrent()) return;
       showToast(ending ? "Visit discarded." : "Visit deleted.");
-      if (router.canGoBack()) leave();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused() && router.canGoBack()) leave();
     } catch (cause) {
       reportError(cause, "visit.discard");
       if (session.isOwnerCurrent()) {
@@ -474,7 +479,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                 </Text>
                 {count > 0 && <GalleryButton label="Link artwork" icon="plus" onPress={linkArtwork} />}
               </View>
-              {count > 8 && <VisitGallerySearch value={search} onChangeText={setSearch} />}
+              {searchable && <VisitGallerySearch value={search} onChangeText={setSearch} />}
               <View onLayout={(event) => setGalleryWidth(event.nativeEvent.layout.width)} style={detail.grid}>
                 {filtered.map((work) => {
                   const album = photos.data.filter(

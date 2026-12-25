@@ -180,6 +180,30 @@ it("scrolls a caption dragged behind the keyboard back above it as the person ty
   await act(() => DeviceEventEmitter.emit("keyboardDidHide", { endCoordinates: keyboard }));
 });
 
+it("applies a retried change without closing the screen the person went on to", async () => {
+  await insertSavedWork({
+    localId: "haystacks",
+    savedAt: 3,
+    title: "Haystacks",
+    artist: "Claude Monet",
+    photoPath: "photos/haystacks.jpg",
+  });
+  jest.mocked(showErrorToast).mockClear();
+  jest.mocked(editArtworkPhoto).mockImplementationOnce(() => {
+    throw new Error("Error code 14: unable to open database file");
+  });
+  const view = await open("haystacks");
+  await fireEvent.press(screen.getByRole("button", { name: "Delete Photo…" }));
+  const confirm = (alert.mock.calls[0][2] as AlertButton[]).find((button) => button.text === "Delete Photo");
+  await act(() => confirm?.onPress?.());
+  await act(() => router.back());
+  await act(() => router.push("/adjust-crop"));
+  const retry = jest.mocked(showErrorToast).mock.calls[0]?.[1];
+  await act(() => retry?.());
+  expect(selectArtworkPhotos("haystacks").all()).toEqual([]);
+  expect(view.getPathname()).toBe("/adjust-crop");
+});
+
 it.each(["save", "delete"] as const)(
   "reports only the photo update action and retry state for %s failures",
   async (action) => {

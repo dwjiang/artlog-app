@@ -53,6 +53,8 @@ function persist(note: NoteDraft, sync = true) {
   clearTimeout(note.timer);
   const { text } = note;
   if (!note.pending && text === note.savedText && !(sync && note.unsynced)) {
+    // The text can be back to the saved note after a save failed.
+    note.onResult();
     return Promise.resolve(true);
   }
   note.pending++;

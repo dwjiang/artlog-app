@@ -9,6 +9,7 @@ import * as savedWorks from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { savedWorks as artworks, visits } from "@/db/schema";
 import { anonymousOwner, initializeOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
+import { reportError } from "@/lib/observability";
 import { setMeasurementUnits } from "@/lib/settings/measurement-units";
 import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
 
@@ -27,6 +28,7 @@ jest.mock("expo-sqlite", () => ({
     return { remove: () => mockChangeListeners.delete(listener) };
   },
 }));
+jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("expo-localization", () => ({ getLocales: () => [{ measurementSystem: "metric" }] }));
 let mockPublished: PublishedWidget | undefined;
 jest.mock("./widget-storage", () => ({
@@ -157,11 +159,13 @@ it("reloads installation preferences when local data is erased", async () => {
 
 it("keeps a failed settings save on screen through later publishes until Retry saves it", async () => {
   const view = await renderCollection();
+  const failure = new Error("disk I/O error");
   jest.spyOn(db, "insert").mockImplementationOnce(() => {
-    throw new Error("disk I/O error");
+    throw failure;
   });
   await act(async () => view.result.current.update({ color: "sage" }));
   expect(view.result.current.error).toBe(settingsError);
+  expect(reportError).toHaveBeenCalledWith(failure, "settings.widget.save");
   expect(view.result.current.preferences.color).toBe("paper");
 
   await act(async () => changeState("active"));
@@ -184,6 +188,36 @@ it("republishes on Retry after a failed publish", async () => {
   await act(async () => view.result.current.retry());
   await waitFor(() => expect(jest.mocked(writePublishedWidget)).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(view.result.current.error).toBeUndefined());
+});
+
+it("shows the paintings it could copy and offers Retry for one it could not", async () => {
+  const failure = new Error("No space left on device");
+  jest
+    .mocked(prepareWidgetPhoto)
+    .mockImplementation(async (path) => ({ uri: path, aspect: 1 }))
+    .mockRejectedValueOnce(failure);
+  await db.insert(artworks).values(
+    ["monet", "manet"].map((localId, index) => ({
+      owner: anonymousOwner(),
+      localId,
+      title: localId,
+      artist: "Artist",
+      cropPath: `${localId}.jpg`,
+      savedAt: index,
+    })),
+  );
+  const view = await renderCollection();
+  expect(view.result.current.prepared).toHaveLength(1);
+  expect(view.result.current.error).toBe(publishError);
+  expect(reportError).toHaveBeenCalledTimes(1);
+  expect(reportError).toHaveBeenCalledWith(failure, "widget.publish", {
+    level: "warning",
+    data: { stage: "photos", source: "collection", artwork_count: 2 },
+  });
+
+  await act(async () => view.result.current.retry());
+  await waitFor(() => expect(view.result.current.prepared).toHaveLength(2));
+  expect(view.result.current.error).toBeUndefined();
 });
 
 it("applies a saved choice and republishes the widget with it", async () => {

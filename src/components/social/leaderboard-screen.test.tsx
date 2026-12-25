@@ -14,7 +14,7 @@ jest.mock("@/lib/account/use-account", () => ({
 }));
 
 const mockPush = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockChange = jest.fn();
 const mockRefresh = jest.fn();
 const mockQuery = jest.fn();
@@ -86,7 +86,7 @@ jest.mock("expo-router", () => {
     router: {
       push: (...args: unknown[]) => mockPush(...args),
       navigate: (...args: unknown[]) => mockPush(...args),
-      dismissAll: () => mockDismissAll(),
+      dismissTo: (...args: unknown[]) => mockDismissTo(...args),
     },
     useRouter: () => ({ push: mockPush }),
     useSegments: () => [],
@@ -429,8 +429,7 @@ it("offers creation for the selected metric while preserving actual participatio
   expect(screen.queryByText("LOGGED VISITS")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Artworks" }));
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenLastCalledWith("/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/scan"]]);
   expect(screen.getByRole("header", { name: "No rankings yet." })).toBeOnTheScreen();
 });
 

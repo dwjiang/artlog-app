@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
-import { addArtworkPhoto } from "@/db/repos/artwork-album";
+import { addArtworkPhoto, editArtworkPhoto } from "@/db/repos/artwork-album";
 import { insertSavedWork, getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
@@ -14,6 +14,7 @@ import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collectio
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
+import { LIMITS } from "@/shared/journal/limits";
 import { wallAspect, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
@@ -417,6 +418,46 @@ it("reserves an artwork's spot when another piece is added during its Undo windo
   const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
   expect(input.items[0]).toMatchObject({ saveLocalId: "save-a", layout });
   expect(input.items[1].layout.x).toBeGreaterThanOrEqual(layout.x + layout.width);
+});
+
+it("gives a removed artwork’s place on a full wall to another only once Undo has expired", async () => {
+  const items = Array.from({ length: LIMITS.wallItems }, (_, index) => ({
+    ...published.items[0],
+    itemId: `full-${index}` as never,
+    placementId: `full-${index}`,
+    saveLocalId: `full-${index}`,
+    layout: { ...published.items[0].layout, y: index / 2, layer: index },
+    artwork: { ...published.items[0].artwork, title: `Work ${index}` },
+  }));
+  mockTransport.getMine.mockResolvedValue({ ...published, items });
+  function RemovalAwareWall() {
+    return <CollectionWall works={libraryWorks} hiddenIds={useRemovedWorkIds("account:a")} />;
+  }
+  await render(<RemovalAwareWall />);
+  await fireEvent(screen.getByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  await screen.findByRole("button", { name: "Work 0" });
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  jest.useFakeTimers();
+  try {
+    await act(() => scheduleRemoval({ owner: "account:a", localId: "full-0", title: "Work 0" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+    expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeDisabled();
+    expect(screen.getByText(`Your wall holds up to ${LIMITS.wallItems} artworks.`)).toBeOnTheScreen();
+    await act(() => jest.advanceTimersByTimeAsync(6000));
+  } finally {
+    jest.useRealTimers();
+  }
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
+  expect(await screen.findByRole("button", { name: "Sunflowers" })).toBeOnTheScreen();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
+  expect(input.items.map((item) => item.saveLocalId)).toEqual([
+    ...items.slice(1).map((item) => item.saveLocalId),
+    "save-b",
+  ]);
 });
 
 it("normalizes placement layers while saving with an artwork hidden for deletion", async () => {
@@ -1176,6 +1217,102 @@ it("uses the crop and its proportions on the wall while preserving the full phot
       }),
     );
     await waitFor(() => expect(result.current.pieces[0].cropPath).toBe("detail.jpg"));
+  } finally {
+    getSize.mockRestore();
+  }
+});
+
+it("draws a crop of a wall label only once its owner picks that photo, like the public wall", async () => {
+  const owner = "device:label-crop-wall";
+  switchOwner(owner, "label-scope");
+  mockToken = null;
+  await insertSavedWork(
+    { localId: "label-work", title: "Water Lilies", artist: "Monet", savedAt: 1, cropPath: "label-crop.jpg" },
+    owner,
+  );
+  editArtworkPhoto("label-work", { kind: "label" }, owner);
+  const work = (await getSavedWork("label-work", owner))!;
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 600, height: 200 }));
+  try {
+    const { result } = await renderHook(() => useCollectionWall([work]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const hang = (photoLocalId?: string) =>
+      act(() =>
+        result.current.repository.setLayoutDraft({
+          color: "#FCFCF9",
+          items: [
+            { placementId: "placement", saveLocalId: work.localId, photoLocalId, layout: published.items[0].layout },
+          ],
+        }),
+      );
+    await hang();
+    expect(result.current.pieces[0].cropPath).toBeUndefined();
+    expect(wallAspect(result.current.pieces[0])).toBe(1);
+
+    await hang(work.localId);
+    expect(result.current.pieces[0].cropPath).toBe("label-crop.jpg");
+    await waitFor(() => expect(wallAspect(result.current.pieces[0])).toBe(3));
+  } finally {
+    getSize.mockRestore();
+  }
+});
+
+it.each([
+  { photo: "kept", patch: { kind: "full" }, drawn: "the-crop.jpg" },
+  { photo: "deleted", patch: { deletedAt: 3 }, drawn: undefined },
+  { photo: "deleted label", patch: { kind: "label", deletedAt: 3 }, drawn: undefined },
+] as const)("with no wall photo picked, draws the crop only of a photo still in the album: $photo", async (row) => {
+  const owner = `device:${row.photo}-crop-wall`;
+  switchOwner(owner, "unpicked-scope");
+  mockToken = null;
+  const localId = "unpicked-work";
+  await insertSavedWork(
+    { localId, title: "Water Lilies", artist: "Monet", savedAt: 1, cropPath: "the-crop.jpg" },
+    owner,
+  );
+  addArtworkPhoto(
+    { savedLocalId: localId, localId: "wall-label", path: "label.jpg", kind: "label", capturedAt: 2 },
+    owner,
+  );
+  editArtworkPhoto(localId, row.patch, owner);
+  const work = (await getSavedWork(localId, owner))!;
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 600, height: 200 }));
+  try {
+    const { result } = await renderHook(() => useCollectionWall([work]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() =>
+      result.current.repository.setLayoutDraft({
+        color: "#FCFCF9",
+        items: [{ placementId: "placement", saveLocalId: localId, layout: published.items[0].layout }],
+      }),
+    );
+    expect(result.current.pieces[0].cropPath).toBe(row.drawn);
+  } finally {
+    getSize.mockRestore();
+  }
+});
+
+it("hangs new artworks clear of one that has only a wall label, whose crop is not drawn", async () => {
+  await insertSavedWork({ localId: "save-b", title: "Sunflowers", artist: "", savedAt: 2, cropPath: "label-crop.jpg" });
+  editArtworkPhoto("save-b", { kind: "label" });
+  const works = [
+    { ...libraryWorks[0], cropPath: "label-crop.jpg", cropPhotoLocalId: "save-b" },
+    { ...libraryWorks[0], localId: "save-c", title: "Irises", savedAt: 1 },
+    { ...libraryWorks[0], localId: "save-d", title: "Almond Blossom", savedAt: 0 },
+  ];
+  mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 600, height: 200 }));
+  try {
+    await render(<CollectionWall works={works} />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Choose Artworks" }));
+    for (const { title } of works) await fireEvent.press(await screen.findByRole("checkbox", { name: title }));
+    await fireEvent.press(screen.getByRole("button", { name: "Add 3 artworks to wall" }));
+    await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(1));
+    const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
+    const [label, , below] = input.items.map((item) => item.layout);
+    // The third hangs under the first, which takes a square placeholder's room rather than the wide crop's.
+    expect(below.x).toBe(label.x);
+    expect(below.y).toBeGreaterThan(label.y + label.width);
   } finally {
     getSize.mockRestore();
   }

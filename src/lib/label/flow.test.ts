@@ -209,7 +209,7 @@ it("skips the image check without images and survives a failing check", async ()
 
 it("stops with the sharper-shot message when the reader found nothing", async () => {
   const api = fakeApi();
-  api.readLabel.mockResolvedValue(flow({ stage: "read", moderation: "flagged" }));
+  api.readLabel.mockResolvedValue(flow({ stage: "read" }));
   await expect(
     runLabelFlow({
       scanId,
@@ -226,6 +226,16 @@ it("stops with the sharper-shot message when the reader found nothing", async ()
   await expect(runLabelFlow({ scanId, api, readText })).rejects.toMatchObject({
     code: "nothing_read",
   });
+});
+
+it("says a moderated reading couldn’t be accepted instead of asking for a sharper shot", async () => {
+  const api = fakeApi();
+  api.readLabel.mockResolvedValue(flow({ stage: "read", moderation: "flagged" }));
+  await expect(runLabelFlow({ scanId, labelPhotoUri: "file:///tmp/label.jpg", api, readText })).rejects.toMatchObject({
+    code: "label_flagged",
+    message: "This label couldn’t be accepted — try another photo",
+  });
+  expect(api.verifyLabel).not.toHaveBeenCalled();
 });
 
 it("sends nothing when the phone recognizes no text on the photo", async () => {

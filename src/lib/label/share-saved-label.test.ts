@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { AppState } from "react-native";
 
 import { db } from "@/db/client";
@@ -116,7 +117,7 @@ it("clears the queued share once the contribution succeeds", async () => {
   expect(await queued()).toEqual([]);
 });
 
-it("keeps a share queued after a transport failure and drops it after a failure the person must fix", async () => {
+it("keeps a share queued after a transport failure and drops it after a failure a retry would repeat", async () => {
   jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
   expect(await shareSavedLabel(input, "saved-1")).toEqual({
     error: "Network request failed",
@@ -129,10 +130,28 @@ it("keeps a share queued after a transport failure and drops it after a failure 
       state,
     },
   ]);
-  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("label_unverified"));
-  expect(await shareSavedLabel(input, "saved-1")).toEqual({
-    error: "label_unverified",
-  });
+  for (const error of ["label_unverified", "Crop upload failed with HTTP 413"]) {
+    jest.mocked(contributeLabel).mockRejectedValueOnce(new Error(error));
+    expect(await shareSavedLabel(input, "saved-1")).toEqual({ error });
+    expect(await queued()).toEqual([]);
+  }
+});
+
+it.each([
+  new Error("Crop upload failed with HTTP 429"),
+  new Error("Crop upload failed with HTTP 503"),
+  new ConvexError({ code: "contribution_busy" }),
+])("keeps a queued share for the next flush when a retry meets a temporary server failure: %s", async (failure) => {
+  await enqueuePendingScan(pendingScan, owner);
+  saveCapture();
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
+  await shareSavedLabel(input, "saved-1");
+  jest.mocked(contributeLabel).mockRejectedValueOnce(failure);
+  await flushPendingShares();
+  expect(await queued()).toHaveLength(1);
+  jest.mocked(contributeLabel).mockResolvedValueOnce(outcome);
+  await flushPendingShares();
+  expect(contributeLabel).toHaveBeenCalledTimes(3);
   expect(await queued()).toEqual([]);
 });
 

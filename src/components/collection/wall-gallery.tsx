@@ -13,10 +13,10 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
-import { ThemedText as Text } from "@/components/themed-text";
+import { ThemedText as Text, useTextScale } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { playLightHaptic, playSelectionHaptic } from "@/lib/ui/haptics";
-import { dropWallPiece, resizeWallLayout, type WallCorner, type Wallpaper } from "@/lib/wall/wall-layout";
+import { dropWallPiece, labelRoom, resizeWallLayout, type WallCorner, type Wallpaper } from "@/lib/wall/wall-layout";
 import {
   constrainWallPiece,
   wallPieceBounds,
@@ -39,6 +39,9 @@ const LIFT = 0.03;
 // jump when an artwork crosses the wall.
 const SPRING = { reduceMotion: ReduceMotion.System };
 const PIXEL = PixelRatio.get();
+const LABEL = { top: 14, gap: 2, line: 16, maxScale: 1.3 };
+// The next artwork may cover this share of a label's last line, about what hangs below the letters' baseline.
+const COVERED_LINE = 0.3;
 
 type Placement = Pick<WallLayout, "x" | "y" | "width">;
 type Point = { x: number; y: number };
@@ -74,6 +77,12 @@ function endGesture(gesture: SharedValue<WallGesture>, id: string, kind?: Active
 function snap(points: number) {
   "worklet";
   return Math.round(points * PIXEL) / PIXEL;
+}
+
+/** The label lines that stay readable in the room under an artwork: at least one each for the artist and the title. */
+function labelLines(room: number, textScale: number) {
+  if (room === Infinity) return undefined;
+  return Math.max(2, Math.floor((room - LABEL.top - LABEL.gap) / (LABEL.line * textScale) + COVERED_LINE));
 }
 
 export function WallGallery({
@@ -266,6 +275,9 @@ const Hanging = memo(function Hanging({
   const origin = useSharedValue({ x: layout.x, y: layout.y });
   const artworkWidth = layout.width * width;
   const artworkHeight = wallPieceBounds(piece, width).height * width;
+  const textScale = useTextScale(LABEL.maxScale);
+  const lines = labelLines(labelRoom(piece, pieces, width) * width, textScale);
+  const [artistLines, setArtistLines] = useState(1);
   // A detector that unmounts mid-gesture never finalizes, so its artwork releases the wall here.
   useEffect(
     () => () => {
@@ -421,10 +433,20 @@ const Hanging = memo(function Hanging({
               puts it under the saved artwork; this offset cancels that in the same commit as the saved size. */}
           <Animated.View style={[styles.label, labelPlace]}>
             <View style={[styles.lines, { transform: [{ translateY: -snap(artworkHeight) }] }]}>
-              <Text maxFontSizeMultiplier={1.3} style={[styles.artist, { color: labelColor }]}>
+              <Text
+                maxFontSizeMultiplier={LABEL.maxScale}
+                numberOfLines={lines && lines - 1}
+                // A missing name measures no lines but still takes up one.
+                onTextLayout={(event) => setArtistLines(Math.max(1, event.nativeEvent.lines.length))}
+                style={[styles.artist, { color: labelColor }]}
+              >
                 {piece.artwork.artist}
               </Text>
-              <Text maxFontSizeMultiplier={1.3} style={[styles.title, { color: labelColor }]}>
+              <Text
+                maxFontSizeMultiplier={LABEL.maxScale}
+                numberOfLines={lines && Math.max(1, lines - artistLines)}
+                style={[styles.title, { color: labelColor }]}
+              >
                 {piece.artwork.title}
               </Text>
             </View>
@@ -546,10 +568,10 @@ function ResizeCorner({
 const styles = StyleSheet.create({
   hanging: { position: "absolute", left: 0, top: 0, padding: 22 },
   scaled: { transformOrigin: "top left", pointerEvents: "none" },
-  label: { marginTop: 14, pointerEvents: "none" },
-  lines: { gap: 2 },
-  artist: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
-  title: { fontSize: 12, lineHeight: 16 },
+  label: { marginTop: LABEL.top, pointerEvents: "none" },
+  lines: { gap: LABEL.gap },
+  artist: { fontSize: 12, lineHeight: LABEL.line, fontWeight: "600" },
+  title: { fontSize: 12, lineHeight: LABEL.line },
   cornerTarget: {
     position: "absolute",
     left: 0,

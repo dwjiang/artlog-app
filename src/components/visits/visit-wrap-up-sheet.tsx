@@ -56,13 +56,6 @@ export function VisitWrapUpSheet() {
     };
   }, [owner, visitId]);
 
-  function dismiss() {
-    void clearWrapUp(owner, visitId).catch((cause: unknown) => {
-      reportError(cause, "visit.wrap-up.clear", { level: "warning" });
-    });
-    router.back();
-  }
-
   async function finish(share: boolean) {
     const session = captureOwner();
     const current = () => mounted.current && session.isCurrent();
@@ -118,7 +111,7 @@ export function VisitWrapUpSheet() {
         ) : (
           <>
             <ThemedText>{error ? "This visit could not load." : "This visit is unavailable."}</ThemedText>
-            <GalleryButton label="Done" fullWidth onPress={dismiss} />
+            <GalleryButton label="Done" fullWidth onPress={() => router.back()} />
           </>
         )}
       </ScrollView>
@@ -147,7 +140,7 @@ export function VisitWrapUpSheet() {
         <ThemedText type="subtitle" accessibilityRole="header" style={styles.title}>
           Wrap up your visit?
         </ThemedText>
-        <GalleryButton label="Skip" fullWidth={false} disabled={!!busy} onPress={dismiss} />
+        <GalleryButton label="Skip" fullWidth={false} disabled={!!busy} onPress={() => router.back()} />
       </View>
       <View style={visitStyles.card}>
         <View style={styles.summary}>

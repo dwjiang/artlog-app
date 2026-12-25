@@ -6,6 +6,7 @@ import { cropCacheDirectory } from "@/lib/files/camera-temp";
 import { PHOTO_FOLDERS } from "@/lib/files/photo-folders";
 import { clearImageCaches } from "@/lib/image-cache";
 import { startNewInstallation } from "@/lib/installation-storage";
+import { MUSEUM_PACKAGES_FOLDER } from "@/lib/museum-downloads/model";
 
 import { initializeOwner } from "./owner-store";
 
@@ -27,7 +28,7 @@ export function hasPendingErase(): boolean {
   return pendingEraseFile().exists;
 }
 
-/** Leaves this iPhone as a fresh install would: no journal, photos, preferences or device identity. */
+/** Leaves this iPhone as a fresh install would: no journal, photos, museum packages, preferences or device identity. */
 export async function eraseLocalData(): Promise<void> {
   // Retire the old installation before wiping its journal. A failure in one store must not spare the others.
   const failures: unknown[] = [];
@@ -46,7 +47,9 @@ export async function eraseLocalData(): Promise<void> {
   const beforeRotation = failures.length;
   await erase(() => initializeOwner(startNewInstallation()));
   await erase(deleteAllLocalData);
-  const folders = Object.values(PHOTO_FOLDERS).map((folder) => new Directory(Paths.document, folder));
+  const folders = [...Object.values(PHOTO_FOLDERS), MUSEUM_PACKAGES_FOLDER].map(
+    (folder) => new Directory(Paths.document, folder),
+  );
   for (const directory of [...folders, cropCacheDirectory()]) {
     await erase(() => {
       if (directory.exists) directory.delete();

@@ -209,7 +209,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
 
   async function handleLabel(
     getLabel: () => Promise<{ photoUri?: string; qrUrl?: string } | null>,
-    failureMessage?: string,
+    failureMessage = "Couldn’t keep the label. Try again.",
   ) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -227,10 +227,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       reportError(error, "label.capture");
       console.warn("Could not keep the label", error);
       if (mounted.current) {
-        setPhase({
-          kind: "error",
-          message: failureMessage ?? (error instanceof Error ? error.message : "Couldn’t keep the label. Try again."),
-        });
+        setPhase({ kind: "error", message: failureMessage });
       }
     } finally {
       inFlight.current = false;
@@ -273,7 +270,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       if (result.canceled || !result.assets[0]) return null;
       announce(READING_LABEL);
       return { photoUri: result.assets[0].uri };
-    });
+    }, "Couldn’t import the photo. Try again.");
   }
 
   async function retakeLabel() {
@@ -464,7 +461,11 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
             label="Retake label"
             variant="filled"
             fullWidth
-            onPress={() => setPhase({ kind: "capture", restore: false })}
+            disabled={busy}
+            onPress={() => {
+              if (pendingLabel) void retakeLabel();
+              else setPhase({ kind: "capture", restore: false });
+            }}
           />
         </ActionStack>
       </StateCard>

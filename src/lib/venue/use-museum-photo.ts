@@ -5,7 +5,7 @@ import { AppState } from "react-native";
 
 import { isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
-import { useDeviceReady } from "@/lib/use-device-ready";
+import { useDeviceStatus } from "@/lib/use-device-ready";
 
 import { api } from "../../../convex/_generated/api";
 import { useVenue } from "./use-venue";
@@ -41,15 +41,16 @@ export function forgetMuseumPhotos() {
 
 /**
  * The museum's Commons photo. The first person to see a museum asks the backend to look its photo up. `settled` is
- * false only while the backend's first answer loads; an unfinished lookup or a failed read settles without a photo.
+ * false only while the device check or the backend's first answer loads; an unfinished lookup, a failed read or a failed
+ * device check settles without a photo.
  */
 export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPhoto; settled: boolean } {
-  const deviceReady = useDeviceReady();
+  const { status } = useDeviceStatus();
   const kept = useSyncExternalStore(subscribe, () => (venueId ? finished.get(venueId) : undefined));
   const queries = useMemo(
     (): RequestForQueries =>
-      deviceReady && venueId && !kept ? { photo: { query: api.museumPhotos.forVenue, args: { venueId } } } : {},
-    [deviceReady, venueId, kept],
+      status === "ready" && venueId && !kept ? { photo: { query: api.museumPhotos.forVenue, args: { venueId } } } : {},
+    [status, venueId, kept],
   );
   const { photo: result }: { photo?: MuseumPhotoResult | Error } = useQueries(queries);
   const loaded = kept ?? (result instanceof Error ? undefined : result);
@@ -74,7 +75,10 @@ export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPho
     });
     return () => subscription.remove();
   }, [unchecked, venueId, request]);
-  return { photo: loaded?.photo ?? undefined, settled: !queries.photo || result !== undefined };
+  return {
+    photo: loaded?.photo ?? undefined,
+    settled: !venueId || status === "failed" || (kept ?? result) !== undefined,
+  };
 }
 
 /**

@@ -12,7 +12,7 @@ import { HomeScreen } from "./home-screen";
 import { PeopleScreen } from "./people-screen";
 
 const mockPush = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockRefresh = jest.fn();
 const mockLoadMore = jest.fn();
 const mockPages = jest.fn();
@@ -80,11 +80,11 @@ jest.mock("expo-network", () => ({
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => ({}),
   useNavigation: () => ({ setOptions: jest.fn() }),
-  useRouter: () => ({ push: mockPush, navigate: mockPush, dismissAll: mockDismissAll }),
+  useRouter: () => ({ push: mockPush, navigate: mockPush, dismissTo: mockDismissTo }),
   router: {
     push: (...args: unknown[]) => mockPush(...args),
     navigate: (...args: unknown[]) => mockPush(...args),
-    dismissAll: () => mockDismissAll(),
+    dismissTo: (...args: unknown[]) => mockDismissTo(...args),
   },
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
@@ -359,8 +359,7 @@ it("keeps both the saved collection and retry available on offline Home", async 
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(mockRefresh).toHaveBeenCalledTimes(1);
   await fireEvent.press(screen.getByRole("button", { name: "Open your collection" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenCalledWith("/collection");
+  expect(mockDismissTo.mock.calls).toEqual([["/collection"]]);
 });
 
 type HostElement = ReturnType<typeof screen.getByRole>;
@@ -454,8 +453,7 @@ it("waits for completed discovery before inviting a first scan", async () => {
   mockPages.mockReturnValue(pages());
   await view.rerender(<PeopleScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenLastCalledWith("/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/scan"]]);
 });
 
 it("offers no retry under the offline notice while Explore cannot read", async () => {

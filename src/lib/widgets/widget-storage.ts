@@ -10,6 +10,7 @@ import { loadLocalImage } from "@/lib/files/local-image";
 import { captureFileUri } from "@/lib/files/photos";
 import { readTextSync } from "@/lib/files/read-text";
 import { removeFileIfExists } from "@/lib/files/remove-file";
+import { reportError } from "@/lib/observability";
 
 import { artlogWidget } from "./artlog-widget";
 import type { PreparedWidgetArtwork, WidgetPhoto } from "./widget-collection";
@@ -24,6 +25,7 @@ function directory() {
   return folder;
 }
 
+/** Undefined for a photo that cannot be read; rejects when its copy cannot be written, such as on a full phone. */
 export async function prepareWidgetPhoto(path: string, owner: string): Promise<WidgetPhoto | undefined> {
   const source = new File(captureFileUri(path));
   if (!source.exists) return;
@@ -46,10 +48,15 @@ export async function prepareWidgetPhoto(path: string, owner: string): Promise<W
   let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
   let image: Awaited<ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>> | undefined;
   try {
-    loaded = await loadLocalImage(source.uri, 1024);
-    if (!loaded.width || !loaded.height) return;
-    context = ImageManipulator.manipulate(loaded);
-    image = await context.renderAsync();
+    try {
+      loaded = await loadLocalImage(source.uri, 1024);
+      if (!loaded.width || !loaded.height) return;
+      context = ImageManipulator.manipulate(loaded);
+      image = await context.renderAsync();
+    } catch {
+      /* A damaged or unavailable photo must not block the remaining collection. */
+      return;
+    }
     const result = await image.saveAsync({
       format: SaveFormat.JPEG,
       compress: 0.9,
@@ -64,8 +71,6 @@ export async function prepareWidgetPhoto(path: string, owner: string): Promise<W
     const aspect = loaded.width / loaded.height;
     info.writeSync(JSON.stringify({ aspect }));
     return { uri: target.uri, aspect };
-  } catch {
-    /* A damaged or unavailable photo must not block the remaining collection. */
   } finally {
     image?.release();
     context?.release();
@@ -202,6 +207,7 @@ function thumbnailDirectory() {
 export async function prepareVisitThumbnails(paths: string[]): Promise<string[]> {
   const folder = thumbnailDirectory();
   const uris: string[] = [];
+  let failure: unknown;
   for (const path of paths) {
     const source = new File(captureFileUri(path));
     if (!source.exists) continue;
@@ -215,21 +221,26 @@ export async function prepareVisitThumbnails(paths: string[]): Promise<string[]>
       let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
       let image: Awaited<ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>> | undefined;
       try {
-        loaded = await loadLocalImage(source.uri, VISIT_THUMBNAIL_PIXELS * 4);
-        const side = Math.min(loaded.width, loaded.height);
-        context = ImageManipulator.manipulate(loaded)
-          .crop({
-            originX: Math.floor((loaded.width - side) / 2),
-            originY: Math.floor((loaded.height - side) / 2),
-            width: side,
-            height: side,
-          })
-          .resize({ width: VISIT_THUMBNAIL_PIXELS, height: VISIT_THUMBNAIL_PIXELS });
-        image = await context.renderAsync();
+        try {
+          loaded = await loadLocalImage(source.uri, VISIT_THUMBNAIL_PIXELS * 4);
+          const side = Math.min(loaded.width, loaded.height);
+          context = ImageManipulator.manipulate(loaded)
+            .crop({
+              originX: Math.floor((loaded.width - side) / 2),
+              originY: Math.floor((loaded.height - side) / 2),
+              width: side,
+              height: side,
+            })
+            .resize({ width: VISIT_THUMBNAIL_PIXELS, height: VISIT_THUMBNAIL_PIXELS });
+          image = await context.renderAsync();
+        } catch {
+          /* A damaged or unavailable photo leaves its slot to the next one. */
+          continue;
+        }
         const result = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
         await new File(result.uri).move(target);
-      } catch {
-        /* A damaged or unavailable photo leaves its slot to the next one. */
+      } catch (error) {
+        failure ??= error;
         continue;
       } finally {
         image?.release();
@@ -239,6 +250,7 @@ export async function prepareVisitThumbnails(paths: string[]): Promise<string[]>
     }
     uris.push(target.uri);
   }
+  if (failure) reportError(failure, "visit.live-activity.thumbnails", { level: "warning" });
   return uris;
 }
 

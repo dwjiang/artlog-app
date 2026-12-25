@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { router, useNavigation } from "expo-router";
 import { useEffect, type ReactNode } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -84,11 +84,14 @@ export function ArtworkEncounterList({
   loading?: boolean;
   loadError?: Error;
 }) {
+  const navigation = useNavigation();
   const current = encounters.find(({ visit }) => visit.localId === visitId);
   function unlink() {
     if (!current) return;
     try {
       unlinkArtworkVisit(work.localId, current.visit.localId, work.owner);
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (!navigation.isFocused()) return;
       router.replace({
         pathname: "/saved/[savedId]",
         params: { savedId: work.localId },

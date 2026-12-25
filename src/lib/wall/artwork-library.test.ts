@@ -91,6 +91,18 @@ it("keeps one artist's works together in date order, then by title", () => {
     filed("Claude Monet", "undated-b", { title: "Bridge" }),
   ];
   expect(shelves(works, 2)).toEqual([[undefined, ["early", "late", "undated-b", "undated"]]]);
+  const sorted = [
+    "450 BCE",
+    "30 BCE–1000 CE",
+    "25–220",
+    "960–1127",
+    "1885",
+    "May 5, 1889",
+    "12/05/1890",
+    "No. 4, 1912",
+  ];
+  const dated = sorted.map((date) => filed("Claude Monet", date, { date })).reverse();
+  expect(shelves(dated, 2)).toEqual([[undefined, sorted]]);
 });
 
 it("files an artist's name once, not on every comparison", () => {

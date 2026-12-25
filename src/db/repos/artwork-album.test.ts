@@ -17,6 +17,7 @@ import {
   linkArtworkVisits,
   linkArtworksVisit,
   pendingAlbum,
+  selectAllArtworkPhotos,
   selectArtworkEncounters,
   selectArtworkPhotos,
   selectVisitArtworkPhotos,
@@ -117,6 +118,21 @@ it("scopes photos to the visit they were taken on, so a repeat visit does not in
       .map((row) => row.kind),
   ).toEqual(["detail", "label"]);
   expect(selectVisitArtworkPhotos("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342", "account:other").all()).toEqual([]);
+});
+
+it("lists all photos in the order they were taken, even when an older one is added later", async () => {
+  const importer = "account:importer";
+  const work = { localId: "scanned", title: "Lilies", artist: "Monet", savedAt: 2, photoPath: "scan.jpg" };
+  await insertSavedWork(work, importer);
+  addArtworkPhoto(
+    { localId: "library", savedLocalId: "scanned", path: "library.jpg", capturedAt: 1, kind: "full" },
+    importer,
+  );
+  expect(
+    selectAllArtworkPhotos(importer)
+      .all()
+      .map((row) => row.path),
+  ).toEqual(["library.jpg", "scan.jpg"]);
 });
 
 it("lists the same artwork on both visits without cloning it", async () => {

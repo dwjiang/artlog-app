@@ -160,10 +160,11 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
         if (cancelled) return;
         stage = "publish";
         const result = await publisher.publish(owner, artworks, preferences);
-        if (!cancelled && result) {
-          setPrepared(result);
-          setPublishFailed(false);
-        }
+        if (cancelled || !result) return;
+        setPrepared(result.ready);
+        stage = "photos";
+        if (result.failure) throw result.failure;
+        setPublishFailed(false);
       } catch (error) {
         if (cancelled) return;
         reportError(error, "widget.publish", {
@@ -193,7 +194,8 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
         .run();
       setPreferences(next);
       setUnsaved(undefined);
-    } catch {
+    } catch (error) {
+      reportError(error, "settings.widget.save");
       setUnsaved(next);
     }
   };

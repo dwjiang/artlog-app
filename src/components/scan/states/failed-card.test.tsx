@@ -14,7 +14,7 @@ it("explains a server code in plain words and offers a retry for a scan still on
   expect(onRetry).toHaveBeenCalledTimes(1);
 });
 
-it("offers no retry for a scan the server already answered", async () => {
+it("offers no retry for a scan whose photo is not on this phone", async () => {
   await render(<FailedCard error="scan_not_found" />);
   expect(screen.getByText("The server no longer has this scan.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: RETRY_BUTTON })).toBeNull();

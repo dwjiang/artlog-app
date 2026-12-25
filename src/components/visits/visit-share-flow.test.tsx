@@ -17,8 +17,6 @@ const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockDismiss = jest.fn();
 const mockDismissTo = jest.fn();
-const mockDismissAll = jest.fn();
-const mockNavigate = jest.fn();
 const mockReplace = jest.fn();
 const mockToast = jest.fn();
 const mockOfferNotifications = jest.fn();
@@ -219,11 +217,9 @@ jest.mock("expo-router", () => {
     router: {
       push: (...args: unknown[]) => mockPush(...args),
       replace: (...args: unknown[]) => mockReplace(...args),
-      navigate: (...args: unknown[]) => mockNavigate(...args),
       back: () => mockRemove(mockBack),
       dismiss: () => mockRemove(mockDismiss),
-      dismissTo: (...args: unknown[]) => mockDismissTo(...args),
-      dismissAll: () => mockRemove(mockDismissAll),
+      dismissTo: (...args: unknown[]) => mockRemove(() => mockDismissTo(...args)),
     },
     usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
       mockGuard = { prevented, onPrevented };
@@ -921,7 +917,7 @@ it("saves only the note before posting and returns Home on success", async () =>
   expect(mockPatchVisit.mock.calls).toEqual([
     ["visit", { reflection: "Stayed for the blue." }, "account:a", { sync: true }],
   ]);
-  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockDismissTo).not.toHaveBeenCalled();
   expect(playErrorHaptic).toHaveBeenCalledTimes(1);
   expect(playSuccessHaptic).not.toHaveBeenCalled();
   mockPatchVisit.mockClear();
@@ -931,8 +927,8 @@ it("saves only the note before posting and returns Home on success", async () =>
   expect(playSuccessHaptic).toHaveBeenCalledTimes(1);
   expect(mockToast).toHaveBeenCalledWith("Shared with friends.");
   expect(mockOfferNotifications).toHaveBeenCalledTimes(1);
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockNavigate).toHaveBeenCalledWith({
+  expect(mockDismissTo).toHaveBeenCalledTimes(1);
+  expect(mockDismissTo).toHaveBeenCalledWith({
     pathname: "/",
     params: { feed: "friends", posted: expect.any(String) },
   });
@@ -986,7 +982,7 @@ it("updates an already shared visit and posts a private visit without changing i
   expect(mockController.publish).toHaveBeenCalledTimes(1);
   expect(mockToast).toHaveBeenCalledWith("Visit posted. Only you can see it.");
   expect(mockOfferNotifications).not.toHaveBeenCalled();
-  expect(mockNavigate).toHaveBeenCalledWith({
+  expect(mockDismissTo).toHaveBeenCalledWith({
     pathname: "/",
     params: { feed: "friends", posted: expect.any(String) },
   });
@@ -1013,7 +1009,7 @@ it("keeps the form when posting throws and lets the person cancel out", async ()
   await fireEvent.press(screen.getByRole("button", { name: "Post" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/could not be posted/);
   expect(playErrorHaptic).toHaveBeenCalledTimes(1);
-  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockDismissTo).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(mockDismiss).toHaveBeenCalledTimes(1);
 });

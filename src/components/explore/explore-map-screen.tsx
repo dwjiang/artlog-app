@@ -138,7 +138,7 @@ export function ExploreMapScreen() {
       </Sentry.Mask>
       <View style={[styles.sheet, { paddingBottom: bottom, paddingLeft: left, paddingRight: right }]}>
         <Text variant="section" accessibilityRole="header" style={styles.heading}>
-          {`${all.length.toLocaleString()} museums nearby`}
+          {`${all.length.toLocaleString()} ${all.length === 1 ? "museum" : "museums"}${data.nearby ? " nearby" : ""}`}
         </Text>
         <FlatList
           ref={list}

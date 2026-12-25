@@ -2,6 +2,8 @@ import { act, renderHook } from "@testing-library/react-native";
 import type { RequestForQueries } from "convex/react";
 import { AppState, type AppStateStatus } from "react-native";
 
+import type { DeviceStatus } from "@/lib/use-device-ready";
+
 import { forgetMuseumPhotos, useCurrentMuseumPhoto, useMuseumPhoto } from "./use-museum-photo";
 import type { VenueView } from "./use-venue";
 
@@ -10,6 +12,7 @@ const appStateListeners = new Set<(state: AppStateStatus) => void>();
 let mockResults: Record<string, { photo: unknown; checked: boolean } | Error>;
 // The museums each `useQueries` call subscribed to, newest last.
 let mockAsked: string[][];
+let mockDeviceStatus: DeviceStatus;
 let mockVisit: VenueView["visit"];
 let mockReady: VenueView["ready"];
 jest.mock("convex/react", () => ({
@@ -21,7 +24,7 @@ jest.mock("convex/react", () => ({
   },
   useMutation: () => mockRequest,
 }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/use-device-ready", () => ({ useDeviceStatus: () => ({ status: mockDeviceStatus }) }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("./use-venue", () => ({ useVenue: () => ({ visit: mockVisit, ready: mockReady }) }));
 
@@ -38,6 +41,7 @@ beforeEach(() => {
   mockRequest.mockReset().mockResolvedValue(null);
   mockResults = {};
   mockAsked = [];
+  mockDeviceStatus = "ready";
   mockVisit = undefined;
   mockReady = { kind: "here", venue: aic };
 });
@@ -139,6 +143,26 @@ it.each([{ photo: null, checked: false }, new Error("offline")])("keeps asking a
   expect(mockAsked.at(-1)).toEqual(["id-aic"]);
 
   mockResults["id-aic"] = { photo, checked: true };
+  await view.rerender({});
+  expect(view.result.current).toEqual({ photo, settled: true });
+});
+
+it("settles without a photo only once the device check has failed, not while it is pending", async () => {
+  mockDeviceStatus = "pending";
+  mockResults["id-aic"] = { photo, checked: true };
+  const view = await renderHook(() => useMuseumPhoto("id-aic"));
+  expect(view.result.current).toEqual({ settled: false });
+
+  mockDeviceStatus = "failed";
+  await view.rerender({});
+  expect(view.result.current).toEqual({ settled: true });
+
+  mockDeviceStatus = "ready";
+  await view.rerender({});
+  expect(view.result.current).toEqual({ photo, settled: true });
+
+  // A photo already found stays while a changed account is checked again.
+  mockDeviceStatus = "pending";
   await view.rerender({});
   expect(view.result.current).toEqual({ photo, settled: true });
 });

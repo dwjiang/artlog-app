@@ -30,8 +30,6 @@ let mockParams: {
 };
 const mockPush = jest.fn();
 const mockBack = jest.fn();
-const mockNavigate = jest.fn();
-const mockDismissAll = jest.fn();
 const mockDismissTo = jest.fn();
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -40,8 +38,6 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   useFocusEffect: (callback: () => void) => jest.requireActual("react").useEffect(callback, [callback]),
   useRouter: () => ({
-    navigate: mockNavigate,
-    dismissAll: mockDismissAll,
     dismissTo: mockDismissTo,
     back: () => mockBack(),
   }),
@@ -49,6 +45,7 @@ jest.mock("expo-router", () => ({
     push: (...args: unknown[]) => mockPush(...args),
     back: () => mockBack(),
   },
+  useNavigation: () => ({ isFocused: () => true }),
   Stack: { Screen: () => null },
 }));
 jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
@@ -213,6 +210,62 @@ it("shows photo import progress inside the import button", async () => {
   expect(announce).not.toHaveBeenCalledWith("Take photo. In progress.");
   expect(screen.queryByRole("progressbar", { name: "Adding photos…" })).toBeNull();
   announce.mockRestore();
+});
+
+describe("adding to a saved artwork that is almost full", () => {
+  /** Fills the artwork, which has one photo already, up to `total`. */
+  const storePhotos = (total: number) =>
+    db
+      .insert(artworkPhotos)
+      .values(
+        Array.from({ length: total - 1 }, (_, i) => ({
+          owner,
+          localId: `stored-${i}`,
+          savedLocalId: "artwork",
+          path: `stored-${i}.jpg`,
+          kind: "detail" as const,
+          capturedAt: 1,
+        })),
+      )
+      .run();
+  const stored = () => selectArtworkPhotos("artwork").all().length;
+
+  it("takes only as many new photos as still fit", async () => {
+    storePhotos(98);
+    jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///library.jpg" }],
+    } as ImagePicker.ImagePickerResult);
+    await render(<AddPhotosScreen />);
+    await act(() => mockCameraProps?.onStarted());
+    expect(await screen.findByRole("button", { name: "Take photo" })).toBeEnabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
+    expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledWith(expect.objectContaining({ selectionLimit: 1 }));
+    expect(await screen.findByText("Photo limit reached. Remove a photo to add another.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Save 2 photos" }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(stored()).toBe(100);
+    expect(screen.queryByText(/An artwork holds/)).toBeNull();
+  });
+
+  it("says how many photos to remove before a draft that no longer fits can be saved", async () => {
+    storePhotos(99);
+    writePhotoDraft(owner, "saved-artwork", [
+      { localId: "detail", path: "detail.jpg", kind: "detail", capturedAt: 2 },
+      { localId: "frame", path: "frame.jpg", kind: "detail", capturedAt: 3 },
+    ]);
+    await render(<AddPhotosScreen />);
+    expect(await screen.findByText("An artwork holds 100 photos. Remove 1 to save.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save 2 photos" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Review detail photo 2" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Remove photo" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(stored()).toBe(100);
+  });
 });
 
 it("retains an edited visit after leaving the session and saves only new photos to it", async () => {
@@ -395,8 +448,7 @@ it("saves an unsaved artwork and every added photo directly from the session", a
   });
   await render(<AddPhotosScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Save 2 photos" }));
-  await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-  expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+  await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
   expect((await getSavedWork("saved-new"))?.title).toBe("My edited title");
   expect(
     selectArtworkPhotos("saved-new")

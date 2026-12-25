@@ -248,6 +248,8 @@ const styles = StyleSheet.create({
   heading: {
     minHeight: 44,
     flexDirection: "row",
+    flexWrap: "wrap",
+    alignContent: "center",
     alignItems: "center",
     justifyContent: "space-between",
     paddingLeft: Spacing.content,

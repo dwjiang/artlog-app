@@ -315,10 +315,13 @@ it.each([
 });
 
 it.each([
-  ["says so without Retry when the same account’s session restarts", undefined, "Couldn’t save your wall change."],
-  ["stays quiet when the account changes", "account:other", undefined],
-])("%s and cancels a closed screen’s save", async (_, nextOwner, message) => {
+  ["same account’s session restarts, dropping the change", true, undefined, "Couldn’t save your wall change."],
+  ["same account’s session restarts after the screen closes", false, undefined, "Couldn’t save your wall change."],
+  ["account changes after the screen closes", false, "account:other", undefined],
+])("offers no Retry when the %s", async (_, open, nextOwner, message) => {
   const { owner, scope } = captureOwner();
+  switchOwner(owner, "scope");
+  const setError = jest.fn();
   let fail!: (cause: Error) => void;
   const draft = { color: "#FCFCF9", items: [{ placementId: "p", saveLocalId: "lilies", layout }] };
   mockWall = {
@@ -329,17 +332,18 @@ it.each([
       publishLayout: jest.fn(() => new Promise<void>((_resolve, reject) => (fail = reject))),
       getSnapshot: jest.fn(() => ({ layoutDraft: null })),
     }),
-    setError: jest.fn(),
+    setError,
   };
   const toast = await renderHook(useToast);
   const view = await render(<WallDisplayScreen savedId="lilies" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Aged Silver" }));
-  await view.unmount();
+  if (!open) await view.unmount();
   try {
     await act(async () => {
       switchOwner(nextOwner ?? owner);
       fail(new Error("Wall request cancelled"));
     });
+    expect(setError).not.toHaveBeenCalledWith(expect.any(String));
     expect(toast.result.current?.message).toBe(message);
     expect(toast.result.current?.action).toBeUndefined();
   } finally {

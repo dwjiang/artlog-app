@@ -315,6 +315,8 @@ beforeEach(() => {
   mockSetMuseum.mockClear();
   jest.mocked(offerNotifications).mockClear();
   jest.mocked(playToggleHaptic).mockClear();
+  // Already a mock in React Native's preset, so `restoreAllMocks` leaves its calls from earlier tests.
+  jest.mocked(Linking.openSettings).mockClear();
   mockSaved = [];
   mockSavedMuseums = [];
   mockFriendSaves = [];
@@ -761,8 +763,6 @@ describe("Explore", () => {
     jest.spyOn(Platform, "Version", "get").mockReturnValue("18.7");
     mockPermission = { granted: false, canAskAgain: false };
     const openSettings = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
-    // React Native's Linking mock keeps its calls from earlier tests.
-    openSettings.mockClear();
     await render(<ExploreScreen />);
     const useMyLocation = screen.getByRole("button", { name: "Use My Location" });
     expect(useMyLocation).toHaveProp("accessibilityHint", "Turn on in Settings");
@@ -965,8 +965,13 @@ describe("museum pictures", () => {
       ],
     };
     mockMuseumPhotos.set("letterform", commonsPhoto("Letterform_Archive.jpg"));
-    await render(<ExploreScreen />);
+    // Museums can load before the device check that photo lookups wait for.
+    mockDeviceStatus = "pending";
+    const view = await render(<ExploreScreen />);
     const row = await screen.findByTestId("museum-row");
+    expect(await within(row).findByLabelText("Loading photo of Letterform Archive")).toBeOnTheScreen();
+    mockDeviceStatus = "ready";
+    await view.rerender(<ExploreScreen />);
 
     expect(await within(row).findByLabelText("Photo of Letterform Archive")).toHaveProp("source", [
       { uri: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Letterform_Archive.jpg?width=960" },
@@ -1252,7 +1257,7 @@ describe("Want to see", () => {
       ),
     );
     showToast.mock.lastCall![1]!.onPress();
-    expect(openSettings).toHaveBeenCalled();
+    expect(openSettings).toHaveBeenCalledTimes(1);
   });
 
   it("saves any show from its card, offering notifications for its reminders", async () => {

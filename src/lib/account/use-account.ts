@@ -60,7 +60,8 @@ export function useAccount() {
   // The server never answers offline; until it does, the journal's owner tells an account from a guest.
   const signedIn = account?.linked ?? owner.startsWith("account:");
   const { signIn, signOut: endSession } = useAuthActions();
-  const [available, setAvailable] = useState(false);
+  // Offered until the iPhone answers no, so the sign-in sheet never opens on a false "unavailable" line.
+  const [available, setAvailable] = useState(true);
   const [state, setState] = useState<AccountState>({ status: "idle" });
   useEffect(() => {
     let active = true;
@@ -68,7 +69,10 @@ export function useAccount() {
       .then((value) => {
         if (active) setAvailable(value);
       })
-      .catch((cause: unknown) => reportError(cause, "auth.apple_availability", { level: "warning" }));
+      .catch((cause: unknown) => {
+        if (active) setAvailable(false);
+        reportError(cause, "auth.apple_availability", { level: "warning" });
+      });
     return () => {
       active = false;
     };
@@ -176,8 +180,7 @@ export function useAccount() {
       } finally {
         resumeDeviceIdentity();
       }
-      router.dismissAll();
-      router.navigate("/");
+      router.dismissTo("/");
     });
 
   return {

@@ -110,7 +110,7 @@ export type JournalSummary = {
   venueIds: string[];
 };
 
-export function placeIdentity(visit: JournalVisit): {
+function placeIdentity(visit: JournalVisit): {
   key: string;
   name: string;
 } {

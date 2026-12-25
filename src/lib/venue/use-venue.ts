@@ -166,18 +166,21 @@ async function venueDay(venueId: Id<"museums">, at: number): Promise<MuseumDay> 
   return museumDay(coordinates, at);
 }
 
-/** A past visit spans its saves, even when it was originally logged without start and end times. */
+/**
+ * A past visit spans its saves, even when it was originally logged without start and end times. One started today that
+ * has not ended is still open, usually on the person's other phone, so its end stays unset.
+ */
 async function joinVisit(row: Visit, capturedAt: number, owner: string): Promise<CurrentVisit> {
   const startedAt = row.startedAt === null ? capturedAt : Math.min(row.startedAt, capturedAt);
-  const latest = Math.max(row.startedAt ?? capturedAt, capturedAt);
-  const endedAt = row.endedAt === null ? latest : Math.max(row.endedAt, latest);
+  const stillOpen = row.startedAt !== null && row.endedAt === null && isVisitToday(row, Date.now());
+  const endedAt = stillOpen ? null : Math.max(row.startedAt ?? capturedAt, row.endedAt ?? capturedAt, capturedAt);
   const fields = {
     ...(startedAt !== row.startedAt ? { startedAt } : {}),
     ...(endedAt !== row.endedAt ? { endedAt } : {}),
   };
   if (Object.keys(fields).length > 0) await patchVisit(row.localId, fields, owner);
   // A visit logged by hand was never open, so the end its saves give it does not make it new.
-  if (row.endedAt === null) markVisitSeen(row.localId, owner);
+  if (row.endedAt === null && !stillOpen) markVisitSeen(row.localId, owner);
   return currentVisit({ ...row, startedAt });
 }
 
@@ -357,9 +360,9 @@ export function createVenueController(): VenueController {
 
   async function refreshOpenVisit(ownership: ReturnType<typeof captureOwner>): Promise<void> {
     const open = state.visit;
-    if (!ownership.isCurrent() || !open) return;
+    if (!ownership.isOwnerCurrent() || !open) return;
     const row = await getVisit(open.localId, ownership.owner, { discarded: true });
-    if (!ownership.isCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
+    if (!ownership.isOwnerCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
     if (row.endedAt !== null || row.deletedAt !== null) {
       const at = row.endedAt ?? row.deletedAt!;
       try {
@@ -837,7 +840,7 @@ export function createVenueController(): VenueController {
     const ownership = captureOwner();
     return updateLocally(async () => {
       const { visit } = state;
-      if (visit?.localId === localId && ownership.isCurrent()) closeVisit(visit, Date.now(), ownership.owner);
+      if (visit?.localId === localId && ownership.isOwnerCurrent()) closeVisit(visit, Date.now(), ownership.owner);
       discardVisit(localId, ownership.owner);
       await clearWrapUp(ownership.owner, localId);
     });

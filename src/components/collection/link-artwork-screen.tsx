@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -106,12 +106,15 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
   // Sync can remove a selected row before Link is pressed; only rows still listed are linked.
   const chosen = selected.filter((id) => rows.some((row) => row.id === id));
   const noun = savedId ? (chosen.length === 1 ? "visit" : "visits") : chosen.length === 1 ? "artwork" : "artworks";
+  const navigation = useNavigation();
   const linkSelection = (ids: string[]) => {
     try {
       if (source.kind === "visit") linkArtworksVisit(ids, source.visitId, owner);
       else linkArtworkVisits(source.savedId, ids, owner);
       const linkedNoun = savedId ? (ids.length === 1 ? "visit" : "visits") : ids.length === 1 ? "artwork" : "artworks";
       showToast(`${ids.length} ${linkedNoun} linked.`);
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (!navigation.isFocused()) return;
       if (source.kind === "visit") {
         router.dismissTo({
           pathname: "/journal/[visitId]",
@@ -255,8 +258,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
                         params: { savedId },
                       });
                     } else {
-                      router.dismissAll();
-                      router.navigate({ pathname: "/scan", params: { visitId } });
+                      router.dismissTo({ pathname: "/scan", params: { visitId } });
                     }
                   }}
                 />

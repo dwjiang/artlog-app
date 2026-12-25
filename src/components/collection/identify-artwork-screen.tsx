@@ -150,11 +150,12 @@ function Editor({ work }: { work: SavedWork }) {
         style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five }}
       >
         <SavedWorkImage path={work.cropPath} title={work.title} contain style={{ width: "100%", height: 185 }} />
         <SavedRecognition work={work} disabled={merging} onBusyChange={setRecognizing} onAccepted={() => leave()} />
-        <FieldsForm {...formProps} editable={!busy} maxLength={500} onFocus={() => setTouched(true)} />
+        <FieldsForm {...formProps} editable={!busy} onFocus={() => setTouched(true)} />
         <View style={{ ...GroupedPanel, paddingVertical: Spacing.two, gap: Spacing.two }}>
           <GalleryButton
             label="This is an artwork I already saved"

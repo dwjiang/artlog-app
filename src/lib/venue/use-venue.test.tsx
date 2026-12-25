@@ -902,6 +902,23 @@ describe("the visit a save links to", () => {
     });
   });
 
+  it("files saves under a visit still open on another phone without ending it, until its museum day is over", async () => {
+    const other = { ...openVisitRow("other-phone", metId, mockNow), remoteVisitId: "remote-1", syncedAt: mockNow };
+    mockVisits.set(other.localId, other as Visit);
+    await controller.hydrate();
+    await expect(controller.visitForSave(metId, mockNow + 60_000, { past: true })).resolves.toMatchObject({
+      localId: other.localId,
+    });
+    expect(mockVisits.get(other.localId)).toEqual(other);
+    await controller.visitForSave(metId, mockNow - 60_000, { past: true });
+    expect(mockVisits.get(other.localId)).toMatchObject({ startedAt: mockNow - 60_000, endedAt: null });
+    expect(mockMarkSeen).not.toHaveBeenCalled();
+    expect(controller.getState().visit).toBeUndefined();
+    mockNow += DAY;
+    await controller.visitForSave(metId, mockNow - DAY + 120_000, { past: true });
+    expect(mockVisits.get(other.localId)).toMatchObject({ endedAt: mockNow - DAY + 120_000 });
+  });
+
   it("never badges a visit that was not open as new: one filed after the fact, or one logged by hand that a save joins", async () => {
     const owner = "device:test-installation";
     const byHandVisit = {
@@ -1628,6 +1645,27 @@ describe("pausing, ending and the day", () => {
     await relaunched.hydrate();
     expect(relaunched.getState().visit).toBeUndefined();
     expect(relaunched.visitByDefault(metId)).toBe(false);
+  });
+
+  it("carries a move and a discard of the open visit into the venue state when the sync scope changes before they run", async () => {
+    const owner = getLocalOwner();
+    mockNearest.mockResolvedValue([metRow]);
+    await controller.resolve();
+    const { localId, timeZone } = await controller.visitForSave(metId, mockNow);
+    try {
+      const moving = controller.move(localId, { venueId: neueId, venueName: "Neue Galerie", timeZone });
+      switchOwner(owner, "next-scope");
+      await moving;
+      expect(controller.getState().visit).toMatchObject({ localId, venueId: neueId });
+      const discarding = controller.discard(localId);
+      switchOwner(owner, "later-scope");
+      await discarding;
+      expect(mockVisits.get(localId)).toMatchObject({ deletedAt: mockNow });
+      expect(controller.getState().visit).toBeUndefined();
+      expect(controller.visitByDefault(neueId)).toBe(false);
+    } finally {
+      switchOwner(owner, "test-scope");
+    }
   });
 
   it.each(["endedAt", "deletedAt"] as const)(

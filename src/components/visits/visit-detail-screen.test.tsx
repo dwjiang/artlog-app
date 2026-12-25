@@ -111,9 +111,11 @@ jest.mock("@/lib/journal/use-visit-works", () => ({
   useVisitWorks: () => ({ works: mockVisit.works, loading: false }),
 }));
 const mockToast = jest.fn();
+const mockErrorToast = jest.fn();
 jest.mock("@/lib/ui/toast", () => ({
   ...jest.requireActual("@/lib/ui/toast"),
   showToast: (...args: unknown[]) => mockToast(...args),
+  showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
 }));
 const mockLoad = jest.fn();
 const mockFlush = jest.fn();
@@ -216,6 +218,7 @@ beforeEach(() => {
   mockMove.mockReset().mockResolvedValue(undefined);
   mockOpenVisit = undefined;
   mockToast.mockClear();
+  mockErrorToast.mockClear();
   mockLoad.mockReset().mockResolvedValue(true);
   mockCopy.mockReset();
   mockFlush.mockReset().mockResolvedValue(undefined);
@@ -413,6 +416,25 @@ it("shows all ten artworks and restores them after searching by artist and title
   expect(screen.getByLabelText("Search visit artworks")).toHaveProp("value", "");
   expect(screen.getByPlaceholderText("Search this visit")).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(10);
+});
+
+it("shows every artwork again once unlinking leaves too few for the search field", async () => {
+  addNineArtworks();
+  const { works } = mockVisit;
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  await changeInJournal({ works: works.slice(1, 9) });
+  expect(screen.getByText("8 artworks")).toBeOnTheScreen();
+  expect(screen.queryByLabelText("Search visit artworks")).toBeNull();
+  expect(screen.queryByText("No artworks found.")).toBeNull();
+  expect(screen.getAllByRole("link")).toHaveLength(8);
+  await changeInJournal({ works: works.slice(1) });
+  expect(screen.getByLabelText("Search visit artworks")).toHaveProp("value", "");
+  expect(screen.getAllByRole("link")).toHaveLength(9);
 });
 
 it("offers one Link artwork entry: the section header, or the empty state without artworks", async () => {
@@ -735,6 +757,28 @@ it("offers only Save & end visit on the open visit, ending it in one step", asyn
   expect(mockToast).toHaveBeenCalledWith("Visit saved.");
 });
 
+it.each(["ends", "saves its note"])(
+  "saves the visit when sync starts for the same person while it %s",
+  async (step) => {
+    mockVisit.endedAt = null;
+    mockVisit.visibility = "private";
+    mockOpenVisit = { localId: "visit" };
+    const startSync = async () => switchOwner(mockVisit.owner, "next-scope");
+    const saveNote = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    (step === "ends" ? mockEnd : saveNote).mockImplementationOnce(startSync);
+    const navigation = await renderRouter(
+      { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/" },
+    );
+    await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit", endVisit: "true" } }));
+    await fireEvent.changeText(screen.getByLabelText("Notes"), "Keep this memory");
+    await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Visit saved."));
+    expect(mockEnd).toHaveBeenCalledWith("visit");
+    expect(navigation.getPathname()).toBe("/");
+  },
+);
+
 it("discards the open visit after confirming, keeping its artworks, and goes back", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
@@ -752,6 +796,21 @@ it("discards the open visit after confirming, keeping its artworks, and goes bac
   await act(() => buttons?.find((button) => button.style === "destructive")?.onPress?.());
   expect(mockDiscard).toHaveBeenCalledWith("visit");
   expect(mockEnd).not.toHaveBeenCalled();
+  expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
+  expect(navigation.getPathname()).toBe("/");
+});
+
+it("goes back from a discarded visit when sync starts for the same person meanwhile", async () => {
+  mockVisit.endedAt = null;
+  mockOpenVisit = { localId: "visit" };
+  mockDiscard.mockImplementationOnce(async () => switchOwner(mockVisit.owner, "next-scope"));
+  const navigation = await renderRouter(
+    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
+  await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
+  await act(() => alertButton("Discard Visit")?.onPress?.());
   expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
   expect(navigation.getPathname()).toBe("/");
 });
@@ -814,6 +873,29 @@ it("holds Save & end visit and Discard while the open visit is being discarded, 
   expect(screen.getByRole("button", { name: "Save & end visit" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Discard visit" })).toBeEnabled();
   expect(mockEnd).not.toHaveBeenCalled();
+});
+
+it("deletes the visit from a late Retry without closing the screen the person went on to", async () => {
+  mockDiscard.mockRejectedValueOnce(new Error("Storage unavailable"));
+  const navigation = await renderRouter(
+    {
+      _layout: () => <Stack />,
+      index: () => <Text>Home</Text>,
+      "journal/[visitId]": VisitDetailScreen,
+      collection: () => <Text>My collection</Text>,
+    },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push("/journal/visit"));
+  await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
+  await act(() => alertButton("Delete Visit")?.onPress?.());
+  const [message, retry] = mockErrorToast.mock.lastCall as [string, () => void];
+  expect(message).toBe("Couldn’t delete the visit.");
+  await act(() => router.back());
+  await act(() => router.push("/collection"));
+  await act(() => retry());
+  expect(mockToast).toHaveBeenLastCalledWith("Visit deleted.");
+  expect(navigation.getPathname()).toBe("/collection");
 });
 
 it("holds Share Visit and Delete Visit while a saved visit is being deleted", async () => {

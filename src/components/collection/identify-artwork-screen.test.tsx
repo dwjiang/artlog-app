@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react-native";
+import { act, fireEvent, screen, within } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
@@ -7,6 +7,7 @@ import { Alert, Text, type AlertButton } from "react-native";
 import { withholdTextChanges } from "@/components/scan/result/__fixtures__/pending-input";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { mergeSavedWorks, type MergeOutcome } from "@/lib/collection/merge-artworks";
+import { LIMITS } from "@/shared/journal/limits";
 
 import { IdentifyArtworkScreen } from "./identify-artwork-screen";
 
@@ -99,6 +100,13 @@ it("saves the details from the bar and goes back without asking", async () => {
   expect((await getSavedWork("lilies"))?.medium).toBe("Oil on canvas");
 });
 
+it("saves no more of a typed detail than other people can see", async () => {
+  await open();
+  await fireEvent.changeText(screen.getByLabelText("Medium"), "a".repeat(LIMITS.typedDetail + 1));
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect((await getSavedWork("lilies"))?.medium).toBe("a".repeat(LIMITS.typedDetail));
+});
+
 it("saves a focused field when SwiftUI has not delivered its last change event", async () => {
   withholdTextChanges();
   const view = await open();
@@ -133,6 +141,18 @@ it("searches saved artworks by artist and title", async () => {
   expect(await screen.findByText("No matching artworks. Try another title or artist.")).toBeOnTheScreen();
   await fireEvent.changeText(search, "monet nymph");
   expect(screen.getByRole("button", { name: "Nymphéas · Claude Monet" })).toBeOnTheScreen();
+});
+
+it("clears the search with the first tap while the keyboard shows", async () => {
+  await open();
+  await chooseSaved();
+  const search = screen.getByLabelText("Find saved artwork");
+  await fireEvent.changeText(search, "Vermeer");
+  // Without this, the scroll view spends the first tap on hiding the keyboard.
+  const [page] = screen.root!.queryAll((node) => node.type === "RCTScrollView");
+  expect(page.props.keyboardShouldPersistTaps).toBe("handled");
+  await fireEvent.press(within(page).getByRole("button", { name: "Clear search" }));
+  expect(search).toHaveDisplayValue("");
 });
 
 const combineInto = async (label: string) => {
