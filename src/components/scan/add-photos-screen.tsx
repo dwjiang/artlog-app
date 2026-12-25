@@ -16,10 +16,11 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import { saveArtworkSession } from "@/db/repos/artwork-album";
+import { saveArtworkSession, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { getVisit } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
 import { extractCaptureMeta } from "@/lib/capture/exif";
@@ -110,6 +111,13 @@ function PhotoSession({
   const input = readPhotoSession(owner, draftId).saveInput;
   const [photos, setPhotos] = useState(() => readPhotoDraft(owner, draftId));
   useEffect(() => onPhotoDraftChange(owner, draftId, setPhotos), [owner, draftId]);
+  const album = useLiveQuery(selectArtworkPhotos(savedId ?? "", owner), [savedId, owner]);
+  useEffect(() => {
+    if (album.error) reportError(album.error, "capture.load_album");
+  }, [album.error]);
+  // An artwork holds 100 photos, and a new one starts with its scan. A photo just saved is in the album and the draft.
+  const unstored = photos.filter((photo) => !album.data.some((stored) => stored.localId === photo.localId));
+  const room = 100 - (savedId ? album.data.length : 1) - unstored.length;
   const newArtwork = useSaveResult();
   const [kind, setKind] = useState<PhotoKind>("detail");
   const [selected, setSelected] = useState<string | undefined>(
@@ -175,7 +183,7 @@ function PhotoSession({
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ["images"],
           allowsMultipleSelection: true,
-          selectionLimit: Math.max(1, 99 - photos.length),
+          selectionLimit: Math.max(1, room),
           orderedSelection: true,
           exif: true,
           quality: 1,
@@ -426,7 +434,7 @@ function PhotoSession({
           onImport={() => void acquire("library")}
           importBusy={operation === "library"}
           importBusyLabel={addingLabel}
-          importDisabled={busy || photos.length >= 99}
+          importDisabled={busy || room <= 0}
           loading={active && !camera.ready && !camera.error && !busy}
         >
           <Sentry.Mask style={styles.camera}>
@@ -452,7 +460,7 @@ function PhotoSession({
             fullWidth
             busy={operation === "camera"}
             busyLabel={addingLabel}
-            disabled={!camera.ready || busy || photos.length >= 99}
+            disabled={!camera.ready || busy || room <= 0}
             onPress={() => {
               void acquire("camera");
             }}
@@ -557,8 +565,12 @@ function PhotoSession({
           </ThemedText>
         </View>
       )}
-      {photos.length >= 99 && (
-        <ThemedText themeColor="warning">Photo limit reached. Remove a photo to add another.</ThemedText>
+      {room <= 0 && (
+        <ThemedText themeColor="warning">
+          {room < 0 && photos.length > 0
+            ? `An artwork holds 100 photos. Remove ${-room} to save.`
+            : "Photo limit reached. Remove a photo to add another."}
+        </ThemedText>
       )}
       {removed && (
         <GalleryButton
@@ -582,7 +594,7 @@ function PhotoSession({
           fullWidth
           busy={operation === "saving"}
           busyLabel="Saving photos…"
-          disabled={busy || !photoCount || hasUnreviewedPhotos(photos)}
+          disabled={busy || !photoCount || room < 0 || hasUnreviewedPhotos(photos)}
           onPress={() => {
             void done();
           }}
