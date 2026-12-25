@@ -95,6 +95,7 @@ import type * as lib_googleToken from "../lib/googleToken.js";
 import type * as lib_hls from "../lib/hls.js";
 import type * as lib_identifyPipeline from "../lib/identifyPipeline.js";
 import type * as lib_identityTokenFailure from "../lib/identityTokenFailure.js";
+import type * as lib_inOrder from "../lib/inOrder.js";
 import type * as lib_journal from "../lib/journal.js";
 import type * as lib_journalVenue from "../lib/journalVenue.js";
 import type * as lib_labelFixtures from "../lib/labelFixtures.js";
@@ -318,6 +319,7 @@ declare const fullApi: ApiFromModules<{
   "lib/hls": typeof lib_hls;
   "lib/identifyPipeline": typeof lib_identifyPipeline;
   "lib/identityTokenFailure": typeof lib_identityTokenFailure;
+  "lib/inOrder": typeof lib_inOrder;
   "lib/journal": typeof lib_journal;
   "lib/journalVenue": typeof lib_journalVenue;
   "lib/labelFixtures": typeof lib_labelFixtures;

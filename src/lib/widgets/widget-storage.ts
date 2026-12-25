@@ -1,4 +1,5 @@
 import { Asset } from "expo-asset";
+import Constants from "expo-constants";
 import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto";
 import { Directory, File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
@@ -10,9 +11,9 @@ import { captureFileUri } from "@/lib/files/photos";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 
 import { artlogWidget } from "./artlog-widget";
-import type { PreparedWidgetArtwork, WidgetArtwork } from "./widget-collection";
+import type { PreparedWidgetArtwork, WidgetPhoto } from "./widget-collection";
 import { widgetPresentation, type WidgetPresentation } from "./widget-layout";
-import { widgetRotationSeconds } from "./widget-publisher";
+import { widgetRotationSeconds, type PublishedWidget } from "./widget-publisher";
 import { defaultWidgetSettings } from "./widget-settings";
 
 function directory() {
@@ -22,59 +23,52 @@ function directory() {
   return folder;
 }
 
-export async function prepareWidgetArtwork(
-  artwork: WidgetArtwork,
-  owner: string,
-): Promise<PreparedWidgetArtwork | undefined> {
+export async function prepareWidgetPhoto(path: string, owner: string): Promise<WidgetPhoto | undefined> {
+  const source = new File(captureFileUri(path));
+  if (!source.exists) return;
   const folder = directory();
-  for (const path of artwork.paths) {
-    const source = new File(captureFileUri(path));
-    if (!source.exists) continue;
-    const key = await digestStringAsync(
-      CryptoDigestAlgorithm.SHA256,
-      `${owner}\0${path}\0${source.size}\0${source.modificationTime}`,
-    );
-    const target = new File(folder, `${key}.jpg`);
-    const info = new File(folder, `${key}.json`);
-    if (target.exists && info.exists) {
-      try {
-        const aspect: unknown = JSON.parse(info.textSync()).aspect;
-        if (typeof aspect === "number" && Number.isFinite(aspect) && aspect > 0) {
-          return { ...artwork, uri: target.uri, aspect, fallback: path !== artwork.paths[0] };
-        }
-      } catch {
-        /* Rebuild incomplete cached metadata from the original photo. */
-      }
-    }
-    let loaded: Awaited<ReturnType<typeof loadLocalImage>> | undefined;
-    let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
-    let image: Awaited<ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>> | undefined;
+  const key = await digestStringAsync(
+    CryptoDigestAlgorithm.SHA256,
+    `${owner}\0${path}\0${source.size}\0${source.modificationTime}`,
+  );
+  const target = new File(folder, `${key}.jpg`);
+  const info = new File(folder, `${key}.json`);
+  if (target.exists && info.exists) {
     try {
-      loaded = await loadLocalImage(source.uri, 1024);
-      if (!loaded.width || !loaded.height) continue;
-      context = ImageManipulator.manipulate(loaded);
-      image = await context.renderAsync();
-      const result = await image.saveAsync({
-        format: SaveFormat.JPEG,
-        compress: 0.9,
-      });
-      removeFileIfExists(target);
-      await new File(result.uri).move(target);
-      if (owner !== getLocalOwner()) {
-        // The folder was emptied for the next account while this copy was being made.
-        removeFileIfExists(target);
-        return;
-      }
-      const aspect = loaded.width / loaded.height;
-      info.writeSync(JSON.stringify({ aspect }));
-      return { ...artwork, uri: target.uri, aspect, fallback: path !== artwork.paths[0] };
+      const aspect: unknown = JSON.parse(info.textSync()).aspect;
+      if (typeof aspect === "number" && Number.isFinite(aspect) && aspect > 0) return { uri: target.uri, aspect };
     } catch {
-      /* A damaged or unavailable photo must not block the remaining collection. */
-    } finally {
-      image?.release();
-      context?.release();
-      loaded?.release();
+      /* Rebuild incomplete cached metadata from the original photo. */
     }
+  }
+  let loaded: Awaited<ReturnType<typeof loadLocalImage>> | undefined;
+  let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
+  let image: Awaited<ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>> | undefined;
+  try {
+    loaded = await loadLocalImage(source.uri, 1024);
+    if (!loaded.width || !loaded.height) return;
+    context = ImageManipulator.manipulate(loaded);
+    image = await context.renderAsync();
+    const result = await image.saveAsync({
+      format: SaveFormat.JPEG,
+      compress: 0.9,
+    });
+    removeFileIfExists(target);
+    await new File(result.uri).move(target);
+    if (owner !== getLocalOwner()) {
+      // The folder was emptied for the next account while this copy was being made.
+      removeFileIfExists(target);
+      return;
+    }
+    const aspect = loaded.width / loaded.height;
+    info.writeSync(JSON.stringify({ aspect }));
+    return { uri: target.uri, aspect };
+  } catch {
+    /* A damaged or unavailable photo must not block the remaining collection. */
+  } finally {
+    image?.release();
+    context?.release();
+    loaded?.release();
   }
 }
 
@@ -97,8 +91,67 @@ async function copyWidgetFont() {
   await new File(asset.localUri).copy(font);
 }
 
-export function writeWidgetManifest(entries: WidgetPresentation[]) {
-  const manifest = new File(directory(), "collection.json");
+const manifestFile = () => new File(directory(), "collection.json");
+const recordFile = () => new File(directory(), "published.json");
+
+/** Development builds change what the widget draws without a new build number, so there every session is a new build. */
+export const widgetBuild = __DEV__
+  ? `development ${Date.now()}`
+  : `${Constants.expoConfig?.version} (${Constants.platform?.ios?.buildNumber})`;
+
+/** Differs after every write of the manifest, and when a restored phone moves the shared directory. */
+function manifestStamp() {
+  const { uri, size, modificationTime } = manifestFile();
+  return JSON.stringify([uri, size, modificationTime]);
+}
+
+/** False after an app closed mid-publish or before it cleared an account: a copy is missing, or one belongs to nobody. */
+function holdsOnlyCopiesOf({ ready }: PublishedWidget) {
+  const expected = new Set(ready.flatMap(({ uri }) => [uri, infoUri(uri)]).map(fileName));
+  // list() also builds a File for each copy, which takes far longer.
+  const names = directory()
+    .listAsRecords()
+    .map(({ uri }) => fileName(uri));
+  const found = names.filter((name) => COPY_NAME.test(name));
+  return found.length === expected.size && found.every((name) => expected.has(name));
+}
+
+type PublishedRecord = { stamp: string; widget: PublishedWidget };
+let record: PublishedRecord | undefined;
+
+export function readPublishedWidget(): PublishedWidget | undefined {
+  if (!record) {
+    try {
+      const saved: PublishedRecord = JSON.parse(recordFile().textSync());
+      if (holdsOnlyCopiesOf(saved.widget)) record = saved;
+    } catch {
+      /* Without a readable record, the widget is published in full. */
+    }
+  }
+  return record?.stamp === manifestStamp() ? record.widget : undefined;
+}
+
+/** Empty when they cannot be read, so they are drawn again. */
+export function readWidgetEntries(): WidgetPresentation[] {
+  try {
+    return JSON.parse(manifestFile().textSync()).entries;
+  } catch {
+    return [];
+  }
+}
+
+export function writePublishedWidget(widget: PublishedWidget, entries: WidgetPresentation[]) {
+  writeWidgetManifest(entries);
+  record = { stamp: manifestStamp(), widget };
+  try {
+    recordFile().writeSync(JSON.stringify(record));
+  } catch {
+    /* The widget itself is up to date. The next launch only has to check every photo again. */
+  }
+}
+
+function writeWidgetManifest(entries: WidgetPresentation[]) {
+  const manifest = manifestFile();
   const contents = JSON.stringify({ interval: widgetRotationSeconds, entries });
   let unchanged = false;
   try {
@@ -110,22 +163,43 @@ export function writeWidgetManifest(entries: WidgetPresentation[]) {
   artlogWidget.reload();
 }
 
-export function pruneWidgetImages(artworks: PreparedWidgetArtwork[]) {
-  const keep = new Set(artworks.flatMap((artwork) => [artwork.uri, artwork.uri.replace(/\.jpg$/, ".json")]));
+export function reloadWidget() {
+  artlogWidget.reload();
+}
+
+// Visit thumbnails used to be here too, under a name of their own.
+const COPY_NAME = /^(visit-)?[a-f0-9]{64}\.(jpg|json)$/;
+const infoUri = (photoUri: string) => photoUri.replace(/\.jpg$/, ".json");
+const fileName = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
+
+export function removeWidgetPhotos(uris: string[]) {
+  for (const uri of uris) {
+    removeFileIfExists(uri);
+    removeFileIfExists(infoUri(uri));
+  }
+}
+
+/** Finds copies no record knows of, such as those of an interrupted publish. Listing a long collection is slow. */
+export function pruneWidgetPhotos(artworks: PreparedWidgetArtwork[]) {
+  const keep = new Set(artworks.flatMap((artwork) => [artwork.uri, infoUri(artwork.uri)]));
   for (const file of directory().list()) {
-    if (file instanceof File && /^[a-f0-9]{64}\.(jpg|json)$/.test(file.name) && !keep.has(file.uri)) {
-      file.delete();
-    }
+    if (file instanceof File && COPY_NAME.test(file.name) && !keep.has(file.uri)) file.delete();
   }
 }
 
 // 44 pt at 3x, the largest the visit Live Activity draws them.
 const VISIT_THUMBNAIL_PIXELS = 132;
-const VISIT_THUMBNAIL_NAME = /^visit-[a-f0-9]{64}\.jpg$/;
+
+/** Apart from the widget's copies, so clearing out old thumbnails does not list a whole collection. */
+function thumbnailDirectory() {
+  const folder = new Directory(directory(), "visit");
+  folder.create({ idempotent: true });
+  return folder;
+}
 
 /** Square, center-cropped copies of visit photos in the shared directory, the only place the Live Activity can read. */
 export async function prepareVisitThumbnails(paths: string[]): Promise<string[]> {
-  const folder = directory();
+  const folder = thumbnailDirectory();
   const uris: string[] = [];
   for (const path of paths) {
     const source = new File(captureFileUri(path));
@@ -134,7 +208,7 @@ export async function prepareVisitThumbnails(paths: string[]): Promise<string[]>
       CryptoDigestAlgorithm.SHA256,
       `${path}\0${source.size}\0${source.modificationTime}`,
     );
-    const target = new File(folder, `visit-${key}.jpg`);
+    const target = new File(folder, `${key}.jpg`);
     if (!target.exists) {
       let loaded: Awaited<ReturnType<typeof loadLocalImage>> | undefined;
       let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
@@ -169,12 +243,17 @@ export async function prepareVisitThumbnails(paths: string[]): Promise<string[]>
 
 export function pruneVisitThumbnails(keep: string[]) {
   const kept = new Set(keep);
-  for (const file of directory().list()) {
-    if (file instanceof File && VISIT_THUMBNAIL_NAME.test(file.name) && !kept.has(file.uri)) file.delete();
-  }
+  for (const file of thumbnailDirectory().list()) if (!kept.has(file.uri)) file.delete();
 }
 
 export function clearWidgetCollection() {
-  writeWidgetManifest([widgetPresentation(undefined, defaultWidgetSettings)]);
-  pruneWidgetImages([]);
+  record = undefined;
+  try {
+    // Before the record, which no longer counts once the manifest has changed, should the app close in between.
+    writeWidgetManifest([widgetPresentation(undefined, defaultWidgetSettings)]);
+  } finally {
+    // It names the previous owner's paintings.
+    removeFileIfExists(recordFile());
+  }
+  pruneWidgetPhotos([]);
 }

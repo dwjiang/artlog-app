@@ -10,6 +10,7 @@ import { internalMutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
 import { fileStorage, retainFile } from "./lib/fileStorage";
+import { inOrder } from "./lib/inOrder";
 import { isDiscoverable } from "./lib/museumDiscovery";
 import { chunk, preview, type museumPackage } from "./lib/museumDownloadValidators";
 import { readObjectDetails, readObjectOrb } from "./lib/objectDetails";
@@ -227,20 +228,26 @@ export const buildPage = internalAction({
         await ctx.runMutation(internal.museumDownloads.abandonBuild, args);
         return null;
       }
-      const entries: MuseumEntry[] = [];
-      const previews: Infer<typeof preview>[] = [];
-      for (const { object, details, artwork, content, descriptor, vectors, placement } of result.page) {
+      const readable = [];
+      const works = inOrder(result.page, async (work) => {
+        const { descriptor, artwork } = work;
         // Skipping a damaged reference keeps one unreadable ORB file from failing every rebuild of this museum.
         const features = await loadOrb(ctx, descriptor.storageId, descriptor.keypointCount).catch(
           async (error: unknown) => {
             await reportBackendError(error, "museumDownloads.skippedReference", { artworkId: artwork._id });
           },
         );
-        if (!features) continue;
-        const values = [];
-        for (const vector of vectors) values.push(await readVector(ctx, vector));
+        return features && { ...work, features };
+      });
+      for await (const work of works) if (work) readable.push(work);
+      const values: number[][] = [];
+      const archives = readable.flatMap(({ vectors }) => vectors);
+      for await (const vector of inOrder(archives, (row) => readVector(ctx, row))) values.push(vector);
+      const entries: MuseumEntry[] = [];
+      const previews: Infer<typeof preview>[] = [];
+      for (const { object, details, artwork, content, descriptor, features, vectors, placement } of readable) {
         entries.push({
-          vectors: values,
+          vectors: values.splice(0, vectors.length),
           candidate: {
             object: {
               _id: object._id,
