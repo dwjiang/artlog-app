@@ -152,6 +152,26 @@ describe("the location prompt", () => {
     expect(mockConfirm).toHaveBeenCalledWith(guggenheim, expect.anything());
   });
 
+  it("says why no museum is listed once a new fix finds none, or location is turned off", async () => {
+    const view = await render(<VenuePickerSheet />);
+    mockView = { ...mockView, status: "none", options: [] };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByText("No nearby museums found.")).toBeOnTheScreen();
+    expect(screen.queryByText(/short walk/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start visit" })).toBeNull();
+    mockView = { ...mockView, status: "locating" };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByRole("progressbar", { name: "Locating your museum" })).toBeOnTheScreen();
+    mockView = { ...mockView, status: "denied" };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByText("Location access is off.")).toBeOnTheScreen();
+    jest.spyOn(Linking, "openSettings").mockRejectedValue(new Error("unavailable"));
+    await fireEvent.press(screen.getByRole("button", { name: "Open Settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open Settings.");
+    await fireEvent.press(screen.getByRole("button", { name: "Continue without a museum" }));
+    expect(mockDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("searches in place of the map, and starts the visit at a museum found there", async () => {
     const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
     searchVenues.mockResolvedValue([
