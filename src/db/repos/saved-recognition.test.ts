@@ -1,4 +1,5 @@
 import type BetterSqlite3 from "better-sqlite3";
+import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { artworkPhotos, pendingScans, savedWorks, settings, type PendingScanStatus } from "@/db/schema";
@@ -36,12 +37,15 @@ function scan(
 }
 
 it("finds each unsent save's scan by photo ID, legacy link or path, oldest save first", () => {
-  for (const [index, localId] of ["path", "legacy", "sent", "id", "unmatched"].entries()) save(localId, 10 - index);
-  photo("id", "photo-id");
+  // Oldest first is by-photo-id, by-legacy-link, by-path: neither alphabetical nor insertion order.
+  for (const [index, localId] of ["by-path", "by-legacy-link", "sent", "by-photo-id", "unmatched"].entries()) {
+    save(localId, 10 - index);
+  }
+  photo("by-photo-id", "photo-id");
   scan("photo-id");
-  photo("legacy", "photo-legacy");
+  photo("by-legacy-link", "photo-legacy");
   scan("scan-legacy", { savedPhotoLocalId: "photo-legacy" });
-  photo("path", "photo-path", "moved.jpg");
+  photo("by-path", "photo-path", "moved.jpg");
   scan("scan-path", { photoPath: "moved.jpg" });
   photo("sent", "photo-sent");
   scan("photo-sent");
@@ -51,21 +55,43 @@ it("finds each unsent save's scan by photo ID, legacy link or path, oldest save 
   // The legacy link replaces the scan's own ID, and another account's rows never match.
   photo("unmatched", "scan-legacy", "foreign.jpg");
   scan("scan-legacy", { photoPath: "foreign.jpg" }, "account:b");
-  save("id", 1, "account:b");
-  photo("id", "scan-legacy", null, "account:b");
+  save("by-photo-id", 1, "account:b");
+  photo("by-photo-id", "scan-legacy", null, "account:b");
 
-  const pending = [
-    { localId: "id", sourceLocalId: "photo-id" },
-    { localId: "legacy", sourceLocalId: "scan-legacy" },
-    { localId: "path", sourceLocalId: "scan-path" },
-  ];
-  expect(pendingSavedRecognition(owner)).toEqual(pending);
-  expect(pendingSavedRecognition(owner, "legacy")).toEqual([pending[1]]);
+  const legacy = { localId: "by-legacy-link", sourceLocalId: "scan-legacy" };
+  expect(pendingSavedRecognition(owner)).toEqual([
+    { localId: "by-photo-id", sourceLocalId: "photo-id" },
+    legacy,
+    { localId: "by-path", sourceLocalId: "scan-path" },
+  ]);
+  expect(pendingSavedRecognition(owner, "by-legacy-link")).toEqual([legacy]);
   expect(pendingSavedRecognition(owner, "sent")).toEqual([]);
-  expect(pendingSavedRecognition("account:b")).toEqual([{ localId: "id", sourceLocalId: "scan-legacy" }]);
+  expect(pendingSavedRecognition("account:b")).toEqual([{ localId: "by-photo-id", sourceLocalId: "scan-legacy" }]);
 });
 
-it("chooses one scan when several match: first photo, then status, then capture time, whatever the link", () => {
+it("leaves out a deleted save, which the sync loop would otherwise retry forever, and a deleted photo", () => {
+  for (const localId of ["deleted-save", "deleted-photo"]) {
+    save(localId);
+    photo(localId, `${localId}-scan`);
+    scan(`${localId}-scan`);
+  }
+  expect(pendingSavedRecognition(owner)).toHaveLength(2);
+  db.update(savedWorks).set({ deletedAt: 2 }).where(eq(savedWorks.localId, "deleted-save")).run();
+  db.update(artworkPhotos).set({ deletedAt: 2 }).where(eq(artworkPhotos.savedLocalId, "deleted-photo")).run();
+  expect(pendingSavedRecognition(owner)).toEqual([]);
+});
+
+it("returns the 20 oldest saves", () => {
+  const oldestFirst = Array.from({ length: 21 }, (_, index) => `save-${index}`);
+  for (const [savedAt, localId] of oldestFirst.entries()) {
+    save(localId, savedAt);
+    photo(localId, `photo-${localId}`);
+    scan(`photo-${localId}`);
+  }
+  expect(pendingSavedRecognition(owner).map((entry) => entry.localId)).toEqual(oldestFirst.slice(0, 20));
+});
+
+it("chooses one scan when several match: first photo, then status, capture time and insertion, whatever the link", () => {
   save("photos");
   photo("photos", "z-first", "first.jpg");
   photo("photos", "a-second");
@@ -77,15 +103,21 @@ it("chooses one scan when several match: first photo, then status, then capture 
   scan("by-id", { photoPath: "status.jpg", status: "queued" });
   scan("identified", { photoPath: "status.jpg", status: "identified", capturedAt: 9 });
 
+  save("tie");
+  photo("tie", "tie-photo", "tie.jpg");
+  scan("z-inserted-first", { photoPath: "tie.jpg" });
+  scan("a-inserted-second", { photoPath: "tie.jpg" });
+
   save("time");
   photo("time", "time-photo", "time.jpg");
   scan("later", { savedPhotoLocalId: "time-photo", capturedAt: 3 });
-  scan("tied", { photoPath: "time.jpg", capturedAt: 2 });
+  scan("middle", { photoPath: "time.jpg", capturedAt: 2 });
   scan("earliest", { photoPath: "time.jpg", capturedAt: 1 });
 
   expect(pendingSavedRecognition(owner)).toEqual([
     { localId: "photos", sourceLocalId: "first-by-path" },
     { localId: "status", sourceLocalId: "identified" },
+    { localId: "tie", sourceLocalId: "z-inserted-first" },
     { localId: "time", sourceLocalId: "earliest" },
   ]);
 });

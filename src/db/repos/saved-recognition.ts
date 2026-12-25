@@ -50,6 +50,7 @@ export function pendingSavedRecognition(owner: string, localId?: string) {
     .where(and(eq(pendingScans.owner, owner), sql`exists (select 1 from photos)`));
   // Joining on "photoId OR path" cannot use an index and would compare every photo with every scan. Materialized
   // rows let SQLite index each half; the cast gives the computed ID the text type that index needs.
+  // `json_group_array(... order by ...) ->> 0` takes the first matching scan in that order.
   return db.all<{ localId: string; sourceLocalId: string }>(sql`
     with photos as materialized ${photos}, scans as materialized ${scans},
     matches as (
