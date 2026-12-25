@@ -1,5 +1,5 @@
-import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
-import { listSavedWorks } from "@/db/repos/saved-works";
+import { selectPhotoLinks } from "@/db/repos/artwork-album";
+import { selectSavedWorkIds } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner, subscribeOwnerChange } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
@@ -15,13 +15,15 @@ export async function readPrivateWall(owner: string): Promise<WallDraft | undefi
   const stored = await getSetting(privateWallKey(owner));
   if (!stored) return;
   const wall = JSON.parse(stored) as WallDraft;
+  const saveIds = wall.items.map((item) => item.saveLocalId);
+  const photoIds = wall.items.flatMap((item) => item.photoLocalId ?? []);
   const saved = new Set(
-    listSavedWorks(owner)
+    selectSavedWorkIds(saveIds, owner)
       .all()
       .map((work) => work.localId),
   );
   const photos = new Set(
-    selectAllArtworkPhotos(owner)
+    selectPhotoLinks(photoIds, owner)
       .all()
       .map((photo) => `${photo.savedLocalId}:${photo.localId}`),
   );
