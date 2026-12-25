@@ -692,7 +692,8 @@ export function selectAllArtworkPhotos(owner = getLocalOwner()) {
   return db
     .select()
     .from(artworkPhotos)
-    .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)));
+    .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)))
+    .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
 }
 
 /** Which of these photos the owner still has, with the artwork each belongs to. */
