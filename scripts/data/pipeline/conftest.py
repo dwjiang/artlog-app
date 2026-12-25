@@ -2,7 +2,6 @@ import numpy as np
 import pytest
 
 from pipeline.dedupe import run as dedupe
-from pipeline.dedupe import run_delta
 from pipeline.download import iter_tasks, task_fingerprint
 from pipeline.features import write_jsonl
 from pipeline.hubs import run as hubs
@@ -194,8 +193,6 @@ def delta_package(merged_corpus, tmp_path):
         )
         out = tmp_path / "delta"
 
-        return out, run_delta(
-            [base], tmp_path / "addition-features", metadata, out, owner_corrections
-        )
+        return out, dedupe(tmp_path / "addition-features", metadata, out, [base], owner_corrections)
 
     return build
