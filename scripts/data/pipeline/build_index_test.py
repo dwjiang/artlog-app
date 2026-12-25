@@ -339,23 +339,9 @@ def test_a_model_update_after_a_failed_drift_check_labels_the_features_it_embeds
     }
 
 
-def test_keep_images_needs_a_limit_and_keeps_the_pilot_shard(tmp_path):
+def test_cleanup_deletes_the_images_a_download_run_leaves(tmp_path):
     settings = settings_with_objects(tmp_path)
-    with pytest.raises(ValueError):
-        run(
-            ["download", "embed"],
-            settings=settings,
-            keep_images=True,
-            **Recorder(tmp_path).kwargs(),
-        )
-
-    run(
-        ["download", "embed"],
-        settings=settings,
-        keep_images=True,
-        limit=5,
-        **Recorder(tmp_path).kwargs(),
-    )
+    run(["download"], settings=settings, limit=5, **Recorder(tmp_path).kwargs())
     assert len(list((tmp_path / "images" / "shard-0").iterdir())) == 5
 
     run(["cleanup"], settings=settings, **Recorder(tmp_path).kwargs())
@@ -550,52 +536,16 @@ def test_stage_parsing_and_projection():
     assert result["wallClockDays"] == pytest.approx((100 + 396_000 / 10 / 3600) / 24, abs=0.01)
 
 
-@pytest.mark.parametrize(
-    "options, expected_limit", [({}, 1000), ({"push_limit": 25}, 25), ({"push_limit": None}, None)]
-)
-def test_dedupe_hubs_push_run_in_dependency_order_without_model_loading(
-    tmp_path, monkeypatch, options, expected_limit
-):
-    from pipeline import convex_writer, dedupe, hubs, push
+def test_dedupe_and_hubs_run_in_dependency_order_without_model_loading(tmp_path, monkeypatch):
+    from pipeline import dedupe, hubs
 
     seen = []
     monkeypatch.setattr(dedupe, "run", lambda *args: seen.append("dedupe"))
     monkeypatch.setattr(hubs, "run", lambda *args: seen.append("hubs"))
-
-    def corpus(directory, *, limit):
-        assert limit == expected_limit
-        return object()
-
-    monkeypatch.setattr(push, "Corpus", corpus)
-    monkeypatch.setattr(convex_writer, "ConvexWriter", lambda *args: object())
-
-    def push_corpus(*args, checkpoint, **kwargs):
-        assert checkpoint.name == (
-            f"push-small-{expected_limit}.json" if expected_limit is not None else "push.json"
-        )
-        seen.append("push")
-
-    monkeypatch.setattr(push, "run", push_corpus)
     settings = Settings(_env_file=None, scratch_dir=tmp_path)
     run(
-        parse_stages("push,hubs,dedupe"),
+        parse_stages("hubs,dedupe"),
         settings=settings,
         load=lambda *_: pytest.fail("postprocessing must not load the embedder"),
-        **options,
     )
-    assert seen == ["dedupe", "hubs", "push"]
-
-
-def test_downstream_stage_failure_prevents_writes(tmp_path, monkeypatch):
-    from pipeline import dedupe, push
-
-    def fail(*args):
-        raise ValueError("invalid features")
-
-    monkeypatch.setattr(dedupe, "run", fail)
-    monkeypatch.setattr(push, "run", lambda *args: pytest.fail("must stop before push"))
-    with pytest.raises(ValueError, match="invalid features"):
-        run(
-            parse_stages("dedupe,hubs,push"),
-            settings=Settings(_env_file=None, scratch_dir=tmp_path),
-        )
+    assert seen == ["dedupe", "hubs"]

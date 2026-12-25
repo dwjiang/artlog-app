@@ -44,13 +44,12 @@ def reference_letterbox(image: Image.Image, size: int = INPUT_SIZE) -> Image.Ima
 
 
 def image_path(cache_dir: Path, url: str) -> Path:
-    return Path(cache_dir) / (hashlib.sha256(url.encode()).hexdigest() + ".jpg")
+    return cache_dir / (hashlib.sha256(url.encode()).hexdigest() + ".jpg")
 
 
 def fetch_calibration_images(
     urls: list[str], cache_dir: Path, hashes: dict[str, str], client: PoliteClient
 ) -> list[Path]:
-    cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for url in urls:
@@ -120,19 +119,11 @@ def run_drift_check(
     urls: list[str],
     reference: dict[str, list[float]],
     paths: list[Path],
-    min_mean: float = MIN_MEAN,
-    min_min: float = MIN_MIN,
 ) -> dict:
     if set(reference) != set(urls):
         raise ValueError("reference embeddings do not cover the calibration URL list")
     job = embed_paths(embedder, paths)
-    result = compare(
-        job,
-        np.asarray([reference[url] for url in urls]),
-        urls,
-        min_mean=min_mean,
-        min_min=min_min,
-    )
+    result = compare(job, np.asarray([reference[url] for url in urls]), urls)
     return {
         **result,
         "device": embedder.device,
@@ -163,8 +154,6 @@ def check_with_fallback(
     urls: list[str],
     reference: dict[str, list[float]],
     paths: list[Path],
-    min_mean: float = MIN_MEAN,
-    min_min: float = MIN_MIN,
 ) -> dict:
     """fp16 is the phone's compute dtype; the int8 numerics live in the weights, so fp32 with
     the same weights is the fallback when fp16 is non-finite or misses the thresholds."""
@@ -172,14 +161,7 @@ def check_with_fallback(
     last: dict | None = None
     for dtype in dtypes:
         try:
-            last = run_drift_check(
-                load(dtype),
-                urls=urls,
-                reference=reference,
-                paths=paths,
-                min_mean=min_mean,
-                min_min=min_min,
-            )
+            last = run_drift_check(load(dtype), urls=urls, reference=reference, paths=paths)
         except NonFiniteEmbedding as error:
             log.warning("%s: %s", dtype, error)
             attempts.append({"dtype": dtype, "error": str(error)})
@@ -203,8 +185,6 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, help="result JSON (default SCRATCH_DIR/features/drift-check.json)"
     )
     parser.add_argument("--dtype", choices=("auto", "float16", "float32"), default="auto")
-    parser.add_argument("--min-mean", type=float, default=MIN_MEAN)
-    parser.add_argument("--min-min", type=float, default=MIN_MIN)
     args = parser.parse_args(argv)
     settings = get_settings()
     setup_logging(settings)
@@ -227,8 +207,6 @@ def main(argv: list[str] | None = None) -> int:
         urls=urls,
         reference=reference,
         paths=paths,
-        min_mean=args.min_mean,
-        min_min=args.min_min,
     )
     result["fakequantSha256"] = sha256_of(args.fakequant)
     out = args.out or settings.scratch_dir / "features" / "drift-check.json"
