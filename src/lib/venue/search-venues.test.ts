@@ -114,6 +114,27 @@ it("indexes each museum once for searches that arrive together", async () => {
   expect(await together("harbor", "musee", "100")).toEqual([["literal"], ["orsay"], []]);
 });
 
+it("finds a museum that changes at any moment of an index update", async () => {
+  const connection = nativeConnection();
+  for (let turns = 0; turns < 10; turns++) {
+    rename("met", `Met ${turns}`);
+    const running = searchVenues("musee", connection);
+    for (let i = 0; i < turns; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    rename("literal", `Harbor${turns}`);
+    expect((await running).map((row) => row.id)).toEqual(["orsay"]);
+    expect((await searchVenues(`harbor${turns}`, connection)).map((row) => row.id)).toEqual(["literal"]);
+  }
+});
+
+it("indexes only the museum that changed, not every museum again", async () => {
+  const writes = jest.spyOn(db, "runAsync");
+  await searchVenues("harbor", db);
+  rename("literal", "Harbor Museum");
+  expect((await searchVenues("harbor", db)).map((row) => row.id)).toEqual(["literal"]);
+  const indexed = await Promise.all(writes.mock.results.map((write) => write.value));
+  expect(indexed.map(({ changes }) => changes)).toEqual([43, 1]);
+});
+
 it("builds the index again for a search that was waiting on a build that failed", async () => {
   const exec = db.execAsync;
   db.execAsync = jest.fn().mockRejectedValueOnce(new Error("disk I/O error")).mockImplementation(exec);
@@ -121,4 +142,13 @@ it("builds the index again for a search that was waiting on a build that failed"
   const waiting = searchVenues("musee", db);
   await expect(failed).rejects.toThrow("disk I/O error");
   expect((await waiting).map((row) => row.id)).toEqual(["orsay"]);
+
+  const run = db.runAsync;
+  jest.spyOn(db, "runAsync").mockImplementationOnce(async (query: string, ...args: unknown[]) => {
+    await run(query, ...(args as never[]));
+    throw new Error("disk I/O error");
+  });
+  rename("literal", "Harbor Museum");
+  await expect(searchVenues("harbor", db)).rejects.toThrow("disk I/O error");
+  expect((await searchVenues("harbor", db)).map((row) => row.id)).toEqual(["literal"]);
 });

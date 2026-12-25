@@ -48,7 +48,10 @@ function withIndex<T>(db: SQLiteDatabase, search: () => Promise<T>): Promise<T> 
   const result = index.turn.then(async () => {
     const wanted = version;
     if (index.builtFor !== wanted) {
-      index.lastRow = await updateIndex(db, index.lastRow);
+      const after = index.lastRow;
+      // A failed update can leave rows behind, so the next one starts over.
+      index.lastRow = 0;
+      index.lastRow = await updateIndex(db, after);
       index.builtFor = wanted;
     }
     return search();
