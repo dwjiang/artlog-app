@@ -7,6 +7,7 @@ import { chooseCity } from "@/lib/explore/use-explore";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import * as toast from "@/lib/ui/toast";
+import type { DeviceStatus } from "@/lib/use-device-ready";
 import type { VenueRow } from "@/lib/venue/resolve";
 import { forgetMuseumPhotos } from "@/lib/venue/use-museum-photo";
 
@@ -39,6 +40,7 @@ let mockParams: { timing?: string } = {};
 let mockFix: { lat: number; lng: number } | undefined;
 let mockOffline = false;
 let mockFocused = true;
+let mockDeviceStatus: DeviceStatus;
 let mockFailure: Error | undefined;
 let mockRegions: unknown[];
 let mockHome: string | undefined;
@@ -117,7 +119,10 @@ jest.mock("../../../modules/look-around/src", () => ({
   ...jest.requireActual("../../../modules/look-around/src"),
   getLookAround: () => ({ snapshot: mockLookAroundStill, open: mockOpenLookAround }),
 }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/use-device-ready", () => ({
+  useDeviceReady: () => mockDeviceStatus === "ready",
+  useDeviceStatus: () => ({ status: mockDeviceStatus }),
+}));
 jest.mock("@/lib/account/owner-store", () => ({
   useLocalOwner: () => mockOwner,
   useServerScope: () => mockServerScope,
@@ -298,6 +303,7 @@ beforeEach(() => {
   mockFix = undefined;
   mockOffline = false;
   mockFocused = true;
+  mockDeviceStatus = "ready";
   AppState.currentState = "active";
   mockFailure = undefined;
   mockRegions = regions;
@@ -322,6 +328,43 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe("Explore", () => {
+  it.each<DeviceStatus>(["ready", "failed"])(
+    "reads nothing behind another tab until the device check is %s, then stays loaded",
+    async (status) => {
+      mockFocused = false;
+      mockDeviceStatus = "pending";
+      const view = await render(<ExploreScreen />);
+      expect([...mockCached.keys()]).toEqual([]);
+
+      mockDeviceStatus = status;
+      await view.rerender(<ExploreScreen />);
+      expect(card("Tides of Memory")).toBeOnTheScreen();
+
+      // A retried check or a changed account is pending again.
+      mockDeviceStatus = "pending";
+      await view.rerender(<ExploreScreen />);
+      expect(card("Tides of Memory")).toBeOnTheScreen();
+    },
+  );
+
+  it("loads without the device check once its tab is opened, even after an offline launch, and stays loaded", async () => {
+    mockFocused = false;
+    mockDeviceStatus = "pending";
+    mockOffline = true;
+    const view = await render(<ExploreScreen />);
+    mockFocused = true;
+    await view.rerender(<ExploreScreen />);
+    expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
+
+    mockOffline = false;
+    await view.rerender(<ExploreScreen />);
+    expect(card("Tides of Memory")).toBeOnTheScreen();
+
+    mockFocused = false;
+    await view.rerender(<ExploreScreen />);
+    expect(card("Tides of Memory")).toBeOnTheScreen();
+  });
+
   it("switches only the exhibitions row from its heading menu", async () => {
     await render(<ExploreScreen />);
     expect(card("Tides of Memory")).toBeOnTheScreen();
