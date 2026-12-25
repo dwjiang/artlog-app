@@ -33,7 +33,7 @@ import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
 import { loadCurrentPlacement } from "./lib/placements";
 import { limitKey, type RateLimitName } from "./lib/rateLimits";
-import { publicationItems, publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
+import { publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
 import { selectCompanions } from "./lib/visitCompanions";
 import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
 import schema from "./schema";
@@ -347,7 +347,6 @@ export const preparePost = internalMutation({
     const duplicate = await readReceipt(ctx, post);
     if (duplicate) return { receipt: duplicate, titles: [] };
     const request = await readPostRequest(ctx, post, Date.now() + PUBLISH_ACTION_MS);
-    if (request.receipt) return { receipt: request.receipt, titles: [] };
     await admitDemoActivity(ctx, "post", request.profile.accountId);
     return { titles: request.artworks.map((artwork) => artwork.title) };
   },
@@ -359,7 +358,6 @@ export const insertPost = internalMutation({
     const duplicate = await readReceipt(ctx, post);
     if (duplicate) return duplicate;
     const request = await readPostRequest(ctx, post);
-    if (request.receipt) return request.receipt;
     await requireWeeklyRoom(ctx, "post");
     const { profile, venue, reflection, artworks } = request;
     const owner = { kind: "account" as const, accountId: profile.accountId };
@@ -435,12 +433,7 @@ async function readPostRequest(ctx: QueryCtx, post: PostActivity, claimPhotosBy 
     .query("sharedVisits")
     .withIndex("by_postId", (q) => q.eq("postId", post.submissionId))
     .unique();
-  if (existing) {
-    if (!(await isSamePost(ctx, existing, profile._id, post))) {
-      throw new ConvexError({ code: "conflict", submissionId: post.submissionId });
-    }
-    return { receipt: { status: "unchanged" as const, postId: existing.postId } };
-  }
+  if (existing) throw new ConvexError({ code: "conflict", submissionId: post.submissionId });
   const now = Date.now();
   if (
     !Number.isSafeInteger(post.startedAt)
@@ -490,45 +483,6 @@ async function readPostRequest(ctx: QueryCtx, post: PostActivity, claimPhotosBy 
   return { profile, venue, reflection, artworks, companionSelections };
 }
 
-// Photo IDs are left out: a retry after the upload lease ran out sends the same post with new uploads.
-async function isSamePost(ctx: QueryCtx, existing: Doc<"sharedVisits">, authorId: Id<"profiles">, post: PostActivity) {
-  const visit = await ctx.db.get("visits", existing.visitId);
-  const venue = visit && (await ctx.db.get("museums", visit.venueId));
-  const artworks = [];
-  for (const item of await publicationItems(ctx, existing._id)) {
-    const save = await ctx.db.get("collections", item.saveId);
-    const object = save?.objectId ? await ctx.db.get("objects", save.objectId) : null;
-    artworks.push({ objectKey: object?.key });
-  }
-  const stored = {
-    authorId: existing.profileId,
-    venueKey: venue?.key,
-    startedAt: visit?.startedAt,
-    endedAt: visit?.endedAt,
-    audience: existing.audience,
-    reflection: existing.reflection,
-    artworks,
-    companions: (
-      await Promise.all(
-        (existing.companionSelections ?? []).map((selection) => ctx.db.get("profiles", selection.profileId)),
-      )
-    )
-      .map((person) => person?.username)
-      .sort((a, b) => (a ?? "").localeCompare(b ?? "")),
-  };
-  const submitted = {
-    authorId,
-    venueKey: post.venueKey,
-    startedAt: post.startedAt,
-    endedAt: post.endedAt,
-    audience: post.audience,
-    reflection: post.reflection.trim(),
-    artworks: post.artworks.map((artwork) => ({ objectKey: artwork.objectKey })),
-    companions: [...post.companions].sort(),
-  };
-  return JSON.stringify(stored) === JSON.stringify(submitted);
-}
-
 export const prepareComment = internalMutation({
   args: commentActivity.fields,
   returns: prepared,
@@ -536,7 +490,6 @@ export const prepareComment = internalMutation({
     const duplicate = await readReceipt(ctx, comment);
     if (duplicate) return { receipt: duplicate, titles: [] };
     const request = await readCommentRequest(ctx, comment);
-    if (request.receipt) return { receipt: request.receipt, titles: [] };
     await admitDemoActivity(ctx, "comment", request.profile.accountId);
     return { titles: await publicationRecordTitles(ctx, request.publication._id) };
   },
@@ -548,7 +501,6 @@ export const insertComment = internalMutation({
     const duplicate = await readReceipt(ctx, comment);
     if (duplicate) return duplicate;
     const request = await readCommentRequest(ctx, comment);
-    if (request.receipt) return request.receipt;
     await requireWeeklyRoom(ctx, "comment");
     const { profile, publication, body } = request;
     const commentId = await insertVisitComment(ctx, {
@@ -572,12 +524,7 @@ async function readCommentRequest(ctx: QueryCtx, comment: CommentActivity) {
     .query("visitComments")
     .withIndex("by_requestId", (q) => q.eq("requestId", comment.submissionId))
     .first();
-  if (existing) {
-    if (existing.profileId !== profile._id || existing.publicationId !== publication._id || existing.body !== body) {
-      throw new ConvexError({ code: "conflict", submissionId: comment.submissionId });
-    }
-    return { receipt: { status: "unchanged" as const, postId: publication.postId, commentId: existing._id } };
-  }
+  if (existing) throw new ConvexError({ code: "conflict", submissionId: comment.submissionId });
   await requireDemoMentions(ctx, [body]);
   return { profile, publication, body };
 }
@@ -654,6 +601,7 @@ type Activity = PostActivity | CommentActivity | Infer<typeof likeActivity>;
 function requestKey(activity: Activity) {
   return activity.kind === "like" ? JSON.stringify(["like", activity.author, activity.postId]) : activity.submissionId;
 }
+// Photo IDs are left out: a retry after the upload lease ran out sends the same post with new uploads.
 function requestPayload(activity: Activity) {
   if (activity.kind === "like") return JSON.stringify([activity.kind, activity.author, activity.postId]);
   if (activity.kind === "comment") {

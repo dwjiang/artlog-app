@@ -1754,9 +1754,8 @@ describe("docent for confirmed scan details", () => {
     });
     const claimed = async (edits: Partial<typeof work>) => {
       await confirm("label", { ...work, ...edits });
-      const { generation, docentClaimedAt: claimedAt } = (await t.run((ctx) => ctx.db.get("scans", scanId)))!
-        .confirmed!;
-      return t.mutation(internal.docent.claimScan, { scanId, generation, claimedAt });
+      const { generation, docentClaimedAt } = (await t.run((ctx) => ctx.db.get("scans", scanId)))!.confirmed!;
+      return t.mutation(internal.docent.claimScan, { scanId, generation, claimedAt: docentClaimedAt! });
     };
     expect(await claimed({})).toMatchObject({ webUrl });
     expect(await claimed({ title: "Cypresses" })).not.toHaveProperty("webUrl");
@@ -1767,7 +1766,7 @@ describe("docent for confirmed scan details", () => {
   it("ignores a run's late write once newer details were confirmed", async () => {
     const { t, scanId, confirm } = await confirmedFixture();
     await confirm("manual", { title: "First", artist: "Someone" });
-    const claimedAt = (await t.run((ctx) => ctx.db.get("scans", scanId)))?.confirmed?.docentClaimedAt;
+    const claimedAt = (await t.run((ctx) => ctx.db.get("scans", scanId)))!.confirmed!.docentClaimedAt!;
     const context = await t.mutation(internal.docent.claimScan, { scanId, generation: 1, claimedAt });
     expect(context?.target).toEqual({ title: "First", artist: "Someone" });
     await confirm("manual", { title: "Second", artist: "Someone" });
@@ -1775,7 +1774,7 @@ describe("docent for confirmed scan details", () => {
       await t.mutation(internal.docent.writeScan, {
         scanId,
         generation: 1,
-        claimedAt: context!.claimedAt,
+        claimedAt,
         docentEn: [{ sentence: "A stale sentence about the first work.", factIds: ["f1"] }],
       }),
     ).toBe(false);
