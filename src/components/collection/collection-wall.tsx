@@ -419,7 +419,8 @@ export function CollectionWallContent({
       <GestureDetector gesture={scrollGesture}>
         <Animated.ScrollView
           ref={scroll}
-          style={{ flex: 1 }}
+          // The room under the message, so its buttons scroll clear of the palette at the largest text sizes.
+          style={{ flex: 1, minHeight: editing && failure && !wallpaperPreview ? toolsHeight : 0 }}
           contentInsetAdjustmentBehavior="automatic"
           // Grown to the screen, the content plus the tab bar inset overflows, so a blank wall keeps its own height.
           contentContainerStyle={{ flexGrow: blank ? 0 : 1, minHeight: editing ? undefined : room.minHeight }}
