@@ -8,10 +8,7 @@ import { appleSignIn } from "./apple-sign-in";
 
 jest.mock("expo-apple-authentication", () => ({ signInAsync: jest.fn() }));
 jest.mock("@/lib/observability", () => ({ addBreadcrumb: jest.fn() }));
-jest.mock("../../../modules/sign-in-diagnostics/src", () => ({
-  diagnosticAppState: (value: unknown) => (value === "active" ? "active" : "unknown"),
-  signInPresentationSnapshot: jest.fn(),
-}));
+jest.mock("../../../modules/sign-in-diagnostics/src", () => ({ signInPresentationSnapshot: jest.fn() }));
 
 const presetState = AppState.currentState;
 

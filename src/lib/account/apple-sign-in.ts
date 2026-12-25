@@ -1,9 +1,9 @@
 import * as AppleAuthentication from "expo-apple-authentication";
-import { AppState } from "react-native";
 
+import { appStateLabel } from "@/lib/app-state";
 import { addBreadcrumb } from "@/lib/observability";
 
-import { diagnosticAppState, signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
+import { signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
 import { presentWhenActive } from "./sign-in-presentation";
 
 const failureCodes = new Set([
@@ -29,7 +29,7 @@ export async function appleSignIn(
   const data: Record<string, string | number | boolean> = { diagnostic_version: 2, purpose };
   const snapshot = async (phase: "before" | "after") => {
     for (const [key, value] of Object.entries(await signInPresentationSnapshot())) data[`${phase}_${key}`] = value;
-    data[`${phase}_state`] = diagnosticAppState(AppState.currentState);
+    data[`${phase}_state`] = appStateLabel();
   };
   const record = (phase: "start" | "success" | "failure") => {
     const elapsed_ms = Math.min(600_000, Math.max(0, Date.now() - started));

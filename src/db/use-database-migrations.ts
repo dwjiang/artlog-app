@@ -8,7 +8,7 @@ import { db } from "./client";
 import { appliedMigrationCount, bundledMigrationCount, migrateDatabase } from "./migrate-database";
 import { getSetting } from "./repos/settings";
 
-export type MigrationState =
+type MigrationState =
   | { status: "migrating" }
   | { status: "ready" }
   | { status: "failed"; error: Error; diagnostics: Record<string, string | number | null> };

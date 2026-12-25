@@ -11,7 +11,7 @@ const flags = [
   "presenterHasTransition",
 ] as const;
 
-export function diagnosticAppState(value: unknown): string {
+function diagnosticAppState(value: unknown): string {
   return value === "active" || value === "inactive" || value === "background" ? value : "unknown";
 }
 

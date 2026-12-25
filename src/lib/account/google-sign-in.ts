@@ -1,10 +1,11 @@
 import { GoogleSignin, isCancelledResponse } from "@react-native-google-signin/google-signin";
 import { AppState } from "react-native";
 
+import { appStateLabel } from "@/lib/app-state";
 import { isTransientError } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 
-import { diagnosticAppState, signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
+import { signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
 import { googleSignInErrorData, googleSignInMissingWindow } from "./google-sign-in-diagnostics";
 import { presentWhenActive } from "./sign-in-presentation";
 
@@ -19,7 +20,7 @@ export async function googleSignIn() {
     diagnostic_version: 2,
     ios_client_configured: !!iosClientId,
     web_client_configured: !!webClientId,
-    start_state: diagnosticAppState(AppState.currentState),
+    start_state: appStateLabel(),
     lifecycle_changes: 0,
     saw_inactive: false,
     saw_background: false,
@@ -49,7 +50,7 @@ export async function googleSignIn() {
         enter("presentation_snapshot");
         const before = await signInPresentationSnapshot();
         for (const [key, value] of Object.entries(before)) data[`before_${key}`] = value;
-        data.before_state = diagnosticAppState(AppState.currentState);
+        data.before_state = appStateLabel();
         enter("native_sign_in");
         // The SDK also awaits its configuration promise here; this does not mean a sheet opened.
         return GoogleSignin.signIn();
@@ -75,7 +76,7 @@ export async function googleSignIn() {
     data.failed_stage = stage;
     data.stage_ms = elapsed(stageStarted);
     data.elapsed_ms = elapsed(started);
-    data.failure_state = diagnosticAppState(AppState.currentState);
+    data.failure_state = appStateLabel();
     Object.assign(data, googleSignInErrorData(cause));
     const after = await signInPresentationSnapshot();
     for (const [key, value] of Object.entries(after)) data[`after_${key}`] = value;

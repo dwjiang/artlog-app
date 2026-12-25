@@ -17,6 +17,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Colors, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { MAX_LABEL_ATTEMPTS, setLabelPhoto, setQrUrl } from "@/db/repos/pending-scans";
+import { useMounted } from "@/hooks/use-mounted";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useQrScanner } from "@/lib/capture/use-qr-scanner";
@@ -85,7 +86,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "capture" });
   const [busy, setBusy] = useState(false);
   const capture = useLabelCapture(scanId);
-  const mounted = useRef(true);
+  const mounted = useMounted();
   const inFlight = useRef(false);
 
   // Queued captures carry a local id until identified: their label waits on the row for the queue. A capture queued to
@@ -119,13 +120,6 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const restoring = !!remoteScanId && !storeOnly && scan === undefined;
   const active = screenActive && phase.kind === "capture" && !restoring && !pendingLabel;
   const photoOutput = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   if (phase.kind === "queued" || phase.kind === "capture") {
     if (pendingLabel) {

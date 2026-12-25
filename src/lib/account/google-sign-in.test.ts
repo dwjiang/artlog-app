@@ -6,8 +6,6 @@ import { signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics
 
 jest.mock("../../../modules/sign-in-diagnostics/src", () => ({
   signInPresentationSnapshot: jest.fn(async () => ({ snapshot: "available", guidedAccess: false, hasPresenter: true })),
-  diagnosticAppState: (value: unknown) =>
-    ["active", "inactive", "background"].includes(String(value)) ? value : "unknown",
 }));
 
 const originalIos = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
