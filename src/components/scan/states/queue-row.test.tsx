@@ -5,7 +5,6 @@ import type { ReactElement, ReactNode } from "react";
 import { captureRow } from "@/components/scan/__fixtures__/capture-row";
 import { confidentScan, failedScan, missScan, softScan } from "@/components/scan/result/__fixtures__/scan";
 import { db } from "@/db/client";
-import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
 import { offlineScanResults, pendingScans } from "@/db/schema";
 import type { PhotoSessionDraft } from "@/lib/capture/photo-draft";
 import type { ScanResult } from "@/lib/result/state";
@@ -135,7 +134,7 @@ it("uses edited details and omits empty fields without falling back to recogniti
 
 it("shows the cached local match while a scan waits for signal", async () => {
   db.insert(pendingScans).values(row).run();
-  await cacheOfflineResult(row.localId, confidentScan, row.owner);
+  db.insert(offlineScanResults).values({ owner: row.owner, localId: row.localId, result: confidentScan }).run();
   await render(<QueueRow item={row} now={now} {...handlers} />);
   expect(await screen.findByText("Claude Monet · 1916")).toBeOnTheScreen();
   expect(screen.getByText("Water Lilies")).toBeOnTheScreen();

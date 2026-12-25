@@ -2,10 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { Alert, AppState } from "react-native";
 
 import { announceChange } from "@/__mocks__/expo-sqlite";
-import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
+import { db } from "@/db/client";
 import { enqueuePendingScan, markIdentified, markIdentifying, retryPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
-import type { PendingScan } from "@/db/schema";
+import { offlineScanResults, type PendingScan } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
 import { FAILED_TITLE } from "@/lib/result/failure-copy";
 import { getMatchPreview } from "@/lib/result/match-preview";
 import * as resultSave from "@/lib/result/save";
@@ -133,6 +134,11 @@ async function complete(localId: string) {
   });
 }
 
+/** A match an earlier build recognized on the phone. */
+function storeOfflineResult(localId: string) {
+  db.insert(offlineScanResults).values({ owner: getLocalOwner(), localId, result: confidentScan }).run();
+}
+
 /** A save leaves the scan for the camera, where a toast confirms it. */
 async function expectReturnedToCamera() {
   await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
@@ -140,7 +146,7 @@ async function expectReturnedToCamera() {
 
 it("shows cached recognition with inline background information, preserves it when reception returns, and saves normally", async () => {
   await enqueuePendingScan(row("offline-result", { status: "queued" }));
-  await cacheOfflineResult("offline-result", confidentScan);
+  storeOfflineResult("offline-result");
   await render(<LocalScanScreen localId="offline-result" />);
   expect(await screen.findByText("Water Lilies")).toBeOnTheScreen();
   expect(screen.getByText(/Claude Monet/)).toBeOnTheScreen();
@@ -159,7 +165,7 @@ it("shows cached recognition with inline background information, preserves it wh
 
 it("opens the server result once the queue identifies a capture that already shows a cached match", async () => {
   await enqueuePendingScan(row("offline-online", { status: "queued" }));
-  await cacheOfflineResult("offline-online", confidentScan);
+  storeOfflineResult("offline-online");
   await render(<LocalScanScreen localId="offline-online" />);
   expect(await screen.findByText("Water Lilies")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View the online result" })).toBeNull();
@@ -174,7 +180,7 @@ it("opens the server result once the queue identifies a capture that already sho
 it("saves a cached match with a corrected title and returns to the camera", async () => {
   const localId = "saved-offline-edited";
   await enqueuePendingScan(row(localId, { status: "queued" }));
-  await cacheOfflineResult(localId, confidentScan);
+  storeOfflineResult(localId);
   await render(<LocalScanScreen localId={localId} />);
   await fireEvent.press(screen.getByRole("button", { name: "Edit Details" }));
   await fireEvent.changeText(screen.getByLabelText("Title"), "My saved title");
@@ -188,7 +194,7 @@ it("saves a cached match with a corrected title and returns to the camera", asyn
 
 it("keeps every other painting available when switching cached matches", async () => {
   await enqueuePendingScan(row("offline-pick", { status: "queued" }));
-  await cacheOfflineResult("offline-pick", confidentScan);
+  storeOfflineResult("offline-pick");
   await render(<LocalScanScreen localId="offline-pick" />);
   // Choosing happens on the match's preview, which its row only opens.
   const choose = async (title: string) => {
@@ -213,7 +219,7 @@ it("keeps every other painting available when switching cached matches", async (
 
 it("offers to keep just the photo after choosing manual entry over a cached match until details are typed", async () => {
   await enqueuePendingScan(row("offline-manual", { status: "queued" }));
-  await cacheOfflineResult("offline-manual", confidentScan);
+  storeOfflineResult("offline-manual");
   const alert = jest.spyOn(Alert, "alert");
   await render(<LocalScanScreen localId="offline-manual" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Not right?" }));
@@ -461,7 +467,7 @@ it("keeps a capture whose retries ran out on this phone instead of reopening the
 
 it("opens the online result without asking once edits to a cached match are undone", async () => {
   await enqueuePendingScan(row("offline-reverted", { status: "queued" }));
-  await cacheOfflineResult("offline-reverted", confidentScan);
+  storeOfflineResult("offline-reverted");
   const alert = jest.spyOn(Alert, "alert");
   await render(<LocalScanScreen localId="offline-reverted" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Details" }));
@@ -478,7 +484,7 @@ it("opens the online result without asking once edits to a cached match are undo
 
 it("forgets edits to a cached match once a runner-up replaces it", async () => {
   await enqueuePendingScan(row("offline-replaced", { status: "queued" }));
-  await cacheOfflineResult("offline-replaced", confidentScan);
+  storeOfflineResult("offline-replaced");
   const alert = jest.spyOn(Alert, "alert");
   await render(<LocalScanScreen localId="offline-replaced" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Details" }));
@@ -505,7 +511,7 @@ it("forgets a waiting-form draft once the on-device match replaces the form", as
   await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(await screen.findByLabelText("Title"), "Pond at dusk");
   await act(async () => {
-    await cacheOfflineResult("offline-late", confidentScan);
+    storeOfflineResult("offline-late");
     announceChange("offlineScanResults");
   });
   expect(await screen.findByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();

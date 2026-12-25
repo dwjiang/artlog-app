@@ -8,7 +8,7 @@ import type { Id } from "../_generated/dataModel";
 import type { LoadedCandidate } from "../identify";
 import { featureIndex } from "./calibrator/features";
 import { DEFAULT_CALIBRATOR } from "./calibrator/weights";
-import { type AlternateCrop, runPipeline } from "./identifyPipeline";
+import { type AlternateCrop, mergeCropScores, runPipeline } from "./identifyPipeline";
 import { newObjectCounters } from "./objectCounters";
 
 const pair = makeSyntheticPair({ count: 120 });
@@ -323,6 +323,10 @@ describe("several impressions of one print", () => {
     expect(away([faint[0], rival], fewMatches).outcome).toBe("miss");
     expect(away([...faint, rival], fewMatches).outcome).toBe("miss");
   });
+});
+
+it("keeps the best score of each crop when several reference views show one object", () => {
+  expect(mergeCropScores([null, 0.6, 0.1], [0.8, null, 0.5])).toEqual({ cropScores: [0.8, 0.6, 0.5], similarity: 0.8 });
 });
 
 describe("other crops of the photo", () => {

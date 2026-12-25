@@ -13,7 +13,6 @@ export const MAX_ORB_VERIFICATIONS = 10;
 /** Candidates scoring sees: the pool calibrator training retrieves, so margins and inlier leads mean the same here. */
 export const MAX_CANDIDATES = 32;
 
-/** Everything scoring reads, so an offline package can ship these fields instead of whole documents. */
 export type PipelineCandidate = {
   object: Pick<Doc<"objects">, "_id" | "identityStatus" | "ownerId" | "calibratorPenalty" | "rejectionPenalty">;
   artwork: Pick<Doc<"artworks">, "_id">;
@@ -57,7 +56,6 @@ type PipelineResult<T> = {
   decision: Decision<MatchedCandidate<T>>;
   verifications: Map<Id<"objects">, VerifyResult>;
 };
-type PipelineSteps<T> = Generator<void, PipelineResult<T>, void>;
 
 /** Multiple reference views can return the same object. Keep each crop's best score until its geometry is checked. */
 export function mergeCropScores(scores: (number | null)[], previous?: (number | null)[]) {
@@ -141,7 +139,7 @@ function sharesCenter(corners: Point[], inputSize: number): boolean {
   });
 }
 
-function* verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) {
+function verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) {
   const alternates = projectAlternates(input);
   const verifications = new Map<Id<"objects">, VerifyResult>();
   const references = new Set(
@@ -161,11 +159,9 @@ function* verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>)
       const reference = decodeOrbFeatures(candidate.descriptors, candidate.keypoints);
       const inputSize = candidate.inputSize ?? input.inputSize;
       const own = verifyOrb(input.query, reference, { inputSize, match: input.match });
-      yield;
       let best = own;
       for (const { features, project, inlierInRegion, scoreIndex } of alternates) {
         const result = verifyOrb(features, reference, { inputSize, inlierInRegion, match: input.match });
-        yield;
         if (!result.verified || !result.corners) continue;
         const corners = result.corners.map(([x, y]) => project(x, y));
         if (!corners.flat().every(Number.isFinite) || !sharesCenter(corners, input.inputSize)) continue;
@@ -183,8 +179,8 @@ function* verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>)
   return { candidates: candidates.sort((a, b) => b.similarity - a.similarity), verifications };
 }
 
-function* runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineSteps<T> {
-  const { candidates, verifications } = yield* verifyCandidates(input);
+function runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineResult<T> {
+  const { candidates, verifications } = verifyCandidates(input);
   const lastAt = input.visit?.lastConfidentAt;
   const lastGallery = input.visit?.lastConfidentGallery;
   const recentGallery =
@@ -259,19 +255,11 @@ function* runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): Pi
 }
 
 export function runPipeline<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineResult<T> {
-  const steps = pipelineSteps(input);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-}
-
-/** `runPipeline`, stopping after every feature comparison so that the phone's JS thread can do other work in between. */
-export function* pipelineSteps<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineSteps<T> {
-  const established = yield* runPartition({
+  const established = runPartition({
     ...input,
     candidates: input.candidates.filter((c) => c.object.identityStatus === "established"),
   });
-  const tentative = yield* runPartition({
+  const tentative = runPartition({
     ...input,
     candidates: input.candidates.filter(
       (c) =>
