@@ -29,7 +29,7 @@ export const demoAccountRange = (ctx: QueryCtx) =>
     .withIndex("by_provider_userId", (q) =>
       q.eq("provider", "apple").gte("providerUserId", DEMO_PREFIX).lt("providerUserId", "demo;"),
     );
-const isDemoAccount = (account: Doc<"accounts"> | null) =>
+export const isDemoAccount = (account: Doc<"accounts"> | null) =>
   account?.provider === "apple" && account.providerUserId.startsWith(DEMO_PREFIX);
 
 /** The active profile of a demo account, or null for anyone else. */

@@ -44,9 +44,9 @@ a friendship removes friends-only access. Unblocking does not restore friendship
 The App Review test friend is the one exception: an account no sign-in reaches
 that accepts every request at once, so a reviewer can try friendship, Went with,
 and mentions alone. Only its exact username finds it. It stays out of newest
-people, suggestions, other people's mention search, and leaderboards, and its
-friends list shows each viewer only themself, so the people who add it stay
-strangers to each other.
+people, suggestions, other people's mention search, leaderboards, and the saves
+counted in Home's "Don't miss", and its friends list shows each viewer only
+themself, so the people who add it stay strangers to each other.
 
 Read responses use explicit projections. Public artwork metadata excludes private
 notes, raw capture context, account identifiers, and complete-journal statistics.
