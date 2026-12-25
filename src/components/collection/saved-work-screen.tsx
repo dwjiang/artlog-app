@@ -1,5 +1,4 @@
 import { Host, Switch } from "@expo/ui";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { randomUUID } from "expo-crypto";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
@@ -15,6 +14,7 @@ import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { failureDetails } from "@/lib/failure-step";

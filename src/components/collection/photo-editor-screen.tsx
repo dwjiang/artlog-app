@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, Keyboard, View } from "react-native";
@@ -14,6 +13,7 @@ import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { editArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { ArtworkPhoto } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
 import { useLocalOwner } from "@/lib/account/owner-store";

@@ -44,8 +44,7 @@ jest.mock("@/lib/visits/use-visit-sharing", () => ({
     }) as unknown as ReturnType<typeof useVisitSharing>,
 }));
 jest.mock("react-native-sortables", () => ({ __esModule: true, default: { Grid: () => null } }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({
-  ...jest.requireActual("drizzle-orm/expo-sqlite"),
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: [] }),
 }));
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => jest.fn() }));

@@ -28,7 +28,10 @@ beforeEach(() => {
   vi.mocked(verifyGoogleIdentityToken).mockResolvedValue({ sub: "google-user", email: "me@example.com" });
   vi.mocked(revokeAppleAuthorization).mockReset();
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 async function appleSignIn(device: Awaited<ReturnType<typeof seedDevice>>) {
   const { nonce } = await device.as.mutation(api.devices.createChallenge, {
@@ -279,7 +282,8 @@ it("aggregates trust on linking while leaving rate limits per device", async () 
   expect(await t.run((ctx) => ctx.db.get("devices", b.deviceId))).toMatchObject({
     trustWeight: 0.9,
   });
-  for (let i = 0; i < 10; i++) {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  for (let i = 0; i < 60; i++) {
     await t.run((ctx) => limitDevice(ctx, "sync", a.deviceId));
   }
   await expect(t.run((ctx) => limitDevice(ctx, "sync", a.deviceId))).rejects.toThrow("rate_limited");

@@ -17,10 +17,10 @@ export type PreparedWidgetArtwork = WidgetArtwork & WidgetPhoto;
 
 export function widgetCollection(
   owner: string,
-  works: SavedWork[],
-  visits: Visit[],
-  encounters: ArtworkEncounter[],
-  photos: ArtworkPhoto[],
+  works: readonly SavedWork[],
+  visits: readonly Visit[],
+  encounters: readonly ArtworkEncounter[],
+  photos: readonly ArtworkPhoto[],
   source: WidgetSource,
 ): WidgetArtwork[] {
   const ownedVisits = new Map(visits.filter((visit) => visit.owner === owner).map((visit) => [visit.localId, visit]));

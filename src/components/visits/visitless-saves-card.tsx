@@ -12,7 +12,7 @@ const MAX_THUMBNAILS = 4;
 /** Home's card for today's saves that missed a visit, with "Make it a visit" and "Not a visit". */
 export function VisitlessSavesCard() {
   const owner = useLocalOwner();
-  // Drizzle retains a failed live query's error until its reader remounts.
+  // A new reader starts without the previous owner's rows or failed read.
   return <OwnerVisitlessSavesCard key={owner} owner={owner} />;
 }
 

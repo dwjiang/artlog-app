@@ -16,11 +16,11 @@ export type VisitSummary = Visit & {
 };
 
 export function visitSummaries(
-  visits: Visit[],
-  works: SavedWork[],
+  visits: readonly Visit[],
+  works: readonly SavedWork[],
   metadata: Map<string, VenueRow>,
   owner: string,
-  encounters: ArtworkEncounter[] = [],
+  encounters: readonly ArtworkEncounter[] = [],
 ): VisitSummary[] {
   const worksById = Map.groupBy(
     works.filter((row) => row.owner === owner && row.deletedAt === null),

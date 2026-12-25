@@ -30,7 +30,7 @@ jest.mock("@/db/repos/visits", () => ({ listVisits: () => mockVisits }));
 const garden = { owner: "device:guest", localId: "garden", title: "Garden", artist: "Monet", cropPath: "garden.jpg" };
 const night = { owner: "device:guest", localId: "night", title: "Night", artist: "Van Gogh", cropPath: "night.jpg" };
 const paris = { owner: "device:guest", localId: "paris", venueName: "Musée d’Orsay", visitedOn: "2026-09-01" };
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (data: unknown) => ({ data, updatedAt: new Date() }),
 }));
 jest.mock("./saved-work-image", () => ({

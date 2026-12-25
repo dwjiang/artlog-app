@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { getFunctionName } from "convex/server";
 import { useEffect } from "react";
 import { Pressable, Text } from "react-native";
 
@@ -16,12 +17,14 @@ jest.mock("expo-audio", () => ({
   setAudioModeAsync: async () => {},
 }));
 const mockGenerate = jest.fn();
-jest.mock("convex/react", () => ({ useAction: () => mockGenerate }));
+const mockClient = { query: jest.fn() };
+jest.mock("convex/react", () => ({ useAction: () => mockGenerate, useConvex: () => mockClient }));
+const mockCreateRenderer = jest.fn((..._server: unknown[]) => ({
+  render: () => new Promise(() => {}),
+  cancel: () => mockCancel(),
+}));
 jest.mock("./narration-renderer", () => ({
-  createNarrationRenderer: () => ({
-    render: () => new Promise(() => {}),
-    cancel: () => mockCancel(),
-  }),
+  createNarrationRenderer: (...server: unknown[]) => mockCreateRenderer(...server),
 }));
 function Screen() {
   const audio = useListening();
@@ -56,6 +59,16 @@ function Screen() {
     </>
   );
 }
+
+it("readies the guide up next with a query, which cannot pay for one, never with the paid render", async () => {
+  await render(<ListeningProvider>{null}</ListeningProvider>);
+  const lookUp = mockCreateRenderer.mock.lastCall![1] as (artwork: object) => unknown;
+  lookUp({ artworkId: "next" });
+  expect(mockGenerate).not.toHaveBeenCalled();
+  expect(mockClient.query).toHaveBeenCalledTimes(1);
+  const [asked, args] = mockClient.query.mock.lastCall!;
+  expect([getFunctionName(asked), args]).toEqual(["narration:finished", { artworkId: "next" }]);
+});
 
 it("clears private playback and pending synthesis when the owner changes without remounting navigation", async () => {
   const view = await render(
