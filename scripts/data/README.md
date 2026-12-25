@@ -158,8 +158,8 @@ checked counts, and mismatches. A completed checkpoint reuses its successful
 verification; use a new checkpoint to verify the same inputs again.
 
 Use `--verify-fraction 1` for an explicit full readback, or another fraction in
-`(0, 1]`. A failed readback is not cached. Counts must still match the full
-baseline plus input overlap calculation.
+`(0, 1]`. A failed readback is not cached. App activity can move the final totals;
+when they differ from the plan, the import checks that every imported row is stored.
 
 The Python writer uploads vector and ORB bytes directly to private R2 using signed
 URLs. It prepares up to four 100-file batches concurrently with a shared pool of

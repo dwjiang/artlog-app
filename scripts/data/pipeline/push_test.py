@@ -303,6 +303,30 @@ def test_existing_rows_are_accounted_for_before_mutations(merged_corpus):
     assert report["expected"] == writer.query("ingest:counts")
 
 
+def test_app_activity_during_an_import_passes_its_audit_but_a_lost_row_does_not(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    original = writer.action
+
+    def action(name, args):
+        if name == "ingest:upsertVectors":
+            writer.museums.add("museum:confirmed-in-the-app")
+            writer.stored["artworks"].add("artwork contributed in the app")
+        return original(name, args)
+
+    writer.action = action
+    for _ in ("import", "resume"):
+        report = push(directory, writer)
+        assert not report["countsMatch"]
+        assert report["missingRows"] == {}
+
+    writer.stored["placements"].pop()
+    with pytest.raises(RuntimeError, match="Import audit failed"):
+        push(directory, writer)
+    report = json.loads((directory / "push.report.json").read_text())
+    assert report["missingRows"] == {"placements": 1}
+
+
 def test_changed_inputs_or_destination_cannot_reuse_checkpoint(merged_corpus):
     directory = merged_corpus()
     writer = Writer()
