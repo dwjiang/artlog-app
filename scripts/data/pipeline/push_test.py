@@ -14,6 +14,7 @@ from pipeline.push import (
     STAGES,
     BatchSizeReduced,
     Corpus,
+    checkpoint_name,
     main,
     run,
     sample_indices,
@@ -712,3 +713,7 @@ def test_exported_additions_exclude_groups_with_imported_artworks(
         deployment_url="https://dev.test",
     )
     assert report["countsMatch"] and report["readback"]["matches"]
+
+
+def test_small_and_full_imports_keep_separate_checkpoints():
+    assert len({checkpoint_name(limit) for limit in (None, 25, 1000)}) == 3
