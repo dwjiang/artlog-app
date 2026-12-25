@@ -16,7 +16,8 @@ jest.mock("expo-audio", () => ({
   setAudioModeAsync: async () => {},
 }));
 const mockGenerate = jest.fn();
-jest.mock("convex/react", () => ({ useAction: () => mockGenerate }));
+const mockClient = {};
+jest.mock("convex/react", () => ({ useAction: () => mockGenerate, useConvex: () => mockClient }));
 jest.mock("./narration-renderer", () => ({
   createNarrationRenderer: () => ({
     render: () => new Promise(() => {}),

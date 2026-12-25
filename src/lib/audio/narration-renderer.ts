@@ -15,7 +15,14 @@ import type { NarrationPreparationStage } from "./narration-preparation";
 
 type Rendered = { uri: string; sentences: GuideSentence[]; renderId: string; live: boolean };
 type Research = { facts: FactChip[]; researchUpdatedAt?: number };
-type Generate = (args: { artworkId: ListeningTrack["work"]["artworkId"] }) => Promise<Rendered & Research>;
+type Guide = Rendered & Research;
+type OnStage = (stage: NarrationPreparationStage) => void;
+type Artwork = { artworkId: ListeningTrack["work"]["artworkId"] };
+type Generate = (artwork: Artwork) => Promise<Guide>;
+/** The finished guide, or null; unlike `Generate` it never pays for one. */
+type Finished = (artwork: Artwork) => Promise<Guide | null>;
+// `download` starts once the server has named a finished file, and never rejects.
+type UpNext = { artworkId: string; request: AbortController; download?: Promise<Guide | undefined> };
 
 // A finished guide is about 1 MB, which museum cellular can take minutes to deliver; only silence means a stall.
 const DOWNLOAD_IDLE_MS = 30_000;
@@ -162,8 +169,43 @@ async function download(uri: string, cancel: AbortSignal): Promise<Uint8Array> {
   }
 }
 
-export function createNarrationRenderer(generate: Generate) {
+function storedGuide(renderId: string, facts: FactChip[]): Rendered | undefined {
+  const factIds = new Set(facts.map((fact) => fact.id));
+  const entry = storedEntry(renderId);
+  if (!entry) return undefined;
+  try {
+    const saved: unknown = JSON.parse(entry.transcript.textSync());
+    // The render id names one script, so its saved opening is checked as written rather than against the
+    // track's, which goes stale when the work's title or date is corrected after it was queued.
+    const opening = Array.isArray(saved) ? saved[0]?.sentence : undefined;
+    const sentences = typeof opening === "string" ? validateGuide(saved, factIds, opening) : null;
+    return sentences ? { uri: entry.audio.uri, sentences, renderId, live: false } : undefined;
+  } catch {
+    return undefined; /* A missing or damaged transcript is downloaded with its audio again. */
+  }
+}
+
+// Turns the server's answer into a guide the phone can play, downloading a finished one unless it is stored.
+async function receive(guide: Guide, cancel: AbortSignal, onStage?: OnStage): Promise<Guide> {
+  const sentences = guideScript(guide.sentences);
+  if (!sentences) throw new Error("Narration transcript is invalid.");
+  // Speech still being generated plays from its playlist; a later play downloads the finished file.
+  if (guide.live) return { ...guide, sentences };
+  const { facts, researchUpdatedAt, renderId } = guide;
+  const local = storedGuide(renderId, facts);
+  if (local) return { ...local, facts, researchUpdatedAt };
+  onStage?.("downloading");
+  const bytes = await download(guide.uri, cancel);
+  if (cancel.aborted) throw new Error("Narration cancelled.");
+  if (bytes.length === 0) throw new Error("Narration audio is empty.");
+  const uri = await saveEntry(renderId, bytes, sentences);
+  if (cancel.aborted) throw new Error("Narration cancelled.");
+  return { uri, sentences, renderId, live: false, facts, researchUpdatedAt };
+}
+
+export function createNarrationRenderer(generate: Generate, finished: Finished) {
   let pending: AbortController | undefined;
+  let next: UpNext | undefined;
   return {
     cancel() {
       pending?.abort();
@@ -173,53 +215,52 @@ export function createNarrationRenderer(generate: Generate) {
       removeFileIfExists(audio);
       removeFileIfExists(transcript);
     },
-    async render(
-      track: ListeningTrack,
-      onStage?: (stage: NarrationPreparationStage) => void,
-    ): Promise<Rendered & Partial<Research>> {
-      pending?.abort();
+    // Downloads the guide up next if the server has it finished, so it starts as the current one ends. Each work is
+    // tried once, because the player asks on every position report; a failure is left for its own play to retry and
+    // report.
+    prepare(track?: ListeningTrack) {
+      const artworkId = track?.work.artworkId;
+      if (next?.artworkId === artworkId) return;
+      next?.request.abort();
+      next = undefined;
+      if (!track || !artworkId) return;
       const request = new AbortController();
+      const work: UpNext = { artworkId, request };
+      next = work;
+      if (track.work.renderId && storedGuide(track.work.renderId, track.work.facts)) return;
+      void finished({ artworkId })
+        .then((guide) => {
+          if (!guide || request.signal.aborted) return;
+          cacheDirectory().create({ intermediates: true, idempotent: true });
+          work.download = receive(guide, request.signal).catch(() => undefined);
+        })
+        .catch(() => {});
+    },
+    async render(track: ListeningTrack, onStage?: OnStage): Promise<Rendered & Partial<Research>> {
+      const prepared = next?.artworkId === track.work.artworkId && next.download ? next : undefined;
+      if (!prepared) next?.request.abort();
+      next = undefined;
+      pending?.abort();
+      const request = prepared?.request ?? new AbortController();
       pending = request;
       cacheDirectory().create({ intermediates: true, idempotent: true });
-      const local = (renderId: string, facts: FactChip[]): Rendered | undefined => {
-        const factIds = new Set(facts.map((fact) => fact.id));
-        const entry = storedEntry(renderId);
-        if (!entry) return undefined;
-        try {
-          const saved: unknown = JSON.parse(entry.transcript.textSync());
-          // The render id names one script, so its saved opening is checked as written rather than against the
-          // track's, which goes stale when the work's title or date is corrected after it was queued.
-          const opening = Array.isArray(saved) ? saved[0]?.sentence : undefined;
-          const sentences = typeof opening === "string" ? validateGuide(saved, factIds, opening) : null;
-          return sentences ? { uri: entry.audio.uri, sentences, renderId, live: false } : undefined;
-        } catch {
-          return undefined; /* A missing or damaged transcript is downloaded with its audio again. */
-        }
-      };
-      if (request.signal.aborted) throw new Error("Narration cancelled.");
-      const known = track.work.renderId ? local(track.work.renderId, track.work.facts) : undefined;
+      const known = track.work.renderId ? storedGuide(track.work.renderId, track.work.facts) : undefined;
       if (known) return known;
+      if (prepared) {
+        onStage?.("downloading");
+        const guide = await prepared.download;
+        if (request.signal.aborted) throw new Error("Narration cancelled.");
+        // iOS can empty the cache during a long pause.
+        if (guide && storedEntry(guide.renderId)) return guide;
+      }
       // Convex queues an action until it reconnects, which would leave the guide preparing indefinitely.
       if (await offline()) throw new OfflineError();
       if (request.signal.aborted) throw new Error("Narration cancelled.");
       onStage?.("generating");
-      const audio = await generate({ artworkId: track.work.artworkId });
-      if (request.signal.aborted) throw new Error("Narration cancelled.");
       // A first play researches the work, so the guide's facts come from the render rather than the track.
-      const research = { facts: audio.facts, researchUpdatedAt: audio.researchUpdatedAt };
-      const sentences = guideScript(audio.sentences);
-      if (!sentences) throw new Error("Narration transcript is invalid.");
-      // Speech still being generated plays from its playlist; a later play downloads the finished file.
-      if (audio.live) return { ...audio, sentences };
-      const downloaded = local(audio.renderId, audio.facts);
-      if (downloaded) return { ...downloaded, ...research };
-      onStage?.("downloading");
-      const bytes = await download(audio.uri, request.signal);
+      const guide = await generate({ artworkId: track.work.artworkId });
       if (request.signal.aborted) throw new Error("Narration cancelled.");
-      if (bytes.length === 0) throw new Error("Narration audio is empty.");
-      const uri = await saveEntry(audio.renderId, bytes, sentences);
-      if (request.signal.aborted) throw new Error("Narration cancelled.");
-      return { uri, sentences, renderId: audio.renderId, live: false, ...research };
+      return receive(guide, request.signal, onStage);
     },
   };
 }

@@ -454,7 +454,9 @@ it("does not serve a playlist for a malformed artwork or another render", async 
 });
 
 it("rejects unauthenticated, unregistered and banned callers before spending", async () => {
-  const { t, as, args, deviceId, fetcher } = await setup();
+  const { t, as, args, deviceId, fetcher, render } = await setup();
+  await render();
+  fetcher.mockClear();
   await expect(t.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "unauthenticated" },
   });
@@ -462,33 +464,37 @@ it("rejects unauthenticated, unregistered and banned callers before spending", a
   await expect(unknown.as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "device_not_registered" },
   });
+  expect(await as.query(api.narration.finished, args)).not.toBeNull();
   await t.run((ctx) => ctx.db.patch("devices", deviceId, { banned: true }));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "device_banned" },
   });
+  for (const caller of [t, unknown.as, as]) expect(await caller.query(api.narration.finished, args)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("rejects facts under review, catalogue-only research and retired artworks before spending", async () => {
-  const { t, as, args, artworkId, fetcher } = await setup();
+  const { t, as, args, artworkId, fetcher, render } = await setup();
+  await render();
+  fetcher.mockClear();
+  const refused = async () => {
+    await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
+      data: { code: "narration_unavailable" },
+    });
+    expect(await as.query(api.narration.finished, args)).toBeNull();
+  };
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetNeedsReview: true }));
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_unavailable" },
-  });
+  await refused();
   await t.run(async (ctx) => {
     await ctx.db.patch("artworks", artworkId, { factSheetNeedsReview: undefined });
     await patchArtworkContent(ctx, { _id: artworkId }, { factSheet: [catalogueFact] });
   });
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_unavailable" },
-  });
+  await refused();
   await t.run(async (ctx) => {
     await patchArtworkContent(ctx, { _id: artworkId }, { factSheet: researchFixture });
     await ctx.db.patch("artworks", artworkId, { retiredAt: Date.now() });
   });
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_unavailable" },
-  });
+  await refused();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -582,6 +588,44 @@ it("tells the client which render is current only once its file is stored and wh
   expect(await current()).toBe(first.renderId);
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
   expect(await current()).toBeUndefined();
+});
+
+it("hands over a finished guide exactly as a play of it would, and never starts one", async () => {
+  const { t, as, args, artworkId, fetcher, say, rows } = await setup({ researched: false });
+  answerResearch(fetcher);
+  const finished = () => as.query(api.narration.finished, args);
+  const scheduled = () => t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  const before = await scheduled();
+  expect(await finished()).toBeNull();
+  await t.run((ctx) => patchArtworkContent(ctx, { _id: artworkId }, { factSheet: researchFixture }));
+  expect(await finished()).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await rows()).toEqual([]);
+  expect(await scheduled()).toEqual(before);
+
+  const held = heldSpeech();
+  say.mockResolvedValueOnce(held.response);
+  expect((await as.action(api.narration.render, args)).live).toBe(true);
+  expect(await finished()).toBeNull();
+  held.release();
+  await t.finishInProgressScheduledFunctions();
+  const replay = await as.action(api.narration.render, args);
+  expect(replay.live).toBe(false);
+  const paid = fetcher.mock.calls.length;
+  expect(await finished()).toEqual(replay);
+
+  const [{ _id, voice, storageId }] = await rows();
+  for (const [stale, current] of [
+    [{ voice: "previous-voice" }, { voice }],
+    [{ storageId: undefined }, { storageId }],
+  ]) {
+    await t.run((ctx) => ctx.db.patch("narrationAudio", _id, stale));
+    expect(await finished()).toBeNull();
+    await t.run((ctx) => ctx.db.patch("narrationAudio", _id, current));
+  }
+  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
+  expect(await finished()).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(paid);
 });
 
 it("clears every rendering and its audio so the next play renders again", async () => {
@@ -1181,6 +1225,7 @@ it.each(["docent", "transcript", "audio"] as const)(
     await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
       data: { code: "narration_unavailable" },
     });
+    expect(await as.query(api.narration.finished, args)).toBeNull();
     expect(await t.run(async (ctx) => !!(await fileStorage.get(ctx, segmentId)))).toBe(kind === "audio");
   },
 );

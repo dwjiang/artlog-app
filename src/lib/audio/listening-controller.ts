@@ -42,6 +42,8 @@ function preparationError(error: unknown) {
 // A guide that finishes preparing this long after the tap, such as one requested just before the connection
 // dropped, waits for the listener instead of starting on its own.
 const LATE_RENDER_MS = 2 * 60_000;
+// Time to download the next guide, about 1 MB, over slow museum cellular; one still arriving when needed is waited for.
+const PREPARE_NEXT_SECONDS = 40;
 
 export type Playback = {
   currentTime: number;
@@ -109,6 +111,8 @@ export type ListeningDependencies = {
     researchUpdatedAt?: number;
   }>;
   cancel(): void;
+  /** Readies the guide up next without paying for one; without a track, drops the last. */
+  prepare?(track?: ListeningTrack): void;
   invalidate?(renderId: string): void;
   create(uri: string): AudioHandle;
   configure(): Promise<void>;
@@ -379,6 +383,9 @@ export class ListeningController {
           this.update({ position: status.currentTime, duration, playing: status.playing });
         }
         this.remember();
+        if (status.playing && duration > 0 && duration - status.currentTime < PREPARE_NEXT_SECONDS) {
+          this.dependencies.prepare?.(this.state.queue[0]);
+        }
         if (finished && !status.didJustFinish && status.currentTime < duration - 0.2) {
           finished = false;
           this.watchProgress(player, onStatus, rendered.live === true);
@@ -519,6 +526,7 @@ export class ListeningController {
     this.remember();
     this.generation++;
     this.dependencies.cancel();
+    this.dependencies.prepare?.();
     this.release();
     this.update({
       ...this.listing(undefined, []),

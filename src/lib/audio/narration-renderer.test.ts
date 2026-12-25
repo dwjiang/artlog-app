@@ -5,7 +5,7 @@ import { reportError } from "@/lib/observability";
 import { guideBodyFixture, guideFixture, openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
 
 import type { ListeningTrack } from "./narration";
-import { cachedNarrationUri, createNarrationRenderer } from "./narration-renderer";
+import { cachedNarrationUri, createNarrationRenderer as createRenderer } from "./narration-renderer";
 
 const mockFiles = new Map<string, Uint8Array>();
 const mockFetch = jest.fn();
@@ -96,6 +96,9 @@ function body(...chunks: Uint8Array[]) {
     },
   });
 }
+type Server = Parameters<typeof createRenderer>;
+const createNarrationRenderer = (generate: Server[0], lookUp: Server[1] = async () => null) =>
+  createRenderer(generate, lookUp);
 const finished = (bytes = [73, 68, 51]) => ({ ok: true, body: body(new Uint8Array(bytes)) });
 // A download whose body arrives one chunk at a time, each after `delays[i]` ms, unless the request is aborted.
 function trickle(delays: number[], signal: AbortSignal) {
@@ -429,4 +432,106 @@ it("asks the server when connectivity cannot be checked", async () => {
   const generate = jest.fn(async () => generated);
   await createNarrationRenderer(generate).render(track);
   expect(generate).toHaveBeenCalledTimes(1);
+});
+
+describe("readying the guide up next", () => {
+  const other: ListeningTrack = { work: { ...track.work, artworkId: "other" as never } };
+  const setup = (lookUp: Server[1] = async () => generated, render: Server[0] = async () => generated) => {
+    const generate = jest.fn(render);
+    const ask = jest.fn(lookUp);
+    return { generate, ask, renderer: createNarrationRenderer(generate, ask) };
+  };
+
+  it("plays a readied guide without a connection or a render", async () => {
+    const { generate, renderer } = setup();
+    renderer.prepare(track);
+    await settle();
+    jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: false, isInternetReachable: false });
+    expect(await renderer.render(track)).toEqual({ ...generated, uri: "file:///cache/narration/render-1.mp3" });
+    expect(generate).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the server does not offer finished guides yet", async () => Promise.reject(new Error("Could not find function"))],
+    ["nobody has played it", async () => null],
+    ["its download fails", async () => generated],
+  ])("tries once, not on every report, when %s, and leaves the guide to its own play", async (_reason, lookUp) => {
+    const { generate, ask, renderer } = setup(lookUp);
+    mockFetch.mockImplementation(async () => Promise.reject(new Error("Network request failed")));
+    for (let report = 0; report < 20; report++) {
+      renderer.prepare(track);
+      await settle();
+    }
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(generate).not.toHaveBeenCalled();
+    expect(reportError).not.toHaveBeenCalled();
+    mockFetch.mockImplementation(async () => finished());
+    expect(await renderer.render(track)).toMatchObject({ renderId: "render-1", live: false });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing about a guide already on the phone", async () => {
+    const { ask, renderer } = setup();
+    await renderer.render(track);
+    renderer.prepare(known);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("waits for a download under way instead of starting another, and stops it with the play", async () => {
+    mockFetch.mockImplementation(async (_uri: string, { signal }: { signal: AbortSignal }) => trickle([20], signal));
+    const { generate, renderer } = setup();
+    renderer.prepare(track);
+    await settle();
+    expect(await renderer.render(track)).toMatchObject({ renderId: "render-1" });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    mockFiles.clear();
+    renderer.prepare(track);
+    await settle();
+    const stopped = renderer.render(track);
+    renderer.cancel();
+    await expect(stopped).rejects.toThrow("cancelled");
+    expect(mockFiles.size).toBe(0);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another work moves up next", (renderer: ReturnType<typeof createRenderer>) => renderer.prepare(other)],
+    ["nothing is up next", (renderer: ReturnType<typeof createRenderer>) => renderer.prepare()],
+    ["another work is played", (renderer: ReturnType<typeof createRenderer>) => void renderer.render(other)],
+  ])("drops the guide when %s, before or during its download", async (_change, change) => {
+    const signals: AbortSignal[] = [];
+    const never = () => new Promise<never>(() => {});
+    mockFetch.mockImplementation(async (_uri: string, { signal }: { signal: AbortSignal }) => {
+      signals.push(signal);
+      return trickle([60_000], signal);
+    });
+    const downloading = setup(async ({ artworkId }) => (artworkId === "work" ? generated : null), never);
+    downloading.renderer.prepare(track);
+    await settle();
+    change(downloading.renderer);
+    expect(signals[0].aborted).toBe(true);
+
+    mockFetch.mockClear();
+    let answer!: (guide: typeof generated) => void;
+    const asking = setup(
+      ({ artworkId }) => (artworkId === "work" ? new Promise((resolve) => (answer = resolve)) : Promise.resolve(null)),
+      never,
+    );
+    asking.renderer.prepare(track);
+    change(asking.renderer);
+    answer(generated);
+    await settle();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("asks the server again when iOS emptied the cache during a long pause", async () => {
+    const { generate, renderer } = setup();
+    renderer.prepare(track);
+    await settle();
+    mockFiles.clear();
+    await renderer.render(track);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
 });
