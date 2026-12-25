@@ -7,6 +7,11 @@ import { playLightHaptic } from "@/lib/ui/haptics";
 import { AddSavedWorks } from "./add-saved-works";
 import * as thumbnail from "./artwork-thumbnail";
 
+const mockReportError = jest.fn();
+jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
+jest.mock("expo-network", () => ({
+  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
+}));
 const mockQuery = jest.fn();
 jest.mock("convex/react", () => ({ useConvex: () => ({ query: mockQuery }) }));
 let mockWorks: SavedWork[] = [];
@@ -69,6 +74,18 @@ it("says when a saved work has no narration yet", async () => {
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
+it("reports a lookup the server failed, without blaming the connection", async () => {
+  const failure = new Error("[CONVEX Q(artworks:enrichment)] [Request ID: abc] Server Error");
+  mockQuery.mockRejectedValue(failure);
+  await render(<AddSavedWorks />);
+  await fireEvent.press(addButtons()[0]);
+  expect(screen.getByRole("alert")).toHaveTextContent("Narration is unavailable right now.");
+  expect(mockReportError).toHaveBeenCalledWith(failure, "narration.queue.lookup", {
+    data: { artworkId: "artwork-lilies" },
+  });
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
 it("stops waiting on a narration lookup that never answers, so every Add works again", async () => {
   jest.useFakeTimers();
   mockQuery.mockReturnValue(new Promise(() => {}));
@@ -79,6 +96,11 @@ it("stops waiting on a narration lookup that never answers, so every Add works a
     jest.advanceTimersByTime(15_000);
   });
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load narration. Check your connection and try again.");
+  expect(mockReportError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Narration lookup timed out" }),
+    "narration.queue.lookup",
+    { data: { artworkId: "artwork-lilies" } },
+  );
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
