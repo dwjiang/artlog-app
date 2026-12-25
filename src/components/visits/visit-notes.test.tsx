@@ -227,6 +227,22 @@ it("keeps a failed draft visible and retries without more typing", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("clears a failed save once the text is back to the saved note", async () => {
+  await visits.upsertVisit({ ...draft, reflection: "Saved memory" });
+  await render(<Notes />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Edit note" }));
+  const input = await screen.findByLabelText("Notes");
+  const save = jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("Storage unavailable"));
+  await fireEvent.changeText(input, "Second thoughts");
+  await fireEvent(input, "blur");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your note could not be saved. Try again.");
+  await fireEvent.changeText(input, "Saved memory");
+  await fireEvent(input, "blur");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 it("tells the person when the note could not be saved as it closed, and retries it from the toast", async () => {
   const toast = await renderHook(useToast);
   const save = jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("Storage unavailable"));
