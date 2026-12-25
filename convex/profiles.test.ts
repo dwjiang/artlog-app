@@ -16,7 +16,7 @@ import { canonicalPair } from "./lib/friendships";
 import { projectArtwork, projectWallArtwork } from "./lib/projections";
 import { requirePublicWallItem, requireSharedVisit } from "./lib/publicationAccess";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
-import { seedDevice } from "./lib/testFactories";
+import { seedDevice, seedSave } from "./lib/testFactories";
 import { harness, removeSave } from "./test.helpers";
 
 async function fixture() {
@@ -326,13 +326,9 @@ it("invalidates reverse save references and revisions while keeping the visit an
       changeVersion: 1,
     });
     const localId = crypto.randomUUID();
-    const saveId = await ctx.db.insert("collections", {
+    const saveId = await seedSave(ctx, user.deviceId, {
       owner: { kind: "account", accountId: user.accountId },
       localId,
-      snapshot: { title: "Work", artist: "" },
-      savedAt: 1,
-      updatedAt: 1,
-      updatedBy: user.deviceId,
       changeVersion: 2,
     });
     const wall = await ctx.db

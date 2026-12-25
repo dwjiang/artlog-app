@@ -3,8 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { VisitVisibility } from "../shared/journal/contracts";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
-import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
+import { befriend, publicationOf, type SocialUser, socialUser } from "./lib/socialTestFixtures";
+import { seedArtworkWithObject, seedDevice, seedMuseum, seedSave } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
@@ -15,16 +15,13 @@ async function artwork(t: Harness, title: string) {
 async function save(t: Harness, user: SocialUser, artworkId: Id<"artworks">, title: string, visit?: VisitRef) {
   const localId = crypto.randomUUID();
   await t.run((ctx) =>
-    ctx.db.insert("collections", {
+    seedSave(ctx, user.deviceId, {
       owner: { kind: "account", accountId: user.accountId },
       localId,
       artworkId,
       ...(visit ? { visitId: visit.id, visitLocalId: visit.localId, venueId: visit.venueId } : {}),
       savedAt: Date.now(),
       snapshot: { title, artist: "Claude Monet" },
-      updatedAt: 1,
-      updatedBy: user.deviceId,
-      changeVersion: 1,
     }),
   );
   return localId;
@@ -184,13 +181,7 @@ it("keeps dismissed likers within a 250-query budget and rechecks access when re
   for (const [index, name] of ["The Frick", "MoMA", "The Met"].entries()) {
     const venueId = await t.run((ctx) => seedMuseum(ctx, { name }));
     const postId = await share(t, viewer, await visitAt(t, viewer, venueId, "public", `2026-09-${18 + index}`));
-    const publication = await t.run((ctx) =>
-      ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", postId))
-        .unique(),
-    );
-    publications.push(publication!);
+    publications.push(await publicationOf(t, postId));
   }
   for (const { postId } of publications) {
     await elena.as.mutation(api.visitReactions.setLike, { postId, liked: true });

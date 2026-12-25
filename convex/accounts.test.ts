@@ -7,7 +7,7 @@ import { verifyAppleIdentityToken } from "./lib/appleToken";
 import { fileStorage } from "./lib/fileStorage";
 import { verifyGoogleIdentityToken } from "./lib/googleToken";
 import { limitDevice } from "./lib/rateLimits";
-import { seedDevice, seedJournalVisit, seedMuseum, seedScan } from "./lib/testFactories";
+import { readyFiles, seedDevice, seedJournalVisit, seedMuseum, seedSave, seedScan } from "./lib/testFactories";
 import { harness, signIn, type Harness } from "./test.helpers";
 
 vi.mock("./lib/appleToken", () => ({ verifyAppleIdentityToken: vi.fn<typeof verifyAppleIdentityToken>() }));
@@ -482,16 +482,7 @@ it("purges the deleted account’s journal, photos and sync state without extra 
       });
     }
     for (let i = 0; i < 60; i++) {
-      await ctx.db.insert("collections", {
-        owner,
-        localId: crypto.randomUUID(),
-        snapshot: { title: "Work", artist: "" },
-        savedAt: 1,
-        updatedAt: 1,
-        updatedBy: a.deviceId,
-        changeVersion: i + 6,
-        ...(i === 0 ? { cropStorageId: stored } : {}),
-      });
+      await seedSave(ctx, a.deviceId, { owner, changeVersion: i + 6, ...(i === 0 ? { cropStorageId: stored } : {}) });
     }
   });
   await a.as.mutation(api.accounts.deleteAccount, {});
@@ -523,14 +514,7 @@ it("purges the deleted account’s journal, photos and sync state without extra 
     ),
   ).toEqual([]);
   expect(await t.run((ctx) => ctx.db.query("journalSyncState").collect())).toEqual([]);
-  expect(
-    await t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    ),
-  ).toEqual([]);
+  expect(await readyFiles(t)).toEqual([]);
 });
 
 it("restarts a purge that stopped from its recorded phase once it has stalled for an hour, and reports the stall", async () => {
@@ -597,30 +581,19 @@ it("deleting a guest's data purges its backup and push token, unlinks what it sh
     const photo = await fileStorage.store(ctx, new Blob([new Uint8Array([0xff, 0xd8, 0xfe])]));
     const visitId = await seedJournalVisit(ctx, guest.deviceId, venueId);
     const otherVisitId = await seedJournalVisit(ctx, other.deviceId, venueId);
-    const save = {
-      localId: crypto.randomUUID(),
-      snapshot: { title: "Work", artist: "" },
-      savedAt: 1,
-      updatedAt: 1,
+    const savedLocalId = crypto.randomUUID();
+    const saveId = await seedSave(ctx, guest.deviceId, {
+      localId: savedLocalId,
       changeVersion: 2,
-    };
-    const saveId = await ctx.db.insert("collections", {
-      ...save,
-      owner,
-      updatedBy: guest.deviceId,
       cropStorageId: crop,
     });
-    const otherSaveId = await ctx.db.insert("collections", {
-      ...save,
-      owner: { kind: "device", deviceId: other.deviceId },
-      updatedBy: other.deviceId,
-    });
+    const otherSaveId = await seedSave(ctx, other.deviceId, { localId: savedLocalId, changeVersion: 2 });
     const album = { kind: "full" as const, capturedAt: 1, updatedAt: 1, changeVersion: 3 };
     await ctx.db.insert("artworkPhotos", {
       ...album,
       owner,
       localId: crypto.randomUUID(),
-      savedLocalId: save.localId,
+      savedLocalId,
       saveId,
       storageId: photo,
     });
@@ -629,7 +602,7 @@ it("deleting a guest's data purges its backup and push token, unlinks what it sh
       ...album,
       owner,
       localId: crypto.randomUUID(),
-      savedLocalId: save.localId,
+      savedLocalId,
       saveId: otherSaveId,
       deletedAt: 1,
     });

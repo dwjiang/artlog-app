@@ -14,11 +14,11 @@ import { newObjectCounters } from "./lib/objectCounters";
 import { patchObjectDetails, readObjectDetails } from "./lib/objectDetails";
 import {
   readTestOrb,
-  seedEmbedding,
   seedPublishedContribution,
   seedArtworkWithObject,
   seedContribution,
   seedDevice,
+  seedFeedback,
   seedMuseum,
   seedScan,
   testVector,
@@ -490,20 +490,10 @@ it("removes views when their second agreement witness is banned", async () => {
   ] as const) {
     await t.run(async (ctx) => {
       const scanId = await seedScan(ctx, { deviceId, venueId });
-      await ctx.db.insert("feedback", {
+      await seedFeedback(ctx, {
         scanId,
-        deviceId,
-        embeddingId: await seedEmbedding(ctx, { vector }),
-        modelVersion: model.modelVersion,
-        venueId,
         rejectedObjectId: wrong.objectId,
-        score: 0.8,
-        margin: 0.1,
-        orbInliers: 20,
-        probability: 0.9,
-        calibratorVersion: "lr-v1",
-        venueMismatch: false,
-        penaltyAdded: 0,
+        vector,
         resolution: { kind: "runner_up", objectId: work.objectId },
       });
     });
@@ -534,20 +524,10 @@ it("reconsiders duplicate views across witness pages and restores them with clea
   const add = (deviceId: Id<"devices">, vector: number[]) =>
     t.run(async (ctx) => {
       const scanId = await seedScan(ctx, { deviceId, venueId });
-      return ctx.db.insert("feedback", {
+      return seedFeedback(ctx, {
         scanId,
-        deviceId,
-        embeddingId: await seedEmbedding(ctx, { vector }),
-        modelVersion: model.modelVersion,
-        venueId,
         rejectedObjectId: wrong.objectId,
-        score: 0.8,
-        margin: 0.1,
-        orbInliers: 20,
-        probability: 0.9,
-        calibratorVersion: "lr-v1",
-        venueMismatch: false,
-        penaltyAdded: 0,
+        vector,
         resolution: { kind: "runner_up", objectId: work.objectId },
       });
     });
@@ -635,20 +615,10 @@ it("removes vectors learned at an opted-out venue while preserving the corpus ve
     const vector = testVector(i === 29 ? 0.8 : 0.9);
     await t.run(async (ctx) => {
       const scanId = await seedScan(ctx, { deviceId, venueId, vector });
-      await ctx.db.insert("feedback", {
+      await seedFeedback(ctx, {
         scanId,
-        deviceId,
-        embeddingId: await seedEmbedding(ctx, { vector }),
-        modelVersion: model.modelVersion,
-        venueId,
         rejectedObjectId: wrong.objectId,
-        score: 0.8,
-        margin: 0.1,
-        orbInliers: 20,
-        probability: 0.9,
-        calibratorVersion: "lr-v1",
-        venueMismatch: false,
-        penaltyAdded: 0,
+        vector,
         resolution: { kind: "runner_up", objectId: work.objectId },
       });
     });
@@ -691,20 +661,10 @@ it.each(["ban", "opt_out", "duplicate_opt_out"] as const)(
     ] as const) {
       await t.run(async (ctx) => {
         const scanId = await seedScan(ctx, { deviceId, venueId, vector });
-        await ctx.db.insert("feedback", {
+        await seedFeedback(ctx, {
           scanId,
-          deviceId,
-          embeddingId: await seedEmbedding(ctx, { vector }),
-          modelVersion: model.modelVersion,
-          venueId,
           rejectedObjectId: wrong.objectId,
-          score: 0.8,
-          margin: 0.1,
-          orbInliers: 20,
-          probability: 0.9,
-          calibratorVersion: "lr-v1",
-          venueMismatch: false,
-          penaltyAdded: 0,
+          vector,
           resolution: { kind: "runner_up", objectId: work.objectId },
         });
       });

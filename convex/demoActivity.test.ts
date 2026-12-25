@@ -7,7 +7,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DEMO_BOT_ISSUER } from "./lib/demoBot";
 import { fileStorage } from "./lib/fileStorage";
-import { socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { publicationOf, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
@@ -704,26 +704,21 @@ describe("approved cohort, companions and shared limits", () => {
       reflection: "Loved the light #painting @leahgoldberg",
     });
     await bot.action(api.demoActivity.publish, { activity });
-    const publication = await t.run((ctx) =>
-      ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", activity.submissionId))
-        .unique(),
-    );
-    expect(publication!.companionSelections).toHaveLength(1);
-    expect(publication!.mentions?.map((mention) => mention.username)).toContain("leahgoldberg");
+    const publication = await publicationOf(t, activity.submissionId);
+    expect(publication.companionSelections).toHaveLength(1);
+    expect(publication.mentions?.map((mention) => mention.username)).toContain("leahgoldberg");
     expect(
       (
         await t.run((ctx) =>
           ctx.db
             .query("postTags")
-            .withIndex("by_publication", (q) => q.eq("publicationId", publication!._id))
+            .withIndex("by_publication", (q) => q.eq("publicationId", publication._id))
             .collect(),
         )
       ).map((row) => row.tag),
     ).toContain("painting");
     expect(await t.run((ctx) => ctx.db.query("visitCompanions").collect())).toHaveLength(1);
-    await t.run((ctx) => ctx.db.patch("sharedVisits", publication!._id, { companionSelections: [] }));
+    await t.run((ctx) => ctx.db.patch("sharedVisits", publication._id, { companionSelections: [] }));
     expect(await bot.action(api.demoActivity.publish, { activity })).toMatchObject({ status: "unchanged" });
     await expect(
       bot.action(api.demoActivity.publish, { activity: { ...activity, companions: [] } }),

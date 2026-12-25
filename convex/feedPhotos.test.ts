@@ -6,6 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
 import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { seedAlbumPhoto } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
@@ -176,19 +177,7 @@ async function albumPhotos(t: Harness, count: number) {
     const ids: Id<"artworkPhotos">[] = [];
     for (let i = 0; i < count; i++) {
       const storageId = await fileStorage.store(ctx, new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
-      ids.push(
-        await ctx.db.insert("artworkPhotos", {
-          owner: save.owner,
-          saveId: save._id,
-          savedLocalId: save.localId,
-          localId: crypto.randomUUID(),
-          kind: "full",
-          capturedAt: i,
-          storageId,
-          updatedAt: 1,
-          changeVersion: 1,
-        }),
-      );
+      ids.push(await seedAlbumPhoto(ctx, save, { capturedAt: i, storageId }));
     }
     return ids;
   });

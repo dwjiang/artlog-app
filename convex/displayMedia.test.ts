@@ -8,7 +8,14 @@ import { download } from "./displayMedia";
 import { resolveDisplayAsset } from "./lib/displayMedia";
 import { fileStorage } from "./lib/fileStorage";
 import { projectSharedVisitCard } from "./lib/projections";
-import { seedArtworkWithObject, seedContribution, seedMuseum, seedScan } from "./lib/testFactories";
+import {
+  readyFiles,
+  seedArtworkWithObject,
+  seedContribution,
+  seedMuseum,
+  seedOptOut,
+  seedScan,
+} from "./lib/testFactories";
 import { wallFixture } from "./lib/wallFixtures";
 import { harness } from "./test.helpers";
 
@@ -161,14 +168,7 @@ it("concurrent preparations leave one asset and one derivative file", async () =
   await Promise.all([1, 2, 3].map(() => f.t.action(internal.displayMediaPrepare.prepare, { saveId: f.a.saveId })));
   await f.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await f.t.run((ctx) => ctx.db.query("mediaAssets").collect())).toHaveLength(1);
-  expect(
-    await f.t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    ),
-  ).toHaveLength(5); // crop, ORB, derivative, scan archive, contribution archive
+  expect(await readyFiles(f.t)).toHaveLength(5); // crop, ORB, derivative, scan archive, contribution archive
 });
 
 it.each(["source-replaced", "save-deleted", "revoked"] as const)(
@@ -257,23 +257,11 @@ it("withdrawing the contribution revokes its derivative and deletes the file", a
   });
   expect(await f.t.run((ctx) => fileStorage.getMetadata(ctx, asset.storageId!))).toBeNull();
   expect((await f.t.fetch(f.path)).status).toBe(404);
-  const files = await f.t.run((ctx) =>
-    ctx.db
-      .query("files")
-      .collect()
-      .then((files) => files.filter((file) => file.state === "ready")),
-  );
+  const files = await readyFiles(f.t);
   await f.t.action(internal.displayMediaPrepare.prepare, {
     saveId: f.a.saveId,
   });
-  expect(
-    await f.t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    ),
-  ).toEqual(files);
+  expect(await readyFiles(f.t)).toEqual(files);
 });
 
 it("reverting the scanning device revokes its derivatives and deletes the file", async () => {
@@ -479,9 +467,7 @@ it("stops showing a museum's catalog image once the opt-out registry lists the m
   });
   expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media).toEqual(source);
 
-  await f.t.run((ctx) =>
-    ctx.db.insert("optOuts", { target: { kind: "venue", venueId }, requester: "museum", receivedAt: Date.now() }),
-  );
+  await f.t.run((ctx) => seedOptOut(ctx, venueId));
 
   expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media).toMatchObject({
     kind: "derivative",

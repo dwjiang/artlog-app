@@ -1,6 +1,6 @@
 import { api } from "../_generated/api";
 import type { Harness } from "../test.helpers";
-import { seedDevice } from "./testFactories";
+import { seedDevice, seedSave } from "./testFactories";
 
 let readers = 0;
 // Sequential defaults keep random hex out of usernames, where the profanity filter reads it as leetspeak.
@@ -31,19 +31,10 @@ export async function wallFixture(t: Harness, sub = String(++readers)) {
   });
   const saveLocalId = crypto.randomUUID();
   const saveId = await t.run((ctx) =>
-    ctx.db.insert("collections", {
+    seedSave(ctx, device.deviceId, {
       owner: { kind: "account", accountId },
       localId: saveLocalId,
-      snapshot: {
-        title: "Saved title",
-        artist: "Saved artist",
-        date: "1900",
-        medium: "Oil",
-      },
-      savedAt: 1,
-      updatedAt: 1,
-      updatedBy: device.deviceId,
-      changeVersion: 1,
+      snapshot: { title: "Saved title", artist: "Saved artist", date: "1900", medium: "Oil" },
     }),
   );
   const layout = { x: 0, y: 0, width: 0.5, layer: 0, frame: "oak" as const };

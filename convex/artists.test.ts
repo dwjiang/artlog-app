@@ -6,7 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { newObjectCounters } from "./lib/objectCounters";
-import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedMuseum, seedSave } from "./lib/testFactories";
 import schema from "./schema";
 import { harness, type Harness } from "./test.helpers";
 
@@ -22,17 +22,7 @@ async function seedWork(t: Harness, artwork: Work, thumbnailUrl = "https://museu
 }
 
 async function save(ctx: MutationCtx, artworkId: Id<"artworks">, deviceId: Id<"devices">, deleted = false) {
-  await ctx.db.insert("collections", {
-    owner: { kind: "device", deviceId },
-    localId: crypto.randomUUID(),
-    artworkId,
-    snapshot: { title: "Work", artist: "" },
-    savedAt: 1,
-    updatedAt: 1,
-    updatedBy: deviceId,
-    changeVersion: 1,
-    ...(deleted ? { deletedAt: 2 } : {}),
-  });
+  await seedSave(ctx, deviceId, { artworkId, ...(deleted ? { deletedAt: 2 } : {}) });
 }
 
 it("counts each artist's established, unretired works under one key however sources spell the name", async () => {

@@ -8,7 +8,8 @@ import { DEFAULT_WALL_COLOR } from "../shared/wall/defaults";
 import { api, internal } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
 import { compareHistory, PAGE_BYTES } from "./lib/sharedPublications";
-import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { befriend, publicationOf, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { seedAlbumPhoto, seedSave } from "./lib/testFactories";
 import { harness, removeSave } from "./test.helpers";
 
 const notFound = { data: { code: "not_found" } };
@@ -224,13 +225,8 @@ it("shows the chosen wallpaper on the post, its feed card, and the owner's next 
     pattern: undefined,
   });
   expect(await a.as.query(api.sharedVisits.get, { postId: postId! })).not.toHaveProperty("pattern");
-  const publication = await t.run((ctx) =>
-    ctx.db
-      .query("sharedVisits")
-      .withIndex("by_postId", (q) => q.eq("postId", postId!))
-      .unique(),
-  );
-  await t.run((ctx) => ctx.db.patch("sharedVisits", publication!._id, { color: undefined }));
+  const publication = await publicationOf(t, postId!);
+  await t.run((ctx) => ctx.db.patch("sharedVisits", publication._id, { color: undefined }));
   expect((await a.as.query(api.sharedVisits.get, { postId: postId! })).color).toBe(DEFAULT_WALL_COLOR);
 });
 
@@ -499,17 +495,8 @@ async function fullFrameSelection(t: ReturnType<typeof harness>) {
   for (const save of saves) {
     const localId = crypto.randomUUID();
     await t.run(async (ctx) => {
-      await ctx.db.insert("artworkPhotos", {
-        owner: visit.owner,
-        saveId: save.id,
-        savedLocalId: save.localId,
-        localId,
-        kind: "full",
-        capturedAt: 1,
-        visitLocalId: visit.localId,
-        updatedAt: 1,
-        changeVersion: 1,
-      });
+      const album = { _id: save.id, owner: visit.owner, localId: save.localId };
+      await seedAlbumPhoto(ctx, album, { localId, visitLocalId: visit.localId });
       await ctx.db.patch("collections", save.id, {
         frame: "black",
         cropPhotoLocalId: localId,
@@ -747,18 +734,7 @@ it("merges 200 friend streams under transaction limits and honors short-page cur
       });
       for (let position = 0; position < 3; position++) {
         const localId = crypto.randomUUID();
-        const saveId = await ctx.db.insert("collections", {
-          owner,
-          localId,
-          visitId,
-          visitLocalId,
-          venueId,
-          snapshot: { title: "Work", artist: "Artist" },
-          savedAt: 1,
-          updatedAt: 1,
-          updatedBy: viewer.deviceId,
-          changeVersion: 1,
-        });
+        const saveId = await seedSave(ctx, viewer.deviceId, { owner, localId, visitId, visitLocalId, venueId });
         await ctx.db.insert("sharedVisitItems", {
           publicationId,
           saveId,

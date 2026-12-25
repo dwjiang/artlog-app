@@ -14,11 +14,11 @@ import { r2 } from "./lib/r2";
 import {
   proposalWithEvidence,
   readTestOrb,
-  readTestEmbedding,
-  seedEmbedding,
   seedArtworkWithObject,
   seedDevice,
+  seedFeedback,
   seedMuseum,
+  seedSave,
   seedScan,
   testVector,
 } from "./lib/testFactories";
@@ -46,21 +46,14 @@ async function fixture(
       artwork: { multiplicity },
       placement: { venueId: home, source: "feed", onView: true, confidence: 1 },
     });
-    const savedId = await ctx.db.insert("collections", {
-      owner: { kind: "device", deviceId: users[0].deviceId },
-      changeVersion: 1,
+    const savedId = await seedSave(ctx, users[0].deviceId, {
       localId: "saved",
       savedAt: NOW,
       venueId: home,
       updatedAt: NOW,
-      updatedBy: users[0].deviceId,
       objectId: work.objectId,
       artworkId: work.artworkId,
-      snapshot: {
-        title: "My saved title",
-        artist: "My saved artist",
-        institution: "Original venue",
-      },
+      snapshot: { title: "My saved title", artist: "My saved artist", institution: "Original venue" },
     });
     return { home, venueId, savedId, ...work };
   });
@@ -800,25 +793,7 @@ it("replaces a rejected scan with fresh independent evidence in a ready pending 
   for (let i = 0; i < 3; i++) await propose(i);
   const p = (await proposal())!;
   await t.run(async (ctx) => {
-    const scan = (await ctx.db.get("scans", p.scanIds[0]))!;
-    await ctx.db.insert("feedback", {
-      scanId: scan._id,
-      deviceId: scan.deviceId,
-      venueId: scan.venueId,
-      embeddingId: await seedEmbedding(ctx, {
-        vector: await readTestEmbedding(ctx, scan.embeddingId),
-      }),
-      modelVersion: scan.modelVersion,
-      rejectedObjectId: objectId,
-      score: 0.9,
-      margin: 0.1,
-      orbInliers: 100,
-      probability: 0.98,
-      calibratorVersion: "test",
-      venueMismatch: true,
-      penaltyAdded: 0,
-      resolution: { kind: "unresolved" },
-    });
+    await seedFeedback(ctx, { scanId: p.scanIds[0], rejectedObjectId: objectId });
   });
   const args = {
     proposalId: p._id,
@@ -1024,7 +999,6 @@ it("approves valid runner-up resolutions and refuses them after the resolution i
     const rejected = await seedArtworkWithObject(ctx);
     const ids = [];
     for (const scanId of p.scanIds) {
-      const scan = (await ctx.db.get("scans", scanId))!;
       await ctx.db.patch("scans", scanId, {
         best: {
           identityStatus: "established" as const,
@@ -1034,22 +1008,9 @@ it("approves valid runner-up resolutions and refuses them after the resolution i
         },
       });
       ids.push(
-        await ctx.db.insert("feedback", {
+        await seedFeedback(ctx, {
           scanId,
-          deviceId: scan.deviceId,
-          venueId: scan.venueId,
-          embeddingId: await seedEmbedding(ctx, {
-            vector: await readTestEmbedding(ctx, scan.embeddingId),
-          }),
-          modelVersion: scan.modelVersion,
           rejectedObjectId: rejected.objectId,
-          score: 0.9,
-          margin: 0.1,
-          orbInliers: 10,
-          probability: 0.9,
-          calibratorVersion: "test",
-          venueMismatch: true,
-          penaltyAdded: 0,
           resolution: { kind: "runner_up", objectId },
         }),
       );

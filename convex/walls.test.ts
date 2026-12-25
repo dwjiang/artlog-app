@@ -11,7 +11,7 @@ import type { Id } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
 import { upsertJournalSave } from "./lib/journal";
 import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
+import { seedAlbumPhoto, seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { wallFixture } from "./lib/wallFixtures";
 import { type Harness, harness, removeSave } from "./test.helpers";
 
@@ -373,10 +373,8 @@ async function galleryFixture() {
     for (const kind of ["full", "detail", "label"] as const) {
       const localId = crypto.randomUUID();
       const storageId = await fileStorage.store(ctx, new Blob([kind], { type: "image/jpeg" }));
-      const id = await ctx.db.insert("artworkPhotos", {
-        owner: { kind: "account", accountId: owner.accountId },
-        saveId: save.id,
-        savedLocalId: save.localId,
+      const album = { _id: save.id, owner: visit.visit.owner, localId: save.localId };
+      const id = await seedAlbumPhoto(ctx, album, {
         localId,
         kind,
         visitLocalId: visit.visit.localId,
@@ -384,8 +382,6 @@ async function galleryFixture() {
         storageId,
         width: 400,
         height: 600,
-        updatedAt: 1,
-        changeVersion: 1,
       });
       rows.push({ id, localId, storageId });
     }

@@ -10,6 +10,7 @@ import {
   seedArtworkWithObject,
   seedContribution,
   seedDevice,
+  seedFeedback,
   seedMuseum,
   seedScan,
   testVector,
@@ -37,9 +38,14 @@ async function fixture() {
   return { t, alice, bob, venueId, get, all, seed };
 }
 
-async function seedFeedback(
+async function seedResolution(
   ctx: MutationCtx,
-  row: {
+  {
+    objectId,
+    rejectedObjectId,
+    vector = testVector(0.9),
+    ...scan
+  }: {
     deviceId: Id<"devices">;
     venueId?: Id<"museums">;
     objectId: Id<"objects">;
@@ -48,27 +54,11 @@ async function seedFeedback(
     embeddingId?: Id<"scanEmbeddings">;
   },
 ): Promise<Id<"feedback">> {
-  const scanId = await seedScan(ctx, {
-    deviceId: row.deviceId,
-    venueId: row.venueId,
-    embeddingId: row.embeddingId,
-    vector: row.vector ?? testVector(0.9),
-  });
-  return ctx.db.insert("feedback", {
-    scanId,
-    deviceId: row.deviceId,
-    embeddingId: (await ctx.db.get("scans", scanId))!.embeddingId!,
-    modelVersion: model.modelVersion,
-    venueId: row.venueId,
-    rejectedObjectId: row.rejectedObjectId,
-    score: 0.8,
-    margin: 0.1,
-    orbInliers: 20,
-    probability: 0.9,
-    calibratorVersion: "lr-v1",
-    venueMismatch: false,
-    penaltyAdded: 0,
-    resolution: { kind: "runner_up", objectId: row.objectId },
+  return seedFeedback(ctx, {
+    scanId: await seedScan(ctx, { ...scan, vector }),
+    rejectedObjectId,
+    embeddingId: scan.embeddingId,
+    resolution: { kind: "runner_up", objectId },
   });
 }
 
@@ -85,12 +75,12 @@ describe("multi-view vectors from resolved rejections", () => {
       }),
     }));
     const feedback = (
-      row: Omit<Parameters<typeof seedFeedback>[1], "objectId" | "rejectedObjectId"> & {
+      row: Omit<Parameters<typeof seedResolution>[1], "objectId" | "rejectedObjectId"> & {
         objectId?: Id<"objects">;
       },
     ) =>
       t.run((ctx) =>
-        seedFeedback(ctx, {
+        seedResolution(ctx, {
           objectId: work.objectId,
           rejectedObjectId: wrong.objectId,
           ...row,
@@ -213,7 +203,7 @@ describe("multi-view regression guards", () => {
     const embeddingId = await t.run((ctx) => seedEmbedding(ctx, { vector: testVector(0.9) }));
     await t.run(async (ctx) => {
       for (let i = 0; i < 64; i++) {
-        const id = await seedFeedback(ctx, {
+        const id = await seedResolution(ctx, {
           deviceId: alice.deviceId,
           embeddingId,
           venueId,
@@ -224,7 +214,7 @@ describe("multi-view regression guards", () => {
       }
     });
     const latest = await t.run((ctx) =>
-      seedFeedback(ctx, {
+      seedResolution(ctx, {
         deviceId: bob.deviceId,
         venueId,
         objectId: work.objectId,
@@ -244,7 +234,7 @@ describe("multi-view regression guards", () => {
     );
     const add = (deviceId: Id<"devices">, vector: number[]) =>
       t.run((ctx) =>
-        seedFeedback(ctx, {
+        seedResolution(ctx, {
           deviceId,
           venueId,
           objectId: work.objectId,
@@ -288,7 +278,7 @@ describe("multi-view paginated validation", () => {
       });
     }
     const duplicate = await t.run((ctx) =>
-      seedFeedback(ctx, {
+      seedResolution(ctx, {
         deviceId: alice.deviceId,
         venueId,
         objectId: work.objectId,
@@ -297,7 +287,7 @@ describe("multi-view paginated validation", () => {
       }),
     );
     const unique = await t.run((ctx) =>
-      seedFeedback(ctx, {
+      seedResolution(ctx, {
         deviceId: bob.deviceId,
         venueId,
         objectId: work.objectId,
@@ -323,7 +313,7 @@ describe("multi-view paginated validation", () => {
     );
     const add = (deviceId: Id<"devices">, vector: number[]) =>
       t.run((ctx) =>
-        seedFeedback(ctx, {
+        seedResolution(ctx, {
           deviceId,
           venueId,
           objectId: work.objectId,
@@ -362,7 +352,7 @@ describe("multi-view chain lifecycle", () => {
     );
     const add = (deviceId: Id<"devices">, vector: number[]) =>
       base.t.run((ctx) =>
-        seedFeedback(ctx, {
+        seedResolution(ctx, {
           deviceId,
           venueId: base.venueId,
           objectId: work.objectId,

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { publicationOf, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
@@ -384,13 +384,7 @@ describe("visit reactions", () => {
       const writer = await socialUser(t, "Writer");
       const visit = await socialVisit(t, author);
       const { postId } = await author.as.action(api.sharedVisits.publish, visit.selection);
-      const publicationId = await t.run(async (ctx) => {
-        const publication = await ctx.db
-          .query("sharedVisits")
-          .withIndex("by_postId", (q) => q.eq("postId", postId!))
-          .unique();
-        return publication!._id;
-      });
+      const { _id: publicationId } = await publicationOf(t, postId!);
       const likers = await t.run(async (ctx) => {
         const ids = [];
         for (let i = 0; i < 110; i++) {

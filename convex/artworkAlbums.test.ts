@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { seedDevice } from "./lib/testFactories";
+import { seedAlbumPhoto, seedDevice } from "./lib/testFactories";
 import { harness, removeSave } from "./test.helpers";
 
 async function fixture() {
@@ -388,18 +388,7 @@ it("reuses capacity after deletion and refuses moving a photo into a full album"
   const targetPhotos = Array.from({ length: 100 }, () => crypto.randomUUID());
   await t.run(async (ctx) => {
     const save = (await ctx.db.get("collections", target.saves[0].id))!;
-    for (const localId of targetPhotos) {
-      await ctx.db.insert("artworkPhotos", {
-        owner: save.owner,
-        saveId: save._id,
-        savedLocalId: save.localId,
-        localId,
-        kind: "full",
-        capturedAt: 1,
-        updatedAt: 1,
-        changeVersion: 1,
-      });
-    }
+    for (const localId of targetPhotos) await seedAlbumPhoto(ctx, save, { localId });
   });
   const moved = { ...photos[0], savedLocalId: target.saves[0].localId };
   await expect(
@@ -457,19 +446,7 @@ it("merges and deletes live photos even after more than 100 older photos were de
   const { t, owner, first, input } = await fixture();
   await t.run(async (ctx) => {
     const save = (await ctx.db.get("collections", first.saves[0].id))!;
-    for (let i = 0; i < 110; i++) {
-      await ctx.db.insert("artworkPhotos", {
-        owner: save.owner,
-        saveId: save._id,
-        savedLocalId: save.localId,
-        localId: crypto.randomUUID(),
-        kind: "full",
-        capturedAt: 1,
-        deletedAt: 2,
-        updatedAt: 2,
-        changeVersion: 1,
-      });
-    }
+    for (let i = 0; i < 110; i++) await seedAlbumPhoto(ctx, save, { deletedAt: 2, updatedAt: 2 });
   });
   await owner.as.mutation(api.artworkAlbums.sync, input);
   const target = await socialVisit(t, owner, 1);

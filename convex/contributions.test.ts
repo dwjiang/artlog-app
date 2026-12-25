@@ -18,9 +18,11 @@ import { r2 } from "./lib/r2";
 import {
   readTestOrb,
   readTestEmbedding,
+  readyFiles,
   seedArtworkWithObject,
   seedContribution,
   seedDevice,
+  seedFeedback,
   seedMuseum,
   seedPublishedContribution,
   seedScan,
@@ -366,12 +368,7 @@ describe("contribute", () => {
     expect(row.cropStorageId).toBeUndefined();
     expect(row.orbStorageId).toBeUndefined();
     expect(await t.run((ctx) => fileStorage.getMetadata(ctx, cropStorageId))).toBeNull();
-    const archives = await t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    );
+    const archives = await readyFiles(t);
     const evidence = await t.run((ctx) => ctx.db.get("scanEmbeddings", row.embeddingId));
     expect(archives.map((file) => file._id).sort()).toEqual(
       [evidence!.archiveId, (await t.run((ctx) => ctx.db.get("vectors", original.vectorId)))!.archiveId].sort(),
@@ -511,14 +508,7 @@ describe("contribute", () => {
     const results = await Promise.all([contribute({}), contribute({ scanId, cropStorageId })]);
     expect(results.map((result) => result.status).sort()).toEqual(["rejected", "tentative"]);
     expect((await rows()).filter((row) => row.status === "tentative")).toHaveLength(1);
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("files")
-          .collect()
-          .then((files) => files.filter((file) => file.state === "ready")),
-      ),
-    ).toHaveLength(4);
+    expect(await readyFiles(t)).toHaveLength(4);
   });
 
   it("refuses a stale duplicate check and retries the commit without another authorization", async () => {
@@ -754,26 +744,11 @@ describe("contribute", () => {
   });
 
   it("answers the scan’s open rejection with the contribution, even when the phone lost its hand-off", async () => {
-    const { t, user, venueId, scanId, contribute } = await fixture();
+    const { t, user, scanId, contribute } = await fixture();
     const rejection = (resolution: Doc<"feedback">["resolution"]) =>
       t.run(async (ctx) => {
         const { objectId } = await seedArtworkWithObject(ctx);
-        return ctx.db.insert("feedback", {
-          scanId,
-          deviceId: user.deviceId,
-          embeddingId: (await ctx.db.get("scans", scanId))!.embeddingId!,
-          modelVersion: model.modelVersion,
-          venueId,
-          rejectedObjectId: objectId,
-          score: 0.8,
-          margin: 0.1,
-          orbInliers: 20,
-          probability: 0.9,
-          calibratorVersion: "lr-v1",
-          venueMismatch: false,
-          penaltyAdded: 0,
-          resolution,
-        });
+        return seedFeedback(ctx, { scanId, rejectedObjectId: objectId, resolution });
       });
     const open = await rejection({ kind: "unresolved" });
     const misread = await rejection({ kind: "false_rejection" });

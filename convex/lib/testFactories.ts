@@ -68,6 +68,35 @@ export async function readTestEmbedding(ctx: MutationCtx, id: Id<"scanEmbeddings
   return readVector(ctx, await requireEmbedding(ctx, id));
 }
 
+/** A phone's rejection of `rejectedObjectId` for a stored scan, on a copy of the scan's vector unless one is given. */
+export async function seedFeedback(
+  ctx: MutationCtx,
+  overrides: Partial<Omit<Doc<"feedback">, "_id" | "_creationTime">> & {
+    scanId: Id<"scans">;
+    rejectedObjectId: Id<"objects">;
+    vector?: number[];
+  },
+): Promise<Id<"feedback">> {
+  const { vector, embeddingId, ...fields } = overrides;
+  const scan = (await ctx.db.get("scans", fields.scanId))!;
+  return ctx.db.insert("feedback", {
+    deviceId: scan.deviceId,
+    venueId: scan.venueId,
+    modelVersion: scan.modelVersion,
+    embeddingId:
+      embeddingId ?? (await seedEmbedding(ctx, { vector: vector ?? (await readTestEmbedding(ctx, scan.embeddingId)) })),
+    score: 0.8,
+    margin: 0.1,
+    orbInliers: 20,
+    probability: 0.9,
+    calibratorVersion: "lr-v1",
+    venueMismatch: false,
+    penaltyAdded: 0,
+    resolution: { kind: "unresolved" },
+    ...fields,
+  });
+}
+
 export async function seedDevice(t: Harness): Promise<SignedIn & { deviceId: Id<"devices">; scope: string }> {
   const userId = await t.run((ctx) => ctx.db.insert("users", { isAnonymous: true }));
   const sessionId = await t.run((ctx) =>
@@ -108,6 +137,15 @@ export async function seedMuseum(
     optOut: false,
     contributionRevision: 0,
     ...overrides,
+  });
+}
+
+/** Only the registry row of an opt-out; the museum's own `optOut` flag stays off. */
+export function seedOptOut(ctx: MutationCtx, venueId: Id<"museums">) {
+  return ctx.db.insert("optOuts", {
+    target: { kind: "venue", venueId },
+    requester: "museum",
+    receivedAt: Date.now(),
   });
 }
 
@@ -294,10 +332,50 @@ export async function seedJournalVisit(
   });
 }
 
+export function seedSave(
+  ctx: MutationCtx,
+  deviceId: Id<"devices">,
+  overrides: Partial<Omit<Doc<"collections">, "_id" | "_creationTime">> = {},
+) {
+  return ctx.db.insert("collections", {
+    owner: { kind: "device", deviceId },
+    localId: crypto.randomUUID(),
+    snapshot: { title: "Work", artist: "" },
+    savedAt: 1,
+    updatedAt: 1,
+    updatedBy: deviceId,
+    changeVersion: 1,
+    ...overrides,
+  });
+}
+
+export function seedAlbumPhoto(
+  ctx: MutationCtx,
+  save: Pick<Doc<"collections">, "_id" | "owner" | "localId">,
+  overrides: Partial<Omit<Doc<"artworkPhotos">, "_id" | "_creationTime">> = {},
+) {
+  return ctx.db.insert("artworkPhotos", {
+    owner: save.owner,
+    saveId: save._id,
+    savedLocalId: save.localId,
+    localId: crypto.randomUUID(),
+    kind: "full",
+    capturedAt: 1,
+    updatedAt: 1,
+    changeVersion: 1,
+    ...overrides,
+  });
+}
+
 // A proposal with the scans and devices its evidence links currently name, in link order.
 export async function proposalWithEvidence(ctx: MutationCtx, proposal: Doc<"placementProposals">) {
   const links = await loadProposalEvidence(ctx, proposal._id);
   return { ...proposal, scanIds: links.map((link) => link.scanId), deviceIds: evidenceDeviceIds(links) };
+}
+
+export async function readyFiles(t: Harness) {
+  const files = await t.run((ctx) => ctx.db.query("files").collect());
+  return files.filter((file) => file.state === "ready");
 }
 
 // Today's spend summed over its shards, or undefined when nothing was recorded.

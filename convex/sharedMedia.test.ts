@@ -4,6 +4,7 @@ import { api, internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
 import { fileStorage } from "./lib/fileStorage";
 import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { seedAlbumPhoto } from "./lib/testFactories";
 import { serveSharedMedia } from "./sharedMedia";
 import { harness } from "./test.helpers";
 
@@ -56,18 +57,7 @@ it.each([undefined, 1])(
     await befriend(a, b);
     const pointer = await t.run(async (ctx) => {
       const save = (await ctx.db.get("collections", draft.saves[0].id))!;
-      return ctx.db.insert("artworkPhotos", {
-        owner: save.owner,
-        saveId: save._id,
-        savedLocalId: save.localId,
-        localId: crypto.randomUUID(),
-        kind: "full",
-        capturedAt: 1,
-        deletedAt,
-        storageId: asset.storageId,
-        updatedAt: 1,
-        changeVersion: 1,
-      });
+      return seedAlbumPhoto(ctx, save, { deletedAt, storageId: asset.storageId });
     });
     expect((await serveSharedMedia(transport(b), context)).status).toBe(404);
     await t.run((ctx) => ctx.db.delete("artworkPhotos", pointer));

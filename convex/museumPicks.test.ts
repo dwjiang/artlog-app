@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedMuseum, seedSave } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 const DAY = "2026-10-02";
@@ -46,17 +46,12 @@ async function save(
   owner: { kind: "device"; deviceId: Id<"devices"> } | { kind: "account"; accountId: Id<"accounts"> },
   deviceId: Id<"devices">,
 ) {
-  await ctx.db.insert("collections", {
+  await seedSave(ctx, deviceId, {
     owner,
-    localId: crypto.randomUUID(),
     venueId,
     artworkId: work.artworkId,
     objectId: work.objectId,
-    snapshot: { title: "Work", artist: "" },
     savedAt: Date.parse(`${DAY}T12:00:00Z`) - 24 * 60 * 60 * 1000,
-    updatedAt: 1,
-    updatedBy: deviceId,
-    changeVersion: 1,
   });
 }
 

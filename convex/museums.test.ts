@@ -6,7 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { sha256 } from "./lib/appAttest";
 import { authenticatorData, makeSigner, signAssertion } from "./lib/appAttest.fixtures";
-import { seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedDevice, seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, type SignedIn } from "./test.helpers";
 
 beforeEach(() => {
@@ -219,13 +219,7 @@ it("a probe with no collection leaves the site unset", async () => {
 
 it("honors registry-only opt-outs: the probe never fetches", async () => {
   const { t, venueId } = await fixture();
-  await t.run((ctx) =>
-    ctx.db.insert("optOuts", {
-      target: { kind: "venue", venueId },
-      requester: "museum",
-      receivedAt: Date.now(),
-    }),
-  );
+  await t.run((ctx) => seedOptOut(ctx, venueId));
   const fetchMock = vi.fn<typeof fetch>(async () => new Response("eMuseum"));
   vi.stubGlobal("fetch", fetchMock);
   await t.action(internal.museums.probeCollectionSite, { venueId });
@@ -238,13 +232,7 @@ it("ignores a successful probe if an opt-out is recorded while it is fetching", 
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId },
-          requester: "museum",
-          receivedAt: Date.now(),
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, venueId));
       return new Response("eMuseum");
     }),
   );

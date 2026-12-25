@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { groupNotifications } from "../shared/social/notifications";
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { befriend, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
+import { befriend, publicationOf, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
 import { harness, type Harness } from "./test.helpers";
 
 async function publishedVisit(t: Harness, author: SocialUser) {
@@ -182,17 +182,12 @@ describe("notifications", () => {
     const commenter = await socialUser(t, "Commenter");
     await friend.as.mutation(api.friendships.request, { profileId: author.profileId, revision: 0 });
     const postId = await publishedVisit(t, author);
-    const publication = await t.run((ctx) =>
-      ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", postId))
-        .unique(),
-    );
+    const publication = await publicationOf(t, postId);
     for (let batch = 0; batch < 2; batch++) {
       await t.run(async (ctx) => {
         for (let i = 0; i < 50; i++) {
           await ctx.db.insert("visitComments", {
-            publicationId: publication!._id,
+            publicationId: publication._id,
             profileId: commenter.profileId,
             body: "A comment",
             requestId: crypto.randomUUID(),
@@ -224,17 +219,12 @@ describe("notifications", () => {
       const author = await socialUser(t, "Author");
       const commenter = await socialUser(t, "Commenter");
       const postId = await publishedVisit(t, author);
-      const publication = await t.run((ctx) =>
-        ctx.db
-          .query("sharedVisits")
-          .withIndex("by_postId", (q) => q.eq("postId", postId))
-          .unique(),
-      );
+      const publication = await publicationOf(t, postId);
       for (let batch = 0; batch < 6; batch++) {
         await t.run(async (ctx) => {
           for (let i = 0; i < 20; i++) {
             await ctx.db.insert("visitComments", {
-              publicationId: publication!._id,
+              publicationId: publication._id,
               profileId: commenter.profileId,
               body: "A comment",
               requestId: crypto.randomUUID(),

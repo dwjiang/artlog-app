@@ -3,7 +3,8 @@ import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { Harness } from "../test.helpers";
 import { fileStorage } from "./fileStorage";
-import { seedContribution, seedDevice, seedJournalVisit, seedMuseum, seedScan } from "./testFactories";
+import { findPublication } from "./publicationAccess";
+import { seedContribution, seedDevice, seedJournalVisit, seedMuseum, seedSave, seedScan } from "./testFactories";
 
 export type SocialUser = Awaited<ReturnType<typeof seedDevice>> & {
   accountId: Id<"accounts">;
@@ -53,20 +54,14 @@ export async function socialVisit(
     const saves = [];
     for (let i = 0; i < count; i++) {
       const localId = crypto.randomUUID();
-      const id = await ctx.db.insert("collections", {
+      const id = await seedSave(ctx, user.deviceId, {
         owner,
         localId,
         visitId,
         visitLocalId: visit.localId,
         venueId,
         savedAt: i,
-        snapshot: {
-          title: `Work ${i}`,
-          artist: "Artist",
-          institution: "Test Museum",
-        },
-        updatedAt: 1,
-        updatedBy: user.deviceId,
+        snapshot: { title: `Work ${i}`, artist: "Artist", institution: "Test Museum" },
         changeVersion: i + 2,
       });
       saves.push({ id, localId });
@@ -87,6 +82,9 @@ export async function socialVisit(
     };
   });
 }
+/** The stored post, whatever its visibility; reading it fails when there is none. */
+export const publicationOf = (t: Harness, postId: string) =>
+  t.run(async (ctx) => (await findPublication(ctx, postId))!);
 /** Saves the visit again through the journal with a new visibility, as a device does, and returns the owner's publication state. */
 export async function setVisitVisibility(
   t: Harness,

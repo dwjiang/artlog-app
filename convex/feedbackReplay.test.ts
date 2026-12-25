@@ -1,17 +1,9 @@
 import { expect, it, vi } from "vitest";
 
-import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
 import { feedbackChanged } from "./feedbackReplay";
 import { patchContributionState, readContributionState } from "./lib/objectContributionState";
-import {
-  seedEmbedding,
-  seedArtworkWithObject,
-  seedDevice,
-  seedMuseum,
-  seedScan,
-  testVector,
-} from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedFeedback, seedMuseum, seedSave, seedScan } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 it("replays surviving events chronologically across pages, resets feedback flags, and retains calibration penalties", async () => {
@@ -29,22 +21,7 @@ it("replays surviving events chronologically across pages, resets feedback flags
   const reject = async (who: "alice" | "bob") =>
     t.run(async (ctx) => {
       const deviceId = who === "alice" ? alice.deviceId : bob.deviceId;
-      const feedbackId = await ctx.db.insert("feedback", {
-        scanId: scans[who],
-        deviceId,
-        rejectedObjectId: work.objectId,
-        embeddingId: await seedEmbedding(ctx, { vector: testVector() }),
-        modelVersion: model.modelVersion,
-        venueId,
-        score: 1,
-        margin: 1,
-        orbInliers: 100,
-        probability: 0.99,
-        calibratorVersion: "lr-v1",
-        venueMismatch: false,
-        penaltyAdded: 0,
-        resolution: { kind: "unresolved" },
-      });
+      const feedbackId = await seedFeedback(ctx, { scanId: scans[who], rejectedObjectId: work.objectId });
       await ctx.db.insert("feedbackEvents", {
         kind: "rejection",
         scanId: scans[who],
@@ -59,15 +36,7 @@ it("replays surviving events chronologically across pages, resets feedback flags
   for (let batch = 0; batch < 3; batch++) {
     await t.run(async (ctx) => {
       for (let i = 0; i < 40; i++) {
-        const saveId = await ctx.db.insert("collections", {
-          owner: { kind: "device", deviceId: bob.deviceId },
-          localId: crypto.randomUUID(),
-          snapshot: { title: "Water Lilies", artist: "Claude Monet" },
-          savedAt: at,
-          updatedAt: at,
-          updatedBy: bob.deviceId,
-          changeVersion: at,
-        });
+        const saveId = await seedSave(ctx, bob.deviceId, { savedAt: at, updatedAt: at, changeVersion: at });
         await ctx.db.insert("feedbackEvents", {
           kind: "confirmation",
           deviceId: bob.deviceId,

@@ -6,7 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { capturePages, listingHash, listingText } from "./lib/exhibitionListings";
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
 import { jsonResponse } from "./lib/labelFixtures";
-import { readSpend, seedMuseum } from "./lib/testFactories";
+import { readSpend, seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, runScheduled, type Harness } from "./test.helpers";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -1256,11 +1256,7 @@ describe("exhibition listing refresh", () => {
         } else if (change === "flag") {
           await ctx.db.patch("museums", museumId, { optOut: true });
         } else {
-          await ctx.db.insert("optOuts", {
-            target: { kind: "venue", venueId: museumId },
-            requester: "museum",
-            receivedAt: NOW,
-          });
+          await seedOptOut(ctx, museumId);
         }
       });
 
