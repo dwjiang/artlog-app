@@ -896,7 +896,11 @@ def test_known_artwork_reference_reaches_review_as_plain_prose_without_expanding
             "P18": [{"mainsnak": {"snaktype": "value", "datavalue": {"value": "Painting.jpg"}}}]
         },
     }
-    html = f'<table><tr><td id="fileinfotpl_art_references">References</td><td><a href="{citation}">Lot</a></td></tr></table><a href="https://other.example/1">Biography</a>'
+    # Sites that never count as evidence must not take the places of citations that do.
+    excluded = "".join(
+        f'<a href="https://www.flickr.com/photos/museum/{i}">Photo</a>' for i in range(5)
+    )
+    html = f'<table><tr><td id="fileinfotpl_art_references">References</td><td>{excluded}<a href="{citation}">Lot</a></td></tr></table><a href="https://other.example/1">Biography</a>'
 
     def respond(request):
         if request.url.host == "www.wikidata.org":

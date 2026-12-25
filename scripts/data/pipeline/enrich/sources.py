@@ -246,7 +246,7 @@ def plain_markdown(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text)
 
 
-def source_score(url: str, owner_hosts: Sequence[str] = ()) -> float | None:
+def web_page_score(url: str, owner_hosts: Sequence[str] = ()) -> float | None:
     try:
         parts = urlsplit(url)
         domain = host(url)
@@ -264,11 +264,15 @@ def source_score(url: str, owner_hosts: Sequence[str] = ()) -> float | None:
         return None
     if any(domain == d or domain.endswith("." + d) for d in owner_hosts):
         return 1.0
-    score = next(
+    return next(
         (s for d, s in SCORES["domains"].items() if domain == d or domain.endswith("." + d)),
         SCORES["default"],
     )
-    return score if score >= SCORES["threshold"] else None
+
+
+def source_score(url: str, owner_hosts: Sequence[str] = ()) -> float | None:
+    score = web_page_score(url, owner_hosts)
+    return score if score is not None and score >= SCORES["threshold"] else None
 
 
 def admissible_domains(owner_hosts: list[str]) -> list[str]:
@@ -882,8 +886,11 @@ class SourceGatherer:
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError) as error:
                 unavailable(error)
                 log.warning("Commons references unavailable: %s", error)
+        # Drop sites that never count as evidence before the page cap, so they cannot take a usable
+        # citation's place.
+        citable = [r for r in references if web_page_score(r["url"]) is not None]
         selected = {}
-        for reference in bounded_references(references):
+        for reference in bounded_references(citable):
             existing = sources.get(source_identity(reference["url"]))
             if existing:
                 existing["referenceUrl"] = reference["referenceUrl"]
@@ -906,8 +913,8 @@ class SourceGatherer:
                         sources[source_identity(reference["url"])] = {
                             **reference,
                             "label": host(reference["url"]),
-                            # A citation vouches for identity, not for quality: a cited auction
-                            # listing keeps its own low score.
+                            # A page below the admission threshold keeps the citation's score; a
+                            # scored page never rises above its own.
                             "score": min(cited, cited if own is None else own),
                             "text": text,
                         }
