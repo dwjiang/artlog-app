@@ -62,7 +62,7 @@ function runProduction(envFile: string, name: string, args: unknown): unknown {
   );
 }
 
-async function runLogged(command: string, args: string[], log: string, onLine?: (line: string) => void) {
+async function runLogged(command: string, args: string[], log: string, onLine: (line: string) => void) {
   const file = createWriteStream(log);
   const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
   let pending = "";
@@ -71,7 +71,7 @@ async function runLogged(command: string, args: string[], log: string, onLine?: 
     pending += chunk.toString("utf8");
     const lines = pending.split("\n");
     pending = lines.pop() ?? "";
-    for (const line of lines) onLine?.(line);
+    for (const line of lines) onLine(line);
   };
   child.stdout.on("data", forward);
   child.stderr.on("data", forward);
@@ -79,9 +79,9 @@ async function runLogged(command: string, args: string[], log: string, onLine?: 
     child.on("error", reject);
     child.on("close", resolve);
   });
-  if (pending) onLine?.(pending);
+  if (pending) onLine(pending);
   await new Promise((resolve) => file.end(resolve));
-  if (code !== 0) stop(`${command} ${args[0]} ${args[1] ?? ""} failed; see ${log}`);
+  if (code !== 0) stop(`${command} ${args[0]} ${args[1]} failed; see ${log}`);
 }
 
 function checkSource(): string {
@@ -122,8 +122,7 @@ async function checkVenues(envFile: string) {
   const version = run("venueChanges:latestVersion", {}) as number;
   const keys = new Map<string, string>();
   let cursor: string | undefined;
-  for (let page = 0; ; page++) {
-    if (page > 1_000) stop("ingest:exportVenues did not finish within 1,000 pages.");
+  for (;;) {
     const result = run("ingest:exportVenues", cursor === undefined ? {} : { cursor }) as {
       page: { _id: string; key: string }[];
       continueCursor: string;

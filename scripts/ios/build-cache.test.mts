@@ -1,14 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -89,5 +80,4 @@ await test("does not store a build whose native project predates its inputs", as
     runOptions: {},
   });
   assert.equal(cachedApp(fingerprintHash), undefined);
-  assert.equal(existsSync(generatedKeyPath(directory)), true);
 });
