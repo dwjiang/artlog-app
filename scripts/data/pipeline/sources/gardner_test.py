@@ -1,3 +1,7 @@
+import httpx
+
+from ..polite_http import PoliteClient
+from . import gardner
 from .gardner import match, parse_guide
 
 GUIDE = """<nav>
@@ -38,6 +42,47 @@ def test_guides_list_works_by_wall_without_stolen_frames_or_stand_in_photographs
     ]
 
 
+def test_an_unknown_value_creator_is_an_unknown_artist(tmp_path, monkeypatch):
+    guide = f"{gardner.SITE}/isgm_rooms/modals/room/1/guide/nojs"
+    pages = {
+        "/experience/rooms": '<a href="/experience/rooms/blue-room">Blue Room</a>',
+        "/experience/rooms/blue-room": f'<h1>Blue Room</h1><a href="{guide}">Room guide</a>',
+        "/isgm_rooms/modals/room/1/guide/nojs": GUIDE,
+    }
+
+    def handler(request):
+        page = pages.get(request.url.path)
+        return httpx.Response(200, text=page) if page else httpx.Response(404)
+
+    # The label service answers an unknown value with the node's address, as a plain literal.
+    unknown = "http://www.wikidata.org/.well-known/genid/unknown"
+    bindings = [
+        {
+            "item": {"value": f"http://www.wikidata.org/entity/{qid}"},
+            "itemLabel": {"type": "literal", "value": title},
+            "creatorLabel": {"type": "literal", "value": creator},
+        }
+        for qid, title, creator in (
+            ("Q1", "Side Chair (four in this room)", unknown),
+            ("Q2", "Miss Violet Sargent", "John Singer Sargent"),
+            ("Q2", "Miss Violet Sargent", unknown),
+        )
+    ]
+    monkeypatch.setattr(gardner, "sparql", lambda query, *, user_agent: bindings)
+    monkeypatch.setattr(gardner, "write_snapshot", lambda out, rows, minimum_on_view: rows)
+    client = PoliteClient(
+        user_agent="test",
+        transport=httpx.MockTransport(handler),
+        per_host_rps=1000,
+        sleep=lambda _: None,
+    )
+    rows = gardner.fetch(client, tmp_path)
+    assert [(row["id"], row["wikidataId"], row["artist"]) for row in rows] == [
+        ("blue-room.1.2", "Q2", "John Singer Sargent"),
+        ("blue-room.2.4", "Q1", None),
+    ]
+
+
 def test_an_item_matches_the_one_entry_with_its_title_and_its_artists_surname():
     rows = match(
         entries(),
@@ -72,6 +117,17 @@ def test_an_entry_two_items_claim_is_left_out():
         },
     )
     assert rows == []
+
+
+def test_an_item_whose_artist_the_entry_names_wins_over_one_that_only_shares_its_title():
+    rows = match(
+        entries(),
+        {
+            "Q1": item("Miss Violet Sargent"),
+            "Q2": item("Miss Violet Sargent", artists=["John Singer Sargent"]),
+        },
+    )
+    assert [(row["id"], row["wikidataId"]) for row in rows] == [("blue-room.1.2", "Q2")]
 
 
 def test_an_ambiguous_item_still_blocks_other_claimants_to_its_entries():
