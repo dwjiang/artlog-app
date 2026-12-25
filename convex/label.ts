@@ -487,14 +487,15 @@ export const verifyLabel = action({
       const known = await artistLookup;
       const warnings = known
         ? assessPlausibility({
-            // Many living artists have no Wikidata item; a page naming the work under this artist settles the name.
-            artistFound: known.entity !== null || webUrl !== undefined,
+            // Many living artists have no Wikidata item; the museum, or a page naming the work under this artist,
+            // settles the name.
+            artistFound: known.entity !== null || webUrl !== undefined || verified("artist"),
             lifespan: known.entity ? lifespan(known.entity) : undefined,
             date: input.date,
             venueCountryMatch: known.countryMatch,
           })
         : [];
-      if (warnings.includes("artist_not_found") && fields.artist && !museum("artist") && !retained("artist")) {
+      if (warnings.includes("artist_not_found") && fields.artist) {
         fields.artist = withEvidence(fields.artist, "weak");
       }
       if (warnings.includes("date_outside_lifespan") && fields.date && !museum("date")) {
