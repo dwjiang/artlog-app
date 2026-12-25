@@ -157,6 +157,16 @@ describe("show pages", () => {
     ]);
   });
 
+  it.each([
+    [`<a href="/exhibitions/artist's-tides">Tides</a>`, "/exhibitions/artist's-tides"],
+    [`<a data-href="/tickets" href="/exhibitions/tides">Tides</a>`, "/exhibitions/tides"],
+    [`<a class=card href=/exhibitions/tides>Tides</a>`, "/exhibitions/tides"],
+  ])("opens the address a browser would for %s", (link, path) => {
+    expect(listingLinks(`<main>${link}</main>`, PAGE)).toEqual([
+      { url: `https://museum.example${path}`, text: "Tides" },
+    ]);
+  });
+
   it("invalidates the listing cache when its detail link changes without changing visible text", async () => {
     const changed = html.replaceAll("/exhibitions/tides", "/exhibitions/tides-updated");
     const pages = await capturePages([{ url: PAGE, text: listingText(html) }], NOW);

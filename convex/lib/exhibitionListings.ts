@@ -10,7 +10,7 @@ import {
 } from "../../shared/exhibitions/acceptance";
 import { isExhibitionCategory, CATEGORY_ANSWERS, type ExhibitionCategory } from "../../shared/exhibitions/category";
 import { exhibitionDescription } from "../../shared/exhibitions/description";
-import { decodeEntities, visibleText } from "./pageExtract";
+import { decodeEntities, tagAttributes, visibleText } from "./pageExtract";
 
 export const EXHIBITION_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
@@ -85,12 +85,12 @@ export type PageLink = { url: string; text: string };
 /** The web links in a page's main region with their text; an image link and a title link to one page share it. */
 export function listingLinks(html: string, pageUrl: string): PageLink[] {
   const links = new Map<string, string>();
-  for (const [, href, inner] of contentRegion(html).matchAll(
-    /<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-  )) {
+  for (const [, attributes, inner] of contentRegion(html).matchAll(/<a\b([^>]*\bhref\s*=[^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = tagAttributes(attributes!).get("href");
+    if (!href) continue;
     let url: URL;
     try {
-      url = new URL(decodeEntities(href!), pageUrl);
+      url = new URL(href, pageUrl);
     } catch {
       continue;
     }
