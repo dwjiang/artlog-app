@@ -10,7 +10,6 @@ import { requireAttestedWrite } from "./devices";
 import { internalMutation, mutation } from "./functions";
 import { revokeAppleAuthorization } from "./lib/appleRevocation";
 import { findDeviceForUser, requireAuthUserId, requireDevice } from "./lib/auth";
-import { deleteUnreferencedAlbumPhoto, deleteUnreferencedCollectionPhotos } from "./lib/collectionPhotos";
 import { deleteAuthAccountBatch, retireDevice } from "./lib/deviceRetirement";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import {
@@ -76,10 +75,6 @@ export const linkAccount = mutation({
         email: proof.email,
       }));
     if (existing && proof.email) await ctx.db.patch("accounts", existing._id, { email: proof.email });
-    const trustWeight = Math.max(...members.map((member) => member.trustWeight));
-    for (const member of members) {
-      await ctx.db.patch("devices", member._id, { trustWeight });
-    }
     const claim = await ctx.db
       .query("journalClaims")
       .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
@@ -333,7 +328,6 @@ async function purgeJournalBatch(ctx: MutationCtx, owner: JournalOwner): Promise
     if (await purgeSaveMediaBatch(ctx, save._id)) return true;
     await deleteSavedRecognition(ctx, save._id);
     await ctx.db.delete("collections", save._id);
-    await deleteUnreferencedCollectionPhotos(ctx, save);
   }
   if (saves.length === PURGE_BATCH) return true;
   // A journal claim moves only live album rows, so deleted ones stay with the device that made them.
@@ -341,10 +335,7 @@ async function purgeJournalBatch(ctx: MutationCtx, owner: JournalOwner): Promise
     .query("artworkPhotos")
     .withIndex("by_owner_localId", (q) => q.eq("owner", owner))
     .take(PURGE_BATCH);
-  for (const photo of photos) {
-    await ctx.db.delete("artworkPhotos", photo._id);
-    await deleteUnreferencedAlbumPhoto(ctx, photo);
-  }
+  for (const photo of photos) await ctx.db.delete("artworkPhotos", photo._id);
   const encounters = await ctx.db
     .query("artworkEncounters")
     .withIndex("by_owner_changeVersion", (q) => q.eq("owner", owner))

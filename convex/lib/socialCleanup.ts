@@ -1,8 +1,6 @@
 import type { JournalOwner } from "../../shared/journal/contracts";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { deleteUnreferencedAlbumPhoto, deleteUnreferencedPhoto } from "./collectionPhotos";
-import { fileStorage } from "./fileStorage";
 import { deleteCommentLike, deleteVisitComment, deleteVisitLike, engagement } from "./visitReactions";
 
 const BATCH = 50;
@@ -153,7 +151,6 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     for (const row of [...dismissed, ...dismissedBy]) await ctx.db.delete("suggestionDismissals", row._id);
     return true;
   }
-  if (profile.photoStorageId) await fileStorage.delete(ctx, profile.photoStorageId);
   await ctx.db.delete("profiles", profile._id);
   return true;
 }
@@ -191,15 +188,11 @@ export async function purgeSaveMediaBatch(ctx: MutationCtx, saveId: Id<"collecti
     .take(BATCH);
   for (const photo of photos) await ctx.db.delete("artworkPhotos", photo._id);
   for (const encounter of encounters) await ctx.db.delete("artworkEncounters", encounter._id);
-  for (const photo of photos) await deleteUnreferencedAlbumPhoto(ctx, photo);
   if (photos.length === BATCH || encounters.length === BATCH) return true;
   const assets = await ctx.db
     .query("mediaAssets")
     .withIndex("by_save_kind", (q) => q.eq("saveId", saveId))
     .take(BATCH);
   for (const asset of assets) await ctx.db.delete("mediaAssets", asset._id);
-  for (const storageId of new Set(assets.map((asset) => asset.storageId))) {
-    if (storageId) await deleteUnreferencedPhoto(ctx, storageId);
-  }
   return assets.length === BATCH;
 }

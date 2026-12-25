@@ -12,7 +12,6 @@ import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { invalidateAlbumPhoto } from "./lib/albumMedia";
-import { deleteUnreferencedAlbumPhoto } from "./lib/collectionPhotos";
 import { deleteSave } from "./lib/journal";
 import { findOwnedSave, findOwnedVisit, nextChangeVersion, requireJournalOwner } from "./lib/ownership";
 import { advancePublicationRevision } from "./lib/publicationUpdates";
@@ -119,7 +118,6 @@ export const sync = mutation({
         if (deletedAt !== undefined || existing.saveId !== save._id) {
           await invalidateAlbumPhoto(ctx, existing);
         }
-        if (deletedAt !== undefined) await deleteUnreferencedAlbumPhoto(ctx, existing);
       } else {
         await ctx.db.insert("artworkPhotos", fields);
       }

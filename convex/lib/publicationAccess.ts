@@ -4,7 +4,6 @@ import { sameOwner } from "../../shared/journal/contracts";
 import { LIMITS } from "../../shared/journal/limits";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { deleteUnreferencedAlbumPhoto, deleteUnreferencedCollectionPhotos } from "./collectionPhotos";
 import { revokeSaveMedia } from "./displayMedia";
 import { relationshipSnapshot } from "./friendships";
 import { activeProfile, nextChangeVersion, requireMembership } from "./ownership";
@@ -38,7 +37,6 @@ export async function invalidateDeletedSave(ctx: MutationCtx, save: Doc<"collect
   });
   for (const photo of photos) await ctx.db.patch("artworkPhotos", photo._id, await tombstone());
   for (const encounter of encounters) await ctx.db.patch("artworkEncounters", encounter._id, await tombstone());
-  for (const photo of photos) await deleteUnreferencedAlbumPhoto(ctx, photo);
   const selections = await ctx.db
     .query("sharedVisitItems")
     .withIndex("by_saveId", (q) => q.eq("saveId", save._id))
@@ -49,7 +47,6 @@ export async function invalidateDeletedSave(ctx: MutationCtx, save: Doc<"collect
     if (publication) await advancePublicationRevision(ctx, publication);
   }
   await revokeSaveMedia(ctx, save._id);
-  await deleteUnreferencedCollectionPhotos(ctx, save);
 }
 export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
   const item = await ctx.db.get("wallItems", itemId);
