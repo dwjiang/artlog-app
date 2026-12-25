@@ -78,8 +78,11 @@ vector retrieval. See [R2 setup and delivery](storage.md).
   Confirming a returned place sends that place's name, coordinates and optional website to
   Convex to register the venue; the device's GPS fix is not sent to Convex.
 - **Visitor contributions share a crop of at most 256 px:** the crop is shared when
-  a confirmed work is saved and can be withdrawn in Settings. It supplies a card thumbnail
-  for other visitors. The label photo is
+  a confirmed work is saved. It supplies a card thumbnail for other visitors, without naming
+  the contributor. The app has no control to withdraw a single crop, and deleting the saved
+  work leaves it shared. Deleting your account in Settings, or your data without an account,
+  deletes the crops you shared; the label details and fingerprint can stay in the shared index,
+  no longer linked to you. The label photo is
   read on the phone and only its text lines are sent; label verification downloads a museum
   page's images to the phone to compare them and uploads none.
 - **Identity is the device:** an App Attest key Apple binds to one install on one iPhone.
