@@ -8,7 +8,7 @@ import { selectAllArtworkPhotos, selectArtworkEncounters } from "@/db/repos/artw
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { settings as settingsTable } from "@/db/schema";
-import { getLocalOwner, subscribeOwnerChange, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
+import { getLocalOwner, subscribeOwnerSwitch, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
 import { widgetCollection, type PreparedWidgetArtwork, type WidgetArtwork } from "./widget-collection";
@@ -126,7 +126,7 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
   }, []);
   useEffect(
     () =>
-      subscribeOwnerChange(() => {
+      subscribeOwnerSwitch(() => {
         publisher.forget();
         try {
           clearWidgetCollection();

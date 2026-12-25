@@ -43,7 +43,7 @@ it("publishes only the latest source when image preparation overlaps", async () 
   expect(prune).toHaveBeenCalledTimes(1);
 });
 
-it.each(["an owner change", "a sign-in attempt that keeps the owner"])(
+it.each(["an owner change", "a switch to another owner and back"])(
   "never restores images that were deleted by %s",
   async (reason) => {
     const loading = deferred();

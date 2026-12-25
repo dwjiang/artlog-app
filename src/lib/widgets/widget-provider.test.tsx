@@ -14,7 +14,7 @@ import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
 
 import { useWidgetCollection, WidgetProvider } from "./widget-provider";
 import { widgetSettingsKey } from "./widget-settings";
-import { clearWidgetCollection, prepareWidgetArtwork, writeWidgetManifest } from "./widget-storage";
+import { clearWidgetCollection, prepareWidgetArtwork, prepareWidgetFont, writeWidgetManifest } from "./widget-storage";
 
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -183,7 +183,7 @@ it("applies a saved choice and republishes the widget with it", async () => {
   expect(jest.mocked(writeWidgetManifest).mock.calls[1]).not.toEqual(jest.mocked(writeWidgetManifest).mock.calls[0]);
 });
 
-it("republishes for a visible change or after the widget was cleared, not for sync bookkeeping", async () => {
+it("republishes for a visible change or after the widget was cleared, not for sync bookkeeping or a sign-in attempt", async () => {
   jest
     .mocked(prepareWidgetArtwork)
     .mockImplementation(async (artwork) => ({ ...artwork, uri: "file:///monet.jpg", aspect: 1 }));
@@ -209,10 +209,53 @@ it("republishes for a visible change or after the widget was cleared, not for sy
   await change({ title: "Water Lilies" });
   expect(writeWidgetManifest).toHaveBeenCalledTimes(2);
 
+  // A sign-in attempt that keeps the owner, with nothing running and with an update running.
   await act(() => invalidateOwnerIdentity());
-  expect(clearWidgetCollection).toHaveBeenCalledTimes(1);
-  await change({ syncedAt: 6 });
+  let finish!: () => void;
+  jest.mocked(prepareWidgetArtwork).mockImplementationOnce(async (artwork) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return { ...artwork, uri: "file:///monet.jpg", aspect: 1 };
+  });
+  await change({ title: "Nymphéas" });
+  await act(() => invalidateOwnerIdentity());
+  await act(async () => finish());
+  expect(clearWidgetCollection).not.toHaveBeenCalled();
   expect(writeWidgetManifest).toHaveBeenCalledTimes(3);
+  expect(view.result.current.prepared).toEqual([expect.objectContaining({ title: "Nymphéas" })]);
+
+  // Another account that leaves before its own widget is ready.
+  jest.mocked(prepareWidgetFont).mockReturnValue(new Promise(() => {}));
+  await act(() => switchOwner("account:alex"));
+  jest.mocked(prepareWidgetFont).mockResolvedValue(undefined);
+  await act(() => switchOwner(owner));
+  expect(clearWidgetCollection).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(writeWidgetManifest).toHaveBeenCalledTimes(4));
+});
+
+it("does work in step with the size of the collection", async () => {
+  const size = 100;
+  await db.insert(artworks).values(
+    Array.from({ length: size }, (_, index) => ({
+      owner: anonymousOwner(),
+      localId: `${index}`,
+      title: "Lilies",
+      artist: "Claude Monet",
+      cropPath: `${index}.jpg`,
+      savedAt: index,
+    })),
+  );
+  const reads = jest.fn(Reflect.get);
+  jest
+    .mocked(prepareWidgetArtwork)
+    .mockImplementation(
+      async (artwork) => new Proxy({ ...artwork, uri: "file:///monet.jpg", aspect: 1 }, { get: reads }),
+    );
+  const view = await renderCollection();
+  expect(view.result.current.prepared).toHaveLength(size);
+  // Looking for each artwork from the start of the list would read about size * size / 2 ids.
+  expect(reads.mock.calls.filter(([, key]) => key === "id").length).toBeLessThan(10 * size);
 });
 
 it("shows the whole collection while the chosen visit is gone and the chosen visit again once it is relinked", async () => {
