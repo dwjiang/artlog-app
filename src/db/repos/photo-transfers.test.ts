@@ -26,7 +26,9 @@ jest.mock("expo-file-system", () => ({
     }
     listAsRecords() {
       if (!this.exists) throw new Error("Folder not found");
-      return [...mockFiles].filter((uri) => uri.startsWith(`${this.uri}/`)).map((uri) => ({ uri }));
+      return [...mockFiles]
+        .filter((uri) => uri.startsWith(`${this.uri}/`))
+        .map((uri) => ({ isDirectory: uri.endsWith("/"), uri }));
     }
   },
   File: class {
@@ -118,11 +120,21 @@ it("finds a photo that arrived after the folders were read", () => {
 it("knows a stored photo whose name an address has to escape", () => {
   mockFiles.add("file:///documents/collection-photos/account%253Aabc-1.jpg");
   mockFiles.add("file:///documents/photos/caf%C3%A9%20au%20lait.jpg");
+  mockFiles.add("file:///documents/photos/folder/");
   const stored = readStoredFiles();
 
   expect(stored("collection-photos/account%3Aabc-1.jpg")).toBe(true);
   expect(stored("photos/café au lait.jpg")).toBe(true);
   expect(stored("photos/other.jpg")).toBe(false);
+  expect(stored("photos/")).toBe(false);
+});
+
+it("does not take a crop for the photo of the same name", async () => {
+  transferredWorks(2);
+  mockFiles.delete("file:///documents/photos/001.jpg");
+
+  expect(albumPhotoTransfers(owner).map((photo) => photo.localId)).toEqual(["001"]);
+  expect(await listPhotoTransfers(owner)).toEqual([]);
 });
 
 it("does not download a photo again while its original waits to be put back", () => {

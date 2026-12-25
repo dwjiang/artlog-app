@@ -275,6 +275,21 @@ it("reports an original held back from Photos so a later pass retries it, withou
   expect(mockExisting.has(original)).toBe(true);
 });
 
+it("still shrinks a photo that an earlier pass only got as far as adding to Photos", async () => {
+  mockSettings.set("kept-photo:photos/scan.jpeg", "exported");
+  // The rechecks would open a short list in full anyway, so start them elsewhere.
+  const settled = settledPhotos(10);
+  mockExisting.add(original);
+  jest.spyOn(Math, "random").mockReturnValue(0);
+
+  await keepStoredPhotos([...settled, { path: "photos/scan.jpeg", kind: "full" }]);
+  jest.mocked(Math.random).mockRestore();
+
+  expect(mockSizes.get(original)).toEqual({ width: 1920, height: 2560 });
+  expect(mockCreateAsset).not.toHaveBeenCalled();
+  expect(mockSettings.get("kept-photo:photos/scan.jpeg")).toBe("1000:123");
+});
+
 it("settles a photo whose header is within the kept size without decoding it", async () => {
   mockHeaderSizes.set(original, { width: 2560, height: 1920 });
 
@@ -322,7 +337,7 @@ it("checks only a few files of a collection an earlier pass settled", async () =
   expect(mockSettings.size).toBe(200);
 });
 
-it("finds a settled photo that was replaced outside the app within the passes it takes to go round the collection", async () => {
+it("finds a settled photo that was replaced outside the app once a pass starts near it", async () => {
   const photos = settledPhotos(10);
   const replaced = photos[1]!;
   mockSizes.set(replaced.uri, { width: 6048, height: 8064 });

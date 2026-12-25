@@ -26,8 +26,8 @@ function fileNames(folder: string): Set<string> {
     // A folder appears with its first photo.
     if (!directory.exists) return new Set();
     // list() also builds a File for each photo, and an async listing waits its turn behind other native modules.
-    const names = directory.listAsRecords().map(({ uri }) => uri.slice(uri.lastIndexOf("/") + 1));
-    return new Set(names.map(decodeURIComponent));
+    const files = directory.listAsRecords().filter(({ isDirectory }) => !isDirectory);
+    return new Set(files.map(({ uri }) => decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1))));
   } catch (error) {
     reportError(error, "photos.read_folder", { level: "warning" });
     return new Set();
