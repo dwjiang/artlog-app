@@ -6,7 +6,7 @@ import { Alert, Text, type AlertButton } from "react-native";
 
 import { withholdTextChanges } from "@/components/scan/result/__fixtures__/pending-input";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
-import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
+import { mergeSavedWorks, type MergeOutcome } from "@/lib/collection/merge-artworks";
 
 import { IdentifyArtworkScreen } from "./identify-artwork-screen";
 
@@ -24,15 +24,17 @@ jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
 
-const open = async () => {
+const open = async (initialUrl = "/") => {
   const view = await renderRouter(
     {
       _layout: () => <Stack />,
       index: () => <Text>Water Lilies</Text>,
       "identify-artwork": IdentifyArtworkScreen,
       "saved/[savedId]": () => <Text>Combined artwork</Text>,
+      "museum/[museumId]": () => <Text>Museum</Text>,
+      "add-photos": () => <Text>Add photos</Text>,
     },
-    { initialUrl: "/" },
+    { initialUrl },
   );
   await act(() => router.push({ pathname: "/identify-artwork", params: { savedId: "lilies" } }));
   await screen.findByLabelText("Title");
@@ -137,6 +139,42 @@ it.each([
   expect(mergeSavedWorks).toHaveBeenCalledWith("lilies", "lilies-earlier");
   expect(view.getPathname()).toBe("/saved/lilies-earlier");
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+/** Starts a merge from the duplicate's own page, moves around with `leave` while it runs, then lets it finish. */
+const leaveMidMerge = async (...leave: (() => void)[]) => {
+  let finish!: (outcome: MergeOutcome) => void;
+  jest.mocked(mergeSavedWorks).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const view = await open("/saved/lilies");
+  await combineInto("Nymphéas · Claude Monet");
+  for (const move of leave) await act(move);
+  await act(async () => finish({ kind: "merged" }));
+  return view;
+};
+const goBack = () => router.back();
+const openMuseum = () => router.push("/museum/met");
+const openAddPhotos = () => router.push({ pathname: "/add-photos", params: { savedId: "lilies" } });
+
+it("leaves the screen in front alone when the person left the duplicate before the merge finished", async () => {
+  const view = await leaveMidMerge(goBack, () => router.replace("/museum/met"));
+  expect(view.getPathname()).toBe("/museum/met");
+  expect(router.canGoBack()).toBe(false);
+});
+
+it("opens the combined artwork over the duplicate's page when the person went back to it", async () => {
+  const view = await leaveMidMerge(goBack);
+  expect(view.getPathname()).toBe("/saved/lilies-earlier");
+});
+
+it.each([
+  ["a page opened over the combine page", "/museum/met", [openMuseum]],
+  ["a page opened over the duplicate's page", "/museum/met", [goBack, openMuseum]],
+  ["a form opened for the duplicate", "/add-photos", [goBack, openAddPhotos]],
+])("keeps %s in front and returns from it to the combined artwork", async (_, pathname, leave) => {
+  const view = await leaveMidMerge(...leave);
+  expect(view.getPathname()).toBe(pathname);
+  await act(goBack);
+  expect(view.getPathname()).toBe("/saved/lilies-earlier");
 });
 
 it("stays on the artwork with an error when the merge fails", async () => {

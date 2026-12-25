@@ -20,6 +20,7 @@ jest.mock("@/lib/audio/use-cached-narration-duration", () => ({
 }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ back: mockBack }),
+  useNavigation: () => ({}),
   router: { back: mockBack },
   useLocalSearchParams: () => ({ savedId: "artwork", photoId: "photo" }),
   usePreventRemove: () => () => {},

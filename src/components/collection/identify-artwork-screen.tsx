@@ -1,4 +1,5 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from "expo-router";
+import { StackActions, type ParamListBase } from "expo-router/react-navigation";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 
@@ -67,6 +68,7 @@ function Editor({ work }: { work: SavedWork }) {
   const leave = useDiscardEditsGuard({
     edited: touched ? () => hasChanges(readDraft()) : hasChanges(draft),
   });
+  const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const [search, setSearch] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [mergingInto, setMergingInto] = useState<string>();
@@ -98,12 +100,25 @@ function Editor({ work }: { work: SavedWork }) {
     if (outcome.kind === "offline") {
       setError("Connect to the internet to merge artworks.");
     } else if (merged) {
-      leave(() =>
-        router.replace({
-          pathname: "/saved/[savedId]",
-          params: { savedId: target.localId },
-        }),
-      );
+      // The person may have moved on or covered this page meanwhile. Swap the duplicate's topmost page by its key,
+      // because `router.replace` would swap whatever screen is in front.
+      const { key, index, routes } = navigation.getState();
+      const page = routes
+        .slice(0, index + 1)
+        .findLast(
+          ({ name, params }) =>
+            (name === "identify-artwork" || name === "saved/[savedId]")
+            && (params as { savedId?: string } | undefined)?.savedId === work.localId,
+        );
+      if (page) {
+        leave(() =>
+          navigation.dispatch({
+            ...StackActions.replace("saved/[savedId]", { savedId: target.localId }),
+            source: page.key,
+            target: key,
+          }),
+        );
+      }
     } else if (outcome.kind === "failed") {
       setError("Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.");
     }
