@@ -1,18 +1,27 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
+import { Dimensions, Image } from "react-native";
 
 import { Gallery } from "@/constants/theme";
+import { addArtworkPhoto } from "@/db/repos/artwork-album";
 import { insertSavedWork } from "@/db/repos/saved-works";
+import { getSetting, setSetting } from "@/db/repos/settings";
+import { getLocalOwner } from "@/lib/account/owner-store";
+import type { WallDraft } from "@/lib/wall/wall-layout";
+import { wallPieceBounds, type WallPiece } from "@/shared/wall/arrangement";
+import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
 
 import { WallDisplayScreen } from "./wall-display-screen";
 
-let mockWall: Partial<ReturnType<typeof import("@/lib/wall/use-collection-wall").useCollectionWall>> = {
-  pieces: [],
-  signedIn: true,
-};
+type CollectionWallHook = typeof import("@/lib/wall/use-collection-wall");
+// Unset, the screen reads and saves the wall stored on this iPhone.
+let mockWall: Partial<ReturnType<CollectionWallHook["useCollectionWall"]>> | undefined;
 jest.mock("@/lib/wall/use-collection-wall", () => ({
-  useCollectionWall: () => mockWall,
+  useCollectionWall: (...args: Parameters<CollectionWallHook["useCollectionWall"]>) =>
+    mockWall ?? jest.requireActual<CollectionWallHook>("@/lib/wall/use-collection-wall").useCollectionWall(...args),
 }));
+jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
+jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: async () => {} }));
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
@@ -35,6 +44,17 @@ const layout = {
   layer: 0,
   frame: "black" as const,
 };
+const lilies: WallPiece = {
+  localId: "p",
+  saveLocalId: "lilies",
+  layout,
+  cropPath: "crops/lilies.jpg",
+  artwork: {
+    title: "Water Lilies",
+    artist: "Claude Monet",
+    media: { kind: "placeholder", width: 1, height: 1 },
+  },
+};
 beforeAll(async () => {
   await insertSavedWork({
     localId: "lilies",
@@ -51,54 +71,87 @@ beforeAll(async () => {
     artist: "Claude Monet",
     cropPath: "crops/haystacks.jpg",
   });
+  await insertSavedWork({ localId: "album", savedAt: 3, title: "Irises", artist: "Vincent van Gogh" });
 });
 beforeEach(() => {
   jest.clearAllMocks();
 });
+const savingRepository = (methods: Record<string, jest.Mock>) =>
+  ({ getSnapshot: () => ({ acknowledged: {}, pending: false }), setLayoutDraft: jest.fn(), ...methods }) as never;
 
-it("saves the picked frame for the hung placement", async () => {
+it("saves the picked frame, moving the artwork below aside when the frame makes this one taller", async () => {
   const setLayoutDraft = jest.fn();
   const publishLayout = jest.fn().mockResolvedValue(undefined);
+  const above = { ...lilies, cropAspectRatio: 2, layout: { ...layout, x: 0.1, y: 0.2, width: 0.5 } };
+  const below = { ...lilies, localId: "q", saveLocalId: "unsynced", layout: { ...above.layout, y: 0.63, layer: 1 } };
   mockWall = {
     signedIn: true,
-    pieces: [],
+    pieces: [above, below],
     draft: {
       color: "#FCFCF9",
-      items: [{ placementId: "p", saveLocalId: "lilies", layout }],
+      items: [
+        { placementId: "p", saveLocalId: "lilies", layout: above.layout },
+        { placementId: "q", saveLocalId: "unsynced", layout: below.layout },
+      ],
     },
-    repository: { setLayoutDraft, publishLayout } as never,
+    repository: savingRepository({ setLayoutDraft, publishLayout }),
     setError: jest.fn(),
   };
   await render(<WallDisplayScreen savedId="lilies" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Carved Leaf" }));
-  expect(setLayoutDraft).toHaveBeenCalledWith(
-    expect.objectContaining({
-      items: [
-        expect.objectContaining({
-          placementId: "p",
-          layout: expect.objectContaining({ frame: "carved-leaf" }),
-        }),
-      ],
-    }),
-  );
+  expect(setLayoutDraft).toHaveBeenCalledTimes(1);
+  const { items } = setLayoutDraft.mock.calls[0][0] as WallDraft;
+  expect(items).toEqual([
+    expect.objectContaining({ placementId: "p", layout: { ...above.layout, frame: "carved-leaf" } }),
+    expect.objectContaining({ placementId: "q", layout: { ...below.layout, y: expect.any(Number) } }),
+  ]);
+  expect(items[1].layout.y).toBeGreaterThan(below.layout.y);
   expect(publishLayout).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a taller wall photo clear of the artwork hung below it on a signed-out wall", async () => {
+  mockWall = undefined;
+  for (const localId of ["wide", "tall"]) {
+    addArtworkPhoto({ localId, savedLocalId: "album", path: `${localId}.jpg`, kind: "full", capturedAt: 3 });
+  }
+  const getSize = jest
+    .spyOn(Image, "getSize")
+    .mockImplementation(async (uri: string) =>
+      uri.includes("tall") ? { width: 3, height: 4 } : { width: 3, height: 2 },
+    );
+  const { width } = Dimensions.get("window");
+  const bottomAt = (cropAspectRatio: number) => {
+    const bounds = wallPieceBounds({ ...lilies, cropAspectRatio }, width);
+    return bounds.y + bounds.height;
+  };
+  const below = { ...layout, y: bottomAt(3 / 2) + WALL_LABEL_GAP, width: 0.24, layer: 1 };
+  const stored: WallDraft = {
+    color: "#FCFCF9",
+    items: [
+      { placementId: "a", saveLocalId: "album", photoLocalId: "wide", layout },
+      { placementId: "b", saveLocalId: "unsynced", layout: below },
+    ],
+  };
+  const key = `wall:${getLocalOwner()}`;
+  await setSetting(key, JSON.stringify(stored));
+  try {
+    await render(<WallDisplayScreen savedId="album" />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Use full photo 1 on wall" }));
+    const saved = async () => JSON.parse((await getSetting(key))!) as WallDraft;
+    await waitFor(async () => expect((await saved()).items[0].photoLocalId).toBe("tall"));
+    const { items } = await saved();
+    expect(items[0].layout).toEqual(layout);
+    expect(items[1]).toEqual({ ...stored.items[1], layout: { ...below, y: expect.any(Number) } });
+    expect(items[1].layout.y).toBeCloseTo(bottomAt(3 / 4) + WALL_LABEL_GAP);
+  } finally {
+    getSize.mockRestore();
+  }
 });
 
 it("previews the selected artwork and offers the approved frames", async () => {
   mockWall = {
     signedIn: true,
-    pieces: [
-      {
-        localId: "p",
-        layout,
-        cropPath: "crops/lilies.jpg",
-        artwork: {
-          title: "Water Lilies",
-          artist: "Claude Monet",
-          media: { kind: "placeholder", width: 1, height: 1 },
-        },
-      },
-    ],
+    pieces: [lilies],
     draft: {
       color: "#FCFCF9",
       items: [{ placementId: "p", saveLocalId: "lilies", layout }],
@@ -184,14 +237,10 @@ async function failFrameSave(cause: Error) {
   });
   mockWall = {
     signedIn: true,
-    pieces: [],
+    pieces: [lilies],
     draft,
     layoutDraft: draft,
-    repository: {
-      setLayoutDraft: jest.fn(),
-      publishLayout: jest.fn().mockRejectedValue(cause),
-      discardDrafts,
-    } as never,
+    repository: savingRepository({ publishLayout: jest.fn().mockRejectedValue(cause), discardDrafts }),
     setError,
   };
   const view = await render(<WallDisplayScreen savedId="lilies" />);

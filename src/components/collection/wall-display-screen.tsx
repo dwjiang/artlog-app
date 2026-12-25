@@ -9,7 +9,7 @@ import { FormSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
-import { selectSavedWork } from "@/db/repos/saved-works";
+import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
@@ -18,9 +18,8 @@ import { failureDetails } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
-import { type WallFrame } from "@/lib/wall/wall-layout";
 import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
-import { constrainLayout, wallAspect } from "@/shared/wall/arrangement";
+import { arrangeWall, wallAspect, type WallPiece } from "@/shared/wall/arrangement";
 import { WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
 
 import { ArtworkQueryState } from "./artwork-query-state";
@@ -45,24 +44,27 @@ export function WallDisplayScreen({ savedId }: { savedId: string }) {
 }
 
 function WallDisplayQuery({ owner, savedId, onRetry }: { owner: string; savedId: string; onRetry: () => void }) {
-  const { data, error, updatedAt } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
+  const { data, error, updatedAt } = useLiveQuery(listSavedWorks(owner), [owner]);
   useEffect(() => {
     if (error) reportError(error, "collection.artwork.load");
   }, [error]);
-  const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
+  const work = data.find((row) => row.owner === owner && row.localId === savedId);
   return work ? (
-    <WallDisplay work={work} />
+    <WallDisplay work={work} works={data} />
   ) : (
     <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
   );
 }
 
 /** Everything about how one hung artwork appears on the wall: its frame and the photo shown. */
-function WallDisplay({ work }: { work: SavedWork }) {
+function WallDisplay({ work, works }: { work: SavedWork; works: readonly SavedWork[] }) {
   const router = useRouter();
   const width = useSafeAreaWidth();
   const { onHeadingLayout, onScroll } = useScrollTitle(work.title);
-  const wall = useCollectionWall([work]);
+  // The artworks hung around this one may have to move when its size changes.
+  const wall = useCollectionWall(works);
+  const [measuring, setMeasuring] = useState(false);
+  const busy = wall.pending || measuring;
   const hung = wall.draft?.items.find((item) => item.saveLocalId === work.localId);
   const opening = !hung && wall.loading;
   const piece = wall.pieces.find((item) => item.localId === hung?.placementId);
@@ -79,22 +81,31 @@ function WallDisplay({ work }: { work: SavedWork }) {
     wall.repository.discardDrafts();
     wall.setError(undefined);
   };
-  function change(patch: { frame?: WallFrame; photoLocalId?: string }) {
-    if (!wall.draft || !hung || wall.pending) return;
-    const { photoLocalId, ...layout } = patch;
+  function change(next: WallPiece) {
+    // While a photo was measured, this screen may have closed or another save begun.
+    const { acknowledged, pending } = wall.repository.getSnapshot();
+    if (!wall.draft || !acknowledged || pending) return;
+    const layouts = arrangeWall(
+      wall.pieces.map((item) => (item.localId === next.localId ? next : item)),
+      { [next.localId]: next.layout },
+      width,
+    );
     wall.repository.setLayoutDraft({
       ...wall.draft,
-      items: wall.draft.items.map((item) =>
-        item.placementId === hung.placementId
-          ? {
-              ...item,
-              ...(photoLocalId ? { photoLocalId } : {}),
-              layout: constrainLayout(item.layout, layout),
-            }
-          : item,
-      ),
+      items: wall.draft.items.map((item) => ({
+        ...item,
+        photoLocalId: item.placementId === next.localId ? next.photoLocalId : item.photoLocalId,
+        layout: layouts[item.placementId] ?? item.layout,
+      })),
     });
     void saveLayout();
+  }
+  async function changePhoto(photoLocalId: string) {
+    if (!piece || busy) return;
+    setMeasuring(true);
+    const cropAspectRatio = await wall.measurePhoto(work.localId, photoLocalId);
+    setMeasuring(false);
+    change({ ...piece, photoLocalId, cropAspectRatio });
   }
   return (
     <SafeAreaScrollView
@@ -157,18 +168,18 @@ function WallDisplay({ work }: { work: SavedWork }) {
             <WallFramePicker
               piece={piece}
               value={hung.layout.frame}
-              disabled={wall.pending}
-              onChange={(frame) => change({ frame })}
+              disabled={busy}
+              onChange={(frame) => piece && change({ ...piece, layout: { ...piece.layout, frame } })}
             />
           </View>
           <View style={styles.section}>
             <Text style={styles.label}>Wall photo</Text>
-            <View pointerEvents={wall.pending ? "none" : "auto"}>
+            <View pointerEvents={busy ? "none" : "auto"}>
               <WallPhotoPicker
                 compact
                 savedId={work.localId}
                 selectedId={hung.photoLocalId}
-                onSelect={(photoLocalId) => change({ photoLocalId })}
+                onSelect={(photoLocalId) => void changePhoto(photoLocalId)}
               />
             </View>
             <Text style={styles.caption}>Only the selected photo appears on your wall.</Text>
