@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from "entities/decode";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
 
 import { personMatches } from "./textMatch";
@@ -21,35 +22,6 @@ export function hasArtworkMetadata(page: ExtractedPage): boolean {
   return !!page.fields.title && (page.source === "jsonld" || !!(page.fields.artist && page.fields.accession));
 }
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  ndash: "–",
-  mdash: "—",
-  hellip: "…",
-  lsquo: "‘",
-  rsquo: "’",
-  ldquo: "“",
-  rdquo: "”",
-  laquo: "«",
-  raquo: "»",
-  times: "×",
-  eacute: "é",
-  egrave: "è",
-  agrave: "à",
-  aacute: "á",
-  ccedil: "ç",
-  ouml: "ö",
-  uuml: "ü",
-  auml: "ä",
-  oslash: "ø",
-  aring: "å",
-  szlig: "ß",
-};
 const ARTWORK_TYPES = new Set(["visualartwork", "painting"]);
 const TITLE_SEPARATOR = /\s+[|\-–—]\s+|\s*\|\s*/;
 const ACCESSION_WITH_CUE =
@@ -57,14 +29,9 @@ const ACCESSION_WITH_CUE =
 // Bare tokens must start with a year so dimensions like "130.2" are not read as an accession.
 const ACCESSION_BARE = /\b((?:1[5-9]|20)\d{2}\.\d{1,4}(?:\.\d{1,4})?)\b/;
 
+// Strict, so a link's "&copy=2" stays as written; names and titles get ordinary spaces.
 export function decodeEntities(value: string): string {
-  return value.replaceAll(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
-    if (code[0] === "#") {
-      const point = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
-      return Number.isFinite(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
-    }
-    return NAMED_ENTITIES[code.toLowerCase()] ?? match;
-  });
+  return decodeHTMLStrict(value).replaceAll("\u00A0", " ");
 }
 
 /** An HTML tag's attributes by lowercase name, with entities decoded. */
