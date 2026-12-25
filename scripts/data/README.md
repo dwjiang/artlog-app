@@ -104,7 +104,8 @@ caffeinate -i uv run python -m pipeline.build_index --stage download,drift,embed
 
 For a pilot, add `--limit 1000`. Use a separate scratch directory and rebuild
 metadata before switching from a pilot to a full build. Resume requires the
-same image inputs, limit, shard size, and model weights.
+same image inputs, limit, and shard size, and the same model version and weights
+once a shard is embedded.
 
 Every embedding run checks model drift against the iPhone reference, then
 processes one image shard at a time and deletes its images after embedding.
