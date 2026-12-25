@@ -45,6 +45,7 @@ import { OverlayCaption } from "./overlay-caption";
 import { QueueBadge } from "./queue-badge";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
 import { useCameraSession } from "./use-camera-session";
+import { useModelLoadAhead } from "./use-model-load-ahead";
 import { VenuePill } from "./venue-pill";
 
 // A failed capture's caption shakes once as it appears, in the frame its error haptic plays.
@@ -93,6 +94,7 @@ export function ScanScreen() {
   );
   useLiftToasts(controls.bottom ? controlsBottom + controls.bottom : undefined, isFocused);
   const active = isFocused && appState === "active";
+  useModelLoadAhead(active && cameraReady);
   const photoOutput = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
   // The preview turns with the interface, which iOS 27 may rotate even though the app prefers portrait.
   const orientation = useOrientation("interface") ?? "up";

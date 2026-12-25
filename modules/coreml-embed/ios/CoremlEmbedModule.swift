@@ -38,6 +38,11 @@ public final class CoremlEmbedModule: Module {
       ]
     }
 
+    // Shares the queue and its priority with `embed`, so a scan that arrives during the load waits only for what is left of it.
+    AsyncFunction("load") {
+      try self.run { try $0.load() }
+    }.runOnQueue(inferenceQueue)
+
     AsyncFunction("warmUp") { () -> [String: Any] in
       let result = try self.run { try $0.warmUp() }
       return ["loadMs": result.loadMs, "predictMs": result.predictMs, "alreadyLoaded": result.alreadyLoaded]

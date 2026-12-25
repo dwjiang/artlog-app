@@ -1,10 +1,15 @@
 import type { Embedder } from "@/lib/capture/stages";
 import { filePath } from "@/lib/file-uri";
+import { reportError } from "@/lib/observability";
 import model from "@/shared/model/model-version.json";
 
 import { getCoremlEmbed, type CoremlEmbed, type WarmUpResult } from "../../../modules/coreml-embed/src";
 
-export type ModelEmbedder = Embedder & { warmUp(): Promise<WarmUpResult> };
+export type ModelEmbedder = Embedder & {
+  /** Loads the model before a scan needs it. Never rejects: a scan loads the model itself if this did not. */
+  loadAhead(): Promise<void>;
+  warmUp(): Promise<WarmUpResult>;
+};
 
 /**
  * The capture pipeline's `Embedder` over the native module. The bundled model version is checked
@@ -14,6 +19,8 @@ export type ModelEmbedder = Embedder & { warmUp(): Promise<WarmUpResult> };
 export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): ModelEmbedder {
   let checked: CoremlEmbed | undefined;
   let warming: Promise<WarmUpResult> | undefined;
+  let loading: Promise<void> | undefined;
+  let loadFailureReported = false;
 
   function nativeModule(): CoremlEmbed {
     if (checked) return checked;
@@ -34,6 +41,17 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
     get modelVersion() {
       nativeModule();
       return model.modelVersion;
+    },
+    loadAhead() {
+      loading ??= Promise.resolve()
+        .then(() => nativeModule().load())
+        .catch((error: unknown) => {
+          loading = undefined;
+          if (loadFailureReported) return;
+          loadFailureReported = true;
+          reportError(error, "embedding.load_ahead", { level: "warning" });
+        });
+      return loading;
     },
     warmUp() {
       warming ??= Promise.resolve()

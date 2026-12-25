@@ -11,6 +11,7 @@ import { useToastLift } from "@/lib/ui/toast";
 import type { VenueView } from "@/lib/venue/use-venue";
 
 import { ScanScreen } from "./scan-screen";
+import { CAMERA_SETTLE_MS } from "./use-model-load-ahead";
 
 // The camera start watchdog also listens to AppState; this suite drives only the screen's own listener.
 jest.mock("@/lib/stall-report", () => ({ reportIfStalled: (task: Promise<unknown>) => task }));
@@ -82,6 +83,7 @@ const mockDemoTakePhoto = jest.fn();
 const mockDemoPlay = jest.fn();
 const mockCopyForImport = jest.fn();
 const mockCameraRender = jest.fn();
+const mockLoadAhead = jest.fn();
 
 jest.mock("@shopify/react-native-skia", () => {
   const { View } = jest.requireActual("react-native");
@@ -196,6 +198,7 @@ jest.mock("@/lib/capture/use-capture", () => ({
     };
   },
 }));
+jest.mock("@/lib/embed/embedder", () => ({ embedder: { loadAhead: () => mockLoadAhead() } }));
 jest.mock("@/lib/venue/use-venue", () => ({
   resolveVenueForScan: () => mockResolveVenue(),
   useVenue: () => mockVenueView,
@@ -685,6 +688,51 @@ it("pauses and resumes the camera, detector, and orientation updates with screen
   expect(mockStartOrientationUpdates).toHaveBeenCalledTimes(3);
   await view.unmount();
   expect(mockStopOrientationUpdates).toHaveBeenCalledTimes(3);
+});
+
+describe("loading the recognition model ahead", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const settle = () => act(() => jest.advanceTimersByTime(CAMERA_SETTLE_MS));
+
+  it("starts once the camera has run for a moment, not while it is still starting", async () => {
+    await render(<ScanScreen />);
+    await settle();
+    expect(mockLoadAhead).not.toHaveBeenCalled();
+    await act(() => mockCameraProps.onStarted());
+    expect(mockLoadAhead).not.toHaveBeenCalled();
+    await settle();
+    expect(mockLoadAhead).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["another tab opens", "the app leaves the foreground", "the camera fails"])(
+    "does not start when %s first",
+    async (interruption) => {
+      const view = await render(<ScanScreen />);
+      await act(() => mockCameraProps.onStarted());
+      if (interruption === "another tab opens") {
+        mockFocused = false;
+        await view.rerender(<ScanScreen />);
+      } else if (interruption === "the app leaves the foreground") {
+        await act(() => appStateListener("background"));
+      } else {
+        await act(() => mockCameraProps.onError(new Error("Camera session failed")));
+      }
+      await settle();
+      expect(mockLoadAhead).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not start for a Scan tab that is only mounted, or without camera access", async () => {
+    mockFocused = false;
+    const view = await render(<ScanScreen />);
+    await settle();
+    mockFocused = true;
+    mockGranted = false;
+    await view.rerender(<ScanScreen />);
+    await settle();
+    expect(mockLoadAhead).not.toHaveBeenCalled();
+  });
 });
 
 it.each(["processing", "revealing", "result"] as const)("pauses scanning and imports during %s", async (phase) => {

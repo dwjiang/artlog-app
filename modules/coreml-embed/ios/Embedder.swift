@@ -76,6 +76,11 @@ final class Embedder {
     self.init(modelURL: modelsDirectory.appendingPathComponent("\(manifest.modelName).mlmodelc"), manifest: manifest)
   }
 
+  /// The first prediction after a load is no slower than later ones, so loading is all a scan needs done ahead.
+  func load() throws {
+    _ = try loadedModel()
+  }
+
   func warmUp() throws -> WarmUpResult {
     let loadStarted = Date()
     let (model, alreadyLoaded) = try loadedModel()

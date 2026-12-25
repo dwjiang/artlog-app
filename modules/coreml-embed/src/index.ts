@@ -12,6 +12,8 @@ export type CoremlEmbed = {
   readonly inputSize: number | null;
   readonly embeddingDim: number | null;
   readonly weightsSha256: string | null;
+  /** Loads the model if needed, without a prediction. */
+  load(): Promise<void>;
   /** Loads the model if needed and runs one prediction on a black image. */
   warmUp(): Promise<WarmUpResult>;
   /** Embeds an upright `inputSize`×`inputSize` crop file (a path, not a URI); L2-normalized. */
