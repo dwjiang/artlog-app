@@ -53,6 +53,8 @@ function persist(note: NoteDraft, sync = true) {
   clearTimeout(note.timer);
   const { text } = note;
   if (!note.pending && text === note.savedText && !(sync && note.unsynced)) {
+    // The text can be back to the saved note after a save failed.
+    note.onResult();
     return Promise.resolve(true);
   }
   note.pending++;
@@ -144,15 +146,15 @@ function NoteField({
       [autoSave],
     ),
   );
-  const shareForm = sharing !== undefined;
   useEffect(() => {
     const note = latest.current;
-    // A sharing conflict can hide the focused field before iOS delivers its blur.
-    if ((!note.focused || shareForm) && note.text === note.savedText) {
-      note.text = note.savedText = visit.reflection ?? "";
-      setDraft(note.text);
-    }
-  }, [visit.reflection, shareForm]);
+    const reflection = visit.reflection ?? "";
+    if (note.text !== note.savedText) return;
+    // This field's own save comes back trimmed; taking it while the person types would drop the space they just typed.
+    if (note.focused && reflection === note.savedText.trim()) return;
+    note.text = note.savedText = reflection;
+    setDraft(reflection);
+  }, [visit.reflection]);
 
   const change = (text: string) => {
     const note = latest.current;
@@ -204,7 +206,11 @@ function NoteField({
             fullWidth={false}
             disabled={!editable}
             onPress={() => {
-              if (editing) void persist(latest.current);
+              if (editing) {
+                // A focused field can close before iOS delivers its blur.
+                latest.current.focused = false;
+                void persist(latest.current);
+              }
               setEditing(!editing);
             }}
           />

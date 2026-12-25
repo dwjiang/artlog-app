@@ -141,9 +141,12 @@ it("settles queued stills on a full disk, preserves in-flight images, and retrie
     const queued = await renderHook(() => useLookAroundStill(place("disk-queued", 33), "small"));
     expect(requestedLats()).toEqual([31, 32]);
 
-    const failure = Object.assign(new Error("The file couldn’t be saved because the volume is out of space."), {
-      code: "ERR_UNEXPECTED",
-    });
+    const failure = Object.assign(
+      new Error(
+        "The iPhone has no room for a Look Around still\n→ Caused by: Die Datei „still.jpg“ kann nicht gesichert werden, da das Volume „Data“ voll ist.",
+      ),
+      { code: "ERR_LOOK_AROUND_STORAGE_FULL" },
+    );
     await act(async () => pending.get(31)!.reject(failure));
     await act(async () => pending.get(32)!.resolve("file:///kept-still.jpg"));
 

@@ -46,6 +46,9 @@ jobs:
       - run: npm ci --prefix www
       - run: npm run lint
       - run: npm run typecheck
+      # Vercel deploys the website from main without running these.
+      - run: npm run typecheck --prefix www
+      - run: npm test --prefix www
       # Pull requests that change what the deploy workflow watches must keep installed app builds working; the
       # deploy workflow repeats this check on main. See docs/operations/app-updates.md.
       - name: Detect backend changes

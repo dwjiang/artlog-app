@@ -16,10 +16,19 @@ const EXPECTED_CODES = new Set([
   "ERR_LOOK_AROUND_NO_SCENE",
 ]);
 
+function errorCode(cause: unknown): unknown {
+  return (cause as { code?: unknown } | undefined)?.code;
+}
+
 /** Throttling, a lost connection or a place without imagery: conditions a phone meets routinely, not failures. */
 export function isExpectedLookAroundError(cause: unknown): boolean {
-  const code = (cause as { code?: unknown } | undefined)?.code;
+  const code = errorCode(cause);
   return typeof code === "string" && EXPECTED_CODES.has(code);
+}
+
+/** The phone has no room for the still, so further requests fail too until space is freed. */
+export function isLookAroundStorageError(cause: unknown): boolean {
+  return errorCode(cause) === "ERR_LOOK_AROUND_STORAGE_FULL";
 }
 
 const lookUp = optionalNativeModule<LookAround>("LookAround");

@@ -227,6 +227,22 @@ it("keeps a failed draft visible and retries without more typing", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("clears a failed save once the text is back to the saved note", async () => {
+  await visits.upsertVisit({ ...draft, reflection: "Saved memory" });
+  await render(<Notes />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Edit note" }));
+  const input = await screen.findByLabelText("Notes");
+  const save = jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("Storage unavailable"));
+  await fireEvent.changeText(input, "Second thoughts");
+  await fireEvent(input, "blur");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your note could not be saved. Try again.");
+  await fireEvent.changeText(input, "Saved memory");
+  await fireEvent(input, "blur");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 it("tells the person when the note could not be saved as it closed, and retries it from the toast", async () => {
   const toast = await renderHook(useToast);
   const save = jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("Storage unavailable"));
@@ -274,10 +290,11 @@ it("saves the previous owner’s draft only to their journal when switching acco
   expect((await visits.getVisit(localId, "account:other"))?.reflection).toBe("Other owner note");
 });
 
-it("accepts synced notes when idle and keeps an unsaved local draft during a refresh", async () => {
+it("accepts synced notes until the open field is edited and keeps an unsaved local draft during a refresh", async () => {
   await render(<Notes />);
   await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
   const input = await screen.findByLabelText("Notes");
+  await fireEvent(input, "focus");
   await visits.patchVisit(localId, { reflection: "From another device" });
   await notifyVisitChange();
   expect(input).toHaveTextContent("From another device");
@@ -287,6 +304,23 @@ it("accepts synced notes when idle and keeps an unsaved local draft during a ref
   expect(input).toHaveTextContent("Local draft");
   await fireEvent(input, "blur");
   await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("Local draft"));
+});
+
+it("shows a note that arrives after Done and edits from it", async () => {
+  await render(<Notes />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Add a note" }));
+  await fireEvent(await screen.findByLabelText("Notes"), "focus");
+  await fireEvent.changeText(screen.getByLabelText("Notes"), "First text ");
+  // No blur: Done can remove the focused field before iOS delivers one.
+  await fireEvent.press(screen.getByRole("button", { name: "Save note" }));
+  await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("First text"));
+  await notifyVisitChange();
+  expect(screen.getByText("First text", { normalizer: (text) => text })).toBeOnTheScreen();
+  await visits.patchVisit(localId, { reflection: "Newer text" });
+  await notifyVisitChange();
+  expect(screen.getByText("Newer text")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
+  expect(screen.getByLabelText("Notes")).toHaveTextContent("Newer text");
 });
 
 it("keeps end-visit notes unsaved through pauses, blur, backgrounding and dismissal", async () => {

@@ -155,6 +155,12 @@ it("suggests public tags by prefix, busiest first", async () => {
     { tag: "impressionist", postCount: 1 },
   ]);
   expect(await t.query(api.tags.search, { prefix: "impr" })).toHaveLength(2);
+  // 𠮷 lies past U+FFFF, so it sorts after every more common letter.
+  await post(t, author, "#丸𠮷 #丸の内");
+  expect(await t.query(api.tags.search, { prefix: "丸" })).toEqual([
+    { tag: "丸の内", postCount: 1 },
+    { tag: "丸𠮷", postCount: 1 },
+  ]);
   for (const prefix of ["", "#", "two words", "x".repeat(51)]) {
     expect(await t.query(api.tags.search, { prefix })).toEqual([]);
   }

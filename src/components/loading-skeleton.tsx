@@ -1,19 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import { StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from "react-native";
-import Animated, { cubicBezier } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { VisitSeparator } from "@/components/social/visit-separator";
-import { Gallery, GroupedPanel, Motion, PanelLayout, Radius, Spacing } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { Gallery, GroupedPanel, PanelLayout, Radius, Spacing } from "@/constants/theme";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 
-const pulse = {
-  "0%": { opacity: 1 },
-  "50%": { opacity: 0.45 },
-  "100%": { opacity: 1 },
-};
-const easeInOut = cubicBezier(...Motion.easeInOut);
+import { PulseView } from "../../modules/loading-motion/src";
 
 export function Ghost({
   width = "100%",
@@ -61,7 +54,6 @@ export function LoadingSkeleton({
   style?: StyleProp<ViewStyle>;
   fill?: boolean;
 }) {
-  const reduced = useReducedMotion();
   return (
     <View
       accessible
@@ -71,23 +63,13 @@ export function LoadingSkeleton({
       pointerEvents="none"
       style={style}
     >
-      <Animated.View
+      <PulseView
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={[
-          fill && { height: "100%" },
-          reduced
-            ? undefined
-            : {
-                animationName: pulse,
-                animationDuration: "1400ms",
-                animationTimingFunction: easeInOut,
-                animationIterationCount: "infinite",
-              },
-        ]}
+        style={fill && { height: "100%" }}
       >
         {children}
-      </Animated.View>
+      </PulseView>
     </View>
   );
 }

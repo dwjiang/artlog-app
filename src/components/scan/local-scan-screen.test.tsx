@@ -41,8 +41,7 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
-const mockNavigate = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockRetry = jest.fn();
 const mockMutation = jest.fn();
 let mockUuid = 0;
@@ -114,9 +113,8 @@ jest.mock("expo-router", () => {
   return {
     useRouter: () => ({
       push: mockPush,
-      navigate: mockNavigate,
       replace: mockReplace,
-      dismissAll: mockDismissAll,
+      dismissTo: mockDismissTo,
     }),
     Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
   };
@@ -197,8 +195,7 @@ async function complete(localId: string) {
 
 /** A save leaves the scan for the camera, where a toast confirms it. */
 async function expectReturnedToCamera() {
-  await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-  expect(mockNavigate).toHaveBeenLastCalledWith("/(tabs)/(scan)/scan");
+  await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
 }
 
 it("shows cached recognition with inline background information, preserves it when reception returns, and saves normally", async () => {
@@ -618,8 +615,7 @@ it("says when the capture is no longer on this phone", async () => {
   expect(await screen.findByText(MISSING_TITLE)).toBeOnTheScreen();
   expect(mockReplace).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Scan another artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(mockPush).not.toHaveBeenCalled();
 });
 

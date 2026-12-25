@@ -137,7 +137,7 @@ export function PhotoGallery<T extends Photo>({
             )}
           </ScrollView>
           {photos.length > 1 && (
-            <Text accessibilityLiveRegion="polite" style={styles.counter}>
+            <Text style={styles.counter}>
               {selected + 1} / {photos.length}
             </Text>
           )}

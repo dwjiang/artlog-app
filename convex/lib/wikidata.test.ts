@@ -37,7 +37,7 @@ describe("Wikidata client", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ entities: { Q1: { id: "Q1" } } }));
     await getEntity("Q1", "labels|aliases|sitelinks", ["en", "fr"]);
     const query = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
-    expect(query.get("languages")).toBe("en|fr");
+    expect(query.get("languages")).toBe("en|fr|mul");
     expect(query.get("sitefilter")).toBe("enwiki|frwiki");
     fetchMock.mockResolvedValueOnce(jsonResponse({ query: { pages: [{ extract: "Un tableau." }] } }));
     expect(await wikipediaArticle("Le Port", "fr")).toBe("Un tableau.");
@@ -111,6 +111,34 @@ describe("Wikidata client", () => {
     expect(url.searchParams.get("explaintext")).toBe("1");
   });
 
+  it("names an item by its multilingual label when Wikidata has no English one", async () => {
+    const labels: Record<string, Record<string, string>> = {
+      Q46408: { mul: "Georgia O'Keeffe" },
+      Q5597: { mul: "Rafael", en: "Raphael" },
+    };
+    fetchMock.mockImplementation(async (input) => {
+      const languages = new URL(String(input)).searchParams.get("languages")!.split("|");
+      return jsonResponse({
+        entities: Object.fromEntries(
+          Object.entries(labels).map(([id, names]) => [
+            id,
+            {
+              id,
+              labels: Object.fromEntries(
+                languages
+                  .filter((language) => names[language])
+                  .map((language) => [language, { value: names[language] }]),
+              ),
+            },
+          ]),
+        ),
+      });
+    });
+    const entities = await getEntities(["Q46408", "Q5597"]);
+    expect(entityLabel(entities.Q46408)).toBe("Georgia O'Keeffe");
+    expect(entityLabel(entities.Q5597)).toBe("Raphael");
+  });
+
   it("batches entity lookups into one call and drops missing entities", async () => {
     fetchMock.mockImplementation(async (input) => {
       const ids = new URL(String(input)).searchParams.get("ids")!.split("|");
@@ -142,27 +170,61 @@ describe("Wikidata client", () => {
     });
     expect(collections(entity("Q296"))).toEqual(["Q160236", "Q679527"]);
     expect(countries(entity("Q679527"))).toEqual(["Q55"]);
-    expect(
-      yearValues(
-        {
-          id: "Q1",
-          claims: {
-            P569: [
-              {
-                mainsnak: {
-                  snaktype: "value",
-                  datavalue: {
-                    type: "time",
-                    value: { time: "-0500-01-01T00:00:00Z" },
-                  },
-                },
-              },
-            ],
-          },
-        },
-        "P569",
-      ),
-    ).toEqual([-500]);
+  });
+
+  const dated = (time: string, precision: number, rank = "normal") => ({
+    rank,
+    mainsnak: { snaktype: "value", datavalue: { type: "time", value: { time, precision } } },
+  });
+
+  it.each([
+    ["a day", [dated("+1840-11-14T00:00:00Z", 11)], [1840]],
+    ["a year", [dated("+1840-00-00T00:00:00Z", 9)], [1840]],
+    ["a year before our era", [dated("-0500-00-00T00:00:00Z", 9)], [-500]],
+    ["a decade", [dated("+1490-00-00T00:00:00Z", 8)], []],
+    ["a century", [dated("+1900-00-00T00:00:00Z", 7)], []],
+    ["a decade and a year", [dated("+1490-00-00T00:00:00Z", 8), dated("+1495-00-00T00:00:00Z", 9)], [1495]],
+    ["a deprecated year", [dated("+1740-00-00T00:00:00Z", 9, "deprecated"), dated("+1640-00-00T00:00:00Z", 9)], [1640]],
+    ["a preferred year", [dated("+1641-00-00T00:00:00Z", 9), dated("+1640-00-00T00:00:00Z", 9, "preferred")], [1640]],
+  ])("reads only the exact years Wikidata stands by from %s", (_, claims, years) => {
+    const dates: WikidataEntity = { id: "Q1", claims: { P569: claims, P570: claims } };
+    expect(yearValues(dates, "P569")).toEqual(years);
+    expect(lifespan(dates)).toEqual({ birth: years[0], death: years[0] });
+  });
+
+  it("ignores deprecated claims but keeps every other rank of a multi-valued property", () => {
+    const ranked = (id: string, rank: string) => ({
+      rank,
+      mainsnak: { snaktype: "value", datavalue: { type: "wikibase-entityid", value: { id } } },
+    });
+    const claims = {
+      P106: [ranked("Q1028181", "normal"), ranked("Q82955", "preferred")],
+      P170: [ranked("Q1", "deprecated"), ranked("Q296", "normal")],
+    };
+    expect(isArtist({ id: "Q2", claims })).toBe(true);
+    expect(creators({ id: "Q2", claims })).toEqual(["Q296"]);
+  });
+
+  it("never reads a rejected statement and takes the preferred one as the fact", () => {
+    const item = (id: string, rank = "normal") => ({
+      rank,
+      mainsnak: { snaktype: "value", datavalue: { value: { id } } },
+    });
+    const born = (year: number, rank = "normal") => ({
+      rank,
+      mainsnak: { snaktype: "value", datavalue: { value: { time: `+${year}-01-01T00:00:00Z`, precision: 11 } } },
+    });
+    const unknown = { rank: "normal", mainsnak: { snaktype: "somevalue" } };
+    const painting = (...P170: NonNullable<WikidataEntity["claims"]>[string]) => ({ id: "Q1", claims: { P170 } });
+    expect(creators(painting(unknown, item("Q5598", "deprecated")))).toEqual([]);
+    expect(creators(painting(item("Q9342", "deprecated"), item("Q47551")))).toEqual(["Q47551"]);
+    expect(creators(painting(item("Q9342"), item("Q47551", "preferred")))).toEqual(["Q47551"]);
+    expect(lifespan({ id: "Q1", claims: { P569: [born(1598), born(1597, "preferred")] } }).birth).toBe(1597);
+
+    // A preferred occupation doesn't make a person's other ones untrue.
+    const sculptor = item("Q1281618", "preferred");
+    expect(isArtist({ id: "Q1", claims: { P106: [sculptor, item("Q1028181")] } })).toBe(true);
+    expect(isArtist({ id: "Q1", claims: { P106: [sculptor, item("Q1028181", "deprecated")] } })).toBe(false);
   });
 
   it("returns every requested entity across batches and propagates later failures", async () => {
@@ -183,7 +245,7 @@ describe("Wikidata client", () => {
     });
   });
 
-  it.each(["timeout", "body_timeout", "size", "fetch_failed", "untyped_size"])(
+  it.each(["timeout", "body_timeout", "size", "fetch_failed", "untyped_size", "api_error"])(
     "reports a bounded %s reason without request or error content",
     async (failure) => {
       const reason = failure === "body_timeout" ? "timeout" : failure === "untyped_size" ? "fetch_failed" : failure;
@@ -205,6 +267,7 @@ describe("Wikidata client", () => {
             }),
           );
         }
+        if (failure === "api_error") return jsonResponse({ error: { code: "ratelimited", info: "private_error" } });
         if (failure === "untyped_size") throw new Error("Response too large");
         if (failure === "timeout") {
           return new Promise<Response>((_, reject) => {

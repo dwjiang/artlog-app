@@ -39,8 +39,6 @@ import { VisitCard } from "./visit-card";
 import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 
-// Suggestions sit above the Friends feed only until there are enough friends for the feed to carry the screen.
-const STRIP_FRIEND_LIMIT = 5;
 const FIRST_FEED_PAGE = 4;
 const feedPage = (result: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => result;
 const visitId = (visit: SharedVisit) => visit.postId;
@@ -107,7 +105,10 @@ export function HomeScreen() {
   const router = useRouter();
   const requests = useSocialQuery(api.profiles.requests, canBrowseFriends ? {} : "skip", session.key).data?.length ?? 0;
   const unseen = use(UnseenNotificationCount);
-  const suggestions = useSuggestions(session);
+  // An empty Friends feed offers people to add whatever the number of friends. A refresh keeps `first`, and so them.
+  const suggestions = useSuggestions(session, {
+    needed: friendsFeed.first !== undefined && friendsFeed.items.length === 0,
+  });
   const suggestionActions = {
     session,
     onDismiss: suggestions.dismiss,
@@ -115,11 +116,7 @@ export function HomeScreen() {
     seeAll: () => router.push("/people"),
   };
   const showStrip =
-    tab === "friends"
-    && friendsFeed.items.length > 0
-    && suggestions.friendCount !== undefined
-    && suggestions.friendCount < STRIP_FRIEND_LIMIT
-    && suggestions.people.length > 0;
+    tab === "friends" && friendsFeed.items.length > 0 && suggestions.fewFriends && suggestions.people.length > 0;
   const items = canBrowse ? feed.items : [];
   const opening = canBrowse ? loadingFirstPage(feed, items.length) : session.status === "loading";
   const list = useRef<FlatList<SharedVisit>>(null);

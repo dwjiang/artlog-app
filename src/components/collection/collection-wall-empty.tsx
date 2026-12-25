@@ -26,7 +26,8 @@ export function CollectionWallEmpty({
   wallpaper: Wallpaper;
 }) {
   const { height, fontScale } = useWindowDimensions();
-  const icon = hasSavedArt ? "plus" : "camera.viewfinder";
+  const icon = loadRequired ? "arrow.clockwise" : hasSavedArt ? "plus" : "camera.viewfinder";
+  const wall = <Text style={styles.highlight}>wall</Text>;
 
   return (
     <View style={styles.content}>
@@ -71,17 +72,23 @@ export function CollectionWallEmpty({
         )}
       </View>
       <View style={styles.card}>
-        <Text accessibilityRole="header" variant="display" style={[styles.title, { maxWidth: 240 * fontScale }]}>
-          No artworks on your <Text style={styles.highlight}>wall</Text> yet.
+        <Text
+          accessibilityRole="header"
+          variant="display"
+          style={[styles.title, { maxWidth: 240 * fontScale, marginBottom: loadRequired ? 15 : 9 }]}
+        >
+          {loadRequired ? <>Your {wall} hasn’t loaded yet.</> : <>No artworks on your {wall} yet.</>}
         </Text>
-        <Text themeColor="textSecondary" style={[styles.detail, { maxWidth: 170 * fontScale }]}>
-          {hasSavedArt
-            ? `Choose saved artworks for your ${signedIn ? "public wall" : "wall"}.`
-            : "Scan an artwork to add it to your collection."}
-        </Text>
+        {!loadRequired && (
+          <Text themeColor="textSecondary" style={[styles.detail, { maxWidth: 170 * fontScale }]}>
+            {hasSavedArt
+              ? `Choose saved artworks for your ${signedIn ? "public wall" : "wall"}.`
+              : "Scan an artwork to add it to your collection."}
+          </Text>
+        )}
         <GalleryButton
           label={loadRequired ? "Load Wall" : hasSavedArt ? "Choose Artworks" : "Scan Artwork"}
-          icon={loadRequired ? "arrow.clockwise" : icon}
+          icon={icon}
           variant="filled"
           fullWidth
           minHeight={48}
@@ -128,5 +135,5 @@ const styles = StyleSheet.create({
   card: { ...GroupedPanel, alignItems: "center", padding: 22 },
   title: { textAlign: "center", fontSize: 29, lineHeight: 33 },
   highlight: { backgroundColor: Gallery.pastels.blue.ground },
-  detail: { textAlign: "center", fontSize: 15, lineHeight: 21, marginTop: 9, marginBottom: 15 },
+  detail: { textAlign: "center", fontSize: 15, lineHeight: 21, marginBottom: 15 },
 });

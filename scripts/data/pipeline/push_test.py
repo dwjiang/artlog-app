@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from pipeline.convex_writer import UploadError
 from pipeline.features import file_hash, read_jsonl, write_jsonl
 from pipeline.model_version import EMBEDDING_DIM
 from pipeline.push import (
@@ -15,6 +16,7 @@ from pipeline.push import (
     run,
     sample_indices,
     select_objects,
+    verify_sample,
 )
 from pipeline.sources.fetch import write_json
 
@@ -27,12 +29,18 @@ class Writer:
         self.values = {stage: {} for stage in STAGES}
         self.readbacks = []
         self.after_commit = False
+        self.museums = {"museum:1", "museum:2", "museum:3"}
 
     def query(self, name, args=None):
         if name == "vectorSync:status":
             return {"ready": True, "failed": False}
         if name == "ingest:counts":
-            return {"museums": 1, **{s: len(self.stored[s]) for s in STAGES[:-1]}}
+            return {
+                "museums": len(self.museums),
+                **{s: len(self.stored[s]) for s in STAGES[:-1]},
+            }
+        if name == "ingest:exportVenues":
+            return {"page": [{"key": key} for key in sorted(self.museums)], "isDone": True}
         if name == "ingest:countExisting":
             return sum(
                 json.dumps(row, sort_keys=True) in self.stored[args["table"]]
@@ -252,7 +260,7 @@ def test_order_batches_metadata_without_vectors_and_multiview(merged_corpus):
     assert max(len(rows) for stage, rows in writer.calls if stage == "vectors") == 100
     assert result["countsMatch"]
     assert result["actual"] == {
-        "museums": 1,
+        "museums": 3,
         "artworks": 1002,
         "objects": 1003,
         "placements": 1002,
@@ -295,6 +303,30 @@ def test_existing_rows_are_accounted_for_before_mutations(merged_corpus):
     assert report["expected"] == writer.query("ingest:counts")
 
 
+def test_app_activity_during_an_import_passes_its_audit_but_a_lost_row_does_not(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    original = writer.action
+
+    def action(name, args):
+        if name == "ingest:upsertVectors":
+            writer.museums.add("museum:confirmed-in-the-app")
+            writer.stored["artworks"].add("artwork contributed in the app")
+        return original(name, args)
+
+    writer.action = action
+    for _ in ("import", "resume"):
+        report = push(directory, writer)
+        assert not report["countsMatch"]
+        assert report["missingRows"] == {}
+
+    writer.stored["placements"].pop()
+    with pytest.raises(RuntimeError, match="Import audit failed"):
+        push(directory, writer)
+    report = json.loads((directory / "push.report.json").read_text())
+    assert report["missingRows"] == {"placements": 1}
+
+
 def test_changed_inputs_or_destination_cannot_reuse_checkpoint(merged_corpus):
     directory = merged_corpus()
     writer = Writer()
@@ -330,14 +362,17 @@ def test_rights_gate_runs_before_any_write(merged_corpus):
         Corpus(directory)
 
 
-def test_size_error_halves_persisted_batch_and_stops(merged_corpus):
+@pytest.mark.parametrize(
+    "error", [RuntimeError("BadJsonBody: length limit exceeded"), UploadError(413)]
+)
+def test_size_error_halves_persisted_batch_and_stops(merged_corpus, error):
     directory = merged_corpus()
     writer = Writer()
     original = writer.action
 
     def action(name, args):
         if name == "ingest:upsertVectors":
-            raise RuntimeError("BadJsonBody: length limit exceeded")
+            raise error
         return original(name, args)
 
     writer.action = action
@@ -445,6 +480,28 @@ def test_readback_samples_each_source_and_does_not_repeat_on_resume(merged_corpu
         verify_fraction=1,
     )
     assert full["readback"]["stages"]["vectors"]["checked"] == len(corpus.rows["vectors"])
+
+
+def test_readback_accepts_only_the_title_convex_keeps_over_an_item_id(merged_corpus):
+    directory = merged_corpus()
+    path = directory / "artworks.jsonl"
+    path.write_text(path.read_text().replace("Painting 0", "Q100055151"))
+    stats = json.loads((directory / "stats.json").read_text())
+    stats["files"]["artworks.jsonl"] = file_hash(path)
+    write_json(directory / "stats.json", stats)
+    corpus = Corpus(directory)
+    writer = Writer()
+    push(directory, writer)
+    stored = writer.values["artworks"]
+    named, retitled = ('{"key": "art:1"}', '{"key": "art:0"}')
+    stored[retitled] = {**stored[retitled], "title": "Retrato"}
+    assert verify_sample(corpus, writer, 1)["matches"]
+
+    stored[retitled] = {**stored[retitled], "artist": "Someone else"}
+    stored[named] = {**stored[named], "title": "Retrato"}
+    report = verify_sample(corpus, writer, 1)
+    assert not report["matches"]
+    assert report["stages"]["artworks"]["mismatches"] == [{"key": "art:0"}, {"key": "art:1"}]
 
 
 @pytest.mark.parametrize("stage", STAGES)
@@ -567,6 +624,17 @@ def test_preflight_resume_refuses_changed_baseline_before_any_write(merged_corpu
     with pytest.raises(ValueError, match="baseline changed"):
         push(directory, writer)
     assert writer.calls == []
+
+
+def test_missing_museums_are_named_before_any_write_and_the_push_resumes_once_seeded(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    writer.museums.remove("museum:1")
+    with pytest.raises(ValueError, match="museum:1"):
+        push(directory, writer)
+    assert writer.calls == []
+    writer.museums.add("museum:1")
+    assert push(directory, writer)["countsMatch"]
 
 
 def test_additions_import_after_checking_the_imported_rows_they_point_at(delta_package, tmp_path):

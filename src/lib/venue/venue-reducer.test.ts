@@ -207,6 +207,23 @@ describe("resolving a fix", () => {
     });
   });
 
+  it("moves the pick with its visit corrected away from the museum, so coming back resolves the right one", () => {
+    const picked = { kind: "seeded" as const, venueId: "id-Met" as Id<"museums">, name: "Met" };
+    const corrected = reduce([
+      { type: "chosen", option: picked, replaces: picked, day: today },
+      { type: "visitStarted", visit: visitAt("Met", fix.at) },
+      { type: "resolved", fix, resolution: { kind: "none" } },
+      { type: "visitStarted", visit: { ...visitAt("Neue", fix.at), localId: "local-Met" } },
+    ]);
+    expect(venueContext(corrected)).toEqual({});
+    const back = venueReducer(corrected, {
+      type: "resolved",
+      fix,
+      resolution: { kind: "choose", options: [candidate("Met", 90), candidate("Neue", 300)] },
+    });
+    expect(venueContext(back)).toEqual({ venueId: "id-Neue", visitLocalId: "local-Met" });
+  });
+
   it("pauses the visit when nothing seeded is nearby: no venue for scans, but the visit stays open", () => {
     const state = reduce([
       { type: "hydrated", at: fix.at, visit: visitAt("Met", fix.at - 1000) },

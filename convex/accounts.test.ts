@@ -524,8 +524,8 @@ it("purges the deleted account’s journal, photos and sync state without extra 
       "accounts:purgeJournal",
       "accounts:purgeRetiredDevice",
       "accounts:advancePurge",
-      "files:discard",
-      "files:deleteRemote",
+      "files:expire",
+      "files:sweep",
     ]),
   );
   expect(
@@ -603,7 +603,10 @@ it("restarts a purge that stopped from its recorded phase once it has stalled fo
       ),
     ).toEqual([]);
     expect(envelopes).toHaveLength(1);
-    expect(JSON.parse(envelopes[0].split("\n")[2]).tags).toMatchObject({ operation: "accounts.resume_purges" });
+    expect(JSON.parse(envelopes[0].split("\n")[2]).tags).toMatchObject({
+      operation: "accounts.resume_purges",
+      error_code: "purge_stalled",
+    });
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

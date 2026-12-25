@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 
+import { reportError } from "@/lib/observability";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import { showErrorToast } from "@/lib/ui/toast";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -25,6 +26,7 @@ export function usePendingLikes<Id extends string>(write: (id: Id, liked: boolea
     write(id, liked).then(
       () => settle(id),
       (cause: unknown) => {
+        reportError(cause, "social.like");
         showErrorToast(socialErrorMessage(cause) ?? "Couldn’t update your like.", () => setLiked(id, liked));
         settle(id);
       },

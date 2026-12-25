@@ -38,6 +38,9 @@ const element = () => (
 
 beforeEach(() => {
   jest.resetAllMocks();
+  // `resetAllMocks` clears the preset stubs the busy spinner's reduced-motion hook relies on.
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
+  jest.spyOn(AccessibilityInfo, "addEventListener").mockReturnValue({ remove: jest.fn() } as never);
   dismissToast();
 });
 
@@ -96,9 +99,6 @@ it("ignores an accept Retry tapped after the screen closes", async () => {
 
 it("shows progress only on the match being applied", async () => {
   const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
-  // `resetAllMocks` clears the preset stubs the busy spinner's reduced-motion hook relies on.
-  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
-  jest.spyOn(AccessibilityInfo, "addEventListener").mockReturnValue({ remove: jest.fn() } as never);
   const other = { ...result.candidates[0], objectId: "other" as Id<"objects">, title: "Haystacks" };
   jest.mocked(identifySavedArtwork).mockResolvedValue({ ...result, candidates: [...result.candidates, other] });
   jest.mocked(acceptSavedRecognition).mockReturnValue(new Promise(() => {}));

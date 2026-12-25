@@ -110,13 +110,22 @@ export function nextWallLayout(pieces: WallPiece[], frame: WallFrame, wallWidth 
   };
 }
 
+/** The clear space under an artwork, down to the next one its label would run into; infinite when none hangs there. */
+export function labelRoom(piece: WallPiece, pieces: WallPiece[], wallWidth: number): number {
+  const { x, y, width, height } = wallPieceBounds(piece, wallWidth);
+  const below = pieces
+    .map((other) => wallPieceBounds(other, wallWidth))
+    .filter((other) => other.y > y && other.x < x + width && other.x + other.width > x);
+  return Math.min(...below.map((other) => other.y)) - (y + height);
+}
+
+/** The server refuses a wall where two artworks share a layer, so layers follow the order of the list. */
+export function layerByOrder(items: WallDraft["items"]): WallDraft["items"] {
+  return items.map((item, layer) => ({ ...item, layout: { ...item.layout, layer } }));
+}
+
 export function removeWallPiece(draft: WallDraft, localId: string): WallDraft {
-  return {
-    ...draft,
-    items: draft.items
-      .filter((item) => item.placementId !== localId)
-      .map((item, layer) => ({ ...item, layout: { ...item.layout, layer } })),
-  };
+  return { ...draft, items: layerByOrder(draft.items.filter((item) => item.placementId !== localId)) };
 }
 
 export function isLightWall(color: string): boolean {

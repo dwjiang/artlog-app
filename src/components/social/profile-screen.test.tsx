@@ -221,7 +221,9 @@ it("draws the profile’s layout as ghosts until the profile arrives", async () 
   const view = await render(<ProfileScreen profileId="friend" />);
   const scroll = scrollViewHolding(screen.getByRole("progressbar", { name: "Opening profile…" }));
   expect(scroll.props.scrollEnabled).toBe(false);
-  expect(scroll.props.contentInsetAdjustmentBehavior).toBe("always");
+  expect(scroll.props.contentInsetAdjustmentBehavior).toBe("automatic");
+  expect(scroll).toHaveStyle({ backgroundColor: Gallery.groupedBackground });
+  expect(scroll.parent).not.toHaveStyle({ backgroundColor: Gallery.groupedBackground });
   for (const loading of ["Opening profile…", "Loading counts", "Loading profile actions…", "Opening wall…"]) {
     expect(screen.getByRole("progressbar", { name: loading })).toBeOnTheScreen();
   }
@@ -233,7 +235,6 @@ it("draws the profile’s layout as ghosts until the profile arrives", async () 
   await view.rerender(<ProfileScreen profileId="friend" />);
   expect(screen.getByRole("header", { name: "Jamie Chen" })).toBeOnTheScreen();
   expect(scroll.props.scrollEnabled).toBe(true);
-  expect(scroll.props.contentInsetAdjustmentBehavior).toBe("automatic");
   expect(screen.getByText("No artworks on this wall yet.")).toBeOnTheScreen();
   expect(screen.queryByRole("progressbar")).toBeNull();
 });

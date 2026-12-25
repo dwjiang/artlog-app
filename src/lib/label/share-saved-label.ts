@@ -6,7 +6,7 @@ import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
 import { listSettings, removeSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner } from "@/lib/account/owner-store";
-import { isTransientError } from "@/lib/network-error";
+import { errorMessage, isTransientError } from "@/lib/network-error";
 import { hasInternetSignal, isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 
@@ -28,8 +28,10 @@ type PendingShare = {
 };
 const key = (owner: string, scanId: string) => `pendingShare:${owner}:${scanId}`;
 const inFlight = new Map<string, Promise<ContributionAttempt>>();
+// The crop's storage or the shared index was only briefly unavailable, so the same share can go through later.
+const SERVER_BUSY = /^(?:Crop upload failed with HTTP (?:429|5\d\d)|contribution_busy)$/;
 
-/** Shares a saved work; a transport failure leaves the share queued for the next flush, other failures wait for the person. */
+/** Shares a saved work; a transport failure or a busy server leaves the share queued for the next flush, other failures wait for the person. */
 export function shareSavedLabel(input: ContributeInput, savedLocalId: string): Promise<ContributionAttempt> {
   const id = key(input.capture.owner, input.scanId);
   const running = inFlight.get(id);
@@ -48,7 +50,7 @@ export function shareSavedLabel(input: ContributeInput, savedLocalId: string): P
       return { result };
     } catch (error) {
       reportError(error, "label.share");
-      if (!isTransientError(error)) await removeSetting(id);
+      if (!isTransientError(error) && !SERVER_BUSY.test(errorMessage(error))) await removeSetting(id);
       return { error: contributionErrorMessage(error) };
     }
   })().finally(() => inFlight.delete(id));

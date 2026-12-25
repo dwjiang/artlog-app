@@ -6,6 +6,8 @@ import { type Coordinate, type VenueCandidate, type VenueResolution } from "./re
 
 /** A fix younger than this is reused instead of asking Core Location again. */
 export const FIX_MAX_AGE_MS = 3 * 60 * 1000;
+/** While the camera is open, a fix this old is renewed, so a scan finds one young enough to reuse. */
+export const FIX_RENEW_AGE_MS = 2 * 60 * 1000;
 
 /** A calendar day in a museum's time zone; visits and hand-picked museums both live by it. */
 export type MuseumDay = Pick<CurrentVisit, "visitedOn" | "timeZone">;
@@ -141,6 +143,16 @@ export function isVisitToday(visit: Pick<CurrentVisit, "visitedOn" | "timeZone">
 
 export function needsFix(state: VenueState, now: number): boolean {
   return state.fix === undefined || now - state.fix.at >= FIX_MAX_AGE_MS;
+}
+
+/**
+ * Whether the open camera should renew the fix. Only at a museum that scans take from location: undecided, turned down,
+ * picked by hand or away from museums, the phone is not located until a scan needs it.
+ */
+export function renewalDue(state: VenueState, now: number): boolean {
+  if (state.status !== "resolved" || !state.fix) return false;
+  if (state.venue?.manual && isVisitToday(state.venue.manual, now)) return false;
+  return now - state.fix.at >= FIX_RENEW_AGE_MS;
 }
 
 /**
@@ -310,12 +322,18 @@ export function venueReducer(state: VenueState, event: VenueEvent): VenueState {
       };
     }
     case "visitStarted": {
-      const tookOver = event.visit.localId !== state.visit?.localId && event.visit.venueId !== state.picked?.venueId;
+      const { visit, venue, picked } = state;
+      const { localId, venueId, venueName } = event.visit;
+      const started = { ...state, visit: event.visit, ended: undefined };
+      if (!picked || picked.venueId === venueId) return started;
+      if (localId !== visit?.localId) return { ...started, picked: undefined };
+      if (picked.venueId !== visit.venueId) return started;
+      // Correcting the open visit's museum also corrects the pick that named it, which would otherwise win every later fix.
       return {
-        ...state,
-        visit: event.visit,
-        ended: undefined,
-        picked: tookOver ? undefined : state.picked,
+        ...started,
+        picked: { ...picked, venueId },
+        venue:
+          venue?.venueId === visit.venueId ? { kind: "seeded", venueId, name: venueName, manual: venue.manual } : venue,
       };
     }
     case "visitEnded": {

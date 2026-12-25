@@ -153,7 +153,7 @@ def test_on_view_feeds_alias_imported_objects_and_report_rows_they_could_not_pla
         [row("NG1"), row("NG2", on_view=False), row("NG3")],
         minimum_on_view=1,
     )
-    imported = Imported(
+    base = [
         {
             "key": f"wikidata:Q{n}",
             "artworkKey": f"wikidata:Q{n}",
@@ -161,14 +161,14 @@ def test_on_view_feeds_alias_imported_objects_and_report_rows_they_could_not_pla
             "accession": f"NG{n}",
         }
         for n in (1, 2)
-    )
+    ]
     stats = build(
         ["ng"],
         out=tmp_path / "out",
         dumps=tmp_path / "dumps",
         owners=OwnerMap({ng.OWNER_KEY}),
         user_agent="test",
-        imported=imported,
+        imported=Imported(base),
     )
     objects = [
         json.loads(line) for line in (tmp_path / "out/objects.jsonl").read_text().splitlines()
@@ -186,6 +186,17 @@ def test_on_view_feeds_alias_imported_objects_and_report_rows_they_could_not_pla
     ]
     assert stats["sources"]["ng"]["unmatched"] == 1
     assert stats["coverage"]["ng"]["onView"] == 2
+    earlier_package = [{**obj, "mergedIntoKey": obj["aliasOf"]} for obj in objects]
+    stacked = build(
+        ["ng"],
+        out=tmp_path / "stacked",
+        dumps=tmp_path / "dumps",
+        owners=OwnerMap({ng.OWNER_KEY}),
+        user_agent="test",
+        existing=frozenset(row["key"] for row in base + earlier_package),
+        imported=Imported(base + earlier_package),
+    )
+    assert stacked["sources"]["ng"] == {"existing": 2, "unmatched": 1, "rights": {}}
     with pytest.raises(ValueError, match="imported corpus"):
         build(
             ["ng"],

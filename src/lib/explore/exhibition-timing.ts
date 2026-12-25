@@ -36,6 +36,17 @@ export function shortDate(date: string): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(Date.parse(date));
 }
 
+const fullDate = (date: string) => `${shortDate(date)}, ${date.slice(0, 4)}`;
+
+/** Whether two calendar dates are so far apart that one without its year, like "Jan 2", reads as a closer day. */
+export function isYearApart(a: string, b: string): boolean {
+  const [from, to] = a < b ? [a, b] : [b, a];
+  return to >= `${Number(from.slice(0, 4)) + 1}${from.slice(4)}`;
+}
+
+/** "Oct 17", or "Oct 17, 2028" when that is a year or more from the date it is read against. */
+const dateFrom = (reference: string, date: string) => (isYearApart(reference, date) ? fullDate(date) : shortDate(date));
+
 export function isUpcoming(exhibition: Exhibition, today: string): boolean {
   return exhibition.startsOn !== undefined && exhibition.startsOn > today;
 }
@@ -56,20 +67,20 @@ export const isJustOpened = (exhibition: Exhibition, today: string) =>
   && days(exhibition.startsOn, today) <= JUST_OPENED_DAYS;
 
 /** "Oct 1 – Dec 11, 2026", or "Through Dec 11, 2026" for a show listed only with its closing date. */
-export function exhibitionDates(exhibition: Exhibition): string {
-  const year = exhibition.endsOn.slice(0, 4);
-  return exhibition.startsOn
-    ? `${shortDate(exhibition.startsOn)} – ${shortDate(exhibition.endsOn)}, ${year}`
-    : `Through ${shortDate(exhibition.endsOn)}, ${year}`;
+export function exhibitionDates({ startsOn, endsOn }: Exhibition): string {
+  return startsOn ? `${dateFrom(endsOn, startsOn)} – ${fullDate(endsOn)}` : `Through ${fullDate(endsOn)}`;
 }
 
 export function exhibitionStatus(exhibition: Exhibition, today: string): ExhibitionStatus {
   const { startsOn } = exhibition;
   if (startsOn && startsOn > today) {
-    return { tone: "accent", label: days(today, startsOn) === 1 ? "Opens tomorrow" : `Opens ${shortDate(startsOn)}` };
+    return {
+      tone: "accent",
+      label: days(today, startsOn) === 1 ? "Opens tomorrow" : `Opens ${dateFrom(today, startsOn)}`,
+    };
   }
   const left = days(today, exhibition.endsOn);
-  if (left < 0) return { tone: "muted", label: `Closed ${shortDate(exhibition.endsOn)}` };
+  if (left < 0) return { tone: "muted", label: `Closed ${dateFrom(today, exhibition.endsOn)}` };
   if (left <= WINDOW_DAYS) {
     const label =
       left === 0
@@ -82,7 +93,7 @@ export function exhibitionStatus(exhibition: Exhibition, today: string): Exhibit
     return { tone: "warning", label };
   }
   if (isJustOpened(exhibition, today)) return { tone: "muted", label: "Just opened" };
-  return { tone: "muted", label: `Until ${shortDate(exhibition.endsOn)}` };
+  return { tone: "muted", label: `Until ${dateFrom(today, exhibition.endsOn)}` };
 }
 
 export function exhibitionsByTiming(exhibitions: Exhibition[], timing: ExhibitionTiming, today: string): Exhibition[] {

@@ -416,6 +416,40 @@ await test("normalizes an HTML-split four-digit year in both captured quote bind
   );
 });
 
+await test("rejoins a year split by markup wherever a date prints it", () => {
+  for (const [dateText, startDate, endDate, country] of [
+    ["September 18, 202\n6 – January 3rd, 202\n7", "2026-09-18", "2027-01-03", "US"],
+    ["December 1–12, 202\n6", "2026-12-01", "2026-12-12", "US"],
+    ["du 5 février 202\n7 au 1er août 202\n7", "2027-02-05", "2027-08-01", "FR"],
+    ["del 5 de octubre de 202\n6 al 4 de enero de 202\n7", "2026-10-05", "2027-01-04", "ES"],
+    ["9 мая 202\n7 – 1 июня 202\n7", "2027-05-09", "2027-06-01", "RU"],
+    ["1. 10. 202\n6 – 3.1.202\n7", "2026-10-01", "2027-01-03", "DE"],
+    ["2026年12月1日〜202\n7年1月10日", "2026-12-01", "2027-01-10", "JP"],
+    ["2026-12-01 – 202\n7-01-10", "2026-12-01", "2027-01-10", "US"],
+  ] as const) {
+    const result = validate(
+      { startDate, endDate, dateText, dateEvidence: dateText },
+      { museum: { ...museum, country } },
+    );
+    assert.equal(result.accepted.length, 1, dateText);
+  }
+});
+
+await test("keeps a three-digit room or title number apart from the one-digit day after it", () => {
+  for (const [titleEvidence, dateText, startDate, endDate] of [
+    ["A View of the Bay\nGallery 101", "3 March 2027 – 5 May 2027", "2027-03-03", "2027-05-05"],
+    ["A View of the Bay\nRaum 101", "1.10.2026 – 3.1.2027", "2026-10-01", "2027-01-03"],
+    ["A View of the Bay\nSalle 101", "3 au 15 mars 2027", "2027-03-03", "2027-03-15"],
+    ["A View of the Bay 150", "5 October 2026 – 3 January 2027", "2026-10-05", "2027-01-03"],
+  ] as const) {
+    const result = validate(
+      { titleEvidence, startDate, endDate, dateText, dateEvidence: dateText },
+      { museum: { ...museum, country: "DE" } },
+    );
+    assert.equal(result.accepted.length, 1, `${titleEvidence} / ${dateText}`);
+  }
+});
+
 await test("subtracts de Saisset's explicit academic closure rather than bridging its gap", () => {
   const dateText = "September 22–December 11, 2026 (Closed November 21–30 for academic break)";
   for (const [startDate, endDate] of [
@@ -461,6 +495,113 @@ await test("rejects ambiguous, invalid and out-of-bounds closure dates", () => {
       }).rejected[0]?.reasons.includes("dates_not_supported"),
       dateText,
     );
+  }
+});
+
+await test("does not take a title that says closed for a closure", () => {
+  const dateText = "September 22–December 11, 2026";
+  for (const title of ["Behind Closed Doors", "Closed Circuit", "Closure"]) {
+    const show = { title, titleEvidence: title, startDate: "2026-09-22", dateText };
+    assert.equal(validate({ ...show, endDate: "2026-12-11", dateEvidence: dateText }).accepted.length, 1, title);
+    const withClosure = { ...show, dateEvidence: `${dateText} (Closed November 21–30 for academic break)` };
+    assert.equal(validate({ ...withClosure, endDate: "2026-11-20" }).accepted.length, 1, title);
+    assert.ok(
+      validate({ ...withClosure, endDate: "2026-12-11" }).rejected[0]?.reasons.includes("dates_not_supported"),
+      title,
+    );
+  }
+});
+
+await test("reads a show's dates beside its museum's weekly closing days", () => {
+  const dates = "September 12, 2026 – January 3, 2027";
+  for (const dateText of [
+    `${dates}, closed Mondays`,
+    `${dates} (Closed Mondays)`,
+    `${dates} (closed on Mon. and Tue.)`,
+    `${dates}, closed every Monday`,
+    `${dates} (closed Thurs.)`,
+    `${dates} (closed Mon–Wed)`,
+    `${dates}, closed Mondays, 10am–5pm`,
+    `${dates} (Closed Mondays, open Tue–Sun 10:00–17:00)`,
+    `${dates} (Closed Mondays and public holidays)`,
+    `Closed Mondays\n${dates}`,
+    `Gallery 101\nClosed Mondays\nSaturday, ${dates}`,
+    `closed Mondays and Tuesdays, ${dates}`,
+    `Closed Mondays, ${dates} (closed Tuesdays)`,
+  ]) {
+    assert.equal(validate({ dateText, dateEvidence: dateText }).accepted.length, 1, dateText);
+  }
+});
+
+await test("does not take a bare closed for a closure of the show", () => {
+  const dates = "September 12, 2026 – January 3, 2027";
+  for (const dateText of [
+    `${dates} (Mondays closed)`,
+    `${dates}, Mondays closed`,
+    `${dates}\nMondays closed. Free admission.`,
+    `${dates}, Mondays closed, open Tuesday to Sunday`,
+    `${dates}\nTuesday–Sunday 10am–5pm, Monday closed`,
+    `${dates}, Monday: closed`,
+    `${dates}. Monday: Closed`,
+    `${dates}\nMon: Closed; Tue–Sun: 10am–5pm`,
+    `${dates}\nMonday: Closed\nTuesday–Sunday: 10am–5pm`,
+    `${dates}\nWednesday 10am–5pm\nMonday Closed`,
+    `Mondays closed; ${dates}`,
+    `${dates}. Open daily except when the museum is closed.`,
+    `${dates}. Café temporarily closed.`,
+  ]) {
+    assert.equal(validate({ dateText, dateEvidence: dateText }).accepted.length, 1, dateText);
+  }
+});
+
+await test("still subtracts or rejects a dated closure named with a weekday", () => {
+  const dates = "September 22–December 11, 2026";
+  for (const [dateText, startDate, endDate, accepted] of [
+    [`${dates} (Closed Mondays and November 21–30)`, "2026-09-22", "2026-11-20", 1],
+    [`${dates} (Closed Mondays and November 21–30)`, "2026-09-22", "2026-12-11", 0],
+    [`${dates} (Closed Mondays) (Closed November 21–30)`, "2026-12-01", "2026-12-11", 1],
+    [`${dates} (Closed Saturday, November 21 – Monday, November 30)`, "2026-09-22", "2026-12-11", 0],
+    [`${dates} (closed Monday 23 – Sunday 29)`, "2026-09-22", "2026-12-11", 0],
+    ["Closed Tuesday, September 22 – Friday, December 11, 2026", "2026-09-22", "2026-12-11", 0],
+    ["Closed Mondays and September 22 – December 11, 2026", "2026-09-22", "2026-12-11", 0],
+    [`Closed Mondays, November 21–30, 2026; ${dates}`, "2026-09-22", "2026-12-11", 0],
+    ["Opens September 22, 2026. Closed Mondays, November 21–30, 2026", "2026-11-21", "2026-11-30", 0],
+  ] as const) {
+    const result = validate({ startDate, endDate, dateText, dateEvidence: dateText });
+    assert.equal(result.accepted.length, accepted, `${dateText} as ${startDate} to ${endDate}`);
+  }
+});
+
+await test("still subtracts or rejects a break printed beside weekly closing days", () => {
+  const dates = "September 22–December 11, 2026";
+  const accepts = (dateText: string, startDate: string, endDate: string) =>
+    validate({ startDate, endDate, dateText, dateEvidence: dateText }).accepted.length === 1;
+  for (const dateText of [
+    `Closed Mondays\n${dates} (Closed November 21–30 for academic break)`,
+    `Closed Mondays, ${dates} (Closed November 21–30)`,
+    `Closed Mondays, ${dates}, closed November 21–30`,
+    `${dates}, closed Mondays (closed November 21–30)`,
+    `${dates}, closed Mondays and closed November 21–30`,
+    `${dates}, closed Mondays, closed – November 21–30`,
+    `Mondays closed, ${dates} (Closed November 21–30)`,
+    `${dates} (Closed November 21–30), Mondays closed`,
+  ]) {
+    assert.ok(accepts(dateText, "2026-09-22", "2026-11-20"), dateText);
+    assert.ok(accepts(dateText, "2026-12-01", "2026-12-11"), dateText);
+    assert.ok(!accepts(dateText, "2026-09-22", "2026-12-11"), dateText);
+  }
+  for (const dateText of [
+    `Closed Mondays, ${dates} (closed November 21)`,
+    `Closed Mondays, ${dates} (temporarily closed)`,
+    `Closed Mondays, ${dates} (closed until further notice)`,
+    `${dates}, closed Mondays (temporarily closed until further notice)`,
+    `${dates}, closed Mondays (temporarily closed)`,
+    `${dates} (temporarily closed)`,
+    `${dates}, temporarily closed, reopening soon`,
+    `${dates}\nTemporarily closed`,
+    `${dates}, Mondays closed (temporarily closed)`,
+  ]) {
+    assert.ok(!accepts(dateText, "2026-09-22", "2026-12-11"), dateText);
   }
 });
 

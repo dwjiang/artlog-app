@@ -1,21 +1,27 @@
-import type { ReactNode } from "react";
 import { StyleSheet } from "react-native";
 
 import { GlassSurface } from "@/components/glass-surface";
 import { ThemedText } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
+import { useAnnouncement } from "@/lib/ui/announce";
 
-/** A caption legible over any scene: bold white text on a scrim capsule. */
-export function OverlayCaption({ children, hint }: { children: ReactNode; hint?: string }) {
+/** A caption legible over any scene: bold white text on a scrim capsule. It is announced unless `quiet`. */
+export function OverlayCaption({
+  children,
+  hint,
+  quiet = false,
+}: {
+  children: string;
+  hint?: string;
+  quiet?: boolean;
+}) {
+  useAnnouncement(quiet ? undefined : children);
+  useAnnouncement(quiet ? undefined : hint);
   return (
     <GlassSurface style={styles.caption}>
-      {typeof children === "string" ? (
-        <ThemedText type="smallBold" themeColor="overlayText" style={styles.captionText}>
-          {children}
-        </ThemedText>
-      ) : (
-        children
-      )}
+      <ThemedText type="smallBold" themeColor="overlayText" style={styles.captionText}>
+        {children}
+      </ThemedText>
       {hint && (
         <ThemedText type="small" themeColor="overlayText" style={styles.captionText}>
           {hint}

@@ -4,12 +4,12 @@ import {
   type ContentBounds,
   MAX_CANDIDATES,
   mergeCropScores,
-  runPipeline,
+  pipelineSteps,
   selectCropCandidates,
 } from "../../convex/lib/identifyPipeline";
 import model from "../model/model-version.json";
 import { decodeOrbFeatures } from "../orb/features";
-import type { MuseumEntry, OfflineResult } from "./types";
+import type { MuseumEntry, OfflineResult, RankedEntry } from "./types";
 
 type ResultCandidate = NonNullable<OfflineResult["best"]>;
 
@@ -19,28 +19,32 @@ export function similarity(a: number[], b: number[]): number {
   let aa = 0;
   let bb = 0;
   for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    aa += a[i] ** 2;
-    bb += b[i] ** 2;
+    const x = a[i];
+    const y = b[i];
+    // Not `** 2`: Hermes makes that a function call, which costs more than the rest of this loop.
+    dot += x * y;
+    aa += x * x;
+    bb += y * y;
   }
   return aa && bb ? dot / Math.sqrt(aa * bb) : -1;
 }
 /** Scores each entry by the closest of the scan's crops, whose vectors these are. */
-export function rankEntries(vectors: number[][], entries: MuseumEntry[], previous: MuseumEntry[] = []): MuseumEntry[] {
+export function rankEntries<T extends RankedEntry>(vectors: number[][], entries: T[], previous: T[] = []): T[] {
   const matches = new Map(previous.map((entry) => [entry.candidate.object._id, entry]));
   for (const entry of entries) {
     const scores = vectors.map((vector) =>
       Math.max(...entry.vectors.map((reference) => similarity(vector, reference))),
     );
     const id = entry.candidate.object._id;
-    const current = matches.get(id)?.candidate;
-    const ranked = mergeCropScores(scores, current?.cropScores);
-    const candidate = current && current.similarity >= ranked.similarity ? current : entry.candidate;
-    matches.set(id, { vectors: [], candidate: { ...candidate, ...ranked } });
+    const current = matches.get(id);
+    const ranked = mergeCropScores(scores, current?.candidate.cropScores);
+    const best = current && current.candidate.similarity >= ranked.similarity ? current : entry;
+    matches.set(id, { ...best, vectors: [], candidate: { ...best.candidate, ...ranked } });
   }
   return selectCropCandidates([...matches.values()], MAX_CANDIDATES, (entry) => entry.candidate);
 }
-export function recognizeEntries(
+/** `pause` runs between feature comparisons. Back to back, those of one scan can hold the JS thread for a second. */
+export async function recognizeEntries(
   payload: {
     modelVersion: string;
     contentBounds?: ContentBounds;
@@ -50,9 +54,10 @@ export function recognizeEntries(
     venueId?: Id<"museums">;
   },
   entries: MuseumEntry[],
-): OfflineResult | undefined {
+  pause?: () => Promise<void>,
+): Promise<OfflineResult | undefined> {
   if (payload.modelVersion !== model.modelVersion || entries.length === 0) return;
-  const { decision } = runPipeline({
+  const steps = pipelineSteps({
     contentBounds: payload.contentBounds,
     query: decodeOrbFeatures(payload.descriptors, payload.keypoints),
     alternates: payload.alternates?.map(({ descriptors, keypoints, square }): AlternateCrop => ({
@@ -64,6 +69,12 @@ export function recognizeEntries(
     capturedAt: Date.now(),
     inputSize: model.inputSize,
   });
+  let step = steps.next();
+  while (!step.done) {
+    await pause?.();
+    step = steps.next();
+  }
+  const { decision } = step.value;
   if (decision.outcome !== "confident" || !decision.best) return;
   const display = ({ candidate, probability }: NonNullable<typeof decision.best>): ResultCandidate => ({
     objectId: candidate.object._id,

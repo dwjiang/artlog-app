@@ -176,6 +176,17 @@ it("persists both files before inserting the row with its crop corners and the r
   expect(mockFlush).not.toHaveBeenCalled();
 });
 
+it("deletes the files it moved into Documents when the row cannot be stored", async () => {
+  mockRepo.enqueuePendingScan.mockRejectedValueOnce(new Error("database or disk is full"));
+  await expect(captureStore.enqueue(payload, "queued")).rejects.toThrow("database or disk is full");
+  expect(jest.mocked(jest.requireMock("@/lib/label/crop").removeFile).mock.calls).toEqual([
+    ["file:///documents/photos/cap-1.jpg"],
+    ["file:///documents/crops/cap-1.jpg"],
+    ["file:///documents/crops/cap-1.preview.jpg"],
+  ]);
+  expect(mockFlush).not.toHaveBeenCalled();
+});
+
 it("records identified scans, keeps unsupported versions as failed, and requeues without counting", async () => {
   await captureStore.recordResult("cap-1", {
     scanId,
@@ -388,10 +399,10 @@ it("stops a queued label on a reading that would fail the same way again", async
   for (const code of ["nothing_read", "label_flagged"]) {
     expect(flushDeps.isFinalLabelError?.(await failure(new LabelFlowError(code)))).toBe(true);
   }
-  const rejected = new LabelFlowError("qr_host_not_allowed", {
-    cause: new ConvexError({ code: "qr_host_not_allowed" }),
-  });
-  expect(flushDeps.isFinalLabelError?.(await failure(rejected))).toBe(true);
+  for (const code of ["qr_host_not_allowed", "qr_no_artwork"]) {
+    const rejected = new LabelFlowError(code, { cause: new ConvexError({ code }) });
+    expect(flushDeps.isFinalLabelError?.(await failure(rejected))).toBe(true);
+  }
   for (const code of ["model_error", "feature_off", "scan_restarted"]) {
     const error = new LabelFlowError(code, { cause: new ConvexError({ code }) });
     expect(flushDeps.isFinalLabelError?.(await failure(error))).toBe(false);

@@ -19,12 +19,14 @@ const mockDeleting = jest.fn();
 /** Holds up a copy while it is made or moved into the shared folder. */
 const mockSaving = jest.fn();
 const mockMoving = jest.fn();
+const mockReportError = jest.fn();
 let mockOwner = "one";
 const mockConstants = { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "40" } } };
 const mockHash = (value: string) => createHash("sha256").update(value).digest("hex");
 const mockStore = (uri: string, text: string) => mockDisk.set(uri, { text, modified: ++mockClock });
 
 jest.mock("@/lib/account/owner-store", () => ({ getLocalOwner: () => mockOwner }));
+jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("expo-constants", () => ({ __esModule: true, default: mockConstants }));
 jest.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA-256" },
@@ -86,6 +88,9 @@ jest.mock("expo-file-system", () => {
       const file = mockDisk.get(this.uri);
       if (!file) throw new Error("No such file");
       return file.text;
+    }
+    bytesSync() {
+      return new TextEncoder().encode(this.textSync());
     }
     writeSync(text: string) {
       if (mockFull.has(this.name)) throw new Error("No space left on device");
@@ -209,7 +214,7 @@ it("reads and writes nothing for an unchanged collection, on a return to the app
   mockStore("documents/lilies.jpg", "the same picture, smaller");
   await app.publish(works);
   expect(mockReload).not.toHaveBeenCalled();
-  expect(await launch().publish(works)).toEqual(works.map((work) => expect.objectContaining(work)));
+  expect(await launch().publish(works)).toEqual({ ready: works.map((work) => expect.objectContaining(work)) });
   expect(mockReload).toHaveBeenCalledTimes(1);
   expect(mockDecoded).not.toHaveBeenCalled();
   expect(mockWritten).not.toHaveBeenCalled();
@@ -397,6 +402,46 @@ it("keeps the thumbnails of an open visit apart from the widget's copies", async
   expect(mockDisk.has(old)).toBe(false);
 });
 
+it("leaves a photo it cannot read out of the visit's thumbnails, and reports one it cannot write", async () => {
+  const { paths } = artwork("lilies", "damaged.jpg", "bridge.jpg", "poppies.jpg", "haystacks.jpg");
+  const { prepareVisitThumbnails } = launch();
+  mockDecoded.mockImplementationOnce(() => {
+    throw new Error("Corrupted image data");
+  });
+  expect(await prepareVisitThumbnails(paths.slice(0, 2))).toHaveLength(1);
+  expect(mockReportError).not.toHaveBeenCalled();
+
+  const full = new Error("No space left on device");
+  mockSaving.mockRejectedValueOnce(full).mockRejectedValueOnce(new Error("No space left on device"));
+  expect(await prepareVisitThumbnails(paths.slice(1))).toHaveLength(1);
+  expect(mockReportError.mock.calls).toEqual([[full, "visit.live-activity.thumbnails", { level: "warning" }]]);
+});
+
+it("leaves a photo it cannot read out of the widget without calling that a failure", async () => {
+  mockDecoded.mockImplementationOnce(() => {
+    throw new Error("Corrupted image data");
+  });
+  const result = await launch().publish([artwork("damaged", "damaged.jpg"), artwork("lilies", "lilies.jpg")]);
+  expect(result).toEqual({ ready: [expect.objectContaining({ id: "lilies" })] });
+});
+
+it.each([
+  ["save", mockSaving],
+  ["move", mockMoving],
+])("shows the other paintings when a full phone cannot %s a copy, and says so until it can", async (_step, write) => {
+  const works = [artwork("lilies", "lilies.jpg"), artwork("bridge", "bridge.jpg")];
+  const full = new Error("No space left on device");
+  write.mockRejectedValueOnce(full).mockResolvedValueOnce(undefined).mockRejectedValueOnce(full);
+  const app = launch();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(await app.publish(works)).toEqual({ ready: [expect.objectContaining({ id: "bridge" })], failure: full });
+    expect(shown().map(({ title }) => title)).toEqual(["bridge"]);
+  }
+
+  expect(await app.publish(works)).toEqual({ ready: works.map((work) => expect.objectContaining(work)) });
+  expect(shown().map(({ title }) => title)).toEqual(["lilies", "bridge"]);
+});
+
 it("recovers from a full phone", async () => {
   const works = [artwork("lilies", "lilies.jpg")];
   mockFull.add("collection.json");
@@ -411,7 +456,7 @@ it("recovers from a full phone", async () => {
 
   // Without the record, the next launch checks the photos but leaves an identical manifest alone.
   mockFull.add("collection.json");
-  await expect(launch().publish(works)).resolves.toHaveLength(1);
+  await expect(launch().publish(works)).resolves.toMatchObject({ ready: [{ id: "lilies" }] });
 
   // The record goes even when the widget cannot be emptied for the next account.
   mockFull.delete("published.json");

@@ -98,7 +98,9 @@ it("renders accessible square placeholders for absent and broken images and reco
     height: 100,
   });
   await view.rerender(<DisplayMedia media={catalog} label="Saved title" width={100} />);
-  await fireEvent(screen.getByRole("image"), "error", { error: "Unavailable" });
+  await fireEvent(screen.getByRole("image"), "error", {
+    error: "Download marked as failed because of invalid response status code 404",
+  });
   expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
   await view.rerender(
     <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" width={100} />,

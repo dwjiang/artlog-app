@@ -89,7 +89,13 @@ export function ShareArtworkTile({
           selected={included}
           badge={<Text style={styles.badgeText}>{included ? position + 1 : ""}</Text>}
         >
-          <SavedWorkImage contain={included} path={path} title={title} style={{ width: size, height: size }} />
+          <SavedWorkImage
+            thumbnail
+            contain={included}
+            path={path}
+            title={title}
+            style={{ width: size, height: size }}
+          />
         </ShareTileImage>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.artist}>{artist || "Artist unknown"}</Text>

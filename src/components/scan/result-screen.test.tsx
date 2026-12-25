@@ -40,6 +40,7 @@ import {
 } from "./result/__fixtures__/scan";
 import { DOCENT_RETRY } from "./result/docent-section";
 import { LABEL_BUTTON } from "./result/save-bar";
+import { RETRY_BUTTON } from "./states/failed-card";
 
 jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/audio/use-cached-narration-duration", () => ({
@@ -57,7 +58,7 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockSign = jest.fn();
 const mockSaveMutation = jest.fn();
 const mockAuth = { isAuthenticated: true };
@@ -128,7 +129,7 @@ jest.mock("expo-router", () => {
       push: mockPush,
       navigate: mockPush,
       replace: mockReplace,
-      dismissAll: mockDismissAll,
+      dismissTo: mockDismissTo,
     }),
     useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect, mockFocusCount]),
     Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
@@ -143,8 +144,7 @@ jest.mock("convex/react", () => ({
 
 /** A save leaves the result for the camera, where a toast confirms it. */
 async function expectReturnedToCamera() {
-  await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-  expect(mockPush).toHaveBeenLastCalledWith("/(tabs)/(scan)/scan");
+  await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
 }
 
 beforeAll(async () => {
@@ -954,7 +954,7 @@ it("waits for the device before querying and shows the unsupported, failed and q
     params: expect.objectContaining({ draftId: "photos/c1.jpg" }),
   });
   expect(screen.queryByText("bad_features")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.getByRole("button", { name: RETRY_BUTTON })).toBeEnabled();
   await view.rerender(result("local-capture-9"));
   expect(await screen.findByText("Waiting for signal")).toBeOnTheScreen();
   await waitFor(() =>
@@ -1102,6 +1102,29 @@ it("offers a retry for a scan the server keeps identifying online, and follows t
   }
 });
 
+it("holds the save during a retry without blaming the details, and follows it only while its result is in front", async () => {
+  const localId = "retried-then-left";
+  await identifiedCapture(localId);
+  results.set("scans:get", failedScan);
+  let settle!: () => void;
+  jest.mocked(retryPendingScan).mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+  const view = await render(result(localId));
+  await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(retryPendingScan).toHaveBeenCalledWith(localId));
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeDisabled();
+  expect(screen.queryByText("Shorten these details to save this work.")).toBeNull();
+  mockFocused = false;
+  await view.rerender(result(localId));
+  await act(async () => settle());
+  expect(mockReplace).not.toHaveBeenCalled();
+  mockFocused = true;
+  await view.rerender(result(localId));
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/result/[scanId]",
+    params: { scanId: `local-${localId}` },
+  });
+});
+
 async function editStalledScan() {
   results.set("scans:get", pendingScan);
   const view = await render(result());
@@ -1185,9 +1208,10 @@ it("explains an invalid scan link without exposing server details and offers a w
   await render(result("invalid-scan"));
   expect(await screen.findByText("This scan link is invalid or no longer available.")).toBeOnTheScreen();
   expect(screen.queryByText(/Request ID|Called by client/)).toBeNull();
+  // The scan's photo is not on this phone, so there is nothing to try again with.
+  expect(screen.queryByRole("button", { name: RETRY_BUTTON })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Scan another artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(mockReplace).not.toHaveBeenCalled();
 });
 

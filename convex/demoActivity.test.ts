@@ -599,7 +599,32 @@ describe("context", () => {
       const closed = (await ctx.db.query("placements").collect()).find((row) => row.objectId === byKey("met:2")._id)!;
       await ctx.db.patch("placements", closed._id, { closedAt: Date.now() });
       await ctx.db.patch("objects", byKey("met:3")._id, { reverted: true });
-      for (const [score, key] of ["met:1", "aic:1", "met:2", "met:3", "met:0", "met:4"].entries()) {
+      // Works the Met keeps in storage are on view only while its exhibition runs.
+      const now = Date.now();
+      for (const [key, from, to] of [
+        ["met:ended", now - 2 * DAY, now - DAY],
+        ["met:upcoming", now + DAY, now + 2 * DAY],
+        ["met:running", now - DAY, now + DAY],
+      ] as const) {
+        const { objectId } = await seedArtworkWithObject(ctx, {
+          object: { key },
+          placement: { venueId: met, onView: false, source: "feed", confidence: 1 },
+        });
+        await ctx.db.insert("placements", {
+          identityStatus: "established",
+          objectId,
+          venueId: met,
+          gallery: "999",
+          onView: true,
+          from,
+          to,
+          source: "checklist",
+          confidence: 0.85,
+        });
+        objects.push((await ctx.db.get("objects", objectId))!);
+      }
+      const ranked = ["met:1", "aic:1", "met:2", "met:3", "met:0", "met:4", "met:ended", "met:upcoming", "met:running"];
+      for (const [score, key] of ranked.entries()) {
         const object = byKey(key);
         await ctx.db.insert("museumPicks", {
           venueId: met,
@@ -638,7 +663,7 @@ describe("context", () => {
     ]);
     expect(
       (await bot.query(api.demoActivity.listVenueArtworks, { venueKey: MET })).artworks.map((row) => row.objectKey),
-    ).toEqual(["met:1", "met:0", "met:4"]);
+    ).toEqual(["met:1", "met:0", "met:4", "met:running"]);
     for (const limit of [0, 51, 1.5]) {
       await expect(bot.query(api.demoActivity.listVenueArtworks, { venueKey: MET, limit })).rejects.toMatchObject({
         data: { code: "invalid_activity" },

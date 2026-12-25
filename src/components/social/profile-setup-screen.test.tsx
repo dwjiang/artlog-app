@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
 import { chooseProfilePhoto, profilePhotoBytes } from "@/lib/social/profile-photo";
+import { LIMITS } from "@/shared/journal/limits";
 
 import { ProfileSetupScreen } from "./profile-setup-screen";
 
@@ -67,7 +68,8 @@ beforeEach(() => {
   mockSuggestion = "alex_morgan";
   mockTaken = new Set();
   mockMine = undefined;
-  mockCreate.mockImplementation(async (input) => input);
+  // The server trims the name it stores.
+  mockCreate.mockImplementation(async (input) => ({ ...input, name: input.name.trim() }));
   mockSavePhoto.mockResolvedValue({});
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///profile.jpg");
   jest.mocked(profilePhotoBytes).mockResolvedValue(new ArrayBuffer(3));
@@ -113,6 +115,16 @@ it("claims the suggested username on the first step, then keeps Apple’s name a
   await fireEvent.press(screen.getByRole("button", { name: "Find friends" }));
   expect(mockDismissTo).toHaveBeenCalledWith("/people");
   expect(mockBack).not.toHaveBeenCalled();
+});
+
+it("still asks about the name and picture when cutting Apple’s long name to the limit leaves a space at its end", async () => {
+  const cut = "A".repeat(LIMITS.name - 1);
+  await render(<ProfileSetupScreen suggestedName={`${cut} Morgan`} />);
+  await screen.findByText("Username available");
+  await continueTo("Your name");
+  expect(screen.getByLabelText("Name")).toHaveDisplayValue(cut);
+  await continueTo("Your picture");
+  expect(mockSavePhoto).not.toHaveBeenCalled();
 });
 
 it("keeps the person on the username step when the name is taken, then saves a typed display name", async () => {

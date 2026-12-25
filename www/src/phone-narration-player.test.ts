@@ -173,6 +173,34 @@ await test("reloads a live narration once hls.js gives up on it", async (t) => {
   assert.equal(players.length, 3);
 });
 
+await test("reloads a live narration the browser plays itself after its request fails", async (t) => {
+  const { audio, phone } = setup(t);
+  t.mock.method(HlsPlayer, "isSupported", () => false);
+  // Each load empties the element once before setting the source.
+  const loads = t.mock.method(audio, "load");
+  const report = { ...narration, src: "narration/playlist?artworkId=a1&render=r1", live: true };
+
+  phone.follow(report);
+  t.mock.timers.tick(2000);
+  assert.equal(loads.mock.callCount(), 1);
+
+  audio.dispatchEvent(new Event("error"));
+  t.mock.timers.tick(2000);
+  assert.equal(loads.mock.callCount(), 2);
+  assert.equal(audio.src, `/demo/api/${report.src}`);
+  audio.readyState = audio.HAVE_METADATA;
+  audio.dispatchEvent(new Event("loadedmetadata"));
+  assert.equal(audio.paused, false);
+  assert.ok(audio.currentTime >= narration.position);
+
+  t.mock.method(globalThis, "fetch", async () => audioResponse());
+  phone.follow(narration);
+  await settle();
+  audio.dispatchEvent(new Event("error"));
+  t.mock.timers.tick(2000);
+  assert.equal(loads.mock.callCount(), 3);
+});
+
 async function playLoaded(t: TestContext, report: typeof narration & { leaseMs?: number }) {
   const { audio, phone } = setup(t);
   const clock = { now: 0 };

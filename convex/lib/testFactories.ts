@@ -186,6 +186,26 @@ export async function seedArtworkWithObject(
   return { artworkId, objectId, vectorId, recordId: searchRecordId(row) };
 }
 
+/** The stored segments of one spoken guide; ninety seconds of speech stream as about 45 of them. */
+export async function seedSpeechSegments(ctx: MutationCtx): Promise<Id<"files">[]> {
+  const ids: Id<"files">[] = [];
+  for (let i = 0; i < 45; i++) {
+    ids.push(
+      await ctx.db.insert("files", {
+        contentType: "audio/mpeg",
+        size: 1,
+        state: "ready",
+        refCount: 0,
+        ownerPhoto: false,
+        contributionCrop: false,
+        publicDownload: true,
+        deleteAttempts: 0,
+      }),
+    );
+  }
+  return ids;
+}
+
 export async function seedScan(
   ctx: MutationCtx,
   overrides: Partial<Omit<Doc<"scans">, "_id" | "_creationTime">> & {

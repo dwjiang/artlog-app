@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { artworkEncounters, artworkPhotos, pendingScans, savedWorks, settings, visits } from "@/db/schema";
@@ -216,6 +216,31 @@ it("accepts a remote visit the server stamped after this device crossed local mi
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("writes nothing for a visit this phone already has, and still takes a changed one", async () => {
+  const remote = {
+    visibility: "public" as const,
+    _id: "remote" as never,
+    _creationTime: 1,
+    owner: { kind: "device" as const, deviceId: "device" as never },
+    localId: first,
+    venueId,
+    venueName: "Museum",
+    visitedOn: "2024-02-29",
+    timeZone: "UTC",
+    updatedAt: 2,
+    updatedBy: "device" as never,
+    changeVersion: 1,
+  };
+  const writes = () => db.get<{ count: number }>(sql`select total_changes() as count`).count;
+  await repo.upsertVisitsFromRemote([remote]);
+  const before = writes();
+  await repo.upsertVisitsFromRemote([remote]);
+  expect(writes()).toBe(before);
+
+  await repo.upsertVisitsFromRemote([{ ...remote, reflection: "Edited elsewhere", updatedAt: 3 }]);
+  expect(await repo.getVisit(first)).toMatchObject({ reflection: "Edited elsewhere", syncedAt: 3 });
 });
 
 it("discards a visit for good, keeping its artworks and photos but not its notes or links", async () => {

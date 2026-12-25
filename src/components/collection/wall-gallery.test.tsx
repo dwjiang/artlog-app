@@ -1,6 +1,6 @@
 import { act, fireEvent, render as renderView, screen } from "@testing-library/react-native";
 import { useState, type ReactElement } from "react";
-import { PixelRatio, StyleSheet } from "react-native";
+import { Dimensions, PixelRatio, StyleSheet } from "react-native";
 import { GestureHandlerRootView, State, type LegacyPanGesture } from "react-native-gesture-handler";
 import {
   createGestureController,
@@ -11,6 +11,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { playLightHaptic } from "@/lib/ui/haptics";
 import { wallPieceBounds, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
+import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
 
 import { WallGallery } from "./wall-gallery";
 
@@ -96,6 +97,34 @@ it("hangs the label under the artwork without scaling its text", async () => {
   expect(transforms.some((operation) => "scale" in operation)).toBe(false);
   expect(transforms.reduce((sum, operation) => sum + Number(operation.translateY ?? 0), 0)).toBeCloseTo(0);
 });
+
+it.each([
+  { text: "standard text", fontScale: 1, artistLines: 1, titleLines: 2 },
+  { text: "the largest label text", fontScale: 3, artistLines: 1, titleLines: 1 },
+  { text: "an artist's name that wraps", fontScale: 1, artistLines: 2, titleLines: 1 },
+  { text: "no artist's name", fontScale: 1, artistLines: 0, titleLines: 2 },
+])(
+  "ends a long title above the artwork hung right below it with $text",
+  async ({ fontScale, artistLines, titleLines }) => {
+    const window = Dimensions.get("window");
+    Dimensions.set({ window: { ...window, fontScale } });
+    const title = "The Boulevard Montmartre on a Winter Morning";
+    const above = { ...piece, artwork: { ...piece.artwork, title } };
+    const { y, height } = wallPieceBounds(above, 390);
+    const below = { ...piece, localId: "below", layout: { ...piece.layout, y: y + height + WALL_LABEL_GAP, layer: 1 } };
+    try {
+      await render(
+        <WallGallery pieces={[above, below]} wallpaper={{ color: "#FCFCF9" }} width={390} onSelect={jest.fn()} />,
+      );
+      const [artist] = screen.getAllByText("Claude Monet");
+      await fireEvent(artist, "textLayout", { nativeEvent: { lines: Array.from({ length: artistLines }) } });
+      expect(screen.getByText(title)).toHaveProp("numberOfLines", titleLines);
+      expect(screen.getByText("Water Lilies")).not.toHaveProp("numberOfLines");
+    } finally {
+      await act(() => Dimensions.set({ window }));
+    }
+  },
+);
 
 type HostElement = ReturnType<typeof screen.getByRole>;
 

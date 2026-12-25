@@ -361,7 +361,11 @@ it.each(["library_pick", "library_prepare"] as const)(
     });
     expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain(uri);
     expect(mockPipeline).not.toHaveBeenCalled();
-    expect(hook.result.current.state).toMatchObject({ phase: "retry", occupied: false, message: error.message });
+    expect(hook.result.current.state).toMatchObject({
+      phase: "retry",
+      occupied: false,
+      message: "Couldn’t use that photo.",
+    });
   },
 );
 
@@ -378,7 +382,7 @@ it("reports a handled capture failure without including the photo", async () => 
     data: { step: "embed", source: input.source, steady: false, online: true },
   });
   expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain(input.photoUri);
-  expect(hook.result.current.state.phase).toBe("retry");
+  expect(hook.result.current.state).toMatchObject({ phase: "retry", message: "Couldn’t capture the painting." });
 });
 
 it.each([

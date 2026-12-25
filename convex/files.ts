@@ -2,16 +2,25 @@ import { ConvexError, v } from "convex/values";
 
 import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
-import { httpAction, internalAction, internalQuery } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { httpAction, internalAction, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { fileStorage, findFile, queueFileDeletion, reserveFile } from "./lib/fileStorage";
 import { narrationCurrent, narrationEntry, narrationFiles } from "./lib/narrationCache";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { activeProfile } from "./lib/ownership";
-import { r2 } from "./lib/r2";
+import { r2, UPLOAD_LIFETIME_SECONDS } from "./lib/r2";
 import { eligibleContribution } from "./lib/recognitionEligibility";
 import { isVenueOptedOut } from "./lib/venueOptOut";
+import { takeWorkerLease } from "./lib/workerLease";
 import schema from "./schema";
+
+// Verifying an import sends storage as many requests at once.
+export const SWEEP_BATCH = 32;
+// A batch ends within the storage timeout, long before this. Should two sweeps ever overlap, they only repeat deletions.
+export const SWEEP_LEASE_MS = 2 * 60_000;
+// Far longer than a claim takes to commit.
+const SWEEP_LOOKAHEAD_MS = 10_000;
 
 export const reserve = internalMutation({
   args: { contentType: v.string(), size: v.number() },
@@ -48,63 +57,152 @@ export const discard = internalMutation({
   },
 });
 
+/** Starts the file sweep unless one is running. Every change that releases files schedules this, and so does a cron. */
 export const expire = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const files = await ctx.db
-      .query("files")
-      .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", Date.now()))
-      .take(100);
-    for (const file of files) {
-      if (file.state === "deleting") {
-        // Recover a deletion action terminated before it could schedule its retry.
-        await ctx.db.patch("files", file._id, { expiresAt: Date.now() + 60 * 60 * 1000 });
-        await ctx.scheduler.runAfter(0, internal.files.deleteRemote, { id: file._id });
-      } else {
-        await queueFileDeletion(ctx, file._id);
-      }
-    }
-    if (files.length === 100) await ctx.scheduler.runAfter(0, internal.files.expire, {});
+    const lease = await takeWorkerLease(ctx, "fileSweepWorker", SWEEP_LEASE_MS);
+    if (lease) await ctx.scheduler.runAfter(0, internal.files.sweep, { lease });
     return null;
   },
 });
 
-export const deletionResult = internalMutation({
-  args: { id: v.id("files"), success: v.boolean() },
+/** Deletes one batch of files at once, then runs again until none are left. */
+export const sweep = internalAction({
+  args: { lease: v.string() },
   returns: v.null(),
-  handler: async (ctx, { id, success }) => {
-    const file = await findFile(ctx, id);
-    if (!file || file.state !== "deleting") return null;
-    if (success) {
-      await ctx.db.delete("files", file._id);
-    } else {
-      const deleteAttempts = file.deleteAttempts + 1;
-      const delay = Math.min(3600, 2 ** Math.min(deleteAttempts, 12)) * 1000;
-      await ctx.db.patch("files", file._id, { deleteAttempts, expiresAt: Date.now() + delay + 60 * 60 * 1000 });
-      await ctx.scheduler.runAfter(delay, internal.files.deleteRemote, { id });
+  handler: (ctx, { lease }) =>
+    withErrorReporting("files.sweep", async () => {
+      const ids = await ctx.runMutation(internal.files.claimDeletions, { lease }).catch(async (error: unknown) => {
+        // This run is over, yet changes leave their files to it for as long as its lease lasts.
+        await ctx.scheduler.runAfter(SWEEP_LEASE_MS, internal.files.expire, {});
+        throw error;
+      });
+      if (ids === null) return null;
+      try {
+        if (ids.length > 0) await removeFiles(ctx, ids);
+      } finally {
+        await ctx.scheduler.runAfter(0, internal.files.sweep, { lease });
+      }
+      return null;
+    }),
+});
+
+/**
+ * Hands the sweep holding `lease` the next files to delete, or null once it should stop. `expiresAt` is when a sweep may
+ * act on an unreferenced file: the end of its lease, of its upload window, of a retry's wait, or of a sweep that died.
+ */
+export const claimDeletions = internalMutation({
+  args: { lease: v.string() },
+  returns: v.union(v.null(), v.array(v.id("files"))),
+  handler: async (ctx, { lease }) => {
+    const worker = await ctx.db.query("fileSweepWorker").first();
+    if (worker?.lease !== lease) return null;
+    const now = Date.now();
+    const leasedUntil = now + SWEEP_LEASE_MS;
+    const dueBy = (time: number) =>
+      ctx.db.query("files").withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", time));
+    const due = await dueBy(now).take(SWEEP_BATCH);
+    if (due.length === 0) {
+      // A start that found this sweep running left its files to it. Reading ahead makes their release conflict with this
+      // transaction, or shows them here, so the sweep never stops in front of them.
+      const next = await dueBy(now + SWEEP_LOOKAHEAD_MS).first();
+      if (next) {
+        await ctx.db.patch("fileSweepWorker", worker._id, { leasedUntil });
+        await ctx.scheduler.runAt(next.expiresAt!, internal.files.sweep, { lease });
+      } else {
+        await ctx.db.delete("fileSweepWorker", worker._id);
+      }
+      return null;
     }
+    await ctx.db.patch("fileSweepWorker", worker._id, { leasedUntil });
+    const ids = [];
+    for (const file of due) {
+      if (file.refCount > 0) {
+        await ctx.db.patch("files", file._id, { expiresAt: undefined });
+        continue;
+      }
+      // A direct-upload URL can still be used until it expires. Delete only after that window.
+      const delay = file.uploadOwner
+        ? Math.max(0, Math.ceil(file._creationTime + (UPLOAD_LIFETIME_SECONDS + 60) * 1000 - now))
+        : 0;
+      await ctx.db.patch("files", file._id, {
+        state: "deleting",
+        publicDownload: false,
+        expiresAt: delay > 0 ? now + delay : leasedUntil,
+      });
+      if (delay > 0) await ctx.scheduler.runAfter(delay, internal.files.expire, {});
+      else ids.push(file._id);
+    }
+    return ids;
+  },
+});
+
+async function removeFiles(ctx: ActionCtx, ids: Id<"files">[]): Promise<void> {
+  const deleted: Id<"files">[] = [];
+  const failed: Id<"files">[] = [];
+  let failure: unknown;
+  const results = await Promise.allSettled(ids.map((id) => r2.remove(id)));
+  for (const [index, result] of results.entries()) {
+    if (result.status === "fulfilled") {
+      deleted.push(ids[index]);
+    } else {
+      failed.push(ids[index]);
+      failure ??= result.reason;
+    }
+  }
+  if (failed.length > 0) {
+    await reportBackendError(failure, "files.delete", { diagnostics: { failed: failed.length, batch: ids.length } });
+  }
+  await ctx.runMutation(internal.files.settleDeletions, { deleted, failed });
+}
+
+async function settle(ctx: MutationCtx, deleted: Id<"files">[], failed: Id<"files">[]): Promise<void> {
+  for (const id of deleted) {
+    const file = await findFile(ctx, id);
+    if (file?.state === "deleting") await ctx.db.delete("files", id);
+  }
+  const delays = new Set<number>();
+  for (const id of failed) {
+    const file = await findFile(ctx, id);
+    if (file?.state !== "deleting") continue;
+    const deleteAttempts = file.deleteAttempts + 1;
+    const delay = Math.min(3600, 2 ** Math.min(deleteAttempts, 12)) * 1000;
+    await ctx.db.patch("files", id, { deleteAttempts, expiresAt: Date.now() + delay });
+    delays.add(delay);
+  }
+  for (const delay of delays) await ctx.scheduler.runAfter(delay, internal.files.expire, {});
+}
+
+export const settleDeletions = internalMutation({
+  args: { deleted: v.array(v.id("files")), failed: v.array(v.id("files")) },
+  returns: v.null(),
+  handler: async (ctx, { deleted, failed }) => {
+    await settle(ctx, deleted, failed);
     return null;
   },
 });
 
+// Scheduled jobs outlive a deploy. `deleteRemote` and `deletionResult` finish the ones that name a single file.
 export const deleteRemote = internalAction({
   args: { id: v.id("files") },
   returns: v.null(),
   handler: (ctx, { id }) =>
     withErrorReporting("files.deleteRemote", async () => {
       const file = await ctx.runQuery(internal.files.metadata, { id });
-      if (file?.state !== "deleting") return null;
-      let success = false;
-      try {
-        await r2.remove(file._id);
-        success = true;
-      } catch (error) {
-        await reportBackendError(error, "files.delete");
-      }
-      await ctx.runMutation(internal.files.deletionResult, { id, success });
+      if (file?.state === "deleting") await removeFiles(ctx, [id]);
       return null;
     }),
+});
+
+export const deletionResult = internalMutation({
+  args: { id: v.id("files"), success: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { id, success }) => {
+    await settle(ctx, success ? [id] : [], success ? [] : [id]);
+    return null;
+  },
 });
 
 export const download = httpAction(async (ctx, request) => {

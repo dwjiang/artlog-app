@@ -103,6 +103,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const [selection, setSelection] = useState<ResultSelection>({});
   const [retryError, setRetryError] = useState<string>();
   const [retrying, setRetrying] = useState(false);
+  const [retriedLocalId, setRetriedLocalId] = useState<string>();
   const [sheet, setSheet] = useState<Sheet>({ open: false });
   const { saving, savedId, error: saveError, save } = useSaveResult();
   // Consume feedback before awaiting the network so revisiting a match cannot submit another resolution.
@@ -135,6 +136,12 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
       router.replace({ pathname: "/label/[scanId]", params: { scanId } });
     }
   }, [isActive, labelCapture, router, scan, scanId]);
+  // A retry settles only after the queue has run, and the person may be on another screen by then.
+  useEffect(() => {
+    if (isActive && retriedLocalId) {
+      router.replace({ pathname: "/result/[scanId]", params: { scanId: `local-${retriedLocalId}` } });
+    }
+  }, [isActive, retriedLocalId, router]);
 
   function enterDetails() {
     router.push({ pathname: "/enter-details/[scanId]", params: { scanId } });
@@ -148,7 +155,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
       try {
         await markFailed(capture.localId, view.error ?? "Identification failed", scanId, owner);
         await retryPendingScan(capture.localId);
-        router.replace({ pathname: "/result/[scanId]", params: { scanId: `local-${capture.localId}` } });
+        setRetriedLocalId(capture.localId);
       } catch (error) {
         reportError(error, "queue.retry");
         setRetryError("Couldn’t retry. Your photo is still here.");
@@ -368,10 +375,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
             <GalleryButton
               label="Scan another artwork"
               fullWidth
-              onPress={() => {
-                router.dismissAll();
-                router.navigate("/(tabs)/(scan)/scan");
-              }}
+              onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
             />
           )}
         </SafeAreaScrollView>

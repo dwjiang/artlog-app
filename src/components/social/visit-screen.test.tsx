@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/react-native";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 import type { ReactNode } from "react";
@@ -51,7 +52,7 @@ jest.mock("@/components/settings/account-section", () => ({
 }));
 jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
-  router: { push: (...args: unknown[]) => mockPush(...args), dismissAll: jest.fn(), navigate: jest.fn() },
+  router: { push: (...args: unknown[]) => mockPush(...args), dismissTo: jest.fn() },
   useRouter: () => ({ push: mockPush }),
 }));
 // The frame is decoration with nothing to read, so the test finds it by its finish.
@@ -194,7 +195,9 @@ it("shows the shared original without a frame on crop failure and tries the next
   mockVisit = { data: framedVisit(7) };
   const view = await render(<VisitScreen postId="post-a" />);
   const image = () => screen.getByRole("image", { name: "Water Lilies" });
-  await fireEvent(image(), "error", { error: "404" });
+  await fireEvent(image(), "error", {
+    error: "Download marked as failed because of invalid response status code 404",
+  });
   expect(screen.queryByTestId("frame-gilt")).toBeNull();
   const original = new URL(image().props.source.uri);
   expect(original.searchParams.get("variant")).toBeNull();
@@ -343,7 +346,7 @@ it("names the friends who came along, each opening their profile", async () => {
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "jonah" } });
 });
 
-it("lets a companion remove themselves from the visit", async () => {
+it("lets a companion remove themselves from the visit, and reports a failure to do so", async () => {
   mockVisit = { data: { ...visit, companions: [companion("viewer", "Sam Lee")] } };
   mockLeave.mockResolvedValue(null);
   const sheet = jest.spyOn(ActionSheetIOS, "showActionSheetWithOptions").mockImplementation((options, choose) => {
@@ -362,6 +365,16 @@ it("lets a companion remove themselves from the visit", async () => {
   ]);
   expect(mockLeave).toHaveBeenCalledWith({ postId: "post-a" });
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Removed from this visit."));
+
+  mockLeave.mockRejectedValueOnce(new Error("[CONVEX M(visitCompanions:leave)] Server Error"));
+  await fireEvent.press(screen.getByRole("button", { name: "More options" }));
+  await waitFor(() =>
+    expect(mockToast).toHaveBeenCalledWith("Couldn’t remove you from this visit.", expect.any(Function)),
+  );
+  expect(Sentry.captureException).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tags: { operation: "social.visit.leave" } }),
+  );
 });
 
 it("opens the comments a notification asked for once, not again when the session changes", async () => {

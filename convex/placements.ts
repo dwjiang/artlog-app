@@ -127,9 +127,9 @@ export async function proposePlacementFromScan(
   if (!artwork) throw new ConvexError({ code: "invalid_scan" });
   const kind = artwork.multiplicity === "unique" ? "move" : "new_object";
   const venue = await ctx.db.get("museums", proposedVenueId);
-  if (!venue || (await isVenueOptedOut(ctx, venue))) {
-    throw new ConvexError({ code: "invalid_venue" });
-  }
+  if (!venue) throw new ConvexError({ code: "invalid_venue" });
+  // Throwing here would also undo the correction the visitor's rejection was just resolved with.
+  if (await isVenueOptedOut(ctx, venue)) return null;
   const now = Date.now();
   const placement = await loadCurrentPlacement(ctx, objectId, now);
   if (placement?.venueId === proposedVenueId) return null;

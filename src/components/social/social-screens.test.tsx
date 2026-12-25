@@ -12,7 +12,7 @@ import { HomeScreen } from "./home-screen";
 import { PeopleScreen } from "./people-screen";
 
 const mockPush = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockRefresh = jest.fn();
 const mockLoadMore = jest.fn();
 const mockPages = jest.fn();
@@ -42,7 +42,7 @@ jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: (...args: unknown[]) => mockQuery(...args),
 }));
 const mockDismissSuggestion = jest.fn();
-let mockSuggestions: { people: Suggestion[]; friendCount?: number };
+let mockSuggestions: { people: Suggestion[]; fewFriends?: boolean };
 jest.mock("@/lib/social/use-suggestions", () => ({
   useSuggestions: () => ({
     ...mockSuggestions,
@@ -80,11 +80,11 @@ jest.mock("expo-network", () => ({
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => ({}),
   useNavigation: () => ({ setOptions: jest.fn() }),
-  useRouter: () => ({ push: mockPush, navigate: mockPush, dismissAll: mockDismissAll }),
+  useRouter: () => ({ push: mockPush, navigate: mockPush, dismissTo: mockDismissTo }),
   router: {
     push: (...args: unknown[]) => mockPush(...args),
     navigate: (...args: unknown[]) => mockPush(...args),
-    dismissAll: () => mockDismissAll(),
+    dismissTo: (...args: unknown[]) => mockDismissTo(...args),
   },
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
@@ -359,8 +359,7 @@ it("keeps both the saved collection and retry available on offline Home", async 
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   expect(mockRefresh).toHaveBeenCalledTimes(1);
   await fireEvent.press(screen.getByRole("button", { name: "Open your collection" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenCalledWith("/collection");
+  expect(mockDismissTo.mock.calls).toEqual([["/collection"]]);
 });
 
 type HostElement = ReturnType<typeof screen.getByRole>;
@@ -454,8 +453,7 @@ it("waits for completed discovery before inviting a first scan", async () => {
   mockPages.mockReturnValue(pages());
   await view.rerender(<PeopleScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenLastCalledWith("/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/scan"]]);
 });
 
 it("offers no retry under the offline notice while Explore cannot read", async () => {
@@ -562,7 +560,7 @@ const queryData = (data: Record<string, unknown>) =>
   }));
 
 it("leads Explore with requests and suggestions, each saying why, above the newest profiles", async () => {
-  mockSuggestions = { people: [maya, priya], friendCount: 3 };
+  mockSuggestions = { people: [maya, priya] };
   queryData({
     "profiles:requests": [
       {
@@ -605,10 +603,23 @@ it("shows a friendship in Explore and omits the redundant label on your own list
 });
 
 it("narrows your friends as you type, highlighting the match, and opens a friend’s profile", async () => {
-  queryData({ "profiles:friends": [profile("Maya Chen"), profile("Ruth Mendel")], "profiles:requests": [] });
+  const jose = { ...profile("José Ortiz"), username: "pepe" };
+  queryData({
+    "profiles:friends": [jose, profile("Maya Chen"), profile("Ruth Mendel"), profile("Zoë Martin")],
+    "profiles:requests": [],
+  });
   await render(<PeopleScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-  expect(screen.getByRole("header", { name: "Your friends 2" })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Your friends 4" })).toBeOnTheScreen();
+  for (const [typed, name] of [
+    ["zoe", "Zoë Martin"],
+    ["Jose", "José Ortiz"],
+    ["@pepe", "José Ortiz"],
+  ]) {
+    await fireEvent.changeText(screen.getByLabelText("Name or username"), typed);
+    expect(screen.getByRole("button", { name: `View ${name}’s profile` })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "View Maya Chen’s profile" })).toBeNull();
+  }
   await fireEvent.changeText(screen.getByLabelText("Name or username"), "ruth");
   expect(screen.queryByRole("button", { name: "View Maya Chen’s profile" })).toBeNull();
   expect(screen.getByText("Ruth", { includeHiddenElements: true })).toHaveStyle({ backgroundColor: Gallery.highlight });
@@ -617,7 +628,7 @@ it("narrows your friends as you type, highlighting the match, and opens a friend
 });
 
 it("shows suggestion cards above a short Friends feed, ending with an invitation", async () => {
-  mockSuggestions = { people: [maya], friendCount: 2 };
+  mockSuggestions = { people: [maya], fewFriends: true };
   queryData({ "profiles:requests": [] });
   mockPages.mockReturnValue(pages({ items: [visit] }));
   const view = await render(<HomeScreen />);
@@ -629,14 +640,14 @@ it("shows suggestion cards above a short Friends feed, ending with an invitation
   await fireEvent.press(screen.getByRole("button", { name: "See all" }));
   expect(mockPush).toHaveBeenLastCalledWith("/people");
 
-  mockSuggestions = { people: [maya], friendCount: 5 };
+  mockSuggestions = { people: [maya], fewFriends: false };
   await view.rerender(<HomeScreen />);
   expect(screen.queryByText("Invite friends")).toBeNull();
   expect(screen.getByText(visit.reflection)).toBeOnTheScreen();
 });
 
 it("fills an empty Friends feed with suggestions and counts requests on the friends button", async () => {
-  mockSuggestions = { people: [priya], friendCount: 0 };
+  mockSuggestions = { people: [priya] };
   queryData({ "profiles:requests": [profile("Ben Carter"), profile("Lucía Romero")] });
   await render(<HomeScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));

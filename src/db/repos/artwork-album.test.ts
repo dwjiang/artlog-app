@@ -17,12 +17,14 @@ import {
   linkArtworkVisits,
   linkArtworksVisit,
   pendingAlbum,
+  selectAllArtworkPhotos,
   selectArtworkEncounters,
   selectArtworkPhotos,
   selectVisitArtworkPhotos,
   unlinkArtworkVisit,
 } from "./artwork-album";
 import { createJournalRepository } from "./journal";
+import { listMissingAlbumPhotos } from "./missing-pictures";
 import {
   insertSavedWork,
   replaceSavedCrop,
@@ -116,6 +118,21 @@ it("scopes photos to the visit they were taken on, so a repeat visit does not in
       .map((row) => row.kind),
   ).toEqual(["detail", "label"]);
   expect(selectVisitArtworkPhotos("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342", "account:other").all()).toEqual([]);
+});
+
+it("lists all photos in the order they were taken, even when an older one is added later", async () => {
+  const importer = "account:importer";
+  const work = { localId: "scanned", title: "Lilies", artist: "Monet", savedAt: 2, photoPath: "scan.jpg" };
+  await insertSavedWork(work, importer);
+  addArtworkPhoto(
+    { localId: "library", savedLocalId: "scanned", path: "library.jpg", capturedAt: 1, kind: "full" },
+    importer,
+  );
+  expect(
+    selectAllArtworkPhotos(importer)
+      .all()
+      .map((row) => row.path),
+  ).toEqual(["library.jpg", "scan.jpg"]);
 });
 
 it("lists the same artwork on both visits without cloning it", async () => {
@@ -474,7 +491,8 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
     albumPhotoTransfers(owner)
       .filter((row) => row.savedLocalId === "lost-work")
       .map((row) => row.localId),
-  ).toEqual(["crop-restorable", "on-disk", "stored"]);
+  ).toEqual(["crop-restorable", "on-disk"]);
+  expect(listMissingAlbumPhotos(owner, [], 10).map((row) => row.localId)).toEqual(["stored"]);
   expect(
     publishablePhotoSelections(owner, [
       { saveLocalId: "lost-work", photoLocalIds: ["lost", "stored", "from-other-phone"] },
@@ -505,7 +523,9 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
     .set({ syncedAt: null, syncedBy: "device" as Id<"devices"> })
     .where(lostWork)
     .run();
-  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(3);
+  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(2);
+  expect(listMissingAlbumPhotos(owner, [], 10)).toHaveLength(1);
   db.update(savedWorks).set({ syncedBy: null }).where(lostWork).run();
   expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toEqual([]);
+  expect(listMissingAlbumPhotos(owner, [], 10)).toEqual([]);
 });

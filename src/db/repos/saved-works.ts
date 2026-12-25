@@ -17,6 +17,7 @@ import { readStoredFiles } from "@/lib/files/stored-files";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLiveCapturePhoto, saveArtworkSession, selectArtworkPhotos, tombstoneEncounters } from "./artwork-album";
+import { changesRow } from "./changes-row";
 import { serverAccepted } from "./server-accepted";
 import { requireVisitMembership } from "./visit-membership";
 
@@ -57,11 +58,15 @@ export async function getSavedWork(localId: string, owner = getLocalOwner()): Pr
   return selectSavedWork(localId, owner).get();
 }
 
-export function listSavedWorks(owner = getLocalOwner(), includeDeleted = false) {
+/**
+ * Newest first. Live readers that need a part of the collection should pick it from this list: they then share one read
+ * instead of adding a read of the whole table after every change.
+ */
+export function listSavedWorks(owner = getLocalOwner()) {
   return db
     .select()
     .from(savedWorks)
-    .where(and(eq(savedWorks.owner, owner), includeDeleted ? undefined : isNull(savedWorks.deletedAt)))
+    .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt)))
     .orderBy(desc(savedWorks.savedAt), desc(savedWorks.localId));
 }
 
@@ -73,13 +78,11 @@ export function selectSavedWorkIds(localIds: string[], owner = getLocalOwner()) 
     .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt), inArray(savedWorks.localId, localIds)));
 }
 
-/** The owner's saves of catalog artworks, newest first, so catalog search and pages can open the saved copy. */
-export function listSavedCatalogWorks(owner = getLocalOwner()) {
+export function listDeletedSaveIds(owner = getLocalOwner()) {
   return db
-    .select()
+    .select({ owner: savedWorks.owner, localId: savedWorks.localId })
     .from(savedWorks)
-    .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt), isNotNull(savedWorks.artworkId)))
-    .orderBy(desc(savedWorks.savedAt), desc(savedWorks.localId));
+    .where(and(eq(savedWorks.owner, owner), isNotNull(savedWorks.deletedAt)));
 }
 
 /** Catalogue artworks the owner has kept, so suggestions can leave them out. */
@@ -185,15 +188,18 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
         if (!pendingCrop && row.cropStorageId && (row.photoUpdatedAt ?? 0) >= existing.photoUpdatedAt) {
           const replaced = row.cropStorageId !== existing.cropStorageId;
           if (replaced && existing.cropPath) displaced.push(existing.cropPath);
-          tx.update(savedWorks)
-            .set({
-              cropStorageId: row.cropStorageId,
-              cropPhotoLocalId: row.cropPhotoLocalId ?? null,
-              photoUpdatedAt: row.photoUpdatedAt ?? 0,
-              ...(replaced ? { cropPath: null, cropCorners: null } : {}),
-            })
-            .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-            .run();
+          const crop = {
+            cropStorageId: row.cropStorageId,
+            cropPhotoLocalId: row.cropPhotoLocalId ?? null,
+            photoUpdatedAt: row.photoUpdatedAt ?? 0,
+            ...(replaced ? { cropPath: null, cropCorners: null } : {}),
+          };
+          if (changesRow(existing, crop)) {
+            tx.update(savedWorks)
+              .set(crop)
+              .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
+              .run();
+          }
         }
         // Tombstones must survive even when a local edit is pending. The server keeps a deleted save deleted, so a clean
         // row stays clean rather than pushing the tombstone back, and a pending edit's push is absorbed there.
@@ -271,7 +277,10 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
   return displaced;
 }
 
-/** Crops of saves the server has accepted, even with an edit pending; the rest wait for their journal sync. */
+/**
+ * Crops this phone has stored that need an upload, or whose file is gone. Only saves the server has accepted, even with
+ * an edit pending; the rest wait for their journal sync.
+ */
 export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?: string) {
   const stored = readStoredFiles();
   const works = db
@@ -287,7 +296,7 @@ export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?:
         isNull(savedWorks.deletedAt),
         serverAccepted(savedWorks),
         afterLocalId === undefined ? undefined : gt(savedWorks.localId, afterLocalId),
-        or(isNotNull(savedWorks.cropPath), isNotNull(savedWorks.cropStorageId)),
+        isNotNull(savedWorks.cropPath),
       ),
     )
     .orderBy(savedWorks.localId)

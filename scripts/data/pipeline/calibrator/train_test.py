@@ -86,7 +86,10 @@ def test_training_holds_out_whole_objects_and_emits_the_typescript_contract(tmp_
     write_report(result, out=tmp_path)
     artifact = json.loads((tmp_path / f"calibrator-{VERSION}.json").read_text())
     assert artifact == result.config
-    assert "pending" in (tmp_path / "calibrator-report.md").read_text()
+    report = (tmp_path / "calibrator-report.md").read_text()
+    assert "pending" in report
+    assert json.dumps(RULES) in report
+    assert "v1" not in report
 
 
 def test_threshold_selection_counts_ties_and_only_eligible_top_one_predictions():
@@ -159,7 +162,7 @@ def test_bad_separation_writes_diagnostics_but_removes_stale_v2_artifact(tmp_pat
         row["features"] = featurize(constant).tolist()
     result = train(rows)
     assert result.metrics["auc"] == 0.5
-    assert any("AUC" in error for error in result.errors)
+    assert any("AUC" in error and VERSION in error for error in result.errors)
     stale = tmp_path / f"calibrator-{VERSION}.json"
     stale.write_text("{}")
     write_report(result, out=tmp_path)

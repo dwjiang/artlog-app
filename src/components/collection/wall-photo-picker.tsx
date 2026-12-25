@@ -15,6 +15,9 @@ import { captureFileUri } from "@/lib/files/photos";
 import { formatVisitDate } from "@/lib/journal/history";
 import { reportError } from "@/lib/observability";
 
+const OPTION_PADDING = 4;
+const OPTION_BORDER = 2;
+
 export function WallPhotoPicker({
   savedId,
   selectedId,
@@ -45,6 +48,9 @@ export function WallPhotoPicker({
     );
   }
   if (!updatedAt && photos.length === 0) return <PhotoStripSkeleton />;
+  const width = (compact ? 112 : 116) * fontScale;
+  const imageWidth = width - 2 * (OPTION_PADDING + OPTION_BORDER);
+  const imageSize = { width: imageWidth, height: compact ? imageWidth / 1.6 : imageWidth };
   return (
     <View style={{ gap: 4 }}>
       <ScrollView
@@ -70,27 +76,22 @@ export function WallPhotoPicker({
               accessibilityState={{ selected: photo.localId === selectedId }}
               onPress={() => onSelect(photo.localId)}
               style={{
-                width: (compact ? 112 : 116) * fontScale,
-                padding: 4,
+                width,
+                padding: OPTION_PADDING,
                 gap: 6,
-                borderWidth: 2,
+                borderWidth: OPTION_BORDER,
                 borderColor: photo.localId === selectedId ? Gallery.accent : "transparent",
                 backgroundColor: Gallery.paper,
                 borderRadius: 2,
               }}
             >
-              <View
-                style={{
-                  width: "100%",
-                  aspectRatio: compact ? 1.6 : 1,
-                  backgroundColor: photo.path ? undefined : Gallery.fill,
-                }}
-              >
+              <View style={[imageSize, { backgroundColor: photo.path ? undefined : Gallery.fill }]}>
                 {photo.path && (
                   <LoadingImage
                     uri={captureFileUri(photo.path)}
                     label={`${kind} photo ${index + 1}`}
-                    style={{ width: "100%", height: "100%" }}
+                    thumbnail
+                    style={imageSize}
                     contentFit="contain"
                   />
                 )}

@@ -145,10 +145,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
         {!profileId || profile.data === null ? (
           <SocialState
             action="Back to Home"
-            onAction={() => {
-              router.dismissAll();
-              router.navigate("/");
-            }}
+            onAction={() => router.dismissTo("/")}
             title="Profile unavailable."
             detail="This public profile is no longer available."
           />
@@ -176,7 +173,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   // Unrequested pages don't keep the header loading while pagination is idle.
   const countingVisits = !person || (canReadVisits && audience === "all" && visits.loading && !visits.error);
   return (
-    <GestureHandlerRootView style={socialStyles.root}>
+    // The background belongs on the scroll view: with it on this wrapper, the page can open under the transparent bar.
+    <GestureHandlerRootView style={{ flex: 1 }}>
       {focused && darkWall && behindBar.status && <StatusBar style="light" />}
       {own && (
         <Stack.Toolbar placement="right">
@@ -219,10 +217,9 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
       )}
       <SafeAreaScrollView
         ref={scrollRef}
+        style={socialStyles.root}
         keyboardShouldPersistTaps="handled"
-        // UIKit drops automatic insets while scrolling is off, then leaves the page under the bar once it is back on.
-        // "always" keeps them for the ghosts, but would add side insets that the content already pads for.
-        contentInsetAdjustmentBehavior={person || left || right ? "automatic" : "always"}
+        contentInsetAdjustmentBehavior="automatic"
         bounces={!room.empty || !!pull.refreshControl}
         scrollEnabled={!!person}
         refreshControl={pull.refreshControl}

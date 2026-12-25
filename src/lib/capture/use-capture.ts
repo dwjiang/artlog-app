@@ -174,6 +174,7 @@ export function useCapture({
     setTimings(undefined);
     let cameraPhotoUri: string | undefined;
     let source: CaptureInput["source"] | undefined;
+    let failureMessage = attempt.source === "library" ? "Couldn’t use that photo." : "Couldn’t capture the painting.";
     try {
       // A chosen visit is checked before the photo is taken, so a missing one costs no shutter press.
       let chosen: VenueContext | undefined;
@@ -182,7 +183,8 @@ export function useCapture({
         if (!current()) return;
         if (!visit) {
           onVisitUnavailable?.();
-          throw new Error("This visit is no longer available. Scan again to continue without it.");
+          failureMessage = "This visit is no longer available. Scan again to continue without it.";
+          throw new Error(failureMessage);
         }
         chosen = {
           visitLocalId: visit.localId,
@@ -297,14 +299,7 @@ export function useCapture({
           value?.source === "library" ? { attempt, photoUri: value.photoUri, source: "library" } : undefined,
         );
         if (!attempt.steady) playErrorHaptic();
-        controller.fail(
-          attempt,
-          isBackendError(error)
-            ? failureCopy(errorMessage(error))
-            : error instanceof Error
-              ? error.message
-              : "Could not capture the painting. Reframe and try again.",
-        );
+        controller.fail(attempt, isBackendError(error) ? failureCopy(errorMessage(error)) : failureMessage);
       }
     } finally {
       // Successful captures move the file into Documents; every other exit leaves it here.

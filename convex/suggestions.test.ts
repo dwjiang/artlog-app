@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { VisitVisibility } from "../shared/journal/contracts";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
@@ -44,7 +44,13 @@ async function hang(user: SocialUser, saveLocalIds: string[]) {
   });
 }
 type VisitRef = { id: Id<"visits">; localId: string; venueId: Id<"museums">; visibility: VisitVisibility };
-async function visitAt(t: Harness, user: SocialUser, venueId: Id<"museums">, visibility: VisitVisibility = "public") {
+async function visitAt(
+  t: Harness,
+  user: SocialUser,
+  venueId: Id<"museums">,
+  visibility: VisitVisibility = "public",
+  visitedOn = "2026-09-20",
+) {
   const localId = crypto.randomUUID();
   const id = await t.run(async (ctx) =>
     ctx.db.insert("visits", {
@@ -53,7 +59,7 @@ async function visitAt(t: Harness, user: SocialUser, venueId: Id<"museums">, vis
       visibility,
       venueId,
       venueName: (await ctx.db.get("museums", venueId))!.name,
-      visitedOn: "2026-09-20",
+      visitedOn,
       timeZone: "UTC",
       updatedAt: 1,
       updatedBy: user.deviceId,
@@ -78,18 +84,19 @@ async function share(t: Harness, user: SocialUser, visit: VisitRef) {
 const suggested = async (user: SocialUser) => (await user.as.query(api.suggestions.list, {})).people;
 const names = async (user: SocialUser) => (await suggested(user)).map((person) => person.profile.name);
 
-it("ranks friends of friends first and names up to two of the mutual friends", async () => {
+it("ranks friends of friends first, names up to two of the mutual friends and leaves removed ones out", async () => {
   const t = harness();
   const viewer = await socialUser(t, "viewer");
   const [theo, sam, hana] = [await socialUser(t, "Theo"), await socialUser(t, "Sam"), await socialUser(t, "Hana")];
+  const ida = await socialUser(t, "Ida");
   const maya = await socialUser(t, "Maya");
   const omar = await socialUser(t, "Omar");
-  for (const friend of [theo, sam, hana]) await befriend(viewer, friend);
+  for (const friend of [theo, sam, hana, ida]) await befriend(viewer, friend);
   for (const friend of [theo, sam, hana]) await befriend(maya, friend);
-  await befriend(omar, hana);
+  for (const friend of [hana, ida]) await befriend(omar, friend);
 
   const result = await viewer.as.query(api.suggestions.list, {});
-  expect(result.friendCount).toBe(3);
+  expect(result.friendCount).toBe(4);
   expect(result.people.map((person) => person.profile.name)).toEqual(["Maya", "Omar"]);
   expect(result.people[0]).toMatchObject({
     profile: { profileId: maya.profileId, relationship: { state: "none" } },
@@ -97,7 +104,34 @@ it("ranks friends of friends first and names up to two of the mutual friends", a
   });
   const [first] = result.people;
   expect(first.reason.kind === "mutual" && first.reason.friends).toHaveLength(2);
-  expect(result.people[1].reason).toMatchObject({ kind: "mutual", count: 1, friends: [{ name: "Hana" }] });
+  const omarsReason = { kind: "mutual", count: 2, friends: [{ name: "Hana" }, { name: "Ida" }] };
+  expect(result.people[1].reason).toMatchObject(omarsReason);
+
+  expect(await viewer.as.query(api.suggestions.list, { fewerThan: 5 })).toEqual(result);
+  expect(await viewer.as.query(api.suggestions.list, { fewerThan: 4 })).toEqual({ friendCount: 4, people: [] });
+
+  for (const { profileId } of [theo, sam]) {
+    const { reportId } = await hana.as.mutation(api.reports.submit, {
+      target: { kind: "profile", profileId },
+      reason: "harassment",
+    });
+    await t.mutation(internal.review.decideReport, {
+      reportId,
+      operator: "op",
+      decision: "remove",
+      reason: "Confirmed",
+    });
+  }
+  const remaining = await viewer.as.query(api.suggestions.list, {});
+  expect(remaining).toMatchObject({
+    friendCount: 2,
+    people: [
+      { profile: { name: "Omar" }, reason: omarsReason },
+      { profile: { name: "Maya" }, reason: { kind: "mutual", count: 1, friends: [{ name: "Hana" }] } },
+    ],
+  });
+  expect(await viewer.as.query(api.suggestions.list, { fewerThan: 3 })).toEqual(remaining);
+  expect(await viewer.as.query(api.suggestions.list, { fewerThan: 2 })).toEqual({ friendCount: 2, people: [] });
 });
 
 it("matches a saved artwork only once the other person hangs it on their public wall", async () => {
@@ -117,6 +151,14 @@ it("matches a saved artwork only once the other person hangs it on their public 
       reason: { kind: "artwork", artwork: { itemId: wall.items[0].itemId, artwork: { title: "Water Lilies" } } },
     },
   ]);
+
+  const jonah = await socialUser(t, "Jonah");
+  await hang(jonah, [await save(t, jonah, lilies, "Water Lilies")]);
+  const venueId = await t.run((ctx) => seedMuseum(ctx));
+  await visitAt(t, viewer, venueId);
+  await share(t, jonah, await visitAt(t, jonah, venueId));
+  // Both share one artwork: the person found first through it leads, even if the other shares a museum too.
+  expect(await names(viewer)).toEqual(["Priya", "Jonah"]);
 });
 
 it("matches a museum only through a visit the viewer may read", async () => {
@@ -135,14 +177,14 @@ it("matches a museum only through a visit the viewer may read", async () => {
   ]);
 });
 
-it("keeps dismissed likers within a 150-query budget and rechecks access when restored", async () => {
-  const t = harness({ transactionLimits: { databaseQueries: 150 } });
+it("keeps dismissed likers within a 250-query budget and rechecks access when restored", async () => {
+  const t = harness({ transactionLimits: { databaseQueries: 250 } });
   const viewer = await socialUser(t, "viewer");
   const elena = await socialUser(t, "Elena");
-  const venueId = await t.run((ctx) => seedMuseum(ctx, { name: "The Met" }));
   const publications: Doc<"sharedVisits">[] = [];
-  for (let index = 0; index < 3; index++) {
-    const postId = await share(t, viewer, await visitAt(t, viewer, venueId));
+  for (const [index, name] of ["The Frick", "MoMA", "The Met"].entries()) {
+    const venueId = await t.run((ctx) => seedMuseum(ctx, { name }));
+    const postId = await share(t, viewer, await visitAt(t, viewer, venueId, "public", `2026-09-${18 + index}`));
     const publication = await t.run((ctx) =>
       ctx.db
         .query("sharedVisits")
@@ -151,7 +193,9 @@ it("keeps dismissed likers within a 150-query budget and rechecks access when re
     );
     publications.push(publication!);
   }
-  await elena.as.mutation(api.visitReactions.setLike, { postId: publications[0].postId, liked: true });
+  for (const { postId } of publications) {
+    await elena.as.mutation(api.visitReactions.setLike, { postId, liked: true });
+  }
   const expected = await suggested(viewer);
   expect(expected).toMatchObject([
     { profile: { profileId: elena.profileId }, reason: { kind: "liked", venueName: "The Met" } },
@@ -197,6 +241,18 @@ it("keeps dismissed likers within a 150-query budget and rechecks access when re
     });
     expect(await names(viewer)).toEqual(["Elena"]);
   }
+
+  await t.run(async (ctx) => {
+    for (const { _id } of await ctx.db.query("suggestionDismissals").collect()) {
+      await ctx.db.delete("suggestionDismissals", _id);
+    }
+  });
+  const twenty = await suggested(viewer);
+  expect(twenty).toHaveLength(20);
+  await viewer.as.mutation(api.suggestions.dismiss, { profileId: twenty[0].profile.profileId });
+  const next = await suggested(viewer);
+  expect(next).toHaveLength(20);
+  expect(next.slice(0, 19)).toEqual(twenty.slice(1));
 });
 
 it("rejects a delayed dismissal or Undo from a different account scope", async () => {

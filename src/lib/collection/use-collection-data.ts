@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 import { selectArtworkEncounters, selectAllArtworkPhotos } from "@/db/repos/artwork-album";
-import { listSavedWorks } from "@/db/repos/saved-works";
+import { listDeletedSaveIds, listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useLocalOwner } from "@/lib/account/owner-store";
@@ -17,14 +17,11 @@ export function useCollectionData() {
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
   const photos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
   const removedIds = useRemovedWorkIds(owner);
-  const worksQuery = useLiveQuery(listSavedWorks(owner, true), [owner]);
+  const worksQuery = useLiveQuery(listSavedWorks(owner), [owner]);
+  const deletedQuery = useLiveQuery(listDeletedSaveIds(owner), [owner]);
   const visitsQuery = useLiveQuery(listVisits(owner), [owner]);
-  const hiddenIds = [
-    ...new Set([
-      ...worksQuery.data.filter((row) => row.owner === owner && row.deletedAt !== null).map((row) => row.localId),
-      ...removedIds,
-    ]),
-  ];
+  const deletedIds = deletedQuery.data.filter((row) => row.owner === owner).map((row) => row.localId);
+  const hiddenIds = [...new Set([...deletedIds, ...removedIds])];
   const hidden = new Set(hiddenIds);
   const rows = worksQuery.data.filter((row) => row.owner === owner && !hidden.has(row.localId));
   const visits = visitsQuery.data.filter((row) => row.owner === owner);
@@ -48,7 +45,7 @@ export function useCollectionData() {
     city: row.venueId ? metadata.get(row.venueId)?.city : undefined,
     visitSearchTerms: visitTerms.get(row.localId),
   }));
-  const error = worksQuery.error ?? visitsQuery.error ?? encounters.error ?? photos.error;
+  const error = worksQuery.error ?? deletedQuery.error ?? visitsQuery.error ?? encounters.error ?? photos.error;
   useEffect(() => {
     if (error) reportError(error, "collection.load");
   }, [error]);
@@ -59,7 +56,12 @@ export function useCollectionData() {
     visits: visitSummaries(visits, works, metadata, owner, encounters.data),
     loading:
       !error
-      && (!worksQuery.updatedAt || !visitsQuery.updatedAt || !encounters.updatedAt || !photos.updatedAt || !ready),
+      && (!worksQuery.updatedAt
+        || !deletedQuery.updatedAt
+        || !visitsQuery.updatedAt
+        || !encounters.updatedAt
+        || !photos.updatedAt
+        || !ready),
     error,
   };
 }

@@ -18,6 +18,11 @@ final class LookAroundSceneMissingException: Exception, @unchecked Sendable {
   override var reason: String { "Look Around has no imagery near this place" }
 }
 
+final class LookAroundStorageFullException: Exception, @unchecked Sendable {
+  override var code: String { "ERR_LOOK_AROUND_STORAGE_FULL" }
+  override var reason: String { "The iPhone has no room for a Look Around still" }
+}
+
 final class LookAroundBadInputException: Exception, @unchecked Sendable {
   override var code: String { "ERR_LOOK_AROUND_BAD_INPUT" }
   override var reason: String { "Look Around needs a valid coordinate and a positive size" }
@@ -84,13 +89,17 @@ enum LookAroundStills {
       throw mapped(error)
     }
     guard let data = snapshot.image.jpegData(compressionQuality: 0.85) else { throw LookAroundUnreachableException() }
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("\(UUID().uuidString).jpg")
-    try data.write(to: file, options: .atomic)
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try data.write(to: file, options: .atomic)
+    } catch {
+      throw mapped(error)
+    }
     return file
   }
 
-  /// Throttling and lost connections are expected on a phone; anything else passes through for error reporting.
+  /// Throttling, lost connections and full storage are expected on a phone; anything else passes through for reporting.
   private static func mapped(_ error: Error) -> Error {
     let nsError = error as NSError
     if nsError.domain == MKError.errorDomain, nsError.code == Int(MKError.Code.loadingThrottled.rawValue) {
@@ -99,6 +108,9 @@ enum LookAroundStills {
     if nsError.domain == NSURLErrorDomain
       || (nsError.domain == MKError.errorDomain && nsError.code == Int(MKError.Code.serverFailure.rawValue)) {
       return LookAroundUnreachableException().causedBy(error)
+    }
+    if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileWriteOutOfSpaceError {
+      return LookAroundStorageFullException().causedBy(error)
     }
     return error
   }

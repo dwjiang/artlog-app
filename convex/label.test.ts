@@ -554,7 +554,7 @@ describe("verifyLabel", () => {
     expect(result).toMatchObject({
       stage: "verified",
       evidence: ["accession"],
-      warnings: ["artist_not_found"],
+      warnings: [],
       sourceUrl: "https://www.clevelandart.org/art/1917.42",
       fields: {
         title: { value: "The Thinker", evidence: "accession", locked: true },
@@ -836,6 +836,31 @@ describe("verifyLabel", () => {
       expect(result.webUrl).toBeUndefined();
     });
 
+    it("takes the museum's own page as proof of the artist, and spends no second search on another field", async () => {
+      const { user, scanId, stored, spend } = await fixture();
+      const sourceUrl = "https://www.metmuseum.org/art/collection/search/900001";
+      wikidata();
+      page(sourceUrl, jsonLdPage.replaceAll("Water Lilies", fields.title).replaceAll("Claude Monet", fields.artist));
+      found({ ...review, url: sourceUrl, title: "Jane Painter - Harbor Lights - The Metropolitan Museum of Art" });
+      const confirmed = {
+        warnings: [],
+        sourceUrl,
+        fields: { title: { evidence: "tavily", locked: true }, artist: { evidence: "tavily", locked: true } },
+      };
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(result).toMatchObject(confirmed);
+      expect(await stored()).toEqual(result);
+      const edited = await user.as.action(api.label.verifyLabel, { scanId, fields: { ...fields, medium: "Oil" } });
+      expect(edited).toMatchObject(confirmed);
+      expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+      const respelled = await user.as.action(api.label.verifyLabel, {
+        scanId,
+        fields: { ...fields, artist: "Jane Paynter" },
+      });
+      expect(respelled.warnings).toEqual(["artist_not_found"]);
+      expect(respelled.fields.artist).toMatchObject({ evidence: "weak", locked: false });
+    });
+
     it("searches the open web for a label scanned outside any museum", async () => {
       const { user, scanId, spend } = await fixture(null);
       wikidata();
@@ -1019,7 +1044,7 @@ describe("verifyLabel", () => {
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
   });
 
-  it("keeps qr evidence for unchanged values and does not downgrade the museum on a Wikidata miss", async () => {
+  it("keeps qr evidence for unchanged values and does not question the museum on a Wikidata miss", async () => {
     const { user, scanId } = await fixture();
     page("https://www.metmuseum.org/art/collection/search/437137", jsonLdPage);
     wikidata();
@@ -1038,7 +1063,7 @@ describe("verifyLabel", () => {
     });
     expect(result).toMatchObject({
       evidence: ["qr"],
-      warnings: ["artist_not_found"],
+      warnings: [],
       sourceUrl: "https://www.metmuseum.org/art/collection/search/437137",
       fields: {
         title: { evidence: "qr", locked: true },

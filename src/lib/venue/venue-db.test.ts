@@ -12,6 +12,7 @@ const mockQuery = jest.fn();
 const mockSnapshot = jest.fn();
 const mockReportError = jest.fn();
 let mockRemoveFailure: Error | undefined;
+let mockCopyInterruption: Error | undefined;
 
 jest.mock("@/lib/observability", () => ({
   reportError: (...args: unknown[]) => mockReportError(...args),
@@ -61,6 +62,7 @@ jest.mock("expo-file-system", () => {
     }
     async copy(target: File) {
       await fs.promises.copyFile(this.uri, target.uri);
+      if (mockCopyInterruption) throw mockCopyInterruption;
     }
   }
   return {
@@ -133,6 +135,7 @@ beforeEach(() => {
   table(mockBundled, 1);
   mockSettings.clear();
   mockRemoveFailure = undefined;
+  mockCopyInterruption = undefined;
   mockReportError.mockClear();
   mockSnapshot.mockReset();
   mockQuery.mockResolvedValue({ venues: [], checkpoint: 1, hasMore: false });
@@ -455,6 +458,39 @@ it("fetches changes a new asset predates at once even when its first install sto
   mockQuery.mockResolvedValue({ venues: [gallery], checkpoint: 7, hasMore: false });
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
   expect(mockQuery).toHaveBeenLastCalledWith({ since: 1 });
+});
+
+it("carries journal venues across a new bundled asset when its first install stops right after the copy", async () => {
+  const live = await venueDb.openVenueDb();
+  await venueDb.applyVenueMetadata(live, [gallery]);
+  await live.closeAsync();
+  mockSettings.set("venueTableAssetHash", "previous-bundle");
+  loadModules();
+  mockCopyInterruption = new Error("closed");
+  await expect(venueDb.openVenueDb()).rejects.toThrow("closed");
+
+  mockCopyInterruption = undefined;
+  mockReportError.mockClear();
+  loadModules();
+  const recovered = await venueDb.openVenueDb();
+  expect(await venueDb.venueMetadataForIds([gallery.id])).toEqual([
+    expect.objectContaining({
+      name: gallery.name,
+      city: "New York",
+      country: "US",
+      lat: gallery.lat,
+      lng: gallery.lng,
+    }),
+  ]);
+  expect(mockReportError).not.toHaveBeenCalled();
+
+  // The next asset carries what the journal holds by then, not what the stopped install set aside.
+  await venueDb.applyVenueMetadata(recovered, [{ ...gallery, name: "Harbor Museum" }]);
+  await recovered.closeAsync();
+  mockSettings.set("venueTableAssetHash", "previous-bundle");
+  loadModules();
+  await venueDb.openVenueDb();
+  expect(await venueDb.venueNameById(gallery.id)).toBe("Harbor Museum");
 });
 
 it("opens the shipped production asset with art museums discoverable and excluded museums retained for history", async () => {

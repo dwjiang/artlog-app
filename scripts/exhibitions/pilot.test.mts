@@ -199,6 +199,27 @@ await test("rejects duplicate museum identifiers rather than producing ambiguous
   assert.match(result.stderr, /Duplicate museumId/);
 });
 
+await test("reads numeric dates in the order the museum's country writes them", async () => {
+  const input = fixture();
+  const [row] = input.museums;
+  row.museum = { ...row.museum, timeZone: "Europe/Paris", country: "FR" };
+  const dateEvidence = "Art & Light\nDu 01.07.2026 au 10.01.2027";
+  row.pages[0].text = `Test Museum\n${dateEvidence}`;
+  row.pages[0].sha256 = hash(row.pages[0].text);
+  const show = { ...row.candidates[0], dateText: dateEvidence, dateEvidence };
+  row.candidates = [
+    { ...show, startDate: "2026-01-07", endDate: "2027-10-01" },
+    { ...show, startDate: "2026-07-01", endDate: "2027-01-10" },
+  ];
+  const result = await run(input);
+  assert.equal(result.status, 0, result.stderr);
+  const accepted = await json("accepted.json");
+  assert.deepEqual(
+    accepted.map((show: ExhibitionCandidate) => [show.startDate, show.endDate]),
+    [["2026-07-01", "2027-01-10"]],
+  );
+});
+
 await test("validates clock, URLs, calendar dates and candidate structures at the CLI boundary", async () => {
   const cases: [unknown, RegExp][] = [];
   const source = fixture();
@@ -219,6 +240,10 @@ await test("validates clock, URLs, calendar dates and candidate structures at th
   cases.push([
     { ...source, museums: [{ ...museum, museum: { ...museum.museum, timeZone: "Unknown/Zone" } }] },
     /IANA time zone/,
+  ]);
+  cases.push([
+    { ...source, museums: [{ ...museum, museum: { ...museum.museum, country: "France" } }] },
+    /country must be a two-letter ISO 3166 code/,
   ]);
   cases.push([
     { ...source, museums: [{ ...museum, candidates: [{ ...museum.candidates[0], startDate: 20261001 }] }] },

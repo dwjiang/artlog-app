@@ -6,7 +6,14 @@ import { action, internalQuery, query, type MutationCtx, type QueryCtx, env } fr
 import { internalMutation, mutation } from "./functions";
 import { appIdHash, verifyAssertion } from "./lib/appAttest";
 import { SERVER_ATTESTATION_REASONS } from "./lib/attestationFailure";
-import { authUserId, findDeviceForUser, requireAuthUserId, requireDevice, requireDeviceFromAction } from "./lib/auth";
+import {
+  anonymousAccountId,
+  authUserId,
+  findDeviceForUser,
+  requireAuthUserId,
+  requireDevice,
+  requireDeviceFromAction,
+} from "./lib/auth";
 import { bytesToBase64Url } from "./lib/base64";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { limitKey } from "./lib/rateLimits";
@@ -166,9 +173,27 @@ export const takeChallenge = internalMutation({
   },
 });
 
+// An iPhone restored from its backup keeps its identity but not its App Attest key. Replacing the key takes the
+// installation's own secret, because a session token alone must not be able to move a device to another phone's key.
+async function canReplaceKey(
+  ctx: MutationCtx,
+  device: Doc<"devices">,
+  keyId: string,
+  deviceSecret: string | undefined,
+): Promise<boolean> {
+  if (deviceSecret === undefined || isAttested(device, keyId)) return false;
+  const accountId = await anonymousAccountId(deviceSecret);
+  const account = await ctx.db
+    .query("authAccounts")
+    .withIndex("providerAndAccountId", (q) => q.eq("provider", "anonymous").eq("providerAccountId", accountId))
+    .unique();
+  return account !== null && account.userId === device.authUserId;
+}
+
 export const markAttested = internalMutation({
   args: {
     deviceId: v.id("devices"),
+    deviceSecret: v.optional(v.string()),
     keyId: v.string(),
     publicKeySpkiBase64: v.string(),
     counter: v.number(),
@@ -179,7 +204,7 @@ export const markAttested = internalMutation({
     if (device._id !== args.deviceId) {
       throw new ConvexError({ code: "device_not_registered" });
     }
-    if (isAttested(device)) {
+    if (isAttested(device) && !(await canReplaceKey(ctx, device, args.keyId, args.deviceSecret))) {
       throw new ConvexError({ code: "device_already_attested" });
     }
     const keyOwner = await ctx.db
@@ -198,12 +223,17 @@ export const markAttested = internalMutation({
 });
 
 export const attestDevice = action({
-  args: { keyId: v.string(), attestationBase64: v.string(), nonce: v.string() },
+  args: {
+    keyId: v.string(),
+    attestationBase64: v.string(),
+    nonce: v.string(),
+    deviceSecret: v.optional(v.string()),
+  },
   returns: v.object({ deviceId: v.id("devices") }),
   handler: async (ctx, args) =>
     withErrorReporting("devices.attestDevice", async () => {
       const device = await requireDeviceFromAction(ctx);
-      if (isAttested(device)) {
+      if (isAttested(device) && args.deviceSecret === undefined) {
         throw new ConvexError({ code: "device_already_attested" });
       }
       if (!env.APP_ATTEST_APP_ID) {
@@ -231,6 +261,7 @@ export const attestDevice = action({
       }
       await ctx.runMutation(internal.devices.markAttested, {
         deviceId: device._id,
+        deviceSecret: args.deviceSecret,
         keyId: args.keyId,
         publicKeySpkiBase64: result.publicKeySpkiBase64,
         counter: result.counter ?? 0,

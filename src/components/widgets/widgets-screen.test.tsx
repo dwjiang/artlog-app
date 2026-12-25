@@ -19,6 +19,7 @@ const mockArtwork = {
 };
 let mockEmpty = false;
 let mockUnavailable = false;
+let mockError: string | undefined;
 
 jest.mock("@/lib/widgets/widget-provider", () => ({
   useWidgetCollection: () => {
@@ -32,7 +33,7 @@ jest.mock("@/lib/widgets/widget-provider", () => ({
         mockUpdate(patch);
         setPreferences((value) => ({ ...value, ...patch }));
       },
-      prepared: mockEmpty ? [] : [mockArtwork],
+      prepared: mockEmpty || mockError ? [] : [mockArtwork],
       artworks: mockEmpty ? [] : [mockArtwork],
       allArtworks: mockEmpty ? [] : [mockArtwork],
       visits: [
@@ -45,6 +46,7 @@ jest.mock("@/lib/widgets/widget-provider", () => ({
       encounters: [{ savedLocalId: "monet", visitLocalId: "paris", deletedAt: null }],
       loading: false,
       syncing: false,
+      error: mockError,
       retry: jest.fn(),
     };
   },
@@ -53,6 +55,7 @@ jest.mock("@/lib/widgets/widget-provider", () => ({
 beforeEach(() => {
   mockEmpty = false;
   mockUnavailable = false;
+  mockError = undefined;
   mockUpdate.mockClear();
 });
 
@@ -72,6 +75,10 @@ it("preserves medium settings while previewing the small widget", async () => {
 it("selects the actual visit or artwork and returns to the editor", async () => {
   await render(<WidgetsScreen />);
   await fireEvent.press(screen.getByRole("button", { name: /^Artwork source,/ }));
+  // Reads the same with one saved artwork, as here, as with many.
+  expect(
+    screen.getByRole("button", { name: "Whole collection, Rotates through all your saved artworks." }),
+  ).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: /^A visit,/ }));
   expect(
     screen
@@ -166,6 +173,14 @@ it("explains how to populate an empty widget", async () => {
   await render(<WidgetsScreen />);
   expect(screen.getByText("Save a painting to see it in your widget.")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "How to add the widget" })).toBeOnTheScreen();
+});
+
+it("offers Retry instead of blaming the source when the widget could not update", async () => {
+  mockError = "Your widget could not update. Try again.";
+  await render(<WidgetsScreen />);
+  expect(screen.getByRole("alert", { name: mockError })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
+  expect(screen.queryByText(/^No photos are available/)).toBeNull();
 });
 
 it("names a chosen visit unavailable while the widget shows the whole collection instead", async () => {

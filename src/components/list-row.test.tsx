@@ -80,25 +80,31 @@ it("renders a row without a tap target when it has no action", async () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-it("stacks the action below the name and handle when accessibility text needs the row width", async () => {
+it("stacks a row's action and a section's See all below their text when accessibility text needs the width", async () => {
   const window = Dimensions.get("window");
   try {
     Dimensions.set({ window: { ...window, fontScale: 1 } });
     await render(
-      <ListRow
-        first
-        last
-        title="Ruth Asawa"
-        subtitle="@ruth"
-        trailing={<Pressable accessibilityRole="button" accessibilityLabel="Add" />}
-      />,
+      <ListSection title="People" action={{ label: "See all", onPress: jest.fn() }}>
+        <ListRow
+          first
+          last
+          title="Ruth Asawa"
+          subtitle="@ruth"
+          trailing={<Pressable accessibilityRole="button" accessibilityLabel="Add" />}
+        />
+      </ListSection>,
     );
     const layout = () => screen.getByRole("button", { name: "Add" }).parent!;
+    const heading = () => screen.getByRole("header", { name: "People" }).parent!;
     expect(layout()).toHaveStyle({ flexDirection: "row" });
+    expect(heading()).toHaveStyle({ flexDirection: "row" });
     await act(() => Dimensions.set({ window: { ...window, fontScale: 1.8 } }));
     expect(layout()).toHaveStyle({ flexDirection: "column" });
     expect(within(layout()).getByText("Ruth Asawa")).toBeOnTheScreen();
     expect(within(layout()).getByText("@ruth")).toBeOnTheScreen();
+    expect(heading()).toHaveStyle({ flexDirection: "column" });
+    expect(within(heading()).getByRole("button", { name: "See all: People" })).toBeOnTheScreen();
   } finally {
     await act(() => Dimensions.set({ window }));
   }

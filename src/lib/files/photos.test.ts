@@ -28,6 +28,13 @@ jest.mock("expo-image-manipulator", () => ({
   },
 }));
 const contentBounds = { x: 0, y: 85, width: 512, height: 341 };
+const previewWriteFailure = (systemText: string) =>
+  Object.assign(
+    new Error(
+      `Calling the 'saveAsync' function has failed\n→ Caused by: Writing image data to the file has failed: ${systemText}`,
+    ),
+    { code: "ERR_IMAGE_WRITE_FAILED" },
+  );
 let mockDocumentsUri = "file:///documents/";
 let mockUuid = 0;
 
@@ -72,6 +79,7 @@ jest.mock("expo-file-system", () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMove.mockReset();
   mockExisting.clear();
   mockDocumentsUri = "file:///documents/";
   mockUuid = 0;
@@ -159,10 +167,12 @@ it.each([
   expect(mockReleaseContext).toHaveBeenCalledTimes(1);
 });
 
-it("keeps the scan and uses its model crop when the optional preview hits a full volume", async () => {
-  const failure = Object.assign(new Error("Writing image data to the file has failed: The volume is full"), {
-    code: "ERR_IMAGE_WRITE_FAILED",
-  });
+it.each([
+  "You can’t save the file “preview.jpg” because the volume “Data” is out of space.",
+  "Die Datei „preview.jpg“ kann nicht gesichert werden, da das Volume „Data“ voll ist.",
+  "You don’t have permission to save the file “preview.jpg” in the folder “ImageManipulator”.",
+])("keeps the scan and uses its model crop when the optional preview fails with: %s", async (systemText) => {
+  const failure = previewWriteFailure(systemText);
   mockSave.mockRejectedValueOnce(failure);
   const files = await persistCapture({
     photoUri: "file:///tmp/photo.jpg",
@@ -176,19 +186,14 @@ it("keeps the scan and uses its model crop when the optional preview hits a full
     ["file:///tmp/model.jpg", captureFileUri(files.cropPath)],
   ]);
   expect(scanDisplayPath(files.cropPath)).toBe(files.cropPath);
-  expect(reportError).toHaveBeenCalledTimes(1);
-  expect(reportError).toHaveBeenCalledWith(
-    new Error("Optional scan preview skipped: insufficient storage"),
-    "capture.preview_storage",
-    { level: "warning" },
-  );
+  expect(jest.mocked(reportError).mock.calls).toEqual([[failure, "capture.preview_storage", { level: "warning" }]]);
   expect(mockReleaseImage).toHaveBeenCalledTimes(1);
   expect(mockReleaseContext).toHaveBeenCalledTimes(1);
 });
 
 it("still rejects when a required move fails after the preview is skipped", async () => {
   mockSave.mockRejectedValueOnce(
-    Object.assign(new Error("The volume is out of space"), { code: "ERR_IMAGE_WRITE_FAILED" }),
+    previewWriteFailure("You can’t save the file “preview.jpg” because the volume “Data” is out of space."),
   );
   const moveFailure = new Error("Required photo move failed");
   mockMove.mockImplementationOnce(() => {
@@ -205,11 +210,11 @@ it("still rejects when a required move fails after the preview is skipped", asyn
   expect(mockMove).toHaveBeenCalledTimes(1);
 });
 
-it("does not swallow a preview file write failure with a different cause", async () => {
-  const failure = Object.assign(new Error("Writing image data to the file has failed: Permission denied"), {
-    code: "ERR_IMAGE_WRITE_FAILED",
+it("deletes the files already moved into Documents when a later move fails", async () => {
+  mockMove.mockImplementation((from: string, to: string) => {
+    if (from === "file:///tmp/preview.jpg") throw new Error("Preview move failed");
+    mockExisting.add(to);
   });
-  mockSave.mockRejectedValueOnce(failure);
   await expect(
     persistCapture({
       photoUri: "file:///tmp/photo.jpg",
@@ -217,9 +222,8 @@ it("does not swallow a preview file write failure with a different cause", async
       localId: "scan",
       contentBounds,
     }),
-  ).rejects.toBe(failure);
-  expect(mockMove).not.toHaveBeenCalled();
-  expect(reportError).not.toHaveBeenCalled();
+  ).rejects.toThrow("Preview move failed");
+  expect(mockDelete.mock.calls).toEqual([["file:///documents/photos/scan.jpg"], ["file:///documents/crops/scan.jpg"]]);
 });
 
 it("releases decoded images and leaves capture files in place when preview encoding fails", async () => {

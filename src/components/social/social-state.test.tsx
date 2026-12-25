@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import { PageFooter } from "./social-state";
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ dismissAll: jest.fn(), navigate: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ dismissTo: jest.fn() }) }));
 const loadMore = jest.fn();
 const refresh = jest.fn();
 const pager = { loading: false, done: false, canLoadMore: false, count: 0, loadMore, refresh };

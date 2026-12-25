@@ -179,6 +179,7 @@ import type * as lib_wallItems from "../lib/wallItems.js";
 import type * as lib_wallLayouts from "../lib/wallLayouts.js";
 import type * as lib_wikidata from "../lib/wikidata.js";
 import type * as lib_wikidataDiagnostics from "../lib/wikidataDiagnostics.js";
+import type * as lib_workerLease from "../lib/workerLease.js";
 import type * as linkedViews from "../linkedViews.js";
 import type * as mentions from "../mentions.js";
 import type * as migrations from "../migrations.js";
@@ -403,6 +404,7 @@ declare const fullApi: ApiFromModules<{
   "lib/wallLayouts": typeof lib_wallLayouts;
   "lib/wikidata": typeof lib_wikidata;
   "lib/wikidataDiagnostics": typeof lib_wikidataDiagnostics;
+  "lib/workerLease": typeof lib_workerLease;
   linkedViews: typeof linkedViews;
   mentions: typeof mentions;
   migrations: typeof migrations;

@@ -39,14 +39,10 @@ beforeAll(async () => {
   await repo.softDeleteSavedWork("gone", 10);
 });
 
-it("includes owner-scoped deletions when reconciling the collection wall", async () => {
+it("lists only the owner's deletions when reconciling the collection wall", async () => {
   await repo.insertSavedWork(work("other-gone"), "account:other");
   await repo.softDeleteSavedWork("other-gone", 20, "account:other");
-  expect((await repo.listSavedWorks(undefined, true)).map((entry) => entry.localId)).toEqual([
-    "lilies",
-    "cotton",
-    "gone",
-  ]);
+  expect((await repo.listDeletedSaveIds()).map((entry) => entry.localId)).toEqual(["gone"]);
 });
 
 it("records sync without touching the snapshot", async () => {

@@ -11,6 +11,7 @@ const mockSignOut = jest.fn();
 const mockSignIn = jest.fn();
 const mockDelete = jest.fn();
 let mockAccount: { linked: boolean; deviceCount: number; email?: string } | null | undefined = null;
+let mockSignedIn: boolean | undefined;
 let mockBusy = false;
 let mockOperation: "auth.sign_out" | "auth.delete_account" | undefined;
 let mockDeviceFailed = false;
@@ -46,6 +47,7 @@ jest.mock("@/lib/account/local-profile", () => ({
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => ({
     account: mockAccount,
+    signedIn: mockSignedIn ?? !!mockAccount?.linked,
     available: true,
     busy: mockBusy,
     operation: mockOperation,
@@ -84,6 +86,7 @@ beforeEach(async () => {
   jest.spyOn(Alert, "alert").mockImplementation(() => {});
   jest.clearAllMocks();
   mockAccount = null;
+  mockSignedIn = undefined;
   mockBusy = false;
   mockOperation = undefined;
   mockDeviceFailed = false;
@@ -120,6 +123,7 @@ it("shows grouped settings and opens the matching detail", async () => {
 });
 
 it("uses the guest painting only on the local collection card", async () => {
+  mockAccount = undefined;
   const view = await render(<SettingsScreen />);
   expect(screen.getByLabelText("Local Guest profile avatar", { includeHiddenElements: true })).toBeOnTheScreen();
   mockAccount = { linked: true, deviceCount: 1 };
@@ -127,6 +131,19 @@ it("uses the guest painting only on the local collection card", async () => {
   expect(screen.queryByLabelText("Local Guest profile avatar", { includeHiddenElements: true })).toBeNull();
   expect(screen.getByText("@alex")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
+it("keeps the account card and offers no sign-in while a signed-in person's account can't load", async () => {
+  mockAccount = undefined;
+  mockSignedIn = true;
+  mockSessionStatus = "offline";
+  mockOffline = true;
+  await render(<SettingsScreen />);
+  expect(screen.getByRole("button", { name: "Your Artlog account" })).toBeOnTheScreen();
+  expect(screen.getByText("Offline")).toBeOnTheScreen();
+  expect(screen.queryByText("Automatic backup for this iPhone")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Leaderboards" })).toBeOnTheScreen();
 });
 
 it("opens measurement units in General", async () => {
@@ -204,6 +221,23 @@ it("offers sign-in instead of progress once the account check fails", async () =
   await view.rerender(<SettingsDetailScreen section="account" />);
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+});
+
+it("holds a signed-in person's account actions until their account loads, and says why when it can't", async () => {
+  mockAccount = undefined;
+  mockSignedIn = true;
+  const view = await render(<SettingsDetailScreen section="account" />);
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign out" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Delete account" })).toBeDisabled();
+  expect(screen.queryByText(/Couldn’t load your account/)).toBeNull();
+  mockOffline = true;
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.getByText("Couldn’t load your account. Check your connection and try again.")).toBeOnTheScreen();
+  mockAccount = { linked: true, deviceCount: 1 };
+  await view.rerender(<SettingsDetailScreen section="account" />);
+  expect(screen.queryByText(/Couldn’t load your account/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
 });
 
 it("shows progress on the control whose account operation is running, through the switch to the guest layout", async () => {

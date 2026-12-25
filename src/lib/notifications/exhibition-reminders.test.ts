@@ -1,6 +1,6 @@
 import type { Exhibition } from "@/lib/explore/types";
 
-import { exhibitionReminders } from "./exhibition-reminders";
+import { exhibitionReminders, reminderDay } from "./exhibition-reminders";
 
 const orchard: Exhibition = {
   id: "orchard",
@@ -42,4 +42,9 @@ it("skips reminders already past and a closing notice that would come before the
   expect(exhibitionReminders({ ...orchard, endsOn: "2026-10-29" }, now).map((request) => request.identifier)).toEqual([
     "exhibition-opening:orchard",
   ]);
+});
+
+it("names a reminder's day, with the year when it is a year or more away", () => {
+  expect(reminderDay(new Date(2027, 9, 11, 9).getTime(), { now })).toBe("Monday, Oct 11");
+  expect(reminderDay(new Date(2027, 9, 12, 9).getTime(), { now })).toBe("Tuesday, Oct 12, 2027");
 });

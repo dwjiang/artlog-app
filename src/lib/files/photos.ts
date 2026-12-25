@@ -79,6 +79,8 @@ export async function persistCapture({
 }): Promise<CaptureFiles> {
   const context = ImageManipulator.manipulate(cropUri);
   let image: ImageRef | undefined;
+  let photoPath: string | undefined;
+  let cropPath: string | undefined;
   try {
     const { x, y, width, height } = contentBounds;
     image = await context.crop({ originX: x, originY: y, width, height }).renderAsync();
@@ -86,22 +88,17 @@ export async function persistCapture({
     try {
       previewUri = (await image.saveAsync({ format: SaveFormat.JPEG, compress: 1 })).uri;
     } catch (error) {
-      if (
-        !(error instanceof Error)
-        || !("code" in error)
-        || error.code !== "ERR_IMAGE_WRITE_FAILED"
-        || !/\b(?:volume is (?:full|out of space)|no space left on device)\b/i.test(error.message)
-      ) {
-        throw error;
-      }
-      reportError(new Error("Optional scan preview skipped: insufficient storage"), "capture.preview_storage", {
-        level: "warning",
-      });
+      // Only this optional file failed. The message is in the phone's language, so it cannot show that storage is full.
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ERR_IMAGE_WRITE_FAILED") throw error;
+      reportError(error, "capture.preview_storage", { level: "warning" });
     }
-    const photoPath = await moveInto(PHOTO_FOLDERS.capture, photoUri, localId);
-    const cropPath = await moveInto(PHOTO_FOLDERS.crop, cropUri, localId);
+    photoPath = await moveInto(PHOTO_FOLDERS.capture, photoUri, localId);
+    cropPath = await moveInto(PHOTO_FOLDERS.crop, cropUri, localId);
     if (previewUri) await new File(previewUri).move(new File(captureFileUri(scanPreviewPath(cropPath))));
     return { photoPath, cropPath };
+  } catch (error) {
+    deleteCapture({ photoPath, cropPath });
+    throw error;
   } finally {
     image?.release();
     context.release();

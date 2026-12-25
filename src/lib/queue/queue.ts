@@ -59,33 +59,35 @@ export const captureStore: CaptureStore = {
       cropUri: payload.cropUri,
       contentBounds: payload.contentBounds,
     });
-    if (!current.isOwnerCurrent()) {
-      removeFile(captureFileUri(files.photoPath));
-      removeFile(captureFileUri(files.cropPath));
-      removeFile(captureFileUri(scanPreviewPath(files.cropPath)));
-      throw new Error("Journal owner changed");
+    try {
+      if (!current.isOwnerCurrent()) throw new Error("Journal owner changed");
+      await pending.enqueuePendingScan(
+        {
+          localId: payload.localId,
+          ...files,
+          cropCorners: payload.cropCorners,
+          modelCropGeometry: { corners: payload.cropCorners, contentBounds: payload.contentBounds },
+          vector: payload.vector,
+          descriptors: payload.descriptors,
+          keypoints: payload.keypoints,
+          alternates: payload.alternates,
+          modelVersion: payload.modelVersion,
+          attemptModelVersion: payload.modelVersion,
+          venueId: payload.venueId,
+          visitId: payload.visitId,
+          visitLocalId: payload.visitLocalId,
+          capturedAt: payload.capturedAt,
+          status,
+          createdAt: Date.now(),
+        },
+        payload.owner,
+      );
+    } catch (error) {
+      for (const path of [files.photoPath, files.cropPath, scanPreviewPath(files.cropPath)]) {
+        removeFile(captureFileUri(path));
+      }
+      throw error;
     }
-    await pending.enqueuePendingScan(
-      {
-        localId: payload.localId,
-        ...files,
-        cropCorners: payload.cropCorners,
-        modelCropGeometry: { corners: payload.cropCorners, contentBounds: payload.contentBounds },
-        vector: payload.vector,
-        descriptors: payload.descriptors,
-        keypoints: payload.keypoints,
-        alternates: payload.alternates,
-        modelVersion: payload.modelVersion,
-        attemptModelVersion: payload.modelVersion,
-        venueId: payload.venueId,
-        visitId: payload.visitId,
-        visitLocalId: payload.visitLocalId,
-        capturedAt: payload.capturedAt,
-        status,
-        createdAt: Date.now(),
-      },
-      payload.owner,
-    );
     if (status === "queued") void flushQueue();
   },
   recordResult,

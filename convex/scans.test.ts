@@ -260,7 +260,7 @@ it("updates gallery history only for a confident result and never rolls it backw
 });
 
 it.each(["failed", "expired"])(
-  "retries a %s scan after its visit moves while retaining the scan's recognition museum",
+  "retries a %s scan after its visit moves or is discarded while retaining the scan's recognition museum",
   async (reason) => {
     const { t, user, args, venueId } = await fixture();
     const visitId = await t.run((ctx) => seedJournalVisit(ctx, user.deviceId, venueId));
@@ -283,6 +283,20 @@ it.each(["failed", "expired"])(
     await expect(t.action(internal.scans.create, { ...input, visitId: undefined })).rejects.toMatchObject({
       data: { code: "not_found" },
     });
+    const withoutVisit = { ...input, venueId: otherVenue, visitId: undefined };
+    await t.run((ctx) => ctx.db.patch("visits", visitId, { deletedAt: Date.now() }));
+    const kept = { _id: first.scan._id, venueId, visitId, status: "pending" };
+    expect(await t.action(internal.scans.create, withoutVisit)).toMatchObject({
+      scan: { ...kept, generation: 1 },
+      existing: true,
+    });
+    await t.run((ctx) => ctx.db.patch("scans", first.scan._id, { status: "failed" }));
+    for (const existing of [false, true]) {
+      expect(await t.action(internal.scans.create, withoutVisit)).toMatchObject({
+        scan: { ...kept, generation: 2 },
+        existing,
+      });
+    }
   },
 );
 
