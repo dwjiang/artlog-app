@@ -322,12 +322,18 @@ export function venueReducer(state: VenueState, event: VenueEvent): VenueState {
       };
     }
     case "visitStarted": {
-      const tookOver = event.visit.localId !== state.visit?.localId && event.visit.venueId !== state.picked?.venueId;
+      const { visit, venue, picked } = state;
+      const { localId, venueId, venueName } = event.visit;
+      const started = { ...state, visit: event.visit, ended: undefined };
+      if (!picked || picked.venueId === venueId) return started;
+      if (localId !== visit?.localId) return { ...started, picked: undefined };
+      if (picked.venueId !== visit.venueId) return started;
+      // Correcting the open visit's museum also corrects the pick that named it, which would otherwise win every later fix.
       return {
-        ...state,
-        visit: event.visit,
-        ended: undefined,
-        picked: tookOver ? undefined : state.picked,
+        ...started,
+        picked: { ...picked, venueId },
+        venue:
+          venue?.venueId === visit.venueId ? { kind: "seeded", venueId, name: venueName, manual: venue.manual } : venue,
       };
     }
     case "visitEnded": {

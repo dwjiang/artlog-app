@@ -2096,6 +2096,25 @@ describe("the sheet", () => {
     });
   });
 
+  it("follows a correction of the open visit from a museum picked from the list, for scans, saves and a relaunch", async () => {
+    mockNearest.mockResolvedValue([metRow, neueRow]);
+    await controller.resolve();
+    await controller.confirm(controller.getState().options[0]);
+    const { localId, visitedOn, timeZone } = await controller.visitForSave(metId, mockNow);
+    await controller.syncRemoteVisit();
+    await controller.move(localId, { venueId: neueId, venueName: neueRow.name, visitedOn, timeZone });
+    const context = { venueId: neueId, visitLocalId: localId, visitId: "remote-1" };
+    expect(await controller.resolveForScan(mockNow)).toEqual(context);
+    expect(await controller.visitForSave(neueId, mockNow)).toMatchObject({ localId });
+    expect(controller.getState().options.map((option) => option.name)).toEqual([metRow.name, neueRow.name]);
+    controller.appStateChanged("background");
+    await controller.resolve();
+    expect(controller.getContext()).toEqual(context);
+    const restored = createVenueController();
+    await restored.hydrate();
+    expect(await restored.resolveForScan(mockNow)).toEqual(context);
+  });
+
   it("declines a swiped-away prompt like Not here unless a museum resolved while it was open", async () => {
     const neueAlone = [neueRow];
     const moveTo = async (rows: VenueCandidate[]) => {
