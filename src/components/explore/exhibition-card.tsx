@@ -16,8 +16,8 @@ import { WantToSeeButton } from "./want-to-see-button";
 export const EXHIBITION_CARD_WIDTH = 216;
 
 /**
- * A show in a sideways row: its artwork, title, museum, timing and the friends who want to see it. The row is as tall as
- * its tallest drawn card, so when any of its shows has friends, `friendsRoom` keeps their room on every card.
+ * A row of cards is as tall as its tallest drawn card, so when any of its shows has friends, `friendsRoom` keeps their
+ * room on every card.
  */
 export function ExhibitionCard({
   exhibition,

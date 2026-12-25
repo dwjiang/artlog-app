@@ -116,7 +116,6 @@ function openLookAround(museum: ExploreMuseum) {
   });
 }
 
-/** The museum's picture and its credit, which links to the photo's page or opens Look Around there. */
 function HeaderImage({ museum, image }: { museum: ExploreMuseum; image: MuseumImage }) {
   const { source } = image;
   const credit =

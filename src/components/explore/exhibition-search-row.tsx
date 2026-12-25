@@ -5,7 +5,6 @@ import type { Exhibition, ExploreMuseum } from "@/lib/explore/types";
 
 import { ExhibitionStatusLine } from "./exhibition-status";
 
-/** A show in a grouped list of search results, with its timing and museum. */
 export function ExhibitionSearchRow({
   exhibition,
   museum,
