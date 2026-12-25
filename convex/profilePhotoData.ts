@@ -7,7 +7,7 @@ import { internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { resolveMentions } from "./lib/mentions";
-import { requireProfile } from "./lib/ownership";
+import { findProfileByUsername, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
 
 export const authorize = internalQuery({
@@ -40,13 +40,7 @@ export const save = internalMutation({
     }
     const avatar = input.avatar ?? profile.avatar;
     const username = input.username ?? profile.username;
-    if (
-      username !== profile.username
-      && (await ctx.db
-        .query("profiles")
-        .withIndex("by_username", (q) => q.eq("username", username))
-        .unique())
-    ) {
+    if (username !== profile.username && (await findProfileByUsername(ctx, username))) {
       throw new ConvexError({ code: "username_taken" });
     }
     const photoStorageId = input.photo === undefined ? profile.photoStorageId : (input.photo ?? undefined);

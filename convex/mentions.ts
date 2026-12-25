@@ -4,11 +4,11 @@ import { isUuid, LIMITS, normalizeSearch } from "../shared/journal/limits";
 import { mentionPlace, mentionSuggestion } from "../shared/social/contracts";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
-import { acceptedRelationships, blockedEitherWay } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, otherSide } from "./lib/friendships";
 import { canSeePost } from "./lib/mentions";
 import { activeProfile, optionalProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
-import { readablePublication } from "./lib/publicationAccess";
+import { findPublication, readablePublication } from "./lib/publicationAccess";
 import { isReviewFriend } from "./lib/reviewFriend";
 
 const SHOWN = 5;
@@ -35,10 +35,7 @@ export const suggest = query({
     const leading: { id: Id<"profiles">; role?: Role }[] = [];
     if (place.kind === "comment") {
       if (!isUuid(place.postId)) return [];
-      const publication = await ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", place.postId))
-        .unique();
+      const publication = await findPublication(ctx, place.postId);
       const access = publication && (await readablePublication(ctx, publication, viewer._id));
       if (!access) return [];
       post = access.publication;
@@ -54,9 +51,7 @@ export const suggest = query({
     }
 
     const friendIds = new Set(
-      (await acceptedRelationships(ctx, viewer._id)).map((edge) =>
-        edge.firstProfileId === viewer._id ? edge.secondProfileId : edge.firstProfileId,
-      ),
+      (await acceptedRelationships(ctx, viewer._id)).map((edge) => otherSide(edge, viewer._id)),
     );
     const matches = (profile: Doc<"profiles">) =>
       !prefix

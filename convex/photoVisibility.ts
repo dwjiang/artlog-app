@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 
 import { LIMITS } from "../shared/journal/limits";
 import { query } from "./_generated/server";
+import { liveAlbumPhotos } from "./lib/albumMedia";
 import { findOwnedSave, requireJournalOwner, requireMembership } from "./lib/ownership";
 import { readablePublication, requirePublicWallItem } from "./lib/publicationAccess";
 
@@ -18,10 +19,7 @@ export const forArtwork = query({
     const { owner } = await requireJournalOwner(ctx, scope);
     const save = await findOwnedSave(ctx, owner, savedLocalId);
     if (!save || save.deletedAt !== undefined) return [];
-    const photos = await ctx.db
-      .query("artworkPhotos")
-      .withIndex("by_save_deletedAt", (q) => q.eq("saveId", save._id).eq("deletedAt", undefined))
-      .take(101);
+    const photos = await liveAlbumPhotos(ctx, save._id);
     const counts = new Map(
       photos.map((photo) => [photo.localId, { photoLocalId: photo.localId, wallPlacements: 0, sharedVisits: 0 }]),
     );

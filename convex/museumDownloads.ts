@@ -15,9 +15,10 @@ import { isDiscoverable } from "./lib/museumDiscovery";
 import { chunk, preview, type museumPackage } from "./lib/museumDownloadValidators";
 import { readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
-import { loadOrb, orbHash } from "./lib/orbStorage";
+import { loadOrb } from "./lib/orbStorage";
 import { loadCurrentPlacement } from "./lib/placements";
 import { eligibleObject, eligibleVector } from "./lib/recognitionEligibility";
+import { sha256Hex } from "./lib/sha256";
 import { orbReference, toFactChip } from "./lib/validators";
 import { readVector } from "./lib/vectorStore";
 import { isVenueOptedOut } from "./lib/venueOptOut";
@@ -289,7 +290,7 @@ export const buildPage = internalAction({
         part = {
           storageId,
           size: bytes.byteLength,
-          sha256: await orbHash(bytes),
+          sha256: await sha256Hex(bytes),
         };
       }
       await ctx.runMutation(internal.museumDownloads.commitPage, {

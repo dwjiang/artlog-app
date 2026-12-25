@@ -5,7 +5,7 @@ import { extractMentions, MAX_NOTIFIED_MENTIONS } from "../../shared/social/ment
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { blockedEitherWay, findRelationship } from "./friendships";
-import { activeProfile } from "./ownership";
+import { activeProfile, findProfileByUsername } from "./ownership";
 import { visibleParticipant } from "./visitReactions";
 
 export type Mention = Infer<typeof mention>;
@@ -24,12 +24,7 @@ export async function resolveMentions(
   const resolved: Mention[] = [];
   for (const username of extractMentions(text)) {
     const known = previous.find((row) => row.username === username);
-    const found = known
-      ? await activeProfile(ctx, known.profileId)
-      : await ctx.db
-          .query("profiles")
-          .withIndex("by_username", (q) => q.eq("username", username))
-          .unique();
+    const found = known ? await activeProfile(ctx, known.profileId) : await findProfileByUsername(ctx, username);
     const profile = found && (await activeProfile(ctx, found._id));
     if (!profile || (await blockedEitherWay(ctx, writerId, profile._id))) continue;
     resolved.push({ username, profileId: profile._id });

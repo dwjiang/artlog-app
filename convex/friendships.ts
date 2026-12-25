@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { isRevision, LIMITS } from "../shared/journal/limits";
 import { publicProfile, relationship as state } from "../shared/social/contracts";
 import { internal } from "./_generated/api";
@@ -184,11 +184,7 @@ export const block = mutation({
 });
 export const listBlocked = query({
   args: pageArgs,
-  returns: v.object({
-    page: v.array(v.object({ ...publicProfile.fields, blockRevision: v.number() })),
-    cursor: v.union(v.string(), v.null()),
-    isDone: v.boolean(),
-  }),
+  returns: v.object({ page: v.array(v.object({ ...publicProfile.fields, blockRevision: v.number() })), ...pageFields }),
   handler: async (ctx, input) => {
     const { profile } = await requireProfile(ctx);
     const result = await ctx.db

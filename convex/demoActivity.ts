@@ -19,20 +19,23 @@ import {
   isUsableObject,
   readableBy,
   usableObject,
-  venueByKey,
 } from "./lib/demoAccounts";
 import { requireDemoBot } from "./lib/demoBot";
 import { requireDemoPhoto } from "./lib/demoPhotos";
 import { applyDemoWall, demoWallContext, demoWallPlan, demoWallStatus, readDemoWall } from "./lib/demoWalls";
-import { acceptedRelationships } from "./lib/friendships";
+import { acceptedRelationships, otherSide } from "./lib/friendships";
 import { upsertJournalVisit } from "./lib/journal";
 import { resolveMentions } from "./lib/mentions";
 import { flaggedUserTexts } from "./lib/moderation";
+import { venueByKey } from "./lib/museumDiscovery";
 import { PICKS_PER_MUSEUM } from "./lib/museumPicks";
 import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
+import { findProfileByUsername } from "./lib/ownership";
 import { loadCurrentPlacement } from "./lib/placements";
+import { findPublication } from "./lib/publicationAccess";
 import { limitKey, type RateLimitName } from "./lib/rateLimits";
+import { sha256Hex } from "./lib/sha256";
 import { publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
 import { selectCompanions } from "./lib/visitCompanions";
 import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
@@ -139,17 +142,14 @@ export const getContext = query({
     if (!(since >= Date.now() - CONTEXT_WINDOW_MS)) throw invalidActivity("since");
     const people: Doc<"profiles">[] = [];
     for (const username of APPROVED_DEMO_USERNAMES) {
-      const profile = await ctx.db
-        .query("profiles")
-        .withIndex("by_username", (q) => q.eq("username", username))
-        .unique();
+      const profile = await findProfileByUsername(ctx, username);
       if (profile && (await demoPerson(ctx, profile._id))) people.push(profile);
     }
     const usernames = new Map(people.map((profile) => [profile._id, profile.username]));
     const characters = [];
     for (const profile of people) {
       const friends = (await acceptedRelationships(ctx, profile._id)).flatMap(
-        (edge) => usernames.get(edge.firstProfileId === profile._id ? edge.secondProfileId : edge.firstProfileId) ?? [],
+        (edge) => usernames.get(otherSide(edge, profile._id)) ?? [],
       );
       characters.push({
         username: profile.username,
@@ -429,10 +429,7 @@ export const insertPost = internalMutation({
 async function readPostRequest(ctx: QueryCtx, post: PostActivity, claimPhotosBy = Date.now()) {
   if (!isUuid(post.submissionId)) throw invalidActivity("submissionId");
   const profile = await approvedProfile(ctx, post.author);
-  const existing = await ctx.db
-    .query("sharedVisits")
-    .withIndex("by_postId", (q) => q.eq("postId", post.submissionId))
-    .unique();
+  const existing = await findPublication(ctx, post.submissionId);
   if (existing) throw new ConvexError({ code: "conflict", submissionId: post.submissionId });
   const now = Date.now();
   if (
@@ -570,10 +567,7 @@ async function demoPost(ctx: QueryCtx, username: string, postId: string) {
 // Mention notices go to everyone named, so naming anyone but a demo account would reach a real person.
 async function requireDemoMentions(ctx: QueryCtx, texts: string[]) {
   for (const username of new Set(texts.flatMap(extractMentions))) {
-    const profile = await ctx.db
-      .query("profiles")
-      .withIndex("by_username", (q) => q.eq("username", username))
-      .unique();
+    const profile = await findProfileByUsername(ctx, username);
     if (!profile || !isApprovedDemo(username) || !(await demoPerson(ctx, profile._id))) {
       throw new ConvexError({ code: "invalid_mention", username });
     }
@@ -629,10 +623,7 @@ function requestPayload(activity: Activity) {
       : null,
   ]);
 }
-async function fingerprint(activity: Activity) {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(requestPayload(activity)));
-  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+const fingerprint = (activity: Activity) => sha256Hex(requestPayload(activity));
 async function readReceipt(ctx: QueryCtx, activity: Activity): Promise<Receipt | null> {
   await approvedProfile(ctx, activity.author);
   const row = await ctx.db

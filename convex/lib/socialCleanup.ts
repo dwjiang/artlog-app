@@ -1,6 +1,7 @@
 import type { JournalOwner } from "../../shared/journal/contracts";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { findProfile } from "./ownership";
 import { deleteCommentLike, deleteVisitComment, deleteVisitLike, engagement } from "./visitReactions";
 
 const BATCH = 50;
@@ -14,10 +15,7 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     return true;
   }
   if (await clearAttributionBatch(ctx, { kind: "account", accountId })) return true;
-  const profile = await ctx.db
-    .query("profiles")
-    .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
-    .unique();
+  const profile = await findProfile(ctx, accountId);
   if (!profile) return false;
   const likes = await ctx.db
     .query("visitLikes")

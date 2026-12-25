@@ -6,11 +6,12 @@ import { internalMutation, mutation } from "./functions";
 import { decodeQuery, matchArtwork } from "./identify";
 import { requireDeviceFromAction } from "./lib/auth";
 import { retainFile } from "./lib/fileStorage";
+import { writeStamps } from "./lib/journal";
 import { recordArtworkScore } from "./lib/leaderboard";
 import { isSupported, validateVector } from "./lib/modelVersion";
 import { withErrorReporting } from "./lib/observability";
 import { deleteOrbIfUnreferenced, loadOrb, storeOrb } from "./lib/orbStorage";
-import { requireJournalOwner, requireOwnedSave, nextChangeVersion } from "./lib/ownership";
+import { requireJournalOwner, requireOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { findSavedRecognition } from "./lib/savedRecognition";
 import { embedding, embeddingArchive } from "./lib/validators";
@@ -208,9 +209,7 @@ export const accept = mutation({
         objectId,
         artworkId,
         snapshot: { title, artist, date, medium, institution },
-        updatedAt: Math.max(Date.now(), save.updatedAt + 1),
-        updatedBy: device._id,
-        changeVersion: await nextChangeVersion(ctx, owner),
+        ...(await writeStamps(ctx, owner, device._id, save)),
       });
       const updated = (await ctx.db.get("collections", save._id))!;
       // Artwork scoring assumes a live save keeps its artwork, so score the change as a removal plus a new save.

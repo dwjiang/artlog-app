@@ -4,7 +4,7 @@ import { inCommon, suggestion, type suggestionReason } from "../shared/social/co
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { acceptedRelationships, relationshipSnapshot } from "./lib/friendships";
+import { acceptedRelationships, otherSide, relationshipSnapshot } from "./lib/friendships";
 import { activeProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
 import { readablePublication, requirePublicWallItem } from "./lib/publicationAccess";
@@ -33,8 +33,6 @@ type Evidence = {
   museums: Map<Id<"museums">, string>;
   liked?: string;
 };
-const otherSide = (edge: Doc<"friendships">, id: Id<"profiles">) =>
-  edge.firstProfileId === id ? edge.secondProfileId : edge.firstProfileId;
 // Mutual friends outrank shared artworks, then shared museums, then a like; within a kind, more evidence ranks higher.
 function rank({ mutual, artworks, museums }: Evidence): [number, number] {
   if (mutual.length > 0) return [0, mutual.length];

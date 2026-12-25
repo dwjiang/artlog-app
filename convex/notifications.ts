@@ -1,6 +1,6 @@
 import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { displayMedia, publicProfile, relationship } from "../shared/social/contracts";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
@@ -14,7 +14,6 @@ import { projectArtworkPage } from "./lib/sharedPublications";
 import { isListedCompanion } from "./lib/visitCompanions";
 import { visibleParticipant } from "./lib/visitReactions";
 
-const pageFields = { cursor: v.union(v.string(), v.null()), isDone: v.boolean() };
 const base = {
   id: v.id("notifications"),
   createdAt: v.number(),

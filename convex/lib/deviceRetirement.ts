@@ -1,6 +1,7 @@
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { findClaim } from "./ownership";
 
 const AUTH_ACCOUNT_BATCH = 10;
 
@@ -39,10 +40,7 @@ export async function retireDevice(ctx: MutationCtx, device: Doc<"devices">): Pr
     .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
     .unique();
   if (push) await ctx.db.delete("pushTokens", push._id);
-  const claim = await ctx.db
-    .query("journalClaims")
-    .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-    .unique();
+  const claim = await findClaim(ctx, device._id);
   if (claim) await ctx.db.delete("journalClaims", claim._id);
   await ctx.scheduler.runAfter(0, internal.accounts.purgeRetiredDevice, {
     deviceId: device._id,

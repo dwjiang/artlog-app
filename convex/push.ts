@@ -14,6 +14,7 @@ import { internalMutation, mutation } from "./functions";
 import { requireDevice } from "./lib/auth";
 import { PUSH_GRACE_MS } from "./lib/notifications";
 import { reportBackendError } from "./lib/observability";
+import { findPublication } from "./lib/publicationAccess";
 import { engagement, visibleParticipant } from "./lib/visitReactions";
 import { received, resolveNotifications, seenAt, type Notification } from "./notifications";
 
@@ -367,10 +368,7 @@ async function compose(
         url: `/visit/${encodeURIComponent(item.postId)}?comments=1`,
       };
     case "visitLike": {
-      const publication = await ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", item.postId))
-        .unique();
+      const publication = await findPublication(ctx, item.postId);
       if (!publication) return null;
       return {
         body: text({

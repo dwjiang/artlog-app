@@ -11,7 +11,7 @@ import { isRevision, LIMITS, utf8Bytes } from "../shared/journal/limits";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { invalidateAlbumPhoto } from "./lib/albumMedia";
+import { invalidateAlbumPhoto, liveAlbumPhotos, liveEncounters } from "./lib/albumMedia";
 import { deleteSave } from "./lib/journal";
 import { findOwnedSave, findOwnedVisit, nextChangeVersion, requireJournalOwner } from "./lib/ownership";
 import { advancePublicationRevision } from "./lib/publicationUpdates";
@@ -91,12 +91,7 @@ export const sync = mutation({
       if (
         deletedAt === undefined
         && (!existing || existing.saveId !== save._id)
-        && (
-          await ctx.db
-            .query("artworkPhotos")
-            .withIndex("by_save_deletedAt", (q) => q.eq("saveId", save._id).eq("deletedAt", undefined))
-            .take(100)
-        ).length >= 100
+        && (await liveAlbumPhotos(ctx, save._id)).length >= 100
       ) {
         refused.photos.push(input.localId);
         continue;
@@ -146,12 +141,7 @@ export const sync = mutation({
       if (
         deletedAt === undefined
         && (!existing || existing.deletedAt !== undefined)
-        && (
-          await ctx.db
-            .query("artworkEncounters")
-            .withIndex("by_save_deletedAt", (q) => q.eq("saveId", save._id).eq("deletedAt", undefined))
-            .take(100)
-        ).length >= 100
+        && (await liveEncounters(ctx, save._id)).length >= 100
       ) {
         // Named as the phone sent it: a full merge survivor is not the save its row is filed under.
         refused.encounters.push({ savedLocalId: input.savedLocalId, visitLocalId: input.visitLocalId });
@@ -250,22 +240,10 @@ export const merge = mutation({
     if (!source || !target || source._id === target._id || target.deletedAt !== undefined) {
       throw new ConvexError({ code: "not_found" });
     }
-    const targetPhotos = await ctx.db
-      .query("artworkPhotos")
-      .withIndex("by_save_deletedAt", (q) => q.eq("saveId", target._id).eq("deletedAt", undefined))
-      .take(101);
-    const sourcePhotos = await ctx.db
-      .query("artworkPhotos")
-      .withIndex("by_save_deletedAt", (q) => q.eq("saveId", source._id).eq("deletedAt", undefined))
-      .take(101);
-    const sourceEncounters = await ctx.db
-      .query("artworkEncounters")
-      .withIndex("by_save_deletedAt", (q) => q.eq("saveId", source._id).eq("deletedAt", undefined))
-      .take(101);
-    const targetEncounters = await ctx.db
-      .query("artworkEncounters")
-      .withIndex("by_save_deletedAt", (q) => q.eq("saveId", target._id).eq("deletedAt", undefined))
-      .take(101);
+    const targetPhotos = await liveAlbumPhotos(ctx, target._id);
+    const sourcePhotos = await liveAlbumPhotos(ctx, source._id);
+    const sourceEncounters = await liveEncounters(ctx, source._id);
+    const targetEncounters = await liveEncounters(ctx, target._id);
     if (source.deletedAt === undefined) {
       if (
         targetPhotos.length + sourcePhotos.filter((photo) => photo.deletedAt === undefined).length > 100
@@ -314,21 +292,9 @@ export const merge = mutation({
     }
     return {
       saves: [(await ctx.db.get("collections", source._id))!, (await ctx.db.get("collections", target._id))!],
-      photos: [
-        ...(await ctx.db
-          .query("artworkPhotos")
-          .withIndex("by_save_deletedAt", (q) => q.eq("saveId", target._id).eq("deletedAt", undefined))
-          .take(101)),
-        ...(await ctx.db
-          .query("artworkPhotos")
-          .withIndex("by_save_deletedAt", (q) => q.eq("saveId", source._id).eq("deletedAt", undefined))
-          .take(101)),
-      ],
+      photos: [...(await liveAlbumPhotos(ctx, target._id)), ...(await liveAlbumPhotos(ctx, source._id))],
       encounters: [
-        ...(await ctx.db
-          .query("artworkEncounters")
-          .withIndex("by_save_deletedAt", (q) => q.eq("saveId", target._id).eq("deletedAt", undefined))
-          .take(101)),
+        ...(await liveEncounters(ctx, target._id)),
         ...(await Promise.all(sourceEncounters.map((row) => ctx.db.get("artworkEncounters", row._id)))).filter(
           (row) => row !== null,
         ),

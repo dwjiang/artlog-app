@@ -10,6 +10,7 @@ import {
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
 import { fileStorage } from "./fileStorage";
+import { sha256Hex } from "./sha256";
 
 export const ORB_CONTENT_TYPE = "application/octet-stream";
 
@@ -21,14 +22,9 @@ export function packOrb(descriptors: ArrayBuffer, keypoints: ArrayBuffer): Uint8
   return packed;
 }
 
-export async function orbHash(packed: Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", packed);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export async function storeOrb(ctx: Pick<ActionCtx, "runMutation">, descriptors: ArrayBuffer, keypoints: ArrayBuffer) {
   const packed = packOrb(descriptors, keypoints);
-  const sha256 = await orbHash(packed);
+  const sha256 = await sha256Hex(packed);
   const storageId = await fileStorage.store(ctx, new Blob([packed], { type: ORB_CONTENT_TYPE }));
   return {
     storageId,

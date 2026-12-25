@@ -2,10 +2,11 @@ import { ConvexError, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalQuery, type QueryCtx } from "./_generated/server";
+import { internalAction, internalQuery } from "./_generated/server";
 import { syncRefresh } from "./exhibitionRefresh";
 import { internalMutation } from "./functions";
 import { MAX_BATCH_ROWS } from "./ingest";
+import { venueByKey } from "./lib/museumDiscovery";
 import { withErrorReporting } from "./lib/observability";
 import schema from "./schema";
 import { recordVenueChanges } from "./venueChanges";
@@ -31,19 +32,12 @@ function checkKeys(keys: string[], max: number) {
   if (new Set(keys).size !== keys.length) throw new ConvexError({ code: "duplicate_entry" });
 }
 
-async function findByKey(ctx: QueryCtx, key: string): Promise<Doc<"museums"> | null> {
-  return ctx.db
-    .query("museums")
-    .withIndex("by_key", (q) => q.eq("key", key))
-    .unique();
-}
-
 export const byKeys = internalQuery({
   args: { keys: v.array(v.string()) },
   returns: v.array(v.union(schema.doc("museums"), v.null())),
   handler: async (ctx, { keys }) => {
     checkKeys(keys, MAX_LOOKUP_KEYS);
-    return Promise.all(keys.map((key) => findByKey(ctx, key)));
+    return Promise.all(keys.map((key) => venueByKey(ctx, key)));
   },
 });
 
@@ -74,7 +68,7 @@ export const commitBatch = internalMutation({
     const requested = new Map(records.map((row) => [row.key, row]));
     const museums = new Map<string, Doc<"museums">>();
     const requireMuseum = async (key: string) => {
-      const museum = museums.get(key) ?? (await findByKey(ctx, key));
+      const museum = museums.get(key) ?? (await venueByKey(ctx, key));
       if (!museum) throw new ConvexError({ code: "unknown_key", table: "museums", key });
       museums.set(key, museum);
       return museum;

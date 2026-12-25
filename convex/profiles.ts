@@ -1,6 +1,6 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { LIMITS, normalizeSearch } from "../shared/journal/limits";
 import { isAvatarId } from "../shared/social/avatars";
 import {
@@ -16,13 +16,15 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { action, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { acceptedRelationships, blockedEitherWay, findBlock } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, findBlock, otherSide } from "./lib/friendships";
 import { linkedMentions, resolveMentions } from "./lib/mentions";
 import { requireAllowedBio } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
 import {
   activeOrNull,
   activeProfile,
+  findProfile,
+  findProfileByUsername,
   isUsableProfile,
   optionalProfile,
   requireAccount,
@@ -67,22 +69,14 @@ export const insert = internalMutation({
     if (input.avatar !== undefined && !isAvatarId(input.avatar)) {
       throw new ConvexError({ code: "invalid_profile" });
     }
-    const existing = await ctx.db
-      .query("profiles")
-      .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
-      .unique();
+    const existing = await findProfile(ctx, accountId);
     if (existing) {
       if (!isUsableProfile(existing)) {
         throw new ConvexError({ code: "profile_required" });
       }
       return projectProfile(ctx, existing);
     }
-    if (
-      await ctx.db
-        .query("profiles")
-        .withIndex("by_username", (q) => q.eq("username", input.username))
-        .unique()
-    ) {
+    if (await findProfileByUsername(ctx, input.username)) {
       throw new ConvexError({ code: "username_taken" });
     }
     const profileId = await ctx.db.insert("profiles", {
@@ -130,11 +124,7 @@ export const getPublic = query({
 });
 export const search = query({
   args: { query: v.string(), ...pageArgs },
-  returns: v.object({
-    page: v.array(browsedProfile),
-    cursor: v.union(v.string(), v.null()),
-    isDone: v.boolean(),
-  }),
+  returns: v.object({ page: v.array(browsedProfile), ...pageFields }),
   handler: async (ctx, input) => {
     const search = validateSearch(input.query);
     const viewer = await optionalProfile(ctx);
@@ -177,7 +167,7 @@ export const friends = query({
     const hidden = await isReviewFriend(ctx, person);
     const people = [];
     for (const edge of edges) {
-      const id = edge.firstProfileId === profileId ? edge.secondProfileId : edge.firstProfileId;
+      const id = otherSide(edge, profileId);
       if (hidden && id !== viewer._id) continue;
       const friend = await activeProfile(ctx, id);
       if (friend && !(await blockedEitherWay(ctx, viewer._id, id))) {
@@ -190,11 +180,7 @@ export const friends = query({
 
 export const discover = query({
   args: { ...pageArgs, excludeDismissed: v.optional(v.boolean()) },
-  returns: v.object({
-    page: v.array(browsedProfile),
-    cursor: v.union(v.string(), v.null()),
-    isDone: v.boolean(),
-  }),
+  returns: v.object({ page: v.array(browsedProfile), ...pageFields }),
   handler: async (ctx, input) => {
     const viewer = await optionalProfile(ctx);
     const result = await ctx.db
@@ -222,10 +208,7 @@ export const usernameAvailable = query({
   handler: async (ctx, { username }) => {
     await requireAccount(ctx);
     validateProfile({ name: "Availability", username });
-    return !(await ctx.db
-      .query("profiles")
-      .withIndex("by_username", (q) => q.eq("username", username))
-      .unique());
+    return !(await findProfileByUsername(ctx, username));
   },
 });
 
@@ -236,10 +219,7 @@ export const suggestUsername = query({
     await requireAccount(ctx);
     if (name.length > LIMITS.name) return null;
     for (const username of usernameCandidates(name)) {
-      const taken = await ctx.db
-        .query("profiles")
-        .withIndex("by_username", (q) => q.eq("username", username))
-        .unique();
+      const taken = await findProfileByUsername(ctx, username);
       if (!taken) return username;
     }
     return null;

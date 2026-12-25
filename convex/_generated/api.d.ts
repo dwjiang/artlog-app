@@ -145,6 +145,7 @@ import type * as lib_reports from "../lib/reports.js";
 import type * as lib_retentionPolicy from "../lib/retentionPolicy.js";
 import type * as lib_reviewFriend from "../lib/reviewFriend.js";
 import type * as lib_savedRecognition from "../lib/savedRecognition.js";
+import type * as lib_sha256 from "../lib/sha256.js";
 import type * as lib_sharedPublications from "../lib/sharedPublications.js";
 import type * as lib_showImageFixtures from "../lib/showImageFixtures.js";
 import type * as lib_showImages from "../lib/showImages.js";
@@ -365,6 +366,7 @@ declare const fullApi: ApiFromModules<{
   "lib/retentionPolicy": typeof lib_retentionPolicy;
   "lib/reviewFriend": typeof lib_reviewFriend;
   "lib/savedRecognition": typeof lib_savedRecognition;
+  "lib/sha256": typeof lib_sha256;
   "lib/sharedPublications": typeof lib_sharedPublications;
   "lib/showImageFixtures": typeof lib_showImageFixtures;
   "lib/showImages": typeof lib_showImages;

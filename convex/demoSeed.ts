@@ -16,6 +16,7 @@ import {
 } from "./lib/demoAccounts";
 import { fileStorage } from "./lib/fileStorage";
 import { canonicalPair } from "./lib/friendships";
+import { findProfile } from "./lib/ownership";
 import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
 
 export const storeImages = internalAction({
@@ -109,10 +110,7 @@ export const clear = internalMutation({
   handler: async (ctx) => {
     const accounts = await demoAccountRange(ctx).take(200);
     for (const account of accounts) {
-      const profile = await ctx.db
-        .query("profiles")
-        .withIndex("by_accountId", (q) => q.eq("accountId", account._id))
-        .unique();
+      const profile = await findProfile(ctx, account._id);
       if (profile) await ctx.db.patch("profiles", profile._id, { active: false, publishedWallCount: 0 });
       for (const device of await ctx.db
         .query("devices")

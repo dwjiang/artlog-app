@@ -14,6 +14,8 @@ import { deleteAuthAccountBatch, retireDevice } from "./lib/deviceRetirement";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import {
   deviceScope,
+  findClaim,
+  findProfile,
   isClaimComplete,
   isUsableProfile,
   ownerForDevice,
@@ -75,10 +77,7 @@ export const linkAccount = mutation({
         email: proof.email,
       }));
     if (existing && proof.email) await ctx.db.patch("accounts", existing._id, { email: proof.email });
-    const claim = await ctx.db
-      .query("journalClaims")
-      .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-      .unique();
+    const claim = await findClaim(ctx, device._id);
     if (claim && claim.phase !== "complete" && claim.accountId !== accountId) {
       throw new ConvexError({ code: "claim_required" });
     }
@@ -106,10 +105,7 @@ export const unlink = mutation({
   handler: async (ctx) => {
     const device = await requireDevice(ctx);
     await requireClaimComplete(ctx, device._id);
-    const claim = await ctx.db
-      .query("journalClaims")
-      .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-      .unique();
+    const claim = await findClaim(ctx, device._id);
     if (claim) await ctx.db.delete("journalClaims", claim._id);
     await ctx.db.patch("devices", device._id, {
       accountId: undefined,
@@ -153,10 +149,7 @@ export const deleteAccount = mutation({
       )
       .unique();
     if (authAccount) await ctx.db.delete("authAccounts", authAccount._id);
-    const profile = await ctx.db
-      .query("profiles")
-      .withIndex("by_accountId", (q) => q.eq("accountId", account._id))
-      .unique();
+    const profile = await findProfile(ctx, account._id);
     if (profile) {
       await ctx.db.patch("profiles", profile._id, { active: false, publishedWallCount: 0 });
     }
@@ -405,12 +398,7 @@ export const me = query({
     if (!device) return UNREGISTERED;
     if (device.banned) throw new ConvexError({ code: "device_banned" });
     const account = device.accountId ? await ctx.db.get("accounts", device.accountId) : null;
-    const profile = account
-      ? await ctx.db
-          .query("profiles")
-          .withIndex("by_accountId", (q) => q.eq("accountId", account._id))
-          .unique()
-      : null;
+    const profile = account ? await findProfile(ctx, account._id) : null;
     return {
       linked: !!account,
       deviceCount: account

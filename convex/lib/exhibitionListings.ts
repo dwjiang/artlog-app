@@ -11,6 +11,7 @@ import {
 import { isExhibitionCategory, CATEGORY_ANSWERS, type ExhibitionCategory } from "../../shared/exhibitions/category";
 import { exhibitionDescription } from "../../shared/exhibitions/description";
 import { decodeEntities, metaTags, tagAttributes, visibleText } from "./pageExtract";
+import { sha256Hex } from "./sha256";
 
 export const EXHIBITION_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
@@ -131,21 +132,16 @@ export function siteName(html: string): string | undefined {
   return name && name.length >= 3 && name.length <= 120 ? name : undefined;
 }
 
-async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export type ListingPage = Pick<CapturedPage, "url" | "text" | "singleShow">;
 
 export async function capturePages(pages: ListingPage[], checkedAt: number): Promise<CapturedPage[]> {
-  return Promise.all(pages.map(async (page) => ({ ...page, checkedAt, sha256: await sha256(page.text) })));
+  return Promise.all(pages.map(async (page) => ({ ...page, checkedAt, sha256: await sha256Hex(page.text) })));
 }
 
 // Version extraction semantics as well as inputs, so parser changes can retry previously cached misses.
 export function listingHash(pages: CapturedPage[], links: PageLink[] = []): Promise<string> {
   const entries = pages.map((page) => `${page.url} ${page.sha256}`);
-  return sha256(JSON.stringify({ version: 3, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
+  return sha256Hex(JSON.stringify({ version: 3, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
 }
 
 const candidateFields = {

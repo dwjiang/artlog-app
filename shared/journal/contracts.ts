@@ -50,6 +50,8 @@ export const pageArgs = {
   cursor: v.optional(v.union(v.string(), v.null())),
   limit: v.optional(v.number()),
 };
+/** What every paged result carries beside its `page`. */
+export const pageFields = { cursor: v.union(v.string(), v.null()), isDone: v.boolean() };
 export function pagination(input: { cursor?: string | null; limit?: number }) {
   const limit = input.limit ?? LIMITS.page;
   if (

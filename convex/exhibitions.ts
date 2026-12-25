@@ -20,7 +20,7 @@ import {
   exploreRegion,
   exploreRegionCatalog,
 } from "./lib/exhibitionValidators";
-import { listedInDiscovery } from "./lib/museumDiscovery";
+import { listedInDiscovery, venueByKey } from "./lib/museumDiscovery";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { latestChangeVersion } from "./venueChanges";
@@ -119,13 +119,6 @@ function checkVenueKeys(venueKeys: string[]) {
   if (venueKeys.length > MAX_BATCH_SIZE) throw new ConvexError({ code: "batch_too_large" });
   if (venueKeys.some((key) => !key.trim() || key.length > 300)) invalidMetadata();
   if (new Set(venueKeys).size !== venueKeys.length) throw new ConvexError({ code: "duplicate_entry" });
-}
-
-function venueByKey(ctx: QueryCtx, venueKey: string) {
-  return ctx.db
-    .query("museums")
-    .withIndex("by_key", (q) => q.eq("key", venueKey))
-    .unique();
 }
 
 async function requireVenue(ctx: QueryCtx, venueKey: string) {

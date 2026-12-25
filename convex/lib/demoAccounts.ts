@@ -12,9 +12,10 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { queueFeedPhoto } from "./feedPhotos";
 import { upsertJournalSave, upsertJournalVisit } from "./journal";
 import { resolveMentions } from "./mentions";
-import { activeProfile, findOwnedSave, nextChangeVersion } from "./ownership";
+import { venueByKey } from "./museumDiscovery";
+import { activeProfile, findOwnedSave, findProfileByUsername, nextChangeVersion } from "./ownership";
 import { loadCurrentPlacement } from "./placements";
-import { readablePublication } from "./publicationAccess";
+import { findPublication, readablePublication } from "./publicationAccess";
 import { isLiveObject } from "./recognitionEligibility";
 import { refreshPublishedWallCount } from "./wallItems";
 
@@ -38,20 +39,14 @@ export async function demoPerson(ctx: QueryCtx, profileId: Id<"profiles">) {
   return profile && isDemoAccount(await ctx.db.get("accounts", profile.accountId)) ? profile : null;
 }
 export async function demoProfile(ctx: QueryCtx, username: string) {
-  const profile = await ctx.db
-    .query("profiles")
-    .withIndex("by_username", (q) => q.eq("username", username))
-    .unique();
+  const profile = await findProfileByUsername(ctx, username);
   const person = profile && (await demoPerson(ctx, profile._id));
   if (!person) throw new ConvexError({ code: "not_found", username });
   return person;
 }
 export async function readableBy(ctx: QueryCtx, username: string, postId: string) {
   const profile = await demoProfile(ctx, username);
-  const publication = await ctx.db
-    .query("sharedVisits")
-    .withIndex("by_postId", (q) => q.eq("postId", postId))
-    .unique();
+  const publication = await findPublication(ctx, postId);
   const access = publication && (await readablePublication(ctx, publication, profile._id));
   if (!access) throw new ConvexError({ code: "not_found", username, postId });
   return { profile, publication: access.publication, author: access.profile };
@@ -65,12 +60,6 @@ export async function usableObject(ctx: QueryCtx, key: string) {
     .withIndex("by_key", (q) => q.eq("key", key))
     .first();
   return object && isUsableObject(object) ? object : null;
-}
-export function venueByKey(ctx: QueryCtx, key: string) {
-  return ctx.db
-    .query("museums")
-    .withIndex("by_key", (q) => q.eq("key", key))
-    .unique();
 }
 
 export const demoPhoto = v.object({
@@ -244,12 +233,7 @@ export async function insertDemoPerson(ctx: MutationCtx, providerUserId: string,
   ) {
     throw new ConvexError({ code: "account_exists", username: input.username });
   }
-  if (
-    await ctx.db
-      .query("profiles")
-      .withIndex("by_username", (q) => q.eq("username", input.username))
-      .unique()
-  ) {
+  if (await findProfileByUsername(ctx, input.username)) {
     throw new ConvexError({ code: "username_taken", username: input.username });
   }
   const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId });
@@ -284,10 +268,7 @@ export async function insertDemoPerson(ctx: MutationCtx, providerUserId: string,
     }
     if (post && visit.visibility !== "private") {
       if (!isUuid(post.postId)) throw new ConvexError({ code: "invalid_post" });
-      const existing = await ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", post.postId))
-        .unique();
+      const existing = await findPublication(ctx, post.postId);
       if (existing) throw new ConvexError({ code: "invalid_post" });
       await insertDemoPost(ctx, { profileId, visit: visitRow, saves: saveRows, ...post });
     }

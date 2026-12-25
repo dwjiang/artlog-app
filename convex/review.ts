@@ -7,6 +7,7 @@ import { internalMutation } from "./functions";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
 import { clearNarration } from "./lib/narrationEvidence";
 import { withErrorReporting } from "./lib/observability";
+import { findPublication } from "./lib/publicationAccess";
 import { r2 } from "./lib/r2";
 import { researchConflict, factSheetEntry, factSheetHoldCause } from "./lib/validators";
 import { deleteVisitComment } from "./lib/visitReactions";
@@ -272,10 +273,7 @@ export const decideReport = internalMutation({
           await deactivateWallItem(ctx, item, removal);
         }
       } else if (target.kind === "sharedVisit") {
-        const publication = await ctx.db
-          .query("sharedVisits")
-          .withIndex("by_postId", (q) => q.eq("postId", target.postId))
-          .unique();
+        const publication = await findPublication(ctx, target.postId);
         if (publication && !publication.removal) {
           await ctx.db.patch("sharedVisits", publication._id, {
             status: "private",

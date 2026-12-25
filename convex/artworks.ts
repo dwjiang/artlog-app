@@ -2,7 +2,7 @@ import { type Infer, v } from "convex/values";
 
 import { guideOpening, guideResearch } from "../shared/audio/guide";
 import { catalogSearchText } from "../shared/catalog/text";
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
@@ -125,11 +125,7 @@ export const catalogArtwork = snapshotFields.extend({
   thumbnailUrl: v.optional(v.string()),
 });
 export type CatalogArtwork = Infer<typeof catalogArtwork>;
-export const catalogArtworkPage = v.object({
-  page: v.array(catalogArtwork),
-  cursor: v.union(v.string(), v.null()),
-  isDone: v.boolean(),
-});
+export const catalogArtworkPage = v.object({ page: v.array(catalogArtwork), ...pageFields });
 
 /** A catalog work as search and its page show it, from its first eligible object; null once it can't be shown. */
 export async function projectCatalogArtwork(ctx: QueryCtx, artwork: Doc<"artworks">): Promise<CatalogArtwork | null> {

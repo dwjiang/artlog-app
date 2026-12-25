@@ -1,6 +1,6 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { isUuid } from "../shared/journal/limits";
 import { mention, publicProfile } from "../shared/social/contracts";
 import { MAX_COMMENT_LENGTH } from "../shared/social/visit-reactions";
@@ -54,10 +54,6 @@ function viewerCommentLike(ctx: QueryCtx, commentId: Id<"visitComments">, viewer
     .withIndex("by_comment_profile", (q) => q.eq("commentId", commentId).eq("profileId", viewerId))
     .unique();
 }
-const pageFields = {
-  cursor: v.union(v.string(), v.null()),
-  isDone: v.boolean(),
-};
 
 export const getSummary = query({
   args: { postId: v.string() },

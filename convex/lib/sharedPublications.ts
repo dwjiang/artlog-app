@@ -1,7 +1,7 @@
 import type { IndexRange } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 
-import { pagination, type JournalOwner } from "../../shared/journal/contracts";
+import { type JournalOwner, pageFields, pagination } from "../../shared/journal/contracts";
 import { isCalendarDate, isRevision, isUuid, LIMITS, utf8Bytes } from "../../shared/journal/limits";
 import {
   mention,
@@ -45,11 +45,7 @@ export const publicationHeader = v.object({
   /** The handles in `reflection` that open a profile for this viewer. */
   mentions: v.array(mention),
 });
-export const artworkPage = v.object({
-  page: v.array(sharedVisitCard),
-  cursor: v.union(v.string(), v.null()),
-  isDone: v.boolean(),
-});
+export const artworkPage = v.object({ page: v.array(sharedVisitCard), ...pageFields });
 export const publicationView = v.object({
   ...publicationHeader.fields,
   artworks: artworkPage,
