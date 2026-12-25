@@ -217,13 +217,15 @@ it("refuses another device’s scan, a missing object and a blank title or id", 
   expect(await rows()).toEqual([]);
 });
 
-it("rate-limits a burst of saves", async () => {
-  vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+it("rate-limits a burst of saves, then allows 30 a minute", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   const { save } = await fixture();
+  const refused = { data: { code: "rate_limited", name: "sync" } };
   for (let i = 0; i < 60; i++) await save({ localId: crypto.randomUUID() });
-  await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject({
-    data: { code: "rate_limited", name: "sync" },
-  });
+  await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject(refused);
+  now.mockReturnValue(1_800_000_060_000);
+  for (let i = 0; i < 30; i++) await save({ localId: crypto.randomUUID() });
+  await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject(refused);
 });
 
 it("records the save confirmation once when background sync inserted the snapshot first", async () => {
