@@ -26,6 +26,12 @@ public class AudioSeekingModule: Module {
         player.ref.replaceCurrentItem(with: stream.ref.makeItem())
         SilenceGuard.watch(player.ref)
       }
+
+      Function("detach") { (stream: GuideStream, player: SharedRef<AVPlayer>) in
+        SilenceGuard.unwatch(player.ref)
+        player.ref.replaceCurrentItem(with: nil)
+        stream.ref.close()
+      }
     }
   }
 }

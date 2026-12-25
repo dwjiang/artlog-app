@@ -2,7 +2,12 @@ import { requireNativeModule } from "expo";
 import type { AudioPlayer } from "expo-audio";
 
 /** An MP3 of known length that a player can start on while its bytes are still being appended. */
-export type GuideStream = { append(bytes: Uint8Array): void; attach(player: AudioPlayer): void };
+export type GuideStream = {
+  append(bytes: Uint8Array): void;
+  attach(player: AudioPlayer): void;
+  /** Takes the guide out of its player and frees it; neither can play it again. */
+  detach(player: AudioPlayer): void;
+};
 type AudioSeeking = {
   seekableDuration(player: AudioPlayer): number;
   GuideStream: new (length: number) => GuideStream;

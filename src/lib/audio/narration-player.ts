@@ -23,6 +23,7 @@ export function createNarrationPlayer(uri: string, stream?: GuideStream): AudioH
     seekTo: (...args) => player.seekTo(...args),
     remove: () => {
       stopMirror?.();
+      stream?.detach(player);
       player.remove();
     },
     setPlaybackRate: (rate) => player.setPlaybackRate(rate),

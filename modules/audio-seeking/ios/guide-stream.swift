@@ -16,6 +16,7 @@ final class GuideLoader: NSObject, AVAssetResourceLoaderDelegate {
   /// How much of `data` the player may read.
   private var released = 0
   private var waiting: [AVAssetResourceLoadingRequest] = []
+  private var closed = false
 
   init(length: Int) {
     self.length = length
@@ -23,6 +24,7 @@ final class GuideLoader: NSObject, AVAssetResourceLoaderDelegate {
 
   func append(_ bytes: Data) {
     queue.async {
+      guard !self.closed else { return }
       self.data.append(bytes)
       let count = self.data.count
       if count >= self.length || count - self.released >= Self.piece {
@@ -32,6 +34,16 @@ final class GuideLoader: NSObject, AVAssetResourceLoaderDelegate {
       self.queue.asyncAfter(deadline: .now() + 5) {
         if self.data.count == count { self.release() }
       }
+    }
+  }
+
+  /// Lets go of the sound at once. This object and its player stay until JavaScript collects them, many guides later.
+  func close() {
+    queue.async {
+      self.closed = true
+      self.waiting = []
+      self.released = 0
+      self.data = Data()
     }
   }
 

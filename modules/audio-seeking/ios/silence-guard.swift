@@ -11,9 +11,12 @@ final class SilenceGuard {
   private var button: Any?
   private var startedAt = CACurrentMediaTime()
 
-  /// Watches a player for as long as it exists.
   static func watch(_ player: AVPlayer) {
     objc_setAssociatedObject(player, &owner, SilenceGuard(player), .OBJC_ASSOCIATION_RETAIN)
+  }
+
+  static func unwatch(_ player: AVPlayer) {
+    objc_setAssociatedObject(player, &owner, nil, .OBJC_ASSOCIATION_RETAIN)
   }
 
   private init(_ player: AVPlayer) {
