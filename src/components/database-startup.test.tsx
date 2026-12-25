@@ -117,6 +117,7 @@ it("keeps consumers behind the gate after a failed launch and recovers on relaun
   const view = await render(<App />);
 
   expect(screen.getByText("Could not open the local database")).toBeOnTheScreen();
+  expect(screen.getByText("disk I/O error")).toBeOnTheScreen();
   expect(screen.queryByText(/Photo timestamp:/)).toBeNull();
   expect(reportError).toHaveBeenCalledWith(error, "database.initialize", {
     data: {

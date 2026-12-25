@@ -26,48 +26,30 @@ function flagWidth() {
   return typeof flag === "string" ? undefined : StyleSheet.flatten(flag.props.style).width;
 }
 
-it("grows the flag with Report's text at the largest text size", async () => {
-  jest.mocked(useWindowDimensions).mockReturnValue({ width: 402, height: 874, scale: 3, fontScale: 1 });
-  await render(
-    <ReportableHeading report={report}>
-      <Text>AI-generated voice</Text>
-    </ReportableHeading>,
-  );
-  const width = flagWidth()!;
-  jest.mocked(useWindowDimensions).mockReturnValue({
-    width: 402,
-    height: 874,
-    scale: 3,
-    fontScale: LARGEST_TEXT_SCALE,
-  });
-  await screen.rerender(
-    <ReportableHeading report={report}>
-      <Text>AI-generated voice</Text>
-    </ReportableHeading>,
-  );
-  expect(flagWidth()).toBeCloseTo(width * LARGEST_TEXT_SCALE);
-  expect(screen.getByText("Report").props.maxFontSizeMultiplier).toBeUndefined();
-});
-
-it("stops the flag where a capped heading stops Report's text", async () => {
-  jest.mocked(useWindowDimensions).mockReturnValue({ width: 402, height: 874, scale: 3, fontScale: 1 });
-  await render(
-    <ReportableHeading report={report} maxFontSizeMultiplier={CompactBarMaxTextScale}>
+it.each([
+  {
+    title: "grows the flag with Report's text at the largest text size",
+    cap: undefined,
+    flagScale: LARGEST_TEXT_SCALE,
+  },
+  {
+    title: "stops the flag where a capped heading stops Report's text",
+    cap: CompactBarMaxTextScale,
+    flagScale: CompactBarMaxTextScale,
+  },
+])("$title", async ({ cap, flagScale }) => {
+  const setTextScale = (fontScale: number) =>
+    jest.mocked(useWindowDimensions).mockReturnValue({ width: 402, height: 874, scale: 3, fontScale });
+  const heading = () => (
+    <ReportableHeading report={report} maxFontSizeMultiplier={cap}>
       <Text>Transcript</Text>
-    </ReportableHeading>,
+    </ReportableHeading>
   );
+  setTextScale(1);
+  await render(heading());
   const width = flagWidth()!;
-  jest.mocked(useWindowDimensions).mockReturnValue({
-    width: 402,
-    height: 874,
-    scale: 3,
-    fontScale: LARGEST_TEXT_SCALE,
-  });
-  await screen.rerender(
-    <ReportableHeading report={report} maxFontSizeMultiplier={CompactBarMaxTextScale}>
-      <Text>Transcript</Text>
-    </ReportableHeading>,
-  );
-  expect(flagWidth()).toBeCloseTo(width * CompactBarMaxTextScale);
-  expect(screen.getByText("Report").props.maxFontSizeMultiplier).toBe(CompactBarMaxTextScale);
+  setTextScale(LARGEST_TEXT_SCALE);
+  await screen.rerender(heading());
+  expect(flagWidth()).toBeCloseTo(width * flagScale);
+  expect(screen.getByText("Report").props.maxFontSizeMultiplier).toBe(cap);
 });
