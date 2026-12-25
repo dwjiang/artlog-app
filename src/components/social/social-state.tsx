@@ -127,10 +127,7 @@ export function SocialGate({
         icon="wifi.slash"
         card={card}
         action="Open your collection"
-        onAction={() => {
-          router.dismissAll();
-          router.navigate("/collection");
-        }}
+        onAction={() => router.dismissTo("/collection")}
         secondaryAction="Try again"
         onSecondaryAction={session.refresh}
       />
@@ -230,10 +227,7 @@ export function PageFooter({
         action="Try again"
         onAction={refresh}
         secondaryAction="Open your collection"
-        onSecondaryAction={() => {
-          router.dismissAll();
-          router.navigate("/collection");
-        }}
+        onSecondaryAction={() => router.dismissTo("/collection")}
       />
     );
   }

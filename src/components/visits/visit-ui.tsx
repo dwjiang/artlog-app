@@ -138,6 +138,7 @@ export function ArtworkPreviews({
       ))}
       {overflow && hidden > 0 && (
         <View
+          accessible
           accessibilityLabel={`${hidden} more ${hidden === 1 ? "artwork" : "artworks"}`}
           style={[visitStyles.more, { height: size }]}
         >

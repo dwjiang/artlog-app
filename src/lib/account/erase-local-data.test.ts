@@ -78,6 +78,12 @@ it("retires the device identity and installation before erasing the journal, pho
   ]);
 });
 
+it("deletes museum packages, which only the erased journal could find", async () => {
+  mockExistingFolders.add("museum-downloads");
+  await eraseLocalData();
+  expect(mockSteps).toContain("folder:museum-downloads");
+});
+
 it("leaves the installation rotated when erasing the journal fails", async () => {
   const failure = new Error("database is locked");
   mockDeleteRows.mockImplementation(() => {

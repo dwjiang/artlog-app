@@ -1,3 +1,5 @@
+import { nextLocalMidnight } from "@/lib/journal/visit-date";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -8,6 +10,7 @@ export function formatRelativeTime(ms: number, now: number = Date.now()): string
   if (elapsed < MINUTE) return "Just now";
   if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
   if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h ago`;
-  if (elapsed < 2 * DAY) return "Yesterday";
-  return `${Math.floor(elapsed / DAY)} days ago`;
+  // Nights passed on the phone's calendar. Rounding absorbs the hour a clock change adds or removes.
+  const days = Math.round((nextLocalMidnight(now) - nextLocalMidnight(ms)) / DAY);
+  return days > 1 ? `${days} days ago` : "Yesterday";
 }

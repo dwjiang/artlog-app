@@ -19,15 +19,13 @@ let mockLookups: unknown[] = [];
 const mockMutation = jest.fn();
 const mockDismissTo = jest.fn();
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isInternetReachable: !mockOffline }) }));
-const mockDismissAll = jest.fn();
-const mockNavigate = jest.fn();
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 // Like Expo Router's removal prevention: a blocked back goes to the screen's callback, whose `repeat` goes back.
 let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
 const back = () => (mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: mockBack }) : mockBack());
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ dismissTo: mockDismissTo, dismissAll: mockDismissAll, navigate: mockNavigate, push: mockPush }),
+  useRouter: () => ({ dismissTo: mockDismissTo, push: mockPush }),
   usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
     mockGuard = { prevented, onPrevented };
     return () => {
@@ -120,7 +118,7 @@ it("saves manual details privately while offline", async () => {
     },
     { withoutVisit: false },
   );
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
+  await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
   expect(mockMutation).not.toHaveBeenCalled();
 });
 
@@ -140,8 +138,7 @@ it("releases a pending confirmation when signal drops and ignores its late reply
   expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
   await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   await act(() => finish());
-  expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
-  expect(mockDismissTo).not.toHaveBeenCalled();
+  expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(reportError).not.toHaveBeenCalled();
 });
 
@@ -284,7 +281,7 @@ it("lets a private save of typed details return to the camera without asking", a
   const view = await render(review());
   await view.rerender(review("manual", setFieldValue(form, "artist", "Claude Monet")));
   await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
+  await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
   expect(mockGuard.prevented).toBe(false);
   expect(alert).not.toHaveBeenCalled();
 });

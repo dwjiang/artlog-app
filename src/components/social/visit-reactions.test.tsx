@@ -1,7 +1,8 @@
+import * as Sentry from "@sentry/react-native";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react-native";
 import type { FunctionReference } from "convex/server";
 import type { ReactNode } from "react";
-import { ActionSheetIOS } from "react-native";
+import { ActionSheetIOS, Alert } from "react-native";
 
 import type { SocialSession } from "@/lib/social/use-social-session";
 import { playErrorHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
@@ -401,6 +402,28 @@ it("offers Delete instead of Report and Block on your own comment", async () => 
     options: ["Copy Comment", "Delete Comment", "Cancel"],
     destructiveButtonIndex: [1],
   });
+  sheet.mockRestore();
+});
+
+it("reports a comment that could not be deleted and keeps it for another try", async () => {
+  mockComments = [comment("mine", "My note.", { profileId: "me", name: "Me" })];
+  mockMutate.mockRejectedValueOnce(new Error("[CONVEX M(visitReactions:deleteComment)] Server Error"));
+  const sheet = chooseAction("Delete Comment");
+  const alert = jest
+    .spyOn(Alert, "alert")
+    .mockImplementation((_title, _message, buttons) => buttons?.find(({ text }) => text === "Delete")?.onPress?.());
+  await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent(screen.getByLabelText(/My note\.$/), "longPress");
+  expect(mockMutate).toHaveBeenCalledWith("visitReactions:deleteComment", { postId: "visit-a", commentId: "mine" });
+  expect(await screen.findByText("Couldn’t delete your comment. Try again.")).toBeOnTheScreen();
+  expect(Sentry.captureException).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tags: { operation: "social.comment.delete" } }),
+  );
+  await fireEvent(screen.getByLabelText(/My note\.$/), "longPress");
+  expect(sheet.mock.calls.at(-1)?.[0].options).toEqual(["Copy Comment", "Delete Comment", "Cancel"]);
+  expect(screen.queryByText("Couldn’t delete your comment. Try again.")).toBeNull();
+  alert.mockRestore();
   sheet.mockRestore();
 });
 

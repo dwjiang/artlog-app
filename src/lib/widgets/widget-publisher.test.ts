@@ -82,7 +82,7 @@ it("never restores another account’s images after an owner change", async () =
 
 it("replaces deleted or unavailable art with a settings link and clears old images", async () => {
   const files = widgetFiles({ prepare: async () => undefined });
-  expect(await files.launch().publish("one", [art], defaultWidgetSettings)).toEqual([]);
+  expect(await files.launch().publish("one", [art], defaultWidgetSettings)).toEqual({ ready: [] });
   expect(files.urls()).toEqual(["artlog://widgets"]);
   expect(files.prune).toHaveBeenCalledWith([]);
 });
@@ -92,8 +92,9 @@ it("does only the work a change needs", async () => {
   const publisher = files.launch();
   const bare = { ...art, id: "bare", paths: [] };
   const first = await publisher.publish("one", [art, bare], defaultWidgetSettings);
-  expect(first).toEqual([ready]);
-  expect(await publisher.publish("one", [{ ...art }, bare], { ...defaultWidgetSettings })).toBe(first);
+  expect(first).toEqual({ ready: [ready] });
+  const again = await publisher.publish("one", [{ ...art }, bare], { ...defaultWidgetSettings });
+  expect(again?.ready).toBe(first?.ready);
   expect(files.prepare).toHaveBeenCalledTimes(1);
   expect(files.write).toHaveBeenCalledTimes(1);
 
@@ -151,8 +152,12 @@ it("falls back to the full photo only until the crop can be read", async () => {
   files.prepare.mockResolvedValueOnce(undefined);
   const publisher = files.launch();
   const work = { ...art, paths: ["crop.jpg", "photo.jpg"] };
-  expect(await publisher.publish("one", [work], defaultWidgetSettings)).toMatchObject([{ path: "photo.jpg" }]);
-  expect(await publisher.publish("one", [work], defaultWidgetSettings)).toMatchObject([{ path: "crop.jpg" }]);
+  expect(await publisher.publish("one", [work], defaultWidgetSettings)).toMatchObject({
+    ready: [{ path: "photo.jpg" }],
+  });
+  expect(await publisher.publish("one", [work], defaultWidgetSettings)).toMatchObject({
+    ready: [{ path: "crop.jpg" }],
+  });
   expect(files.write).toHaveBeenCalledTimes(2);
 });
 

@@ -24,6 +24,8 @@ import {
 
 export const VENUE_DB_NAME = "venues.db";
 const INSTALLED_ASSET_SETTING = "venueTableAssetHash";
+/** The journal venues of a table being replaced; set only while an install is unfinished. */
+const CARRIED_VENUES_SETTING = "venueTableCarriedVenues";
 export const VENUE_TABLE_CHECKED_AT = "venueTableCheckedAt";
 const deployment = process.env.EXPO_PUBLIC_CONVEX_URL!;
 
@@ -41,21 +43,27 @@ const VENUE_COLUMNS = "id, key, name, lat, lng, website, region, city, cityKey, 
  * Copies the bundled table into place on first launch, again after an app update ships a new asset,
  * and when the installed table holds another deployment's IDs; the new asset's checkpoint fetches
  * again any change it predates. Journal venues are read out first so the caller can carry them into
- * the new copy: the sync checkpoint has already passed them, so nothing would send them again.
+ * the new copy: the sync checkpoint has already passed them, so nothing would send them again. They
+ * are stored before the copy replaces the only other place that holds them, so an install the app
+ * closes during can finish at the next launch.
  */
 async function installBundledTable(target: File): Promise<{ assetKey: string; carried: VenueRow[] } | undefined> {
   const asset = Asset.fromModule(bundledVenueAsset);
   const assetKey = asset.hash ?? asset.uri;
+  const unfinished = await getSetting(CARRIED_VENUES_SETTING);
   const state = target.exists ? await installedTableState() : "replace";
-  if (state === "current" && (await getSetting(INSTALLED_ASSET_SETTING)) === assetKey) {
+  if (!unfinished && state === "current" && (await getSetting(INSTALLED_ASSET_SETTING)) === assetKey) {
     return undefined;
   }
   await asset.downloadAsync();
   if (!asset.localUri) {
     throw new Error("The bundled venue table could not be loaded");
   }
-  const carried = state !== "replace" ? await journalVenueRows() : [];
+  let carried: VenueRow[] = [];
+  if (unfinished) carried = JSON.parse(unfinished) as VenueRow[];
+  else if (state !== "replace") carried = await journalVenueRows();
   target.parentDirectory.create({ intermediates: true, idempotent: true });
+  await setSetting(CARRIED_VENUES_SETTING, JSON.stringify(carried));
   await new File(asset.localUri).copy(target, { overwrite: true });
   return { assetKey, carried };
 }
@@ -131,6 +139,7 @@ export function openVenueDb(): Promise<SQLiteDatabase> {
         // The asset counts as installed only after that, so an install that stops in between runs again.
         await removeSetting(VENUE_TABLE_CHECKED_AT);
         await setSetting(INSTALLED_ASSET_SETTING, installed.assetKey);
+        await removeSetting(CARRIED_VENUES_SETTING);
       }
       if (__DEV__) console.debug("Venue table", await readVenueTableMeta(db));
       return db;

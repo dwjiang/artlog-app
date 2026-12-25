@@ -5,7 +5,7 @@ import { failureDetails, tagFailure } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
 
 import { privateWallKey, readPrivateWall } from "./local-wall-repository";
-import type { WallDraft } from "./wall-layout";
+import { layerByOrder, type WallDraft } from "./wall-layout";
 
 type Snapshot = {
   acknowledged: { items: readonly unknown[]; revision?: number } | null;
@@ -64,7 +64,7 @@ async function publish(repository: Repository, session: Session) {
   const { acknowledged, layoutDraft, pending } = repository.getSnapshot();
   if (!wall || !acknowledged || layoutDraft || pending || !session.isCurrent()) return;
   if (acknowledged.items.length === 0 && wall.items.length > 0) {
-    repository.setLayoutDraft(wall);
+    repository.setLayoutDraft({ ...wall, items: layerByOrder(wall.items) });
     const draft = repository.getSnapshot().layoutDraft;
     try {
       // The claimed journal's first sync and uploads can take a while, so they finish before `pending` locks the wall.

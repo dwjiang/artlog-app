@@ -399,10 +399,10 @@ it("stops a queued label on a reading that would fail the same way again", async
   for (const code of ["nothing_read", "label_flagged"]) {
     expect(flushDeps.isFinalLabelError?.(await failure(new LabelFlowError(code)))).toBe(true);
   }
-  const rejected = new LabelFlowError("qr_host_not_allowed", {
-    cause: new ConvexError({ code: "qr_host_not_allowed" }),
-  });
-  expect(flushDeps.isFinalLabelError?.(await failure(rejected))).toBe(true);
+  for (const code of ["qr_host_not_allowed", "qr_no_artwork"]) {
+    const rejected = new LabelFlowError(code, { cause: new ConvexError({ code }) });
+    expect(flushDeps.isFinalLabelError?.(await failure(rejected))).toBe(true);
+  }
   for (const code of ["model_error", "feature_off", "scan_restarted"]) {
     const error = new LabelFlowError(code, { cause: new ConvexError({ code }) });
     expect(flushDeps.isFinalLabelError?.(await failure(error))).toBe(false);

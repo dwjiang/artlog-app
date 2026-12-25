@@ -8,6 +8,7 @@ import { calendarDate } from "@/shared/journal/limits";
 import { CaptureContextScreen } from "./capture-context-screen";
 
 const mockBack = jest.fn();
+let mockFocused = true;
 const mockUpdateSession = jest.fn();
 let mockParams: {
   draftId?: string;
@@ -37,6 +38,7 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   Stack: { Screen: () => null },
   router: { back: () => mockBack(), push: jest.fn() },
+  useNavigation: () => ({ isFocused: () => mockFocused }),
 }));
 jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => mockQuery }));
 jest.mock("@/db/repos/visits", () => ({
@@ -91,6 +93,7 @@ const other = {
 beforeEach(() => {
   jest.clearAllMocks();
   dismissToast();
+  mockFocused = true;
   mockParams = { draftId: "capture.jpg" };
   mockSession = { photos: [] };
   mockOpenVisit = undefined;
@@ -328,6 +331,21 @@ it("preserves the current choice when saving the new choice fails", async () => 
   expect(mockBack).not.toHaveBeenCalled();
   await act(() => toast.result.current?.action?.onPress());
   expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a retried choice without going back once the person has left", async () => {
+  const toast = await renderHook(useToast);
+  mockUpdateSession.mockImplementationOnce(() => {
+    throw new Error("Write failed");
+  });
+  const view = await render(<CaptureContextScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Artwork only" }));
+  mockFocused = false;
+  await view.unmount();
+  await act(() => toast.result.current?.action?.onPress());
+  expect(mockUpdateSession).toHaveBeenLastCalledWith("owner", "capture.jpg", { visit: { kind: "none" } });
+  expect(mockUpdateSession).toHaveBeenCalledTimes(2);
+  expect(mockBack).not.toHaveBeenCalled();
 });
 
 it("shows a query failure without claiming there are no visits, and still offers a new visit", async () => {

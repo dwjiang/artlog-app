@@ -23,6 +23,15 @@ function isPublished(wall: OwnerWall | WallDraft | null): wall is OwnerWall {
   return !!wall && "profileId" in wall;
 }
 
+async function measureAspect(path: string) {
+  try {
+    const size = await Image.getSize(captureFileUri(path));
+    return size.width / size.height;
+  } catch {
+    return 1;
+  }
+}
+
 function loadFailure(cause: unknown, signedIn: boolean) {
   const profileRequired = convexErrorCode(cause) === "profile_required";
   return {
@@ -35,7 +44,7 @@ function loadFailure(cause: unknown, signedIn: boolean) {
   };
 }
 
-export function useCollectionWall(works: SavedWork[]) {
+export function useCollectionWall(works: readonly SavedWork[]) {
   const owner = useLocalOwner();
   const generation = useOwnerGeneration();
   const serverScope = useServerScope();
@@ -130,7 +139,7 @@ export function useCollectionWall(works: SavedWork[]) {
   useEffect(() => {
     if (albumPhotos.error) reportError(albumPhotos.error, "wall.photos.load");
   }, [albumPhotos.error]);
-  const albumPhoto = (saveLocalId: string, photoLocalId?: string) =>
+  const albumPhoto = (saveLocalId: string, photoLocalId?: string | null) =>
     photoLocalId
       ? albumPhotos.data.find(
           (row) => row.owner === owner && row.savedLocalId === saveLocalId && row.localId === photoLocalId,
@@ -138,9 +147,20 @@ export function useCollectionWall(works: SavedWork[]) {
       : undefined;
   const wallPhotoPath = (saveLocalId: string, photoLocalId?: string) => {
     const work = works.find((row) => row.owner === owner && row.localId === saveLocalId);
-    const photo = albumPhoto(saveLocalId, photoLocalId);
-    if (work?.cropPath && (!photoLocalId || photoLocalId === work.cropPhotoLocalId)) return work.cropPath;
-    return photo?.path;
+    if (!photoLocalId) {
+      // With no photo picked the crop stands in, unless its photo is a wall label or was deleted: visitors see the
+      // catalog image instead.
+      const source = albumPhoto(saveLocalId, work?.cropPhotoLocalId);
+      const standsIn = !work?.cropPhotoLocalId || (source && source.kind !== "label");
+      return standsIn ? work?.cropPath : undefined;
+    }
+    if (work?.cropPath && photoLocalId === work.cropPhotoLocalId) return work.cropPath;
+    return albumPhoto(saveLocalId, photoLocalId)?.path;
+  };
+  /** The proportions the wall would draw with this photo picked, or none; unknown until the file is on this iPhone. */
+  const measurePhoto = async (saveLocalId: string, photoLocalId?: string) => {
+    const path = wallPhotoPath(saveLocalId, photoLocalId);
+    return path ? measureAspect(path) : undefined;
   };
   const photoPaths = JSON.stringify(
     (draft?.items ?? []).flatMap((item) => {
@@ -151,14 +171,7 @@ export function useCollectionWall(works: SavedWork[]) {
   useEffect(() => {
     let active = true;
     void Promise.all(
-      [...new Set(JSON.parse(photoPaths) as string[])].map(async (path) => {
-        try {
-          const size = await Image.getSize(captureFileUri(path));
-          return [path, size.width / size.height] as const;
-        } catch {
-          return [path, 1] as const;
-        }
-      }),
+      [...new Set(JSON.parse(photoPaths) as string[])].map(async (path) => [path, await measureAspect(path)] as const),
     ).then((entries) => {
       if (active) setPhotoAspects(Object.fromEntries(entries));
     });
@@ -199,6 +212,7 @@ export function useCollectionWall(works: SavedWork[]) {
   return {
     ...state,
     acknowledged: published,
+    saving: state.pending || !!state.savingElsewhere,
     signedIn,
     loading: refreshing || (loadKey !== undefined && loadedKey !== loadKey),
     error,
@@ -207,6 +221,7 @@ export function useCollectionWall(works: SavedWork[]) {
     refresh,
     draft,
     frameOf,
+    measurePhoto,
     pieces,
   };
 }

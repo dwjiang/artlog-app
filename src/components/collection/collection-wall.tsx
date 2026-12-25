@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { Image, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,19 +14,25 @@ import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { useHideTabBar } from "@/components/tab-bar-visibility";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder } from "@/constants/theme";
-import { selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { firstWallPhotoId } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { isRemovalPending } from "@/lib/collection/pending-removals";
 import { failureDetails } from "@/lib/failure-step";
-import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
-import { isLightWall, nextWallLayout, removeWallPiece, type WallDraft, type Wallpaper } from "@/lib/wall/wall-layout";
+import {
+  isLightWall,
+  layerByOrder,
+  nextWallLayout,
+  removeWallPiece,
+  type WallDraft,
+  type Wallpaper,
+} from "@/lib/wall/wall-layout";
 import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 import { arrangeWall, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
@@ -68,16 +74,6 @@ type CollectionWallProps = {
   shown?: boolean;
 };
 
-async function cropAspect({ cropPath }: SavedWork) {
-  if (!cropPath) return undefined;
-  try {
-    const { width, height } = await Image.getSize(captureFileUri(cropPath));
-    return width > 0 && height > 0 ? width / height : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function CollectionWall({ works, ...props }: CollectionWallProps) {
   const wall = useCollectionWall(works);
   const owner = useLocalOwner();
@@ -99,7 +95,7 @@ export function CollectionWallContent({
   shown = true,
 }: CollectionWallProps & { wall: ReturnType<typeof useCollectionWall> }) {
   // Taken off the wall, so the handlers calling it stay the same while a read changes the rest.
-  const { setError } = wall;
+  const { setError, measurePhoto } = wall;
   const router = useRouter();
   const owner = useLocalOwner();
   const insets = useSafeAreaInsets();
@@ -145,6 +141,9 @@ export function CollectionWallContent({
   };
   const { color } = wallpaper;
   const count = wall.draft?.items.filter((item) => !hidden.has(item.saveLocalId)).length ?? 0;
+  // A pending removal keeps its spot until it can no longer be undone.
+  const keepsPlacement = (localId: string) => !hidden.has(localId) || isRemovalPending({ owner, localId });
+  const takenSpots = wall.draft?.items.filter((item) => keepsPlacement(item.saveLocalId)).length ?? 0;
   const opening = wall.loading && !wall.draft && !wall.error;
   const blank = !wall.draft?.items.length && !editing && !opening && !wall.error;
   const room = usePaneRoom(scroll, { handle: paneRef, empty: blank });
@@ -157,7 +156,9 @@ export function CollectionWallContent({
   const available = works.filter((item) => item.owner === owner && !hidden.has(item.localId));
   const hasSavedArt = available.length > 0;
   const failedSave = !!wall.layoutDraft && !!wall.error;
-  const blocked = wall.pending || failedSave || adding;
+  const busy = wall.pending || failedSave || adding;
+  // A save from another screen holds edits too, since one based on the wall it replaces would conflict.
+  const blocked = busy || wall.saving;
   const refreshing = wall.loading && !!wall.draft && !wall.error && !pull.refreshing;
   const slowRefresh = useDebouncedValue(refreshing, REFRESH_INDICATOR_DELAY_MS, false);
   useEffect(() => {
@@ -198,10 +199,6 @@ export function CollectionWallContent({
     setError(undefined);
     setFocus(undefined);
   }
-  // A pending removal keeps its spot until it can no longer be undone.
-  function keepsPlacement(localId: string) {
-    return !hidden.has(localId) || isRemovalPending({ owner, localId });
-  }
   async function publish() {
     const snapshot = wall.repository.getSnapshot();
     if (snapshot.pending || !snapshot.layoutDraft) return;
@@ -211,12 +208,7 @@ export function CollectionWallContent({
       // Reassign layers by order so pieces added during a pending removal cannot share a visible piece's layer.
       wall.repository.setLayoutDraft({
         ...snapshot.layoutDraft,
-        items: snapshot.layoutDraft.items
-          .filter((item) => keepsPlacement(item.saveLocalId))
-          .map((item, layer) => ({
-            ...item,
-            layout: { ...item.layout, layer },
-          })),
+        items: layerByOrder(snapshot.layoutDraft.items.filter((item) => keepsPlacement(item.saveLocalId))),
       });
       await wall.repository.publishLayout();
     } catch (cause) {
@@ -286,10 +278,10 @@ export function CollectionWallContent({
     const choices = available.filter(
       (work) => saveLocalIds.includes(work.localId) && canHangArtwork(work, wall.signedIn),
     );
-    const aspects = await Promise.all(choices.map(cropAspect));
+    const aspects = await Promise.all(choices.map(({ localId }) => measurePhoto(localId, firstWallPhotoId(localId))));
     if (!session.isCurrent()) return;
     const nextPieces = wall.pieces.filter((piece) => keepsPlacement(piece.saveLocalId ?? piece.localId));
-    const items = [...draft.items];
+    const items = draft.items.filter((item) => keepsPlacement(item.saveLocalId));
     let firstPlacement: string | undefined;
     for (const [index, selection] of choices.entries()) {
       const { localId } = selection;
@@ -299,10 +291,7 @@ export function CollectionWallContent({
       const placementId = randomUUID();
       firstPlacement = firstPlacement ?? placementId;
       const layout = nextWallLayout(nextPieces, savedFrame(selection), width || undefined);
-      const photoLocalId = selectArtworkPhotos(localId)
-        .all()
-        .find((photo) => photo.kind !== "label")?.localId;
-      items.push({ placementId, saveLocalId: localId, photoLocalId, layout });
+      items.push({ placementId, saveLocalId: localId, photoLocalId: firstWallPhotoId(localId), layout });
       nextPieces.push({
         localId: placementId,
         saveLocalId: localId,
@@ -360,8 +349,9 @@ export function CollectionWallContent({
         works={available}
         onEdit={wall.draft ? edit : undefined}
         onAllArtworks={() => router.push("/all-artworks")}
-        disabled={blocked}
+        disabled={busy}
         refreshing={refreshing && slowRefresh}
+        saving={wall.savingElsewhere}
       />
     </View>
   );
@@ -378,7 +368,7 @@ export function CollectionWallContent({
             label="Done"
             variant="filled"
             size="compact"
-            busy={wall.pending}
+            busy={wall.saving}
             disabled={blocked}
             onPress={wallpaperPreview ? applyWallpaper : finishEditing}
           />
@@ -403,7 +393,7 @@ export function CollectionWallContent({
               <Text accessibilityRole="alert" style={styles.caption}>
                 {collectionError}
               </Text>
-              {onCollectionRetry && <GalleryButton label="Try again" disabled={blocked} onPress={onCollectionRetry} />}
+              {onCollectionRetry && <GalleryButton label="Try again" disabled={busy} onPress={onCollectionRetry} />}
             </View>
           )}
           {wall.error && (
@@ -415,12 +405,12 @@ export function CollectionWallContent({
                 <View style={styles.trayHeading}>
                   <GalleryButton
                     label="Retry saving"
-                    disabled={wall.pending}
+                    disabled={wall.saving}
                     onPress={() => {
                       void publish();
                     }}
                   />
-                  <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discard} />
+                  <GalleryButton label="Discard unsaved change" disabled={wall.saving} onPress={discard} />
                 </View>
               ) : (
                 <GalleryButton
@@ -494,7 +484,7 @@ export function CollectionWallContent({
                   onArrange={arrange}
                   onSelect={select}
                 >
-                  {!count && (
+                  {!count && wall.draft && (
                     <View style={styles.empty}>
                       <Text variant="display" style={[styles.emptyTitle, { color: wallInk }]}>
                         No artworks on your wall yet.
@@ -502,21 +492,14 @@ export function CollectionWallContent({
                       <Text style={[styles.emptyCaption, { color: wallInk }]}>
                         {editing ? "Tap Add to hang your first artwork." : "Choose from your saved artworks."}
                       </Text>
-                      {!editing && wall.draft ? (
+                      {!editing && (
                         <GalleryButton
                           label="Add artworks"
                           variant="filled"
                           inverse={!isLightWall(color)}
                           onPress={edit}
                         />
-                      ) : !editing ? (
-                        <GalleryButton
-                          label="Load wall"
-                          onPress={() => {
-                            void wall.refresh();
-                          }}
-                        />
-                      ) : null}
+                      )}
                     </View>
                   )}
                 </WallGallery>
@@ -557,7 +540,7 @@ export function CollectionWallContent({
           visits={visits}
           pieces={pieces}
           selectedIds={picker}
-          count={count}
+          count={takenSpots}
           signedIn={wall.signedIn}
           disabled={blocked}
           loading={collectionLoading}

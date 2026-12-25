@@ -155,6 +155,17 @@ it("moves to the last remaining photo after photos are deleted, and lets the fir
   expect(screen.getByRole("button", { name: "Show full photo 1" })).toBeSelected();
 });
 
+it("says how many photos to delete only while the album is over the 100 that sync", async () => {
+  const photos = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ ...initialPhotos[0], localId: `photo-${index}` }));
+  mockPhotos = photos(102);
+  const view = await render(<ArtworkAlbum frame="oak" work={work} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("An artwork holds 100 photos. Delete 2 to sync the rest.");
+  mockPhotos = photos(100);
+  await view.rerender(<ArtworkAlbum frame="oak" work={work} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("opens the wall photo that was tapped after the album loads", async () => {
   mockPhotos = [];
   const view = await render(<ArtworkAlbum frame="oak" work={work} photoId="photo-2" />);

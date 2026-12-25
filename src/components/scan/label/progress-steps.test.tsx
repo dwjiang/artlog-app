@@ -29,6 +29,13 @@ it("walks the photo path: reading first, the three checks together, images last"
   expect(status(STEP_LABELS.images)).toBe("active");
 });
 
+it("has VoiceOver read each step with its state, not only its text", async () => {
+  await render(<ProgressSteps stage="verify" qr={false} />);
+  for (const label of [STEP_LABELS.read, STEP_LABELS.records, STEP_LABELS.images]) {
+    expect(screen.getByLabelText(label)).toHaveProp("accessible", true);
+  }
+});
+
 it("names the museum page fetch on the QR path", async () => {
   await render(<ProgressSteps stage="qr" qr />);
   expect(status(STEP_LABELS.qr)).toBe("active");

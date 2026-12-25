@@ -10,7 +10,7 @@ import {
   padding,
   strokeBorder,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useImperativeHandle, useState, type ComponentProps, type Ref } from "react";
+import { useImperativeHandle, useState, type ComponentProps, type Ref } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -37,8 +37,8 @@ export type FieldInputProps = {
   style?: StyleProp<ViewStyle>;
 };
 
+// The native field cuts text at `maxLength` itself, but its state can hold the longer text for a moment before it does.
 function limitTextLength(value: string, maxLength?: number) {
-  "worklet";
   if (maxLength === undefined || value.length <= maxLength) return value;
   const last = value.charCodeAt(maxLength - 1);
   const end = last >= 0xd800 && last <= 0xdbff ? maxLength - 1 : maxLength;
@@ -63,21 +63,11 @@ export function FieldInput({
   style,
 }: FieldInputProps) {
   const [focused, setFocused] = useState(false);
-  const maxLength = typingLimit === undefined ? undefined : Math.max(typingLimit, defaultValue.length);
+  // `defaultValue` follows the draft. A limit that shrank with each deletion would cut the end off when a letter is retyped.
+  const [longest, setLongest] = useState(defaultValue.length);
+  if (typingLimit !== undefined && longest > typingLimit && defaultValue.length <= typingLimit) setLongest(typingLimit);
+  const maxLength = typingLimit === undefined ? undefined : Math.max(typingLimit, longest);
   const text = useNativeState(defaultValue);
-  useEffect(() => {
-    if (maxLength === undefined) return;
-    // SwiftUI counts graphemes; persistence counts UTF-16 units. Clamp on the UI thread before JS receives the edit.
-    // oxlint-disable-next-line react/immutability -- Expo's native state listener uses a mutable setter.
-    text.onChange = (value) => {
-      "worklet";
-      const limited = limitTextLength(value, maxLength);
-      if (limited !== value) text.set(limited);
-    };
-    return () => {
-      text.onChange = null;
-    };
-  }, [text, maxLength]);
   useImperativeHandle(ref, () => ({ getText: () => limitTextLength(text.get(), maxLength) }), [text, maxLength]);
   const row = variant === "row";
   const filled = variant === "filled";

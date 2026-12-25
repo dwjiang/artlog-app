@@ -177,10 +177,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
               label="Scan another artwork"
               variant="filled"
               fullWidth
-              onPress={() => {
-                router.dismissAll();
-                router.navigate("/(tabs)/(scan)/scan");
-              }}
+              onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
             />
           </View>
         ) : stage.kind === "answered" ? (

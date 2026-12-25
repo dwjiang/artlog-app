@@ -17,6 +17,9 @@ export type PublishedWidget = {
   ready: (PreparedWidgetArtwork & { path: string })[];
 };
 
+/** `failure` comes from the first copy that could not be written; the next publish tries that photo again. */
+type PublishResult = { ready: PreparedWidgetArtwork[]; failure?: unknown };
+
 /** Drawing a long collection pauses this often, so touches and animations keep going. */
 const DRAWING_SLICE_MS = 8;
 
@@ -59,7 +62,7 @@ export function createWidgetPublisher(dependencies: {
       owner: string,
       artworks: WidgetArtwork[],
       settings: WidgetSettings,
-    ): Promise<PreparedWidgetArtwork[] | undefined> {
+    ): Promise<PublishResult | undefined> {
       const version = ++generation;
       const current = () => generation === version && owner === dependencies.currentOwner();
       if (!current()) return;
@@ -67,11 +70,16 @@ export function createWidgetPublisher(dependencies: {
       // A new picture always gets a new path, so a path that was copied once needs no second look at its file.
       const copies = new Map(last?.ready.map(({ path, uri, aspect }) => [path, { uri, aspect }]));
       const ready: PublishedWidget["ready"] = [];
+      let failure: unknown;
       for (const artwork of artworks) {
         for (const path of artwork.paths) {
           let photo = copies.get(path) ?? unfinished.get(path);
           if (!photo) {
-            photo = await dependencies.prepare(path, owner);
+            try {
+              photo = await dependencies.prepare(path, owner);
+            } catch (error) {
+              failure ??= error;
+            }
             // Even after an interruption, so that a later publish uses this copy or deletes it.
             if (photo && owner === dependencies.currentOwner()) unfinished.set(path, photo);
             if (!current()) return;
@@ -91,7 +99,7 @@ export function createWidgetPublisher(dependencies: {
           reloaded = true;
           if (unfinished.size > 0) removeUnused([], ready);
           unfinished.clear();
-          return last.ready;
+          return { ready: last.ready, failure };
         }
         for (const [index, entry] of dependencies.readEntries().entries()) {
           drawn.set(JSON.stringify(last.ready[index]), entry);
@@ -115,7 +123,7 @@ export function createWidgetPublisher(dependencies: {
       if (last && sameBuild) removeUnused(last.ready, ready);
       else dependencies.prune(ready);
       unfinished.clear();
-      return ready;
+      return { ready, failure };
     },
   };
 }

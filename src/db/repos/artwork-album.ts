@@ -1,4 +1,19 @@
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, or, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  not,
+  notInArray,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
 import { db } from "@/db/client";
@@ -21,7 +36,7 @@ import {
   photoUnrecoverable,
 } from "@/lib/files/photo-transfer-needed";
 import { readStoredFiles } from "@/lib/files/stored-files";
-import type { AlbumEncounter, AlbumPhoto } from "@/shared/collection/album";
+import type { AlbumEncounter, AlbumPhoto, RefusedAlbumRows } from "@/shared/collection/album";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLegacyAlbumRecovery } from "./legacy-album-recovery";
@@ -59,6 +74,12 @@ export function selectArtworkPhotos(savedLocalId: string, owner = getLocalOwner(
       ),
     )
     .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
+}
+/** The photo an artwork is first hung with. Walls are public, so a wall label shows only once its owner picks it. */
+export function firstWallPhotoId(savedLocalId: string, owner = getLocalOwner()) {
+  return selectArtworkPhotos(savedLocalId, owner)
+    .all()
+    .find((photo) => photo.kind !== "label")?.localId;
 }
 /** Photos captured during one visit; a photo saved without a visit or at another visit belongs to neither share. */
 export function selectVisitArtworkPhotos(savedLocalId: string, visitLocalId: string, owner = getLocalOwner()) {
@@ -297,7 +318,7 @@ function visitOnServer(visitLocalId: SQLWrapper, owner: string) {
       .where(and(eq(visits.owner, owner), eq(visits.localId, visitLocalId), serverAccepted(visits))),
   );
 }
-export function pendingAlbum(owner: string) {
+export function pendingAlbum(owner: string, refused: RefusedAlbumRows = { photos: [], encounters: [] }) {
   return {
     photos: db
       .select()
@@ -308,6 +329,7 @@ export function pendingAlbum(owner: string) {
           isNull(artworkPhotos.syncedAt),
           savedOnServer(artworkPhotos.savedLocalId, owner),
           or(isNull(artworkPhotos.visitLocalId), visitOnServer(artworkPhotos.visitLocalId, owner)),
+          notInArray(artworkPhotos.localId, refused.photos),
         ),
       )
       .limit(25)
@@ -321,6 +343,12 @@ export function pendingAlbum(owner: string) {
           isNull(artworkEncounters.syncedAt),
           savedOnServer(artworkEncounters.savedLocalId, owner),
           visitOnServer(artworkEncounters.visitLocalId, owner),
+          ...refused.encounters.map((row) =>
+            or(
+              ne(artworkEncounters.savedLocalId, row.savedLocalId),
+              ne(artworkEncounters.visitLocalId, row.visitLocalId),
+            ),
+          ),
         ),
       )
       .limit(25)
@@ -670,7 +698,8 @@ export function selectAllArtworkPhotos(owner = getLocalOwner()) {
   return db
     .select()
     .from(artworkPhotos)
-    .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)));
+    .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)))
+    .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
 }
 
 /** Which of these photos the owner still has, with the artwork each belongs to. */

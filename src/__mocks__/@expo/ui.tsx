@@ -4,32 +4,15 @@ import { Pressable, Text, TextInput as RNTextInput, View } from "react-native";
 export const Host = View;
 export const RNHostView = View;
 export function useNativeState<T>(initialValue: T) {
-  const [state] = useState(() => {
-    let current = initialValue;
-    let notifying = false;
-    return {
-      get value() {
-        return current;
-      },
-      set value(value: T) {
-        current = value;
-        if (notifying) return;
-        notifying = true;
-        try {
-          this.onChange?.(value);
-        } finally {
-          notifying = false;
-        }
-      },
-      onChange: null as ((value: T) => void) | null,
-      get() {
-        return this.value;
-      },
-      set(value: T) {
-        this.value = value;
-      },
-    };
-  });
+  const [state] = useState(() => ({
+    value: initialValue,
+    get() {
+      return this.value;
+    },
+    set(value: T) {
+      this.value = value;
+    },
+  }));
   return state;
 }
 export function ListItem({

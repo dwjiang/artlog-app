@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet } from "react-native";
 
@@ -121,11 +121,13 @@ function CaptureContext({
         : undefined;
   const marked = selected === VENUE_OPTION && venueVisit ? venueVisit.localId : selected;
 
+  const navigation = useNavigation();
   function choose(value: string, choice: CaptureVisitChoice) {
     try {
       updatePhotoSession(owner, draftId, { visit: choice });
       setSelected(value);
-      router.back();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused()) router.back();
     } catch (error) {
       reportError(error, "capture.save_visit");
       showErrorToast("Couldn’t save this visit choice. Your previous selection is unchanged.", () =>

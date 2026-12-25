@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
+import { initializeOwner } from "./owner-store";
 import { takeProfileSetupOffer } from "./profile-setup-offer";
 import { useAccount } from "./use-account";
 
@@ -22,15 +23,16 @@ const mockClearImages = jest.fn();
 const mockErase = jest.fn();
 const mockSuspend = jest.fn();
 const mockResumeIdentity = jest.fn();
-const mockDismissAll = jest.fn();
-const mockNavigate = jest.fn();
-let mockAccount: {
-  linked: boolean;
-  deviceCount: number;
-  accountId?: string;
-  provider?: "apple" | "google";
-  scope?: string;
-};
+const mockDismissTo = jest.fn();
+let mockAccount:
+  | {
+      linked: boolean;
+      deviceCount: number;
+      accountId?: string;
+      provider?: "apple" | "google";
+      scope?: string;
+    }
+  | undefined;
 
 jest.mock("@convex-dev/auth/react", () => ({
   useAuthActions: () => ({ signIn: mockSignIn, signOut: mockEndSession }),
@@ -70,7 +72,7 @@ jest.mock("@/lib/device-identity", () => ({
 }));
 jest.mock("./erase-local-data", () => ({ eraseLocalData: () => mockErase() }));
 jest.mock("expo-router", () => ({
-  router: { dismissAll: () => mockDismissAll(), navigate: (href: string) => mockNavigate(href) },
+  router: { dismissTo: (href: string) => mockDismissTo(href) },
 }));
 jest.mock("./collection-sync", () => ({
   completeJournalClaim: (account: unknown) => mockClaim(account),
@@ -85,6 +87,7 @@ jest.mock("@/lib/observability", () => ({
 beforeEach(() => {
   jest.resetAllMocks();
   takeProfileSetupOffer();
+  initializeOwner("test-installation");
   mockAccount = { linked: false, deviceCount: 0 };
   mockAvailable.mockResolvedValue(true);
   mockCanAttest.mockReturnValue(true);
@@ -98,6 +101,21 @@ beforeEach(() => {
     nonce: "assertion-nonce",
     assertionBase64: "assertion",
   });
+});
+
+it("tells an account from a guest by the journal's owner until the server answers", async () => {
+  mockAccount = undefined;
+  const { result, rerender } = await renderHook(useAccount);
+  expect(result.current.signedIn).toBe(false);
+  await act(() => initializeOwner("test-installation", "account:account"));
+  expect(result.current.signedIn).toBe(true);
+  mockAccount = { linked: false, deviceCount: 0 };
+  await rerender(undefined);
+  expect(result.current.signedIn).toBe(false);
+  await act(() => initializeOwner("test-installation"));
+  mockAccount = { linked: true, deviceCount: 1 };
+  await rerender(undefined);
+  expect(result.current.signedIn).toBe(true);
 });
 
 it("passes the challenge to native Apple sign-in and links after provider verification", async () => {
@@ -239,6 +257,15 @@ it("asks to try again while this device's attestation isn't ready", async () => 
   expect(mockMutation).not.toHaveBeenCalledWith("accounts:linkAccount", expect.anything());
 });
 
+it("offers Apple sign-in unless the iPhone answers that it is unavailable", async () => {
+  let answer!: (available: boolean) => void;
+  mockAvailable.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+  const { result } = await renderHook(useAccount);
+  expect(result.current.available).toBe(true);
+  await act(() => answer(false));
+  expect(result.current.available).toBe(false);
+});
+
 it("reports a native availability failure while keeping sign-in unavailable", async () => {
   const failure = new Error("Native availability failed");
   mockAvailable.mockRejectedValueOnce(failure);
@@ -300,13 +327,13 @@ it("leaves the session intact when unlink fails", async () => {
 it("deletes on the server, then erases this iPhone while identity setup waits, and returns home", async () => {
   const { result } = await renderHook(useAccount);
   await act(() => result.current.deleteAccount());
-  const order = [mockSuspend, mockMutation, mockEndSession, mockErase, mockResumeIdentity, mockDismissAll].map(
+  const order = [mockSuspend, mockMutation, mockEndSession, mockErase, mockResumeIdentity, mockDismissTo].map(
     (mock) => mock.mock.invocationCallOrder[0],
   );
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(mockMutation).toHaveBeenCalledWith("accounts:deleteAccount", {});
   expect(mockApple).not.toHaveBeenCalled();
-  expect(mockNavigate).toHaveBeenCalledWith("/");
+  expect(mockDismissTo).toHaveBeenCalledWith("/");
   expect(result.current.error).toBeUndefined();
 });
 
@@ -354,7 +381,7 @@ it("keeps this iPhone's data and resumes identity setup when the server deletion
   await act(() => result.current.deleteAccount());
   expect(mockErase).not.toHaveBeenCalled();
   expect(mockResumeIdentity).toHaveBeenCalledTimes(1);
-  expect(mockDismissAll).not.toHaveBeenCalled();
+  expect(mockDismissTo).not.toHaveBeenCalled();
   expect(result.current.error).toContain("try again");
 });
 

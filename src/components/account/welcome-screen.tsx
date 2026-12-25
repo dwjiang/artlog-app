@@ -147,6 +147,10 @@ export function WelcomeScreen() {
     if (step) await access.answer(step);
     advance();
   };
+  // A page's buttons stay tappable while it slides away, when a second tap would act on the page after it.
+  const actOn = (page: number, action: () => void) => {
+    if (page === index) action();
+  };
   useEffect(() => {
     // Signed in on the sign-in page: a new account continues into profile setup, an existing one is done.
     if (!guest || !account.account?.linked || account.busy || finishing.current) return;
@@ -230,7 +234,13 @@ export function WelcomeScreen() {
           art={() => <WelcomeGallery active={index === 0} />}
           actions={
             <>
-              <GalleryButton label="Get started" fullWidth variant="filled" cornerRadius={PILL} onPress={advance} />
+              <GalleryButton
+                label="Get started"
+                fullWidth
+                variant="filled"
+                cornerRadius={PILL}
+                onPress={() => actOn(0, advance)}
+              />
               <LegalNotice />
             </>
           }
@@ -255,7 +265,7 @@ export function WelcomeScreen() {
               cornerRadius={PILL}
               busy={access.asking === key}
               busyLabel="Asking…"
-              onPress={() => void ask(key)}
+              onPress={() => actOn(position + 1, () => void ask(key))}
             />,
           ),
         )}
@@ -286,7 +296,7 @@ export function WelcomeScreen() {
                 tone="neutral"
                 cornerRadius={PILL}
                 disabled={account.busy}
-                onPress={advance}
+                onPress={() => actOn(signInPage, advance)}
               />
             </>,
           )}

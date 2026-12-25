@@ -50,7 +50,9 @@ export function ProfileSetupScreen({
   const create = useAction(api.profiles.create);
   const saveProfile = useAction(api.profilePhotos.save);
   const [stage, setStage] = useState<Stage>("username");
-  const [name, setName] = useState(suggestedName.slice(0, LIMITS.name));
+  // The cut can leave a space at the end, which the server trims from the name it returns.
+  const suggestedDisplayName = suggestedName.trim().slice(0, LIMITS.name).trim();
+  const [name, setName] = useState(suggestedDisplayName);
   // Undefined follows the suggestion from the sign-in name until the person types a username.
   const [username, setUsername] = useState<string>();
   const localProfile = useLocalProfile();
@@ -72,7 +74,6 @@ export function ProfileSetupScreen({
   // The profile starts on the painting this person already had as a guest.
   const shown = shownPicture({ avatar: localProfile.avatar }, picture);
   const trimmedName = name.trim();
-  const suggestedDisplayName = suggestedName.trim().slice(0, LIMITS.name);
   const suggestion = useSocialQuery(
     api.profiles.suggestUsername,
     username === undefined && suggestedDisplayName ? { name: suggestedDisplayName } : "skip",

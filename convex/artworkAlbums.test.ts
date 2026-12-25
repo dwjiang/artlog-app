@@ -2,6 +2,7 @@ import type { FunctionArgs } from "convex/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
 import { harness } from "./test.helpers";
@@ -30,6 +31,27 @@ async function fixture() {
   }));
   const input = { scope: owner.scope, since: 0, photos, encounters };
   return { t, owner, outsider, first, second, photos, input };
+}
+
+/** Gives an artwork photos and visits another phone added. Each photo shares its ID with one of the returned visits. */
+async function fillAlbum(
+  t: ReturnType<typeof harness>,
+  saveId: Id<"collections">,
+  { _id, _creationTime, ...visit }: Doc<"visits">,
+  count: { photos: number; visits: number },
+) {
+  return t.run(async (ctx) => {
+    const { owner, localId: savedLocalId } = (await ctx.db.get("collections", saveId))!;
+    const row = { owner, saveId, savedLocalId, updatedAt: 1, changeVersion: 1 };
+    const localIds = Array.from({ length: Math.max(count.photos, count.visits) }, () => crypto.randomUUID());
+    for (const [index, localId] of localIds.entries()) {
+      if (index < count.photos) await ctx.db.insert("artworkPhotos", { ...row, localId, kind: "full", capturedAt: 1 });
+      if (index >= count.visits) continue;
+      const visitId = await ctx.db.insert("visits", { ...visit, localId });
+      await ctx.db.insert("artworkEncounters", { ...row, visitId, visitLocalId: localId });
+    }
+    return localIds;
+  });
 }
 
 it("syncs three private photos and two unique encounters on one artwork", async () => {
@@ -311,6 +333,34 @@ it("files a photo and visit added on a phone that missed two merges under the ar
   expect(linked).toEqual([expect.objectContaining({ savedLocalId: survivor.localId, saveId: survivor.id })]);
 });
 
+it("holds a late phone's photo and visit while the artwork that remains is full, then files them there", async () => {
+  const { t, second, target, photo, merge, pushLate } = await lateMergeFixture();
+  const merged = await merge(photo.savedLocalId, target.localId);
+  // The merge brought it one photo and one visit.
+  const [removed] = await fillAlbum(t, target.id, second.visit, { photos: 99, visits: 99 });
+  const added = { ...photo, localId: crypto.randomUUID(), capturedAt: 9 };
+  const link = { savedLocalId: photo.savedLocalId, visitLocalId: second.visit.localId };
+  const lateLink = { ...link, deletedAt: merged.saves[0].deletedAt };
+  await expect(pushLate({ photos: [added], encounters: [lateLink] })).rejects.toMatchObject({
+    data: { code: "album_full", photos: [added.localId], encounters: [link] },
+  });
+  const removal = { savedLocalId: target.localId, deletedAt: 2 };
+  await pushLate({
+    photos: [added, { ...removal, localId: removed, kind: "full", capturedAt: 1 }],
+    encounters: [lateLink, { ...removal, visitLocalId: removed }],
+  });
+  const [livePhotos, liveLinks] = await t.run(async (ctx) => [
+    (await ctx.db.query("artworkPhotos").collect()).filter((row) => row.deletedAt === undefined),
+    (await ctx.db.query("artworkEncounters").collect()).filter(
+      (row) => row.saveId === target.id && row.deletedAt === undefined,
+    ),
+  ]);
+  expect(livePhotos).toHaveLength(100);
+  expect(livePhotos).toContainEqual(expect.objectContaining({ localId: added.localId, saveId: target.id }));
+  expect(liveLinks).toHaveLength(100);
+  expect(liveLinks).toContainEqual(expect.objectContaining({ visitId: second.visit._id }));
+});
+
 it("still deletes a merged photo its owner deleted late, but leaves the remaining artwork in its visits", async () => {
   const { t, first, target, photo, merge, pushLate } = await lateMergeFixture();
   await merge(photo.savedLocalId, target.localId);
@@ -371,9 +421,11 @@ it("reuses capacity after deletion and refuses moving a photo into a full album"
       encounters: [],
     }),
   ).rejects.toThrow("album_full");
+  // A phone can list the older photo it moved in ahead of the deletion that made room for it.
   await owner.as.mutation(api.artworkAlbums.sync, {
     ...input,
     photos: [
+      moved,
       {
         localId: targetPhotos[0],
         savedLocalId: target.saves[0].localId,
@@ -384,14 +436,33 @@ it("reuses capacity after deletion and refuses moving a photo into a full album"
     ],
     encounters: [],
   });
-  await owner.as.mutation(api.artworkAlbums.sync, {
-    ...input,
-    photos: [moved],
-    encounters: [],
-  });
   const rows = await t.run((ctx) => ctx.db.query("artworkPhotos").collect());
   expect(rows.filter((row) => row.saveId === target.saves[0].id && row.deletedAt === undefined)).toHaveLength(100);
   expect(rows.filter((row) => row.saveId === first.saves[0].id && row.deletedAt === undefined)).toHaveLength(2);
+});
+
+it("names the photos and visit links over an artwork's limit, so a phone can send the rest", async () => {
+  const { t, owner, first, second, photos, input } = await fixture();
+  const other = (await socialVisit(t, owner, 1)).saves[0].localId;
+  const [linked] = await fillAlbum(t, first.saves[0].id, second.visit, { photos: 99, visits: 100 });
+  const [fits, ...refused] = photos;
+  const otherPhoto = { ...photos[0], localId: crypto.randomUUID(), savedLocalId: other };
+  const link = { savedLocalId: fits.savedLocalId, visitLocalId: second.visit.localId };
+  const otherLink = { ...link, savedLocalId: other };
+  const sync = (photos: (typeof input)["photos"], encounters: (typeof link & { deletedAt?: number })[]) =>
+    owner.as.mutation(api.artworkAlbums.sync, { ...input, photos, encounters });
+  await expect(sync([fits, ...refused, otherPhoto], [link, otherLink])).rejects.toMatchObject({
+    data: { code: "album_full", photos: refused.map((photo) => photo.localId), encounters: [link] },
+  });
+  await sync([fits, otherPhoto], [otherLink]);
+  await sync([], [link, { ...link, visitLocalId: linked, deletedAt: 2 }]);
+  const [storedPhotos, storedLinks] = await t.run(async (ctx) => [
+    (await ctx.db.query("artworkPhotos").collect()).map((row) => row.localId),
+    (await ctx.db.query("artworkEncounters").collect()).filter((row) => row.visitId === second.visit._id),
+  ]);
+  expect(storedPhotos).toEqual(expect.arrayContaining([fits.localId, otherPhoto.localId]));
+  expect(storedPhotos).toHaveLength(101);
+  expect(storedLinks).toEqual([expect.objectContaining(otherLink), expect.objectContaining(link)]);
 });
 
 it("merges and deletes live photos even after more than 100 older photos were deleted", async () => {

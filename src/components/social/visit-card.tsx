@@ -14,6 +14,7 @@ import { VisitSymbol } from "@/components/visits/visit-ui";
 import { VISIT_VISIBILITY } from "@/components/visits/visit-visibility-picker";
 import { Gallery, Spacing } from "@/constants/theme";
 import { formatVisitDate } from "@/lib/journal/history";
+import { reportError } from "@/lib/observability";
 import { reportHref } from "@/lib/social/report";
 import type { SharedVisit } from "@/lib/social/types";
 import { useCursorPages } from "@/lib/social/use-social-query";
@@ -148,7 +149,10 @@ export function VisitCard({
   const leave = () =>
     leaveVisit({ postId: visit.postId }).then(
       () => showToast("Removed from this visit."),
-      (cause: unknown) => showErrorToast(socialErrorMessage(cause) ?? "Couldn’t remove you from this visit.", leave),
+      (cause: unknown) => {
+        reportError(cause, "social.visit.leave");
+        showErrorToast(socialErrorMessage(cause) ?? "Couldn’t remove you from this visit.", leave);
+      },
     );
   const companion = companions.some((person) => person.profileId === viewerProfileId);
   const actions = [

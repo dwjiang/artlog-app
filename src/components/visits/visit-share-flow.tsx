@@ -120,7 +120,14 @@ function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boole
   };
   return (
     <ShareContext value={{ sharing, visit, edit, edited }}>
-      <Stack screenOptions={{ ...NavigationTheme, ...TransparentHeader, animation: reduced ? "fade" : "default" }}>
+      <Stack
+        screenOptions={{
+          ...NavigationTheme,
+          ...TransparentHeader,
+          animation: reduced ? "fade" : "default",
+          animationMatchesGesture: true,
+        }}
+      >
         <Stack.Screen name="index" options={{ title: "Share Visit" }} />
         <Stack.Screen name="photos" options={{ title: "Choose Photos" }} />
         <Stack.Screen name="companions" options={{ title: "Went With" }} />
@@ -319,8 +326,7 @@ export function VisitShareScreen() {
       // Home opens on the feed the post belongs to; feeds order posts by visit date, not by when they were posted.
       showToast(POSTED[audience]);
       leave(() => {
-        router.dismissAll();
-        router.navigate({
+        router.dismissTo({
           pathname: "/",
           params: { feed: audience === "public" ? "global" : "friends", posted: String(Date.now()) },
         });

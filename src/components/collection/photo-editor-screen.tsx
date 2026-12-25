@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, Keyboard, View } from "react-native";
 
@@ -88,6 +88,7 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
   const destinations = works.data.filter(
     (work) => work.owner === photo.owner && work.localId !== photo.savedLocalId && work.deletedAt === null,
   );
+  const navigation = useNavigation();
   const execute = (
     action: "save" | "move" | "delete",
     patch: Parameters<typeof editArtworkPhoto>[1],
@@ -95,7 +96,8 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
   ) => {
     try {
       editArtworkPhoto(photo.localId, patch, photo.owner);
-      leave();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused()) leave();
     } catch (cause) {
       reportError(cause, "collection.photo.update", { data: { action, retry } });
       showErrorToast("Couldn’t update this photo.", () => execute(action, patch, true));
