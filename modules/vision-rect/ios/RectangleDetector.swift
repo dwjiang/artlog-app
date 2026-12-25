@@ -28,7 +28,6 @@ struct DetectedRectangle {
 
   var area: CGFloat { quadArea(corners) }
 
-  /// Axis-aligned bounds of the corners.
   var bounds: CGRect {
     let xs = corners.map(\.x)
     let ys = corners.map(\.y)
@@ -92,7 +91,6 @@ enum RectangleDetector {
     }
   }
 
-  /// Detects at the image's own size and at each of `extraScales`.
   static func detect(cgImage: CGImage, orientation: CGImagePropertyOrientation = .up) throws -> [DetectedRectangle] {
     let full = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
     return try detect(handlers: [full] + scaledHandlers(CIImage(cgImage: cgImage), orientation: orientation))
@@ -111,7 +109,6 @@ enum RectangleDetector {
     return rectangles.sorted { $0.area > $1.area }
   }
 
-  /// Detects at the frame's own size and at each of `extraScales`.
   static func detect(sampleBuffer: CMSampleBuffer, orientation: CGImagePropertyOrientation) throws -> [DetectedRectangle] {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
       throw VisionRectError("Frame has no image buffer")
@@ -119,7 +116,6 @@ enum RectangleDetector {
     return try detect(pixelBuffer: pixelBuffer, orientation: orientation)
   }
 
-  /// Detects at the frame's own size and at each of `extraScales`.
   static func detect(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) throws -> [DetectedRectangle] {
     let full = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
     return try detect(handlers: [full] + scaledHandlers(CIImage(cvPixelBuffer: pixelBuffer), orientation: orientation))

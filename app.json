@@ -63,15 +63,12 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Artlog can identify paintings from photos you already took.",
-          "cameraPermission": "Artlog uses the camera to identify paintings and read wall labels.",
           "microphonePermission": false
         }
       ],
       [
         "expo-media-library",
         {
-          "photosPermission": "Artlog can identify paintings from photos you already took.",
           "savePhotosPermission": "Artlog adds the full-size photos of artworks you save, and profile cards you save, to your photo library."
         }
       ],
