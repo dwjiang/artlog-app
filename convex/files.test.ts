@@ -421,9 +421,29 @@ it("starts again by itself after a sweep could not claim its next files", async 
   await release(t, [meanwhile]);
   await runScheduled(t, Date.now() + SWEEP_LEASE_MS - 1000);
   expect(await remaining(t)).toHaveLength(2);
-  await runScheduled(t, Date.now() + 2000);
+  await runScheduled(t, Date.now() + SWEEP_LEASE_MS + 1000);
   expect(await remaining(t)).toEqual([]);
   expect(await worker(t)).toBeNull();
+});
+
+it.each([
+  { work: "has a batch", dueIn: 0 },
+  { work: "waits for a file", dueIn: 5000 },
+])("keeps the lease of a sweep that still $work", async ({ dueIn }) => {
+  vi.useFakeTimers();
+  const t = harness();
+  const [first, meanwhile] = await storeFiles(t, 2);
+  const lease = await startSweep(t, [first]);
+  vi.setSystemTime(Date.now() + SWEEP_LEASE_MS - 1000);
+  await t.run((ctx) => ctx.db.patch("files", first, { expiresAt: Date.now() + dueIn }));
+  await t.mutation(internal.files.claimDeletions, { lease });
+  await cancelJobs(t);
+
+  vi.setSystemTime(Date.now() + 2000);
+  await release(t, [meanwhile]);
+  await runScheduled(t, Date.now());
+  expect(await worker(t)).toMatchObject({ lease });
+  expect(r2.remove).not.toHaveBeenCalled();
 });
 
 it("stops a sweep whose lease another one took over", async () => {
