@@ -44,7 +44,8 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
         NARRATION_LOOKUP_TIMEOUT_MS,
         "Narration lookup timed out",
       );
-      if (!scope.isOwnerCurrent()) {
+      // Stop Listening empties the queue; a work added after it would start behind the next guide.
+      if (!scope.isOwnerCurrent() || !audio.controller.snapshot().current) {
         settle();
         return;
       }

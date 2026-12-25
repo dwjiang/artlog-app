@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import type { SavedWork } from "@/db/schema";
 import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
+import { playLightHaptic } from "@/lib/ui/haptics";
 
 import { AddSavedWorks } from "./add-saved-works";
 import * as thumbnail from "./artwork-thumbnail";
@@ -14,8 +15,12 @@ jest.mock("@/db/use-live-query", () => ({
 }));
 jest.mock("@/db/repos/saved-works", () => ({ listSavedWorks: () => undefined }));
 const mockEnqueue = jest.fn();
+let mockPlaying: object | undefined;
 jest.mock("@/lib/audio/use-listening", () => ({
-  useListeningTracks: () => ({ queue: [], controller: { enqueue: mockEnqueue } }),
+  useListeningTracks: () => ({
+    queue: [],
+    controller: { enqueue: mockEnqueue, snapshot: () => ({ current: mockPlaying }) },
+  }),
 }));
 jest.mock("@/lib/ui/haptics");
 
@@ -38,6 +43,7 @@ const addButtons = () => screen.getAllByRole("button", { name: "Add" });
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPlaying = { work: { artworkId: "artwork-kiss" } };
   mockWorks = [savedWork("lilies", "Water Lilies"), savedWork("bridge", "The Japanese Footbridge")];
 });
 afterEach(() => {
@@ -77,16 +83,20 @@ it("stops waiting on a narration lookup that never answers, so every Add works a
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
-it("drops a lookup that finishes after the journal identity changed, and lets Add work again", async () => {
+it.each([
+  ["the journal identity changed", invalidateOwnerIdentity],
+  ["listening stopped", () => (mockPlaying = undefined)],
+])("drops a lookup that finishes after %s, and lets Add work again", async (_change, change) => {
   const lookup = deferred<typeof narration>();
   mockQuery.mockReturnValue(lookup.promise);
   await render(<AddSavedWorks />);
   await fireEvent.press(addButtons()[0]);
   await act(async () => {
-    invalidateOwnerIdentity();
+    change();
     lookup.resolve(narration);
   });
   expect(mockEnqueue).not.toHaveBeenCalled();
+  expect(playLightHaptic).not.toHaveBeenCalled();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
 });
