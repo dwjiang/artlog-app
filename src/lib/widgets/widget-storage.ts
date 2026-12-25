@@ -167,7 +167,8 @@ export function reloadWidget() {
   artlogWidget.reload();
 }
 
-const COPY_NAME = /^[a-f0-9]{64}\.(jpg|json)$/;
+// Visit thumbnails used to be here too, under a name of their own.
+const COPY_NAME = /^(visit-)?[a-f0-9]{64}\.(jpg|json)$/;
 const infoUri = (photoUri: string) => photoUri.replace(/\.jpg$/, ".json");
 const fileName = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
 
@@ -182,10 +183,7 @@ export function removeWidgetPhotos(uris: string[]) {
 export function pruneWidgetPhotos(artworks: PreparedWidgetArtwork[]) {
   const keep = new Set(artworks.flatMap((artwork) => [artwork.uri, infoUri(artwork.uri)]));
   for (const file of directory().list()) {
-    // Visit thumbnails used to be here too, under this name.
-    if (file instanceof File && /^(visit-)?[a-f0-9]{64}\.(jpg|json)$/.test(file.name) && !keep.has(file.uri)) {
-      file.delete();
-    }
+    if (file instanceof File && COPY_NAME.test(file.name) && !keep.has(file.uri)) file.delete();
   }
 }
 
@@ -249,9 +247,13 @@ export function pruneVisitThumbnails(keep: string[]) {
 }
 
 export function clearWidgetCollection() {
-  // The record names the previous owner's paintings.
   record = undefined;
-  removeFileIfExists(recordFile());
-  writeWidgetManifest([widgetPresentation(undefined, defaultWidgetSettings)]);
+  try {
+    // Before the record, which no longer counts once the manifest has changed, should the app close in between.
+    writeWidgetManifest([widgetPresentation(undefined, defaultWidgetSettings)]);
+  } finally {
+    // It names the previous owner's paintings.
+    removeFileIfExists(recordFile());
+  }
   pruneWidgetPhotos([]);
 }

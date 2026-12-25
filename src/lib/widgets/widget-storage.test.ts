@@ -15,6 +15,7 @@ const mockDownload = jest.fn();
 const mockDecoded = jest.fn();
 const mockCopied = jest.fn();
 const mockListed = jest.fn();
+const mockDeleting = jest.fn();
 /** Holds up a copy while it is made or moved into the shared folder. */
 const mockSaving = jest.fn();
 const mockMoving = jest.fn();
@@ -92,6 +93,7 @@ jest.mock("expo-file-system", () => {
       mockStore(this.uri, text);
     }
     delete() {
+      mockDeleting();
       if (!mockDisk.delete(this.uri)) throw new Error("No such file");
     }
     async copy(target: File) {
@@ -173,6 +175,7 @@ beforeEach(() => {
   mockConstants.platform.ios.buildNumber = "40";
   jest.clearAllMocks();
   mockListed.mockReset();
+  mockDeleting.mockReset();
   mockSaving.mockReset();
   mockMoving.mockReset();
   mockDownload.mockResolvedValue({ localUri: "cache/font.ttf" });
@@ -294,6 +297,21 @@ it("keeps no pictures of the previous account when the app closed before it coul
   expect(mockDisk.get(record)!.text).not.toContain("lilies");
 });
 
+it("shows nothing of the previous account when the app closed while it cleared the widget", async () => {
+  const app = launch();
+  await app.publish([artwork("lilies", "lilies.jpg")]);
+  mockOwner = "two";
+  mockDeleting.mockImplementationOnce(() => {
+    throw new Error("The app closed");
+  });
+  expect(() => app.clearWidgetCollection()).toThrow("The app closed");
+  expect(shown()).toEqual([{ title: "Your art here", uri: undefined }]);
+
+  await launch().publish([]);
+  expect(copies()).toEqual([]);
+  expect(mockDisk.get(record)!.text).not.toContain("lilies");
+});
+
 it("leaves no copies of a choice that was taken back before it was published", async () => {
   const visit = [artwork("lilies", "lilies.jpg"), artwork("bridge", "bridge.jpg")];
   const others = Array.from({ length: 4 }, (_, index) => artwork(`other-${index}`, `other-${index}.jpg`));
@@ -336,17 +354,23 @@ it("shows every picture after two updates copied the same photo and the app clos
   expect(copies()).toEqual(shown().map(({ uri }) => uri));
 });
 
-it.each([false, true])("brings back a copy that is gone (shared folder unreadable: %s)", async (unreadable) => {
+it.each([
+  ["", () => {}],
+  [" while another one is too many", () => mockStore(`shared/artlog/${mockHash("too many")}.jpg`, "")],
+  [
+    " although the shared folder cannot be read",
+    () =>
+      mockListed.mockImplementationOnce(() => {
+        throw new Error("Operation not permitted");
+      }),
+  ],
+])("brings back a copy that is gone%s", async (_, alsoHappens) => {
   const works = [artwork("lilies", "lilies.jpg"), artwork("bridge", "bridge.jpg")];
   await launch().publish(works);
   mockDisk.delete(shown()[1].uri!);
-  if (unreadable) {
-    mockListed.mockImplementationOnce(() => {
-      throw new Error("Operation not permitted");
-    });
-  }
+  alsoHappens();
   await launch().publish(works);
-  expect(copies()).toEqual(expect.arrayContaining(shown().map(({ uri }) => uri)));
+  expect(new Set(copies())).toEqual(new Set(shown().map(({ uri }) => uri)));
 });
 
 it("keeps the thumbnails of an open visit apart from the widget's copies", async () => {
@@ -366,6 +390,11 @@ it("keeps the thumbnails of an open visit apart from the widget's copies", async
   app.pruneVisitThumbnails([]);
   expect(mockDisk.has(thumbnails[0])).toBe(false);
   expect(copies()).toHaveLength(1);
+
+  // An app that closed at the end of its first publish has not deleted the old one yet.
+  mockStore(old, "");
+  await launch().publish([lilies]);
+  expect(mockDisk.has(old)).toBe(false);
 });
 
 it("recovers from a full phone", async () => {
@@ -383,4 +412,12 @@ it("recovers from a full phone", async () => {
   // Without the record, the next launch checks the photos but leaves an identical manifest alone.
   mockFull.add("collection.json");
   await expect(launch().publish(works)).resolves.toHaveLength(1);
+
+  // The record goes even when the widget cannot be emptied for the next account.
+  mockFull.delete("published.json");
+  const next = launch();
+  await next.publish(works);
+  expect(mockDisk.has(record)).toBe(true);
+  expect(() => next.clearWidgetCollection()).toThrow("No space left on device");
+  expect(mockDisk.has(record)).toBe(false);
 });
