@@ -156,7 +156,58 @@ it("leaves drafts in memory offline and never replays publication after reconnec
   repository.dispose();
 });
 
-it("clears owner responses and drafts, aborts requests and rejects acknowledgements from the previous account", async () => {
+it("finishes a save whose screen closed, while other screens wait for it and take the saved wall", async () => {
+  const closing = fixture();
+  await closing.repository.refresh();
+  closing.repository.setLayoutDraft(draft);
+  const pending = deferred<OwnerWall>();
+  closing.transport.setLayout.mockReturnValueOnce(pending.promise);
+  const publishing = closing.repository.publishLayout();
+  await Promise.resolve();
+  await Promise.resolve();
+  const { signal } = closing.transport.setLayout.mock.calls[0][1];
+  closing.repository.dispose();
+  expect(signal.aborted).toBe(false);
+
+  const other = fixture();
+  await other.repository.refresh();
+  expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: wall, pending: false, savingElsewhere: true });
+  const older = deferred<OwnerWall>();
+  other.transport.getMine.mockReturnValueOnce(older.promise);
+  const reading = other.repository.refresh();
+  const saved = { ...wall, revision: 2, color: draft.color };
+  pending.resolve(saved);
+  await publishing;
+  older.resolve(wall);
+  await reading;
+  expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: saved, savingElsewhere: false });
+  other.repository.dispose();
+});
+
+it("keeps the draft of a save that failed after its screen closed, so it can be retried", async () => {
+  const closing = fixture();
+  const other = fixture();
+  await closing.repository.refresh();
+  closing.repository.setLayoutDraft(draft);
+  closing.transport.setLayout.mockRejectedValueOnce(new Error("Network request failed"));
+  const publishing = closing.repository.publishLayout();
+  closing.repository.dispose();
+  await expect(publishing).rejects.toThrow("Network request failed");
+  expect(other.repository.getSnapshot().savingElsewhere).toBe(false);
+
+  await closing.repository.publishLayout();
+  expect(closing.transport.setLayout).toHaveBeenLastCalledWith(
+    { ...draft, scope: wall.scope, revision: 1 },
+    expect.anything(),
+  );
+  expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: { revision: 2 }, savingElsewhere: false });
+  other.repository.dispose();
+});
+
+it.each([
+  ["open", false],
+  ["closed", true],
+])("clears the wall and cancels a save when the account changes with its screen %s", async (_, closed) => {
   const f = fixture();
   await f.repository.refresh();
   f.repository.setLayoutDraft(draft);
@@ -166,6 +217,7 @@ it("clears owner responses and drafts, aborts requests and rejects acknowledgeme
   await Promise.resolve();
   await Promise.resolve();
   const context = f.transport.setLayout.mock.calls[0][1];
+  if (closed) f.repository.dispose();
   f.switch();
   expect(context.signal.aborted).toBe(true);
   pending.resolve(wall);

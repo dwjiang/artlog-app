@@ -655,6 +655,38 @@ it("keeps editor controls visible and locked during a save", async () => {
   expect(screen.getByRole("button", { name: "Carved Leaf" })).toBeEnabled();
 });
 
+it("holds Edit Wall but not All Artworks until a closed page’s save lands, then edits the wall it saved", async () => {
+  const save = Promise.withResolvers<OwnerWall>();
+  mockTransport.setLayout.mockReturnValueOnce(save.promise);
+  const closing = await renderHook(() => useCollectionWall([]));
+  await waitFor(() => expect(closing.result.current.loading).toBe(false));
+  await openWall();
+  await act(async () => {
+    closing.result.current.repository.setLayoutDraft({ color: "#6C2F2B", items: published.items });
+    void closing.result.current.repository.publishLayout();
+  });
+  await closing.unmount();
+  expect(screen.getByRole("button", { name: "Edit Wall" })).toBeDisabled();
+  expect(screen.getByLabelText("Saving wall changes…")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "All Artworks, 1 artwork" })).toBeEnabled();
+
+  const hung = { ...published.items[0], itemId: "item-b" as never, placementId: "save-b", saveLocalId: "save-b" };
+  await act(async () => save.resolve({ ...published, revision: 4, items: [...published.items, hung] }));
+  expect(screen.queryByLabelText("Saving wall changes…")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent(screen.getAllByRole("button", { name: "The Milkmaid" })[0], "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  });
+  await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(2));
+  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      revision: 4,
+      items: [expect.objectContaining({ placementId: "save-a" }), expect.objectContaining({ placementId: "save-b" })],
+    }),
+    expect.anything(),
+  );
+});
+
 it("cancels an in-flight save when its owner changes without retaining a stale wall or error", async () => {
   await openWall();
   let resolveSave!: (wall: OwnerWall) => void;

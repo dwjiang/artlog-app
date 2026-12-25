@@ -228,6 +228,13 @@ it("keeps a full wall from taking another artwork", async () => {
   expect(setLayoutDraft).not.toHaveBeenCalled();
 });
 
+it("holds the wall switch until another screen’s wall change is saved", async () => {
+  mockWall = { signedIn: true, pieces: [], draft: { color: "#45524B", items: [] }, saving: true };
+  await render(detail("synced"));
+  expect(await screen.findByRole("switch", { name: "On your wall" })).toBeDisabled();
+  expect(screen.getByLabelText("Saving wall changes…")).toBeOnTheScreen();
+});
+
 it("re-reads the wall on returning to the artwork, since Wall Display saves through its own repository", async () => {
   const refresh = jest.fn().mockResolvedValue(undefined);
   mockWall = {

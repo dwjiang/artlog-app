@@ -8,6 +8,8 @@ export type WallState<Wall> = {
   acknowledged: Wall | null;
   layoutDraft: LayoutDraft | null;
   pending: boolean;
+  /** Another screen's save of this wall is under way. */
+  savingElsewhere?: boolean;
 };
 type State = WallState<OwnerWall>;
 type Session = {
@@ -22,6 +24,13 @@ type Dependencies = {
   online: () => Promise<boolean>;
   subscribeOwner: (listener: () => void) => () => void;
 };
+type Peer = { saving: () => boolean; follow: (saved?: OwnerWall) => void };
+// An account has one wall, but each screen keeps its own copy, and a save can outlive its screen. The other copies take
+// the wall it returns, and their screens hold edits until then, since one based on the older wall would conflict.
+const peers = new Set<Peer>();
+function announce(saved?: OwnerWall) {
+  for (const peer of peers) peer.follow(saved);
+}
 const empty = (): State => ({
   acknowledged: null,
   layoutDraft: null,
@@ -54,17 +63,40 @@ export function createWallRepository(deps: Dependencies) {
     state = empty();
     for (const listener of listeners) listener();
   }
+  const self: Peer = {
+    saving: () => state.pending,
+    follow: (saved) => {
+      const savingElsewhere = [...peers].some((peer) => peer !== self && peer.saving());
+      const newer =
+        saved && saved.scope === deps.capture().scope && saved.revision > (state.acknowledged?.revision ?? -1);
+      if (newer) {
+        reading++;
+        update({ acknowledged: saved, savingElsewhere });
+      } else if (savingElsewhere !== !!state.savingElsewhere) {
+        update({ savingElsewhere });
+      }
+    },
+  };
   let unsubscribe: (() => void) | undefined;
+  function join() {
+    peers.add(self);
+    unsubscribe ??= deps.subscribeOwner(clear);
+  }
+  function leave() {
+    peers.delete(self);
+    unsubscribe?.();
+    unsubscribe = undefined;
+  }
   function request() {
     const session = deps.capture();
     const version = generation;
     const controller = new AbortController();
-    if (disposed || !session.scope || !session.token || !session.owner.startsWith("account:")) {
+    if (!session.scope || !session.token || !session.owner.startsWith("account:")) {
       throw new Error("Wall account is not ready");
     }
     requests.add(controller);
     function check() {
-      if (disposed || version !== generation || !session.isCurrent() || controller.signal.aborted) {
+      if (version !== generation || !session.isCurrent() || controller.signal.aborted) {
         throw new Error("Wall request cancelled");
       }
     }
@@ -110,8 +142,11 @@ export function createWallRepository(deps: Dependencies) {
       current.finish();
       throw new Error("Refresh your wall first");
     }
+    // A retry can come from a toast after the screen has closed.
+    join();
     reading++;
     update({ pending: true });
+    announce();
     try {
       await current.ready();
       const result = await deps.transport.setLayout(
@@ -131,6 +166,7 @@ export function createWallRepository(deps: Dependencies) {
         acknowledged: result,
         ...(state.layoutDraft === layoutDraft ? { layoutDraft: null } : {}),
       });
+      announce(result);
     } catch (error) {
       current.check();
       // The stale wall stays acknowledged until the fresh one arrives, so a draft is never left without a wall to edit
@@ -150,15 +186,18 @@ export function createWallRepository(deps: Dependencies) {
       throw error;
     } finally {
       current.finish();
-      if (!current.context.signal.aborted && !disposed) {
+      if (!current.context.signal.aborted) {
         update({ pending: false });
+        announce();
       }
+      if (disposed) leave();
     }
   }
   return {
     connect: () => {
       disposed = false;
-      unsubscribe ??= deps.subscribeOwner(clear);
+      join();
+      self.follow();
     },
     getSnapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -188,8 +227,9 @@ export function createWallRepository(deps: Dependencies) {
     discardDrafts: () => update({ layoutDraft: null }),
     dispose: () => {
       disposed = true;
-      unsubscribe?.();
-      unsubscribe = undefined;
+      // A save under way outlives its screen, and keeps its draft for a retry if it fails.
+      if (state.pending) return;
+      leave();
       clear();
     },
   };

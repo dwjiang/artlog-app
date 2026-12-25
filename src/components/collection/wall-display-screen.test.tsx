@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 import { Dimensions, Image } from "react-native";
 
@@ -6,7 +6,8 @@ import { Gallery } from "@/constants/theme";
 import { addArtworkPhoto } from "@/db/repos/artwork-album";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
-import { getLocalOwner } from "@/lib/account/owner-store";
+import { captureOwner, getLocalOwner, switchOwner } from "@/lib/account/owner-store";
+import { dismissToast, useToast } from "@/lib/ui/toast";
 import type { WallDraft } from "@/lib/wall/wall-layout";
 import { wallPieceBounds, type WallPiece } from "@/shared/wall/arrangement";
 import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
@@ -72,12 +73,15 @@ beforeAll(async () => {
     cropPath: "crops/haystacks.jpg",
   });
   await insertSavedWork({ localId: "album", savedAt: 3, title: "Irises", artist: "Vincent van Gogh" });
+  for (const localId of ["wide", "tall"]) {
+    addArtworkPhoto({ localId, savedLocalId: "album", path: `${localId}.jpg`, kind: "full", capturedAt: 3 });
+  }
 });
 beforeEach(() => {
   jest.clearAllMocks();
 });
-const savingRepository = (methods: Record<string, jest.Mock>) =>
-  ({ getSnapshot: () => ({ acknowledged: {}, pending: false }), setLayoutDraft: jest.fn(), ...methods }) as never;
+afterEach(() => dismissToast());
+const savingRepository = (methods: Record<string, jest.Mock>) => ({ setLayoutDraft: jest.fn(), ...methods }) as never;
 
 it("saves the picked frame, moving the artwork below aside when the frame makes this one taller", async () => {
   const setLayoutDraft = jest.fn();
@@ -111,9 +115,6 @@ it("saves the picked frame, moving the artwork below aside when the frame makes 
 
 it("keeps a taller wall photo clear of the artwork hung below it on a signed-out wall", async () => {
   mockWall = undefined;
-  for (const localId of ["wide", "tall"]) {
-    addArtworkPhoto({ localId, savedLocalId: "album", path: `${localId}.jpg`, kind: "full", capturedAt: 3 });
-  }
   const getSize = jest
     .spyOn(Image, "getSize")
     .mockImplementation(async (uri: string) =>
@@ -146,6 +147,25 @@ it("keeps a taller wall photo clear of the artwork hung below it on a signed-out
   } finally {
     getSize.mockRestore();
   }
+});
+
+it("drops a photo choice when another screen’s save replaces the wall while the photo is measured", async () => {
+  const setLayoutDraft = jest.fn();
+  const measured = Promise.withResolvers<number | undefined>();
+  let snapshot = {};
+  mockWall = {
+    signedIn: true,
+    pieces: [{ ...lilies, saveLocalId: "album" }],
+    draft: { color: "#FCFCF9", items: [{ placementId: "p", saveLocalId: "album", photoLocalId: "wide", layout }] },
+    measurePhoto: () => measured.promise,
+    repository: savingRepository({ setLayoutDraft, getSnapshot: jest.fn(() => snapshot) }),
+    setError: jest.fn(),
+  };
+  await render(<WallDisplayScreen savedId="album" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Use full photo 1 on wall" }));
+  snapshot = {};
+  await act(async () => measured.resolve(3 / 4));
+  expect(setLayoutDraft).not.toHaveBeenCalled();
 });
 
 it("previews the selected artwork and offers the approved frames", async () => {
@@ -267,4 +287,62 @@ it("offers only Retry when a frame change fails to save for another reason", asy
   );
   expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Discard unsaved change" })).toBeNull();
+});
+
+it.each([
+  ["offers Retry", new Error("Network request failed"), "Retry"],
+  ["doesn’t offer to replace a newer wall", new ConvexError({ code: "conflict" }), undefined],
+])("says when a frame change fails after the screen closes and %s", async (_, cause, action) => {
+  let fail!: (cause: Error) => void;
+  const publishLayout = jest.fn(() => new Promise<void>((_resolve, reject) => (fail = reject)));
+  const draft = { color: "#FCFCF9", items: [{ placementId: "p", saveLocalId: "lilies", layout }] };
+  mockWall = {
+    signedIn: true,
+    pieces: [lilies],
+    draft,
+    repository: savingRepository({ publishLayout, getSnapshot: jest.fn(() => ({ layoutDraft: draft })) }),
+    setError: jest.fn(),
+  };
+  const toast = await renderHook(useToast);
+  const view = await render(<WallDisplayScreen savedId="lilies" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Aged Silver" }));
+  await view.unmount();
+  await act(async () => fail(cause));
+  expect(toast.result.current?.message).toBe("Couldn’t save your wall change.");
+  expect(toast.result.current?.action?.label).toBe(action);
+  await act(async () => toast.result.current?.action?.onPress());
+  expect(publishLayout).toHaveBeenCalledTimes(action ? 2 : 1);
+});
+
+it.each([
+  ["says so without Retry when the same account’s session restarts", undefined, "Couldn’t save your wall change."],
+  ["stays quiet when the account changes", "account:other", undefined],
+])("%s and cancels a closed screen’s save", async (_, nextOwner, message) => {
+  const { owner, scope } = captureOwner();
+  let fail!: (cause: Error) => void;
+  const draft = { color: "#FCFCF9", items: [{ placementId: "p", saveLocalId: "lilies", layout }] };
+  mockWall = {
+    signedIn: true,
+    pieces: [lilies],
+    draft,
+    repository: savingRepository({
+      publishLayout: jest.fn(() => new Promise<void>((_resolve, reject) => (fail = reject))),
+      getSnapshot: jest.fn(() => ({ layoutDraft: null })),
+    }),
+    setError: jest.fn(),
+  };
+  const toast = await renderHook(useToast);
+  const view = await render(<WallDisplayScreen savedId="lilies" />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Aged Silver" }));
+  await view.unmount();
+  try {
+    await act(async () => {
+      switchOwner(nextOwner ?? owner);
+      fail(new Error("Wall request cancelled"));
+    });
+    expect(toast.result.current?.message).toBe(message);
+    expect(toast.result.current?.action).toBeUndefined();
+  } finally {
+    switchOwner(owner, scope);
+  }
 });

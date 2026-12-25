@@ -206,6 +206,7 @@ export function useCollectionWall(works: readonly SavedWork[]) {
   return {
     ...state,
     acknowledged: published,
+    saving: state.pending || !!state.savingElsewhere,
     signedIn,
     loading: refreshing || (loadKey !== undefined && loadedKey !== loadKey),
     error,

@@ -164,7 +164,9 @@ export function CollectionWallContent({
   const available = works.filter((item) => item.owner === owner && !hidden.has(item.localId));
   const hasSavedArt = available.length > 0;
   const failedSave = !!wall.layoutDraft && !!wall.error;
-  const blocked = wall.pending || failedSave || adding;
+  const busy = wall.pending || failedSave || adding;
+  // A save from another screen holds edits too, since one based on the wall it replaces would conflict.
+  const blocked = busy || wall.saving;
   const refreshing = wall.loading && !!wall.draft && !wall.error && !pull.refreshing;
   const slowRefresh = useDebouncedValue(refreshing, REFRESH_INDICATOR_DELAY_MS, false);
   useEffect(() => {
@@ -362,8 +364,9 @@ export function CollectionWallContent({
         works={available}
         onEdit={wall.draft ? edit : undefined}
         onAllArtworks={() => router.push("/all-artworks")}
-        disabled={blocked}
+        disabled={busy}
         refreshing={refreshing && slowRefresh}
+        saving={wall.savingElsewhere}
       />
     </View>
   );
@@ -380,7 +383,7 @@ export function CollectionWallContent({
             label="Done"
             variant="filled"
             size="compact"
-            busy={wall.pending}
+            busy={wall.saving}
             disabled={blocked}
             onPress={wallpaperPreview ? applyWallpaper : finishEditing}
           />
@@ -405,7 +408,7 @@ export function CollectionWallContent({
               <Text accessibilityRole="alert" style={styles.caption}>
                 {collectionError}
               </Text>
-              {onCollectionRetry && <GalleryButton label="Try again" disabled={blocked} onPress={onCollectionRetry} />}
+              {onCollectionRetry && <GalleryButton label="Try again" disabled={busy} onPress={onCollectionRetry} />}
             </View>
           )}
           {wall.error && (
@@ -417,12 +420,12 @@ export function CollectionWallContent({
                 <View style={styles.trayHeading}>
                   <GalleryButton
                     label="Retry saving"
-                    disabled={wall.pending}
+                    disabled={wall.saving}
                     onPress={() => {
                       void publish();
                     }}
                   />
-                  <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discard} />
+                  <GalleryButton label="Discard unsaved change" disabled={wall.saving} onPress={discard} />
                 </View>
               ) : (
                 <GalleryButton
