@@ -5,7 +5,7 @@ import { isTransientError } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 
 import { diagnosticAppState, signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
-import { googleSignInCancelled, googleSignInErrorData, googleSignInMissingWindow } from "./google-sign-in-diagnostics";
+import { googleSignInErrorData, googleSignInMissingWindow } from "./google-sign-in-diagnostics";
 import { presentWhenActive } from "./sign-in-presentation";
 
 const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
@@ -26,23 +26,18 @@ export async function googleSignIn() {
   };
   let stage = "configuration";
   let stageStarted = started;
-  let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
   const elapsed = (since: number) => Math.min(600_000, Math.max(0, Date.now() - since));
   const enter = (next: string) => {
     data[`${stage}_ms`] = elapsed(stageStarted);
     stage = next;
     stageStarted = Date.now();
   };
+  const subscription = AppState.addEventListener("change", (state) => {
+    data.lifecycle_changes = Math.min(100, Number(data.lifecycle_changes) + 1);
+    if (state === "inactive") data.saw_inactive = true;
+    if (state === "background") data.saw_background = true;
+  });
   try {
-    try {
-      subscription = AppState.addEventListener("change", (state) => {
-        data.lifecycle_changes = Math.min(100, Number(data.lifecycle_changes) + 1);
-        if (state === "inactive") data.saw_inactive = true;
-        if (state === "background") data.saw_background = true;
-      });
-    } catch {
-      data.lifecycle_listener_unavailable = true;
-    }
     if (!googleSignInAvailable) throw new Error("Google sign-in is not configured");
     GoogleSignin.configure({ iosClientId, webClientId });
     enter("sign_out");
@@ -75,10 +70,6 @@ export async function googleSignIn() {
       name: result.data.user.name?.trim(),
     };
   } catch (cause) {
-    if (googleSignInCancelled(cause)) {
-      addBreadcrumb("auth.google_sign_in.cancelled");
-      return null;
-    }
     // Preserve the shared reporter's existing offline/retry exclusions.
     if (isTransientError(cause)) throw cause;
     data.failed_stage = stage;
@@ -102,10 +93,6 @@ export async function googleSignIn() {
     reportError(error, "auth.google_sign_in", { data });
     throw error;
   } finally {
-    try {
-      subscription?.remove();
-    } catch {
-      /* Diagnostic cleanup must not replace an authentication result. */
-    }
+    subscription.remove();
   }
 }

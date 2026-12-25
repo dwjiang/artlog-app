@@ -94,7 +94,7 @@ it("distinguishes sign-out failure from browser presentation", async () => {
 it("records lifecycle changes during native sign-in and removes the listener", async () => {
   let onChange!: (state: "active" | "inactive" | "background") => void;
   const remove = jest.fn();
-  const listener = jest.spyOn(AppState, "addEventListener").mockImplementation((_, callback) => {
+  jest.spyOn(AppState, "addEventListener").mockImplementationOnce((_, callback) => {
     onChange = callback;
     return { remove };
   });
@@ -114,7 +114,6 @@ it("records lifecycle changes during native sign-in and removes the listener", a
     }),
   );
   expect(remove).toHaveBeenCalledTimes(1);
-  listener.mockRestore();
 });
 
 const browserNotStarted = {
@@ -157,12 +156,6 @@ it("reports a repeated browser-start failure with its retry", async () => {
       },
     }),
   );
-});
-
-it("does not report a rejected native cancellation", async () => {
-  jest.mocked(GoogleSignin.signIn).mockRejectedValueOnce({ code: "-5", message: "cancelled" });
-  await expect(loadSignIn().googleSignIn()).resolves.toBeNull();
-  expect(Sentry.captureException).not.toHaveBeenCalled();
 });
 
 it("deduplicates the same sanitized error when the account boundary reports it again", async () => {
@@ -244,6 +237,7 @@ it("uses the iOS and server clients and clears the previous Google account befor
 it("returns no identity when the native sheet is cancelled", async () => {
   jest.mocked(GoogleSignin.signIn).mockResolvedValueOnce({ type: "cancelled", data: null });
   await expect(loadSignIn().googleSignIn()).resolves.toBeNull();
+  expect(Sentry.captureException).not.toHaveBeenCalled();
 });
 
 it("rejects a native response without an ID token", async () => {

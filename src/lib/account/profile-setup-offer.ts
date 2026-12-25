@@ -33,11 +33,7 @@ export function takeProfileSetupOfferFor(account: {
 }
 
 export function useProfileSetupOffer(): ProfileSetupOffer | undefined {
-  return useSyncExternalStore(
-    listeners.subscribe,
-    () => offer,
-    () => offer,
-  );
+  return useSyncExternalStore(listeners.subscribe, () => offer);
 }
 
 export function profileSetupRoute(offer: ProfileSetupOffer, visitId?: string, audience?: "friends") {

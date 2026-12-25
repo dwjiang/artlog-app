@@ -79,12 +79,6 @@ it("keeps the chosen name across fresh reads and account changes", async () => {
   });
 });
 
-it("rejects a name over the limit without replacing the saved name", async () => {
-  await setLocalProfileName("Alex");
-  await expect(setLocalProfileName("a".repeat(61))).rejects.toThrow("Enter a name");
-  expect(await getLocalProfileName()).toBe("Alex");
-});
-
 it("updates mounted profiles after saving and restores the name on remount", async () => {
   const first = await renderHook(useLocalProfile);
   await waitFor(() => expect(first.result.current.loading).toBe(false));

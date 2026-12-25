@@ -29,16 +29,16 @@ beforeEach(async () => {
   deps = { ...repo, upload, download, removeFile };
 });
 
+const insertWork = (localId: string, fields: Partial<Parameters<typeof repo.insertSavedWork>[0]>) =>
+  repo.insertSavedWork({ localId, title: "Painting", artist: "", savedAt: 1, syncedAt: 1, ...fields });
+
+/** One work more than a full transfer batch; the last is "20". */
+async function insertBacklog() {
+  for (let i = 0; i <= 20; i++) await insertWork(String(i).padStart(2, "0"), { savedAt: i, cropPath: `${i}.jpg` });
+}
+
 it("backs up only the crop independently of metadata sync and never uploads it again once acknowledged", async () => {
-  await repo.insertSavedWork({
-    localId: "a",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    syncedAt: 1,
-    photoPath: "photo.jpg",
-    cropPath: "crop.jpg",
-  });
+  await insertWork("a", { photoPath: "photo.jpg", cropPath: "crop.jpg" });
   await syncCollectionPhotos(deps);
   // The full photo is an album row, so it must not be uploaded a second time as the save's photo.
   expect(upload.mock.calls).toEqual([["a", "crop", "crop.jpg"]]);
@@ -52,16 +52,7 @@ it("backs up only the crop independently of metadata sync and never uploads it a
 });
 
 it("reports a persistent crop failure even when a later transfer fails offline", async () => {
-  for (const localId of ["a", "b"]) {
-    await repo.insertSavedWork({
-      localId,
-      title: "Painting",
-      artist: "",
-      savedAt: 1,
-      syncedAt: 1,
-      cropPath: `${localId}-crop.jpg`,
-    });
-  }
+  for (const localId of ["a", "b"]) await insertWork(localId, { cropPath: `${localId}-crop.jpg` });
   const corrupt = new Error("Crop decoder could not read the saved image");
   const offline = new Error("Network request failed");
   upload.mockRejectedValueOnce(corrupt).mockRejectedValueOnce(offline);
@@ -80,14 +71,7 @@ it("reports a persistent crop failure even when a later transfer fails offline",
 
 it("does not acknowledge an upload across an account change", async () => {
   let active = true;
-  await repo.insertSavedWork({
-    localId: "a",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    syncedAt: 1,
-    cropPath: "crop.jpg",
-  });
+  await insertWork("a", { cropPath: "crop.jpg" });
   upload.mockImplementationOnce(async () => {
     active = false;
     return { storageId: cropStorageId, photoUpdatedAt: 1 };
@@ -97,17 +81,7 @@ it("does not acknowledge an upload across an account change", async () => {
 });
 
 it("reaches healthy crops beyond a full batch of failures on every retry", async () => {
-  await db.insert(savedWorks).values(
-    Array.from({ length: 21 }, (_, i) => ({
-      owner: "device:test-installation",
-      localId: String(i).padStart(2, "0"),
-      title: "Painting",
-      artist: "",
-      savedAt: i,
-      syncedAt: 1,
-      cropPath: `${i}.jpg`,
-    })),
-  );
+  await insertBacklog();
   upload.mockImplementation(async (localId) => {
     if (localId !== "20") throw new Error("missing image");
     return { storageId: cropStorageId, photoUpdatedAt: 1 };
@@ -123,17 +97,7 @@ it("reaches healthy crops beyond a full batch of failures on every retry", async
 it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
   "stops the crop sweep after %s before attempting the remaining backlog",
   async (message) => {
-    await db.insert(savedWorks).values(
-      Array.from({ length: 21 }, (_, i) => ({
-        owner: "device:test-installation",
-        localId: String(i).padStart(2, "0"),
-        title: "Painting",
-        artist: "",
-        savedAt: i,
-        syncedAt: 1,
-        cropPath: `${i}.jpg`,
-      })),
-    );
+    await insertBacklog();
     upload.mockRejectedValue(new Error(message));
 
     await expect(syncCollectionPhotos(deps)).rejects.toThrow(message);
@@ -144,22 +108,8 @@ it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
 );
 
 it("cleans up deleted local photos while keeping a file used by another saved work", async () => {
-  await repo.insertSavedWork({
-    localId: "a",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    photoPath: "shared.jpg",
-    cropPath: "collection-photos/crop.jpg",
-    deletedAt: 2,
-  });
-  await repo.insertSavedWork({
-    localId: "b",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    photoPath: "shared.jpg",
-  });
+  await insertWork("a", { photoPath: "shared.jpg", cropPath: "collection-photos/crop.jpg", deletedAt: 2 });
+  await insertWork("b", { photoPath: "shared.jpg" });
   await syncCollectionPhotos(deps);
   expect(removeFile.mock.calls).toEqual([["collection-photos/crop.jpg"]]);
   expect(await repo.getSavedWork("a")).toMatchObject({
@@ -172,14 +122,7 @@ it("cleans up deleted local photos while keeping a file used by another saved wo
 });
 
 it("does not acknowledge an old upload over a crop edited during transfer", async () => {
-  await repo.insertSavedWork({
-    localId: "a",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    syncedAt: 1,
-    cropPath: "old.jpg",
-  });
+  await insertWork("a", { cropPath: "old.jpg" });
   upload.mockImplementationOnce(async () => {
     repo.replaceSavedCrop("a", "new.jpg", null, null);
     return { storageId: "old-storage", photoUpdatedAt: 1 };
@@ -198,17 +141,7 @@ it("does not acknowledge an old upload over a crop edited during transfer", asyn
 });
 
 describe("downloading a crop again after its file vanished", () => {
-  beforeEach(() =>
-    repo.insertSavedWork({
-      localId: "a",
-      title: "Painting",
-      artist: "",
-      savedAt: 1,
-      syncedAt: 1,
-      cropPath: "gone.jpg",
-      cropStorageId,
-    }),
-  );
+  beforeEach(() => insertWork("a", { cropPath: "gone.jpg", cropStorageId }));
 
   it.each([
     ["signs out", async (signOut: () => void) => signOut(), { cropPath: "gone.jpg" }],
@@ -241,7 +174,7 @@ describe("downloading a crop again after its file vanished", () => {
 });
 
 it("leaves a crop this phone never stored to the restore, so it is not downloaded twice", async () => {
-  await repo.insertSavedWork({ localId: "a", title: "Painting", artist: "", savedAt: 1, syncedAt: 1, cropStorageId });
+  await insertWork("a", { cropStorageId });
   await syncCollectionPhotos(deps);
   expect(download).not.toHaveBeenCalled();
 });

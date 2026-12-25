@@ -64,35 +64,23 @@ export function captureOwner() {
 }
 export const subscribeOwner = listeners.subscribe;
 export function useLocalOwner(): string {
-  return useSyncExternalStore(subscribeOwner, getLocalOwner, getLocalOwner);
+  return useSyncExternalStore(subscribeOwner, getLocalOwner);
 }
 
 export function useInstallationOwner(): string {
-  return useSyncExternalStore(subscribeOwner, anonymousOwner, anonymousOwner);
+  return useSyncExternalStore(subscribeOwner, anonymousOwner);
 }
 
 export function useOwnerGeneration(): number {
-  return useSyncExternalStore(
-    subscribeOwner,
-    () => generation,
-    () => generation,
-  );
+  return useSyncExternalStore(subscribeOwner, () => generation);
 }
 
 export function useOwnerIdentityGeneration(): number {
-  return useSyncExternalStore(
-    subscribeOwnerChange,
-    () => ownerGeneration,
-    () => ownerGeneration,
-  );
+  return useSyncExternalStore(subscribeOwnerChange, () => ownerGeneration);
 }
 
 export function useServerScope(): string | undefined {
-  return useSyncExternalStore(
-    subscribeOwner,
-    () => serverScope,
-    () => serverScope,
-  );
+  return useSyncExternalStore(subscribeOwner, () => serverScope);
 }
 
 export const subscribeOwnerChange = ownerListeners.subscribe;

@@ -19,7 +19,6 @@ let introduction: { installation: string; status: Introduction } | undefined;
 const listeners = createListeners();
 
 function currentIntroduction(): Introduction {
-  // The judges' demo build skips the welcome and starts as a launch that has just finished it.
   if (isJudgesDemo()) return "justEnded";
   return introduction?.installation === anonymousOwner() ? introduction.status : "checking";
 }
@@ -48,7 +47,7 @@ function loadIntroduction(): void {
 function useIntroductionStatus(): Introduction {
   // Erasing local data changes the owner along with the installation, whose flag must then be read.
   const owner = useLocalOwner();
-  const status = useSyncExternalStore(listeners.subscribe, currentIntroduction, currentIntroduction);
+  const status = useSyncExternalStore(listeners.subscribe, currentIntroduction);
   useEffect(() => {
     if (status === "checking") loadIntroduction();
   }, [status, owner]);
