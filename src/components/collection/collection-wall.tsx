@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { ScrollView, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -356,6 +356,33 @@ export function CollectionWallContent({
     </View>
   );
 
+  const failure = wall.error && (
+    <View style={[styles.error, errorPadding]}>
+      <Text accessibilityRole="alert" style={styles.caption}>
+        {wall.error}
+      </Text>
+      {failedSave ? (
+        <View style={styles.trayHeading}>
+          <GalleryButton
+            label="Retry saving"
+            disabled={wall.saving}
+            onPress={() => {
+              void publish();
+            }}
+          />
+          <GalleryButton label="Discard unsaved change" disabled={wall.saving} onPress={discard} />
+        </View>
+      ) : (
+        <GalleryButton
+          label="Try again"
+          onPress={() => {
+            void wall.refresh();
+          }}
+        />
+      )}
+    </View>
+  );
+
   return (
     <GestureHandlerRootView style={[styles.root, editing && { backgroundColor: Gallery.paper }]}>
       {shown && focused && !opening && !editing && darkTop && <StatusBar style="light" />}
@@ -373,6 +400,13 @@ export function CollectionWallContent({
             onPress={wallpaperPreview ? applyWallpaper : finishEditing}
           />
         </View>
+      )}
+      {/* The edit that failed may be far down the wall, and the tools wait for its Retry or Discard. */}
+      {editing && failure && (
+        // Large text can outgrow the screen, so the message scrolls on its own then.
+        <ScrollView alwaysBounceVertical={false} style={{ flexGrow: 0 }}>
+          {failure}
+        </ScrollView>
       )}
       <GestureDetector gesture={scrollGesture}>
         <Animated.ScrollView
@@ -396,32 +430,7 @@ export function CollectionWallContent({
               {onCollectionRetry && <GalleryButton label="Try again" disabled={busy} onPress={onCollectionRetry} />}
             </View>
           )}
-          {wall.error && (
-            <View style={[styles.error, errorPadding]}>
-              <Text accessibilityRole="alert" style={styles.caption}>
-                {wall.error}
-              </Text>
-              {failedSave ? (
-                <View style={styles.trayHeading}>
-                  <GalleryButton
-                    label="Retry saving"
-                    disabled={wall.saving}
-                    onPress={() => {
-                      void publish();
-                    }}
-                  />
-                  <GalleryButton label="Discard unsaved change" disabled={wall.saving} onPress={discard} />
-                </View>
-              ) : (
-                <GalleryButton
-                  label="Try again"
-                  onPress={() => {
-                    void wall.refresh();
-                  }}
-                />
-              )}
-            </View>
-          )}
+          {!editing && failure}
           {joined && (
             <View style={[sides, { zIndex: 1 }]} onLayout={room.onPinnedLayout}>
               {controls(wallpaper)}

@@ -5,8 +5,13 @@ import type { ReactNode } from "react";
 import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
+<<<<<<< HEAD
 import { editArtworkPhoto } from "@/db/repos/artwork-album";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
+=======
+import { scrollViewHolding } from "@/components/scroll-view.testing";
+import { addArtworkPhoto, editArtworkPhoto } from "@/db/repos/artwork-album";
+>>>>>>> 9d676f79 (fix(wall): keep a failed edit's message and retry in view while editing)
 import { insertSavedWork, getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
@@ -498,6 +503,11 @@ it("retains a failed edit until an explicit retry saves it", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
   await chooseWallColor("Burgundy");
   expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
+  // Pinned with Done, so it shows however far down the wall the edit was.
+  const wallScroll = scrollViewHolding(screen.getByLabelText("Collection wall"));
+  for (const control of [screen.getByRole("alert"), screen.getByRole("button", { name: "Retry saving" })]) {
+    expect(scrollViewHolding(control)).not.toBe(wallScroll);
+  }
   expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Add art" })).toBeDisabled();
   expect(mockTransport.setLayout).toHaveBeenCalledTimes(1);
