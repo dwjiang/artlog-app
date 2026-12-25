@@ -86,6 +86,14 @@ export function seedPublication(
     ...fields,
   });
 }
+type ClaimPhase = Doc<"journalClaims">["phase"];
+/** Links a device to an account with its journal claim still at `phase`. */
+export async function startClaim(t: Harness, deviceId: Id<"devices">, accountId: Id<"accounts">, phase: ClaimPhase) {
+  await t.run(async (ctx) => {
+    await ctx.db.patch("devices", deviceId, { accountId });
+    await ctx.db.insert("journalClaims", { deviceId, accountId, phase });
+  });
+}
 export async function socialVisit(
   t: Harness,
   user: Awaited<ReturnType<typeof socialUser>>,
@@ -118,6 +126,7 @@ export async function socialVisit(
     }
     return {
       visit,
+      journalInput: { localId: visit.localId, venueId, visitedOn, timeZone: visit.timeZone },
       saves,
       selection: {
         audience: "public" as const,

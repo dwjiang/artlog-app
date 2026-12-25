@@ -25,6 +25,21 @@ async function save(ctx: MutationCtx, artworkId: Id<"artworks">, deviceId: Id<"d
   await seedSave(ctx, deviceId, { artworkId, ...(deleted ? { deletedAt: 2 } : {}) });
 }
 
+async function refreshCovers(t: Harness, phase?: "assign") {
+  await t.action(internal.artists.refreshCovers, { phase });
+  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+}
+
+async function tallyCovers(t: Harness) {
+  let page: FunctionReturnType<typeof internal.artists.tallyCovers> | undefined;
+  while (!page?.isDone) {
+    page = await t.mutation(internal.artists.tallyCovers, {
+      cursor: page?.cursor ?? null,
+      open: page?.open ?? undefined,
+    });
+  }
+}
+
 it("counts each artist's established, unretired works under one key however sources spell the name", async () => {
   const t = harness();
   await seedWork(t, { title: "Water Lilies", artist: "Claude Monet" });
@@ -45,7 +60,7 @@ it("moves a work to its new artist when the name is corrected, and drops an arti
   expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.artistKey).toBe("claude monet");
 });
 
-it("counts imported rows once when the backfill gives them a key, however often it runs", async () => {
+it("counts imported rows once when the backfill gives them search fields, however often it runs", async () => {
   // A bare harness writes without the database triggers, as `convex import` does.
   const bare = convexTest(schema, import.meta.glob("./**/*.*s"));
   await bare.run(async (ctx) => {
@@ -66,6 +81,9 @@ it("counts imported rows once when the backfill gives them a key, however often 
   expect(await bare.run((ctx) => ctx.db.query("artists").collect())).toMatchObject([
     { key: "henri rousseau", name: "Henri Rousseau", workCount: 2 },
   ]);
+  expect(await bare.run((ctx) => ctx.db.query("artworks").first())).toMatchObject({
+    searchText: "the sleeping gypsy henri rousseau",
+  });
 });
 
 it("picks each artist's most-saved work with a picture as the avatar, monthly", async () => {
@@ -94,8 +112,7 @@ it("picks each artist's most-saved work with a picture as the avatar, monthly", 
   const avatar = async () => (await as.query(api.artists.search, { query: "monet" }))[0]?.coverUrl;
   // Before the first pick, the first catalog work with a picture stands in.
   expect(await avatar()).toBe("https://museum.example/first.jpg");
-  await t.action(internal.artists.refreshCovers, {});
-  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  await refreshCovers(t);
   expect(await avatar()).toBe("https://museum.example/pond.jpg");
 });
 
@@ -112,11 +129,7 @@ it("stores each artist's avatar for search and picks again once their works chan
         coverArtworkId,
       ]),
     );
-  const refresh = async () => {
-    await t.action(internal.artists.refreshCovers, {});
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-  };
-  await refresh();
+  await refreshCovers(t);
   expect(await covers()).toEqual({ "Claude Monet": lilies.artworkId, "Georgia O’Keeffe": null });
   expect(await as.query(api.artists.search, { query: "keeffe" })).toEqual([
     { artistId: expect.any(String), name: "Georgia O’Keeffe", workCount: 1 },
@@ -127,12 +140,12 @@ it("stores each artist's avatar for search and picks again once their works chan
   expect((await as.query(api.artists.search, { query: "keeffe" }))[0]?.coverUrl).toBe(
     "https://museum.example/early.jpg",
   );
-  await refresh();
+  await refreshCovers(t);
   expect(await covers()).toEqual({ "Claude Monet": lilies.artworkId, "Georgia O’Keeffe": early.artworkId });
 
   // A stored avatar taken down stops showing at once; the next work with a picture stands in.
   await seedWork(t, { artist: "Claude Monet" }, "https://museum.example/wheat.jpg");
-  await refresh();
+  await refreshCovers(t);
   await t.run((ctx) => ctx.db.patch("artworks", lilies.artworkId, { rightsStatus: "in_copyright" }));
   expect((await as.query(api.artists.search, { query: "monet" }))[0]?.coverUrl).toBe(
     "https://museum.example/wheat.jpg",
@@ -149,15 +162,11 @@ it("rechecks a missing cover after an existing work's rights change", async () =
       objectDetails: { thumbnailUrl: "https://museum.example/work.jpg" },
     }),
   );
-  const refresh = async () => {
-    await t.action(internal.artists.refreshCovers, {});
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-  };
-  await refresh();
+  await refreshCovers(t);
   expect((await t.run((ctx) => ctx.db.query("artists").first()))?.coverArtworkId).toBeNull();
 
   await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { rightsStatus: "public_domain" }));
-  await refresh();
+  await refreshCovers(t);
   expect((await t.run((ctx) => ctx.db.query("artists").first()))?.coverArtworkId).toBe(work.artworkId);
   expect((await as.query(api.catalog.search, { query: "monet" })).artists[0]?.coverUrl).toBe(
     "https://museum.example/work.jpg",
@@ -200,8 +209,7 @@ it("finishes cover assignment across pages within transaction limits when works 
   }
   const pictured = await seedWork(t, { artist: "Last Painter" });
 
-  await t.action(internal.artists.refreshCovers, { phase: "assign" });
-  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  await refreshCovers(t, "assign");
   const artists = await t.run((ctx) => ctx.db.query("artists").collect());
   expect(artists).toHaveLength(11);
   expect(artists.filter(({ coverArtworkId }) => coverArtworkId === null)).toHaveLength(10);
@@ -239,18 +247,7 @@ it("tallies a long tail of saved works across bounded transactions without dropp
       await save(ctx, artworkId, deviceId);
     });
   }
-  let cursor: string | null = null;
-  let open: { artworkId: Id<"artworks">; saves: number } | undefined;
-  let done = false;
-  while (!done) {
-    const page: FunctionReturnType<typeof internal.artists.tallyCovers> = await t.mutation(
-      internal.artists.tallyCovers,
-      { cursor, open },
-    );
-    cursor = page.cursor;
-    open = page.open ?? undefined;
-    done = page.isDone;
-  }
+  await tallyCovers(t);
   expect(await t.run((ctx) => ctx.db.query("artistCovers").collect())).toHaveLength(500);
 });
 
@@ -265,17 +262,7 @@ it("carries save counts across tally pages and excludes deleted saves", async ()
     }
     for (let i = 0; i < 25; i++) await save(ctx, second.artworkId, deviceId, true);
   });
-  let cursor: string | null = null;
-  let open: { artworkId: Id<"artworks">; saves: number } | undefined;
-  for (;;) {
-    const page: FunctionReturnType<typeof internal.artists.tallyCovers> = await t.mutation(
-      internal.artists.tallyCovers,
-      { cursor, open },
-    );
-    if (page.isDone) break;
-    cursor = page.cursor;
-    open = page.open ?? undefined;
-  }
+  await tallyCovers(t);
   const covers = await t.run((ctx) => ctx.db.query("artistCovers").collect());
   expect(covers).toHaveLength(2);
   expect(covers).toEqual(
