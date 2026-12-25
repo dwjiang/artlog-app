@@ -8,6 +8,11 @@ import {
   type TextInputChangeEvent,
   type ViewInstance,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+/** What iOS adds below the navigation bar for an expanded large title, and the most a bar without one takes. */
+const LARGE_TITLE = 52;
+const BAR = 54;
 
 /** The part of a region too tall for the gap between the bar and the keyboard that stays in view. */
 export type RevealKeep = "bottom" | "nearest";
@@ -16,7 +21,8 @@ export type RevealKeep = "bottom" | "nearest";
  * The scroll offset closest to `offset` that shows the content between `top` and `bottom` below the bar and above the
  * keyboard. A region that can't fit fills the gap instead, showing its bottom, or moving as little as possible for
  * `nearest`. Lower offsets would pull the content below its resting place under the bar. The scroll view fills the
- * screen, so content and screen positions differ only by the offset.
+ * screen, so content and screen positions differ only by the offset. A large title folds away only once the page has
+ * scrolled its full height (`titleHeight`), and stays on top of the content until then, so no scroll stops before that.
  */
 export function revealOffset({
   offset,
@@ -26,6 +32,7 @@ export function revealOffset({
   keyboardTop,
   margin,
   keep,
+  titleHeight = 0,
 }: {
   offset: number;
   top: number;
@@ -34,6 +41,7 @@ export function revealOffset({
   keyboardTop: number;
   margin: number;
   keep: RevealKeep;
+  titleHeight?: number;
 }) {
   const showsBottom = bottom + margin - keyboardTop;
   const showsTop = top - barBottom - margin;
@@ -42,7 +50,7 @@ export function revealOffset({
     fits || keep === "nearest"
       ? Math.min(Math.max(offset, Math.min(showsBottom, showsTop)), Math.max(showsBottom, showsTop))
       : showsBottom;
-  return Math.max(-barBottom, y);
+  return y > offset ? Math.max(titleHeight - barBottom, y) : Math.max(-barBottom, y);
 }
 
 /**
@@ -73,6 +81,7 @@ export function useKeyboardReveal(active: boolean) {
   const regionRef = useRef<ViewInstance>(null);
   const offset = useRef<number>(undefined);
   const barBottom = useHeaderHeight();
+  const { top: safeTop } = useSafeAreaInsets();
   const reveal = (keyboardTop: number, keep: RevealKeep) => {
     const scroll = scrollRef.current;
     const content = scroll?.getNativeScrollRef();
@@ -87,6 +96,7 @@ export function useKeyboardReveal(active: boolean) {
         keyboardTop,
         margin: 12,
         keep,
+        titleHeight: barBottom - safeTop > BAR ? LARGE_TITLE : 0,
       });
       if (y !== current) scroll.scrollTo({ y, animated: true });
     });

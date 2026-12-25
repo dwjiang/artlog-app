@@ -10,7 +10,9 @@ import {
 
 import { revealOffset, useKeyboardReveal } from "./use-keyboard-reveal";
 
-jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 }));
+let mockHeaderHeight = 116;
+jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => mockHeaderHeight }));
+jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 62 }) }));
 
 // An iPhone 17 Pro page under a 116-point bar with the keyboard's top at 540; the content rests at offset -116.
 const page = { barBottom: 116, keyboardTop: 540, margin: 12 };
@@ -85,6 +87,7 @@ describe("useKeyboardReveal", () => {
 
   beforeEach(() => {
     scrollTo.mockClear();
+    mockHeaderHeight = 116;
     region = { top: 420, height: 160 };
   });
   afterEach(() => keyboard("keyboardDidHide"));
@@ -95,6 +98,22 @@ describe("useKeyboardReveal", () => {
     await act(() => result.current.onScroll(scrolled(600)));
     await act(() => result.current.onFieldChange(typed("Sunlit room, l")));
     expect(scrolledTo()).toEqual([52, 292]);
+  });
+
+  it("folds a large title away instead of stopping with the page over it", async () => {
+    mockHeaderHeight = 168;
+    region = { top: 215, height: 180 };
+    await render();
+    await keyboard("keyboardDidShow");
+    expect(scrolledTo()).toEqual([-116]);
+  });
+
+  it("leaves a large title open when nothing needs to scroll", async () => {
+    mockHeaderHeight = 168;
+    region = { top: 215, height: 100 };
+    await render();
+    await keyboard("keyboardDidShow");
+    expect(scrolledTo()).toEqual([]);
   });
 
   it("keeps the last line above the keyboard as a long caption grows at its end", async () => {
