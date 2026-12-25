@@ -6,7 +6,7 @@ import { tagFailure } from "@/lib/failure-step";
 import { randomWallStyle } from "@/shared/wall/defaults";
 
 import type { WallDraft } from "./wall-layout";
-import type { WallState } from "./wall-repository";
+import { sameWall, type WallState } from "./wall-repository";
 
 export const privateWallKey = (owner: string) => `wall:${owner}`;
 
@@ -80,7 +80,7 @@ export function createLocalWallRepository() {
       await setSetting(privateWallKey(current.owner), JSON.stringify(wall));
       current.check();
     }
-    update({ acknowledged: wall });
+    if (!sameWall(wall, state.acknowledged)) update({ acknowledged: wall });
   }
   async function publishLayout() {
     if (state.pending) throw new Error("A wall update is in progress");
