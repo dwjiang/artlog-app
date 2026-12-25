@@ -188,7 +188,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     urls = args.urls.read_text().splitlines()
     if len(urls) != len(set(urls)) or not urls:
         parser.error("calibration URLs must be unique and nonempty")

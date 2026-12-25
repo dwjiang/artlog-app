@@ -21,6 +21,7 @@ from .letterbox import letterbox
 from .model import DEFAULT_FAKEQUANT, Embedder, load_embedder, sha256_of
 from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_FIELDS, ORB_MAX_KEYPOINTS
 from .orb import OrbFeatures, extract_orb, to_gray
+from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
 
@@ -149,9 +150,7 @@ def update_manifest(
         "vectors": sum(report["vectors"] for report in shards),
     }
     manifest["finishedAt"] = datetime.now(UTC).isoformat()
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(manifest, indent=2) + "\n")
-    temporary.replace(path)
+    write_json(path, manifest)
     return manifest
 
 

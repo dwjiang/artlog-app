@@ -14,7 +14,6 @@ from pipeline.sources.fetch import write_json
 def merged_corpus(tmp_path):
     def build(count=3):
         metadata, features, merged = (tmp_path / p for p in ("metadata", "features", "merged"))
-        features.mkdir(exist_ok=True)
         artworks = [
             {
                 "key": f"art:{i}",
@@ -62,30 +61,7 @@ def merged_corpus(tmp_path):
             {"artworks": count, "objects": count + 1, "placements": count + 1},
         )
         keys = [o["key"] for o in objects if o["key"] != f"met:{count - 1}"]
-        matrix = np.zeros((len(keys), EMBEDDING_DIM), dtype=np.float32)
-        matrix[:, 0] = 1
-        np.save(features / "vectors-0.npy", matrix)
-        write_json(features / "keys-0.json", keys)
-        write_json(
-            features / "descriptors-0.json",
-            [{"key": key, "offset": i * 48, "keypointCount": 1} for i, key in enumerate(keys)],
-        )
-        (features / "descriptors-0.bin").write_bytes(bytes(48 * len(keys)))
-        write_json(
-            features / "manifest.json",
-            {
-                "modelVersion": MODEL_VERSION,
-                "inputSize": INPUT_SIZE,
-                "embeddingDim": EMBEDDING_DIM,
-                "orbMaxKeypoints": ORB_MAX_KEYPOINTS,
-                "shardSize": 10000,
-                "limit": None,
-                "downloadInputsSha256": task_fingerprint(iter_tasks(metadata / "objects.jsonl")),
-                "shards": {"0": {"vectors": len(keys)}},
-                "counts": {"vectors": len(keys)},
-                "driftCheck": {"passed": True, "mean": 1, "min": 1},
-            },
-        )
+        write_features(features, metadata, {key: axis(0) for key in keys})
         dedupe(features, metadata, merged)
         hubs(merged, merged / "penalties.jsonl")
         return merged

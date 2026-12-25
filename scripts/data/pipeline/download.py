@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import Settings
 from .polite_http import BandwidthLimiter, PoliteClient, RetryLater
+from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
 
@@ -340,9 +341,7 @@ class ShardState:
             self._save()
 
     def _save(self) -> None:
-        temporary = self.path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(self.data, indent=2) + "\n")
-        temporary.replace(self.path)
+        write_json(self.path, self.data)
 
 
 ClientFactory = Callable[[str], PoliteClient]

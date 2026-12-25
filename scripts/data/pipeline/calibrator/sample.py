@@ -311,7 +311,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         index = load_index(args.index)
         selected = select_objects(index, count=args.objects, seed=args.seed)
