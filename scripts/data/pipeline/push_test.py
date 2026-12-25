@@ -51,12 +51,7 @@ class Writer:
                 for row in args["rows"]
             )
         if name == "ingest:auditThumbnails":
-            return {
-                "checked": len(args["objectKeys"]),
-                "violations": 0,
-                "isDone": True,
-                "continueCursor": "",
-            }
+            return {"checked": len(args["objectKeys"]), "violations": 0}
         raise AssertionError(name)
 
     def action(self, name, args):
