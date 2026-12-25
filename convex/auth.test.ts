@@ -56,10 +56,8 @@ describe("anonymous installation credentials", () => {
       platform: "ios",
     });
     await first.as.mutation(internal.devices.markAttested, {
-      deviceId,
       keyId: "attested-install-key",
       publicKeySpkiBase64: "verified-key",
-      counter: 0,
     });
     await t.run((ctx) => ctx.db.patch("devices", deviceId, { attestCounter: 7, trustWeight: 0.8, banned }));
     const original = await t.run((ctx) => ctx.db.get("devices", deviceId));
@@ -95,10 +93,8 @@ describe("anonymous installation credentials", () => {
     const { deviceId } = await phone.as.mutation(api.devices.registerDevice, { platform: "ios" });
     const [lost, fresh] = [await makeSigner(), await makeSigner()];
     await phone.as.mutation(internal.devices.markAttested, {
-      deviceId,
       keyId: "lost-key",
       publicKeySpkiBase64: lost.publicKeySpkiBase64,
-      counter: 0,
     });
     await t.run((ctx) => ctx.db.patch("devices", deviceId, { attestCounter: 7 }));
     // Apple's certificate chain cannot be forged here, so its check of the attestation is the only stand-in.
@@ -142,10 +138,8 @@ describe("anonymous installation credentials", () => {
     const first = await authenticate(t);
     const { deviceId } = await first.as.mutation(api.devices.registerDevice, { platform: "ios" });
     await first.as.mutation(internal.devices.markAttested, {
-      deviceId,
       keyId: "install-key",
       publicKeySpkiBase64: "verified-key",
-      counter: 0,
     });
 
     await first.as.mutation(api.accounts.deleteAccount, {});
@@ -158,10 +152,8 @@ describe("anonymous installation credentials", () => {
     expect(registration.deviceId).not.toBe(deviceId);
     // The retired row gives up its App Attest key, so the new device can attest without a conflict.
     await renewed.as.mutation(internal.devices.markAttested, {
-      deviceId: registration.deviceId,
       keyId: "install-key",
       publicKeySpkiBase64: "verified-key",
-      counter: 0,
     });
     expect(await t.run((ctx) => ctx.db.query("authSessions").collect())).toEqual([
       expect.objectContaining({ userId: renewed.userId }),

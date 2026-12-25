@@ -18,15 +18,11 @@ async function fixture() {
   vi.stubEnv("APP_ATTEST_APP_ID", APP_ID);
   const t = harness();
   const user = await signIn(t);
-  const { deviceId } = await user.as.mutation(api.devices.registerDevice, {
-    platform: "ios",
-  });
+  const { deviceId } = await user.as.mutation(api.devices.registerDevice, { platform: "ios" });
   const signer = await makeSigner();
   await user.as.mutation(internal.devices.markAttested, {
-    deviceId,
     keyId: "test-key",
     publicKeySpkiBase64: signer.publicKeySpkiBase64,
-    counter: 0,
   });
   const pair = makeSyntheticPair({ count: 120 });
   const { venueId, work } = await t.run(async (ctx) => {
