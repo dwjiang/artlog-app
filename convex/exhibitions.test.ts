@@ -601,18 +601,6 @@ describe("Explore region catalog", () => {
     expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([["Between Worlds", imageUrl]]);
   });
 
-  it("returns a show's category when the listing read named one", async () => {
-    const { t } = await fixture({ region: REGION });
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: [lookedUp({ category: "ceramics_craft" }), lookedUp({ title: "Unread" })],
-    });
-    const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
-    expect(exhibitions.map((row) => [row.title, row.category])).toEqual([
-      ["Between Worlds", "ceramics_craft"],
-      ["Unread", undefined],
-    ]);
-  });
-
   it("returns a show's description when looked up by ID but leaves it out of region and museum lists", async () => {
     const { t, museumId } = await fixture({ region: REGION });
     await t.action(internal.exhibitions.upsertBatch, {

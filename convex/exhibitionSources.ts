@@ -1,9 +1,10 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
+import { isTimestamp } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
-import { syncRefresh } from "./exhibitionRefresh";
+import { listingSource, syncRefresh } from "./exhibitionRefresh";
 import { internalMutation } from "./functions";
 import { exhibitionSource, exhibitionSourceBatchResult } from "./lib/exhibitionSourceValidators";
 import { withErrorReporting } from "./lib/observability";
@@ -16,14 +17,10 @@ function invalidMetadata(): never {
   throw new ConvexError({ code: "invalid_venue", reason: "exhibition_source_metadata" });
 }
 
-function checkTimestamp(value: number) {
-  if (!Number.isSafeInteger(value) || value < 0) invalidMetadata();
-}
-
 function checkRecord(record: Infer<typeof exhibitionSource>) {
-  checkTimestamp(record.checkedAt);
   if (
-    record.checkedAt > Date.now() + 60000
+    !isTimestamp(record.checkedAt)
+    || record.checkedAt > Date.now() + 60000
     || (record.status === "validated") !== record.urls.length > 0
     || record.urls.length > 8
     || !record.outcomeReason.trim()
@@ -34,9 +31,9 @@ function checkRecord(record: Infer<typeof exhibitionSource>) {
   }
   const seen = new Set<string>();
   for (const listing of record.urls) {
-    checkTimestamp(listing.validatedAt);
     if (
-      listing.validatedAt > record.checkedAt
+      !isTimestamp(listing.validatedAt)
+      || listing.validatedAt > record.checkedAt
       || !listing.evidence.trim()
       || listing.evidence.length > 2000
       || listing.url.length > 4096
@@ -80,10 +77,7 @@ export const commitBatch = internalMutation({
       if (record.status === "validated" && (await isVenueOptedOut(ctx, museum))) {
         throw new ConvexError({ code: "venue_opted_out" });
       }
-      const existing = await ctx.db
-        .query("exhibitionSources")
-        .withIndex("by_museumId", (q) => q.eq("museumId", record.museumId))
-        .unique();
+      const existing = await listingSource(ctx, record.museumId);
       if (!existing) {
         await ctx.db.insert("exhibitionSources", record);
         await syncRefresh(ctx, museum, record);

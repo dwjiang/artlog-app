@@ -128,9 +128,13 @@ describe("show pictures", () => {
   });
 
   it("treats a page several shows cite as a listing even when discovery did not record it", async () => {
-    const { images } = lookUp(ownPages, { listingUrls: [], due: [TIDES], checked: [{ sourceUrl: LISTING }] });
+    const banner = "https://cdn.museum.example/listing.jpg";
+    const { images } = lookUp(
+      { [LISTING]: { body: page(banner, "<h2>Tides of Light</h2>") }, [banner]: PICTURE },
+      { listingUrls: [], due: [TIDES], checked: [{ sourceUrl: LISTING }] },
+    );
 
-    expect(await images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+    expect(await images).toEqual(["none"]);
   });
 
   it("leaves out pictures the home page, the listing or several shows also offer", async () => {

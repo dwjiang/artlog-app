@@ -1,9 +1,10 @@
+import { paginationResultValidator } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery } from "./_generated/server";
-import { syncRefresh } from "./exhibitionRefresh";
+import { listingSource, syncRefresh } from "./exhibitionRefresh";
 import { internalMutation } from "./functions";
 import { MAX_BATCH_ROWS } from "./ingest";
 import { venueByKey } from "./lib/museumDiscovery";
@@ -43,11 +44,7 @@ export const byKeys = internalQuery({
 
 export const exportPage = internalQuery({
   args: { cursor: v.optional(v.string()) },
-  returns: v.object({
-    page: v.array(schema.doc("museums")),
-    isDone: v.boolean(),
-    continueCursor: v.string(),
-  }),
+  returns: paginationResultValidator(schema.doc("museums")),
   handler: async (ctx, { cursor }) => {
     const { page, isDone, continueCursor } = await ctx.db
       .query("museums")
@@ -99,10 +96,7 @@ export const commitBatch = internalMutation({
         continue;
       }
       await ctx.db.patch("museums", museum._id, { excludedFromDiscovery, mergedInto });
-      const source = await ctx.db
-        .query("exhibitionSources")
-        .withIndex("by_museumId", (q) => q.eq("museumId", museum._id))
-        .unique();
+      const source = await listingSource(ctx, museum._id);
       if (source) await syncRefresh(ctx, { ...museum, excludedFromDiscovery, mergedInto }, source);
       changed.push(museum._id);
     }

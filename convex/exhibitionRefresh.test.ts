@@ -5,7 +5,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { capturePages, listingHash, listingText } from "./lib/exhibitionListings";
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
-import { jsonResponse } from "./lib/labelFixtures";
+import { completion } from "./lib/labelFixtures";
 import { readSpend, seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, runScheduled, type Harness } from "./test.helpers";
 
@@ -79,19 +79,11 @@ function descriptionData(request: ModelRequest): { titles: string[]; pages: { ur
 }
 
 function describeAnswer(descriptions: { title: string; description: string }[]): Response {
-  return jsonResponse({
-    choices: [{ message: { content: JSON.stringify({ descriptions }) }, finish_reason: "stop" }],
-    usage: { prompt_tokens: 2000, completion_tokens: 100 },
-  });
+  return completion({ descriptions });
 }
 
 function modelAnswer(candidates: unknown[]): Response {
-  return jsonResponse({
-    choices: [
-      { message: { content: JSON.stringify({ candidates, outcomeReason: "Listed shows" }) }, finish_reason: "stop" },
-    ],
-    usage: { prompt_tokens: 2000, completion_tokens: 500 },
-  });
+  return completion({ candidates, outcomeReason: "Listed shows" });
 }
 
 beforeEach(() => {
@@ -134,14 +126,14 @@ beforeEach(() => {
           return [id, { id, labels: Object.fromEntries(labels), aliases: Object.fromEntries(aliases) }];
         }),
       );
-      return jsonResponse({ entities });
+      return Response.json({ entities });
     }
     if (url === TAVILY) {
       const { urls } = JSON.parse(String(init?.body)) as { urls: string[] };
       const results = urls.flatMap((page) =>
         tavilyPages[page] ? [{ url: page, raw_content: tavilyPages[page] }] : [],
       );
-      return jsonResponse({ results, usage: { credits: Math.ceil(results.length / 5) } });
+      return Response.json({ results, usage: { credits: Math.ceil(results.length / 5) } });
     }
     const { status = 200, type = "text/html", body = "" } = web[url] ?? { status: 404 };
     return new Response(body, { status, headers: { "content-type": type } });
