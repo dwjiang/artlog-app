@@ -23,7 +23,6 @@ const work = (localId: string, visitLocalId: string | null, extra = {}): SavedWo
     title: "Water Lilies",
     artist: "Claude Monet",
     savedAt: 1,
-    deletedAt: null,
     ...extra,
   }) as SavedWork;
 const metadata = new Map<string, VenueRow>([
@@ -38,25 +37,15 @@ const metadata = new Map<string, VenueRow>([
     } as VenueRow,
   ],
 ]);
+const link = (savedLocalId: string, extra = {}) =>
+  ({ owner: "a", savedLocalId, visitLocalId: "old", ...extra }) as ArtworkEncounter;
 const summaries = () =>
   visitSummaries(
     [visit("old", "2024-01-01"), visit("repeat", "2024-02-29"), visit("new", "2024-02-29", "unmapped")],
-    [
-      work("painting", "old"),
-      work("import", null),
-      work("foreign", "old", { owner: "b" }),
-      work("deleted", "old", { deletedAt: 1 }),
-    ],
+    [work("painting", "old"), work("foreign", "old", { owner: "b" })],
     metadata,
     "a",
-    [
-      {
-        owner: "a",
-        savedLocalId: "painting",
-        visitLocalId: "old",
-        deletedAt: null,
-      } as ArtworkEncounter,
-    ],
+    [link("painting"), link("foreign")],
   );
 
 it("sorts repeat and empty visits newest first and groups calendar months", () => {
@@ -67,8 +56,6 @@ it("sorts repeat and empty visits newest first and groups calendar months", () =
 });
 
 it("lists a visit's artworks newest first and ignores links it cannot follow", () => {
-  const link = (savedLocalId: string, extra = {}) =>
-    ({ owner: "a", savedLocalId, visitLocalId: "old", deletedAt: null, ...extra }) as ArtworkEncounter;
   const [older, tieB, tieA, first, repeated] = [
     work("older", null),
     work("tie-b", null, { savedAt: 2 }),
@@ -76,22 +63,14 @@ it("lists a visit's artworks newest first and ignores links it cannot follow", (
     work("repeated", null, { savedAt: 3 }),
     work("repeated", null, { savedAt: 4 }),
   ];
-  const [row] = visitSummaries(
-    [visit("old", "2024-01-01")],
-    [older, tieB, work("deleted", null, { deletedAt: 1 }), tieA, first, repeated],
-    metadata,
-    "a",
-    [
-      link("older"),
-      link("tie-b"),
-      link("tie-a"),
-      link("repeated"),
-      link("deleted"),
-      link("missing"),
-      link("older", { deletedAt: 1 }),
-      link("older", { owner: "b" }),
-    ],
-  );
+  const [row] = visitSummaries([visit("old", "2024-01-01")], [older, tieB, tieA, first, repeated], metadata, "a", [
+    link("older"),
+    link("tie-b"),
+    link("tie-a"),
+    link("repeated"),
+    link("missing"),
+    link("older", { owner: "b" }),
+  ]);
   expect(row.works).toHaveLength(4);
   for (const [index, expected] of [first, tieA, tieB, older].entries()) expect(row.works[index]).toBe(expected);
 });

@@ -33,7 +33,11 @@ let latest = 0;
 let stopRetrying: (() => void) | undefined;
 
 /** Every kind starts on; the system permission is the first gate. */
-export function readPreferences(rows: readonly { key: string; value: string }[]): NotificationPreferences {
+export async function getNotificationPreferences(): Promise<NotificationPreferences> {
+  const rows = await db
+    .select()
+    .from(settings)
+    .where(inArray(settings.key, Object.values(keys)));
   const off = new Set(rows.filter((row) => row.value === "off").map((row) => row.key));
   return {
     friends: !off.has(keys.friends),
@@ -43,15 +47,6 @@ export function readPreferences(rows: readonly { key: string; value: string }[])
     visitReminders: !off.has(keys.visitReminders),
     exhibitionReminders: !off.has(keys.exhibitionReminders),
   };
-}
-
-export async function getNotificationPreferences(): Promise<NotificationPreferences> {
-  return readPreferences(
-    await db
-      .select()
-      .from(settings)
-      .where(inArray(settings.key, Object.values(keys))),
-  );
 }
 
 export async function setNotificationPreference(preference: NotificationPreference, on: boolean): Promise<void> {

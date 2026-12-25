@@ -1,10 +1,5 @@
-import type { FunctionArgs } from "convex/server";
-
 import type { NewVisit } from "@/db/schema";
-
-import type { api } from "../../../convex/_generated/api";
-
-export type VisitPayload = FunctionArgs<typeof api.visits.upsertJournal>["visit"];
+import type { JournalVisit } from "@/shared/journal/contracts";
 
 export function visitInput(
   visit: Pick<
@@ -19,7 +14,7 @@ export function visitInput(
     | "visibility"
     | "deletedAt"
   >,
-): VisitPayload {
+): JournalVisit {
   return {
     visibility: visit.visibility ?? "public",
     localId: visit.localId,

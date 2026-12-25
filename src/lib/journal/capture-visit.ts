@@ -1,16 +1,13 @@
 import { getVisit, patchVisit } from "@/db/repos/visits";
 import { captureOwner } from "@/lib/account/owner-store";
 import type { VenueContext } from "@/lib/venue/venue-reducer";
-import { calendarDate, isTimestamp } from "@/shared/journal/limits";
+import { calendarDate } from "@/shared/journal/limits";
 
 /** Checks the visit a scan is linked to and backdates it to the shutter; a venue-only context passes through. */
 export async function prepareCaptureVisit(context: VenueContext, capturedAt: number): Promise<VenueContext> {
-  if (!isTimestamp(capturedAt)) throw new Error("Invalid capture date");
-  if (context.visitLocalId === undefined && context.visitId === undefined) {
-    return context;
-  }
+  if (context.visitLocalId === undefined) return context;
   const current = captureOwner();
-  const visit = context.visitLocalId ? await getVisit(context.visitLocalId, current.owner) : undefined;
+  const visit = await getVisit(context.visitLocalId, current.owner);
   if (!current.isCurrent()) throw new Error("Journal owner changed");
   if (
     !visit

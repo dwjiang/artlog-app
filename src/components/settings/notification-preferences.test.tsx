@@ -4,7 +4,7 @@ import { Linking } from "react-native";
 
 import { db } from "@/db/client";
 import { settings } from "@/db/schema";
-import { readPreferences } from "@/lib/notifications/preferences";
+import { getNotificationPreferences } from "@/lib/notifications/preferences";
 
 import { NotificationPreferences } from "./notification-preferences";
 
@@ -41,7 +41,7 @@ it("turns each kind of notification on or off on this iPhone", async () => {
 
   await waitFor(() => expect(screen.getByRole("switch", { name: "Visits you’re added to" })).not.toBeChecked());
   expect(screen.getByRole("switch", { name: "Likes and comments" })).not.toBeChecked();
-  expect(readPreferences(await db.select().from(settings))).toEqual({
+  expect(await getNotificationPreferences()).toEqual({
     friends: true,
     reactions: false,
     mentions: true,

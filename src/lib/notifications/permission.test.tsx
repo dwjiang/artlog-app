@@ -1,19 +1,15 @@
-import { act, renderHook, waitFor } from "@testing-library/react-native";
+import { renderHook, waitFor } from "@testing-library/react-native";
 import * as Notifications from "expo-notifications";
-import { AppState, type AppStateStatus } from "react-native";
+
+import { changeAppState, mockAppState } from "@/lib/app-state.testing";
 
 import { useNotificationPermission } from "./permission";
 
-const appStateListeners = new Set<(state: AppStateStatus) => void>();
 const permission = (status: number) => ({ status: "", granted: status === 2, ios: { status } }) as never;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  appStateListeners.clear();
-  jest.spyOn(AppState, "addEventListener").mockImplementation((_type, listener) => {
-    appStateListeners.add(listener);
-    return { remove: () => appStateListeners.delete(listener) };
-  });
+  mockAppState();
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -25,9 +21,7 @@ it("rereads the permission once per return to the app, however many hooks are mo
   await waitFor(() => expect(first.result.current).toBe("granted"));
   jest.mocked(Notifications.getPermissionsAsync).mockClear().mockResolvedValue(permission(1));
 
-  await act(() => {
-    for (const listener of appStateListeners) listener("active");
-  });
+  await changeAppState("active");
 
   await waitFor(() => expect(first.result.current).toBe("denied"));
   expect(second.result.current).toBe("denied");

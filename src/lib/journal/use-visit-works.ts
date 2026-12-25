@@ -15,20 +15,11 @@ export function useVisitWorks(visitLocalId: string | undefined, owner: string) {
   const loading = !!visitLocalId && !error && (!encounters.updatedAt || !works.updatedAt);
   const linked = new Set(
     encounters.data
-      .filter(
-        (encounter) =>
-          encounter.owner === owner && encounter.visitLocalId === visitLocalId && encounter.deletedAt === null,
-      )
+      .filter((encounter) => encounter.owner === owner && encounter.visitLocalId === visitLocalId)
       .map((encounter) => encounter.savedLocalId),
   );
   const rows: SavedWork[] = works.data
-    .filter(
-      (work) =>
-        work.owner === owner
-        && linked.has(work.localId)
-        && work.deletedAt === null
-        && !removedIds.includes(work.localId),
-    )
+    .filter((work) => work.owner === owner && linked.has(work.localId) && !removedIds.includes(work.localId))
     .sort((a, b) => b.savedAt - a.savedAt || a.localId.localeCompare(b.localId));
   return { works: visitLocalId ? rows : [], loading, error };
 }

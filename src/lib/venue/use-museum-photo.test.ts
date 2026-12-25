@@ -1,14 +1,13 @@
-import { act, renderHook } from "@testing-library/react-native";
+import { renderHook } from "@testing-library/react-native";
 import type { RequestForQueries } from "convex/react";
-import { AppState, type AppStateStatus } from "react-native";
 
+import { changeAppState, mockAppState } from "@/lib/app-state.testing";
 import type { DeviceStatus } from "@/lib/use-device-ready";
 
 import { forgetMuseumPhotos, useCurrentMuseumPhoto, useMuseumPhoto } from "./use-museum-photo";
 import type { VenueView } from "./use-venue";
 
 const mockRequest = jest.fn();
-const appStateListeners = new Set<(state: AppStateStatus) => void>();
 let mockResults: Record<string, { photo: unknown; checked: boolean } | Error>;
 // The museums each `useQueries` call subscribed to, newest last.
 let mockAsked: string[][];
@@ -32,11 +31,7 @@ const photo = { imageUrl: "https://commons.wikimedia.org/wiki/Special:FilePath/A
 
 beforeEach(() => {
   forgetMuseumPhotos();
-  appStateListeners.clear();
-  jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
-    appStateListeners.add(listener);
-    return { remove: () => appStateListeners.delete(listener) };
-  });
+  mockAppState();
   mockRequest.mockReset().mockResolvedValue(null);
   mockResults = {};
   mockAsked = [];
@@ -45,12 +40,6 @@ beforeEach(() => {
   mockReady = { kind: "here", venue: aic };
 });
 afterEach(() => jest.restoreAllMocks());
-
-async function appStateChanged(state: AppStateStatus) {
-  await act(() => {
-    for (const listener of appStateListeners) listener(state);
-  });
-}
 
 it("asks once for a lookup of a museum nobody has seen yet", async () => {
   mockResults["id-aic"] = { photo: null, checked: false };
@@ -64,16 +53,16 @@ it("retries a pending lookup when the app returns after the backend timeout with
   const now = jest.spyOn(Date, "now").mockReturnValue(1_000_000);
   mockResults["id-aic"] = { photo: null, checked: false };
   const view = await renderHook(() => useCurrentMuseumPhoto());
-  await appStateChanged("inactive");
-  await appStateChanged("background");
+  await changeAppState("inactive");
+  await changeAppState("background");
   expect(mockRequest).toHaveBeenCalledTimes(1);
 
   now.mockReturnValue(1_000_000 + 11 * 60_000);
-  await appStateChanged("active");
+  await changeAppState("active");
   expect(mockRequest.mock.calls).toEqual([[{ venueId: "id-aic" }], [{ venueId: "id-aic" }]]);
 
   await view.unmount();
-  await appStateChanged("active");
+  await changeAppState("active");
   expect(mockRequest).toHaveBeenCalledTimes(2);
 });
 
@@ -82,8 +71,8 @@ it.each([photo, null])("stops foreground retries once the lookup has completed w
   const view = await renderHook(() => useCurrentMuseumPhoto());
   mockResults["id-aic"] = { photo: result, checked: true };
   await view.rerender({});
-  await appStateChanged("background");
-  await appStateChanged("active");
+  await changeAppState("background");
+  await changeAppState("active");
   expect(mockRequest).toHaveBeenCalledTimes(1);
   expect(view.result.current).toEqual(result ?? undefined);
 });
@@ -95,8 +84,8 @@ it("retries only the current museum after switching venues", async () => {
   mockReady = { kind: "here", venue: { ...aic, venueId: "id-met" as never, name: "The Met" } };
   await view.rerender({});
   mockRequest.mockClear();
-  await appStateChanged("background");
-  await appStateChanged("active");
+  await changeAppState("background");
+  await changeAppState("active");
   expect(mockRequest.mock.calls).toEqual([[{ venueId: "id-met" }]]);
 });
 

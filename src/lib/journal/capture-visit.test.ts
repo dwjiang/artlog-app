@@ -32,7 +32,6 @@ it("passes venue-only and empty contexts through without starting a visit", asyn
   });
   expect(await prepareCaptureVisit({}, capturedAt)).toEqual({});
   expect(await db.select().from(visits)).toEqual([]);
-  await expect(prepareCaptureVisit({ venueId }, -1)).rejects.toThrow("Invalid capture date");
 });
 
 it("preserves an explicit ended visit for delayed captures and rejects foreign or mismatched associations", async () => {

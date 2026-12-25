@@ -3,15 +3,9 @@ import { filterWorks } from "@/lib/collection/search";
 import type { VenueRow } from "@/lib/venue/resolve";
 import { venueLocation } from "@/lib/venue/venue-location";
 
-import { filterVisits, groupHistoryByMonth } from "./history";
+import { filterVisits, groupHistoryByMonth, type JournalVisit } from "./history";
 
-export type VisitSummary = Visit & {
-  city?: string | null;
-  country?: string | null;
-  regionName?: string;
-  location: string;
-  works: SavedWork[];
-};
+export type VisitSummary = JournalVisit & { location: string; works: SavedWork[] };
 
 export function visitSummaries(
   visits: readonly Visit[],
@@ -21,12 +15,12 @@ export function visitSummaries(
   encounters: readonly ArtworkEncounter[] = [],
 ): VisitSummary[] {
   const worksById = Map.groupBy(
-    works.filter((row) => row.owner === owner && row.deletedAt === null),
+    works.filter((row) => row.owner === owner),
     (row) => row.localId,
   );
   const byVisit = new Map<string, SavedWork[]>();
   for (const encounter of encounters) {
-    if (encounter.owner !== owner || encounter.deletedAt !== null) continue;
+    if (encounter.owner !== owner) continue;
     const work = worksById.get(encounter.savedLocalId)?.[0];
     if (!work) continue;
     const group = byVisit.get(encounter.visitLocalId) ?? [];
