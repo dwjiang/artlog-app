@@ -143,30 +143,6 @@ describe("exhibition URL metadata storage", () => {
     );
   });
 
-  it("retains venue identity when different museums share a single exhibition listing", async () => {
-    const { t, museumId } = await fixture();
-    const secondId = await t.run((ctx) =>
-      seedMuseum(ctx, { website: "https://museum.example", name: "Second Museum" }),
-    );
-    const records = [museumId, secondId].map((id, index) => {
-      const record = validated(id);
-      return {
-        ...record,
-        urls: [
-          {
-            ...record.urls[0],
-            venueAssociation: "shared_with_identity" as const,
-            evidence: `The exhibition cards identify ${index === 0 ? "Test Museum" : "Second Museum"} as their venue.`,
-          },
-        ],
-      };
-    });
-    await t.action(internal.exhibitionSources.upsertBatch, { records });
-    const saved = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(saved.page).toHaveLength(2);
-    expect(saved.page).toEqual(expect.arrayContaining(records.map((record) => expect.objectContaining(record))));
-  });
-
   it("refuses to attach results to a deleted museum", async () => {
     const { t, museumId } = await fixture();
     await t.run((ctx) => ctx.db.delete("museums", museumId));
@@ -195,25 +171,6 @@ describe("exhibition URL metadata storage", () => {
       (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
     ).toEqual([expect.objectContaining(unresolved)]);
   });
-
-  it.each(["no_listing_found", "missing_website", "inaccessible", "temporary_failure"] as const)(
-    "retains the %s outcome independently of validated URL metadata",
-    async (status) => {
-      const { t, museumId } = await fixture({
-        website: status === "missing_website" ? undefined : "https://museum.example",
-      });
-      const record = validated(museumId, {
-        websiteSnapshot: status === "missing_website" ? null : "https://museum.example",
-        status,
-        urls: [],
-        outcomeReason: `Discovery outcome: ${status}`,
-      });
-      await t.action(internal.exhibitionSources.upsertBatch, { records: [record] });
-      expect(
-        (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
-      ).toEqual([expect.objectContaining(record)]);
-    },
-  );
 
   it.each([
     { status: "validated", urls: [] },

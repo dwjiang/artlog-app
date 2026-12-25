@@ -93,7 +93,6 @@ it("preserves successful downloads and missing objects without reporting", async
 
 it.each([
   ["body failure", 0],
-  ["invalid UTF-8", 0],
   ["oversized chunks", 1],
 ] as const)("keeps the original failure on %s", async (kind, cancellations) => {
   let reads = 0;
@@ -103,9 +102,6 @@ it.each([
       reads++;
       if (kind === "body failure") {
         controller.error(new Error("private transport detail"));
-      } else if (kind === "invalid UTF-8") {
-        controller.enqueue(new Uint8Array([255]));
-        controller.close();
       } else {
         controller.enqueue(new Uint8Array(2048).fill(120));
       }

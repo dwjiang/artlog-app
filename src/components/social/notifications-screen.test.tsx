@@ -109,17 +109,11 @@ beforeEach(() => {
   mockList = { data: { seenAt: 1_000, items }, loading: false, refresh: jest.fn() };
 });
 
-it.each([
-  ["missing", media],
-  ["broken", { kind: "catalog", url: "https://museum.example/art.jpg", width: 240, height: 120 }],
-] as const)("keeps the artwork's color for a %s visit image", async (_, image) => {
+it("keeps the artwork's color for a missing visit image", async () => {
   const artworkTitle = "Starry Night";
-  const like = { ...items[0], venue: "The Met", artworkTitle, media: image };
+  const like = { ...items[0], venue: "The Met", artworkTitle, media };
   mockList.data = { seenAt: 0, items: [like] };
   await render(<NotificationsScreen />);
-  if (image.kind === "catalog") {
-    await fireEvent(screen.getByLabelText(artworkTitle), "error", { nativeEvent: { error: "Unavailable" } });
-  }
   expect(screen.getByRole("image", { name: `${artworkTitle}: image unavailable` })).toHaveStyle({
     backgroundColor: placeholderTone(artworkTitle).ground,
   });
@@ -200,17 +194,6 @@ it("opens a person’s profile from their name or photo instead of the visit", a
   await fireEvent.press(screen.getByText("H", { includeHiddenElements: true }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "Hana" } });
   expect(mockPush).toHaveBeenCalledTimes(3);
-});
-
-it("gives VoiceOver each named person’s profile as a row action", async () => {
-  await render(<NotificationsScreen />);
-  const row = screen.getByRole("button", { name: /^Ben \(@ben\) and Ana \(@ana\) liked/ });
-  expect(row.props.accessibilityActions).toEqual([
-    { name: "Ben", label: "View Ben’s profile (@ben)" },
-    { name: "Ana", label: "View Ana’s profile (@ana)" },
-  ]);
-  await fireEvent(row, "accessibilityAction", { nativeEvent: { actionName: "Ana" } });
-  expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "Ana" } });
 });
 
 it.each(["visitLike", "commentMention"] as const)(

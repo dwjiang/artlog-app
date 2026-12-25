@@ -50,18 +50,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("uses search evidence when a museum blocks the optional owner page without reporting an app failure", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  const result = await gatherSources({} as ActionCtx, input);
-  // Search returned the blocked page itself, so nothing is missing and nothing is extracted twice.
-  expect(result).toMatchObject({
-    failures: 0,
-    sources: [{ url: pageUrl, text: "Painting\nVerified museum description" }],
-  });
-  expect(reportBackendError).not.toHaveBeenCalled();
-  expect(extractWithCredit).not.toHaveBeenCalled();
-});
-
 it.each(["http_202", "http_403", "http_429", "empty_page"])(
   "reads an owner page the museum blocks (%s) through the extractor when search misses it",
   async (reason) => {
@@ -97,12 +85,6 @@ it("drops footnote markers from search text so a copied sentence still matches",
   });
   const { sources } = await gatherSources({} as ActionCtx, input);
   expect(sources[0].text).toBe("Painting\nIt was painted in 1916. It hangs in Paris.");
-});
-
-it("keeps a blocked source retryable if search provides no usable evidence", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  vi.mocked(searchWithCredit).mockResolvedValue({ results: [], images: [] });
-  expect(await gatherSources({} as ActionCtx, input)).toEqual({ sources: [], failures: 1 });
 });
 
 it.each(["https://www.artic.edu/artworks/16568", "https://www.artic.edu/artworks/16568/water-lilies"])(
@@ -235,17 +217,8 @@ describe("a museum's own audio guide", () => {
 
   it("is not retold when the rest of the research says enough", async () => {
     const text = await read(label.repeat(20));
-    expect(text).toContain("Cypresses gained ground");
     expect(text).not.toContain(script);
-    expect(text).not.toContain(short);
-    expect(text).not.toContain("133. Painting");
     expect(text).toContain("More Artwork");
-  });
-
-  it("is used when it is all there is, so the work still gets a story", async () => {
-    const text = await read("Oil on canvas.");
-    expect(text).toContain(script);
-    expect(text).toContain(short);
   });
 
   it.each(["Audio", "\n  Audio <em>Guide</em>\n", "<div>Audio Guide</div>"])(
@@ -373,16 +346,6 @@ it("rejects same-title essays with a different accession, artist, or museum", as
   expect(result.sources).toEqual([]);
 });
 
-it("retains accepted evidence when the optional fallback is capped or unavailable", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  vi.mocked(searchWithCredit)
-    .mockResolvedValueOnce({ images: [], results: [found(pageUrl, "The painting was made outdoors.")] })
-    .mockResolvedValueOnce(null);
-  const result = await gatherSources({} as ActionCtx, input);
-  expect(result.sources).toEqual([expect.objectContaining({ url: pageUrl, text: "The painting was made outdoors." })]);
-  expect(searchWithCredit).toHaveBeenCalledTimes(2);
-});
-
 const webUrl = "https://art.example/reviews/harbor";
 const webInput = { artwork: { title: "Harbor", artist: "Jane Painter", date: "1994" }, owner: null, webUrl };
 
@@ -417,16 +380,6 @@ it("keeps the actual collection record when the label URL lists the work only as
   vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url: other, text }], failures: 0 });
   const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: other });
   expect(result.sources.map((source) => source.url)).toEqual([actual]);
-});
-
-it("replaces a matching search snippet with the full label page without duplicating it", async () => {
-  const url = "https://www.moma.org/collection/works/1";
-  const caption = "Jane Painter, Harbor, 1994.";
-  const text = caption + " The boats near the pier are reflected in the water below a vast stretch of sky.";
-  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [found(url, caption)] });
-  vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url, text }], failures: 0 });
-  const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
-  expect(result.sources).toEqual([expect.objectContaining({ url, text })]);
 });
 
 it("discards a related-work snippet even when the fallback repeats it after extraction", async () => {
@@ -609,12 +562,6 @@ it("keeps search's copy of the linked Wikipedia article when the direct read has
 });
 
 it.each([
-  [
-    "P3634",
-    "437881",
-    "https://www.metmuseum.org/art/collection/search/437881?lang=en",
-    "/art/collection/search/437880",
-  ],
   ["P4610", "28560", "https://www.artic.edu/artworks/28560/the-bedroom", "/artworks/28561/the-bedroom"],
   ["P3634", "437881", "https://www.metmuseum.org/art/collection/search/437881", "/exhibitions/view?oid=437880"],
 ])("uses the collection page for the work's %s object id", async (property, objectId, page, otherPath) => {

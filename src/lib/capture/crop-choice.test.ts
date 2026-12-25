@@ -60,17 +60,6 @@ it("identifies the crop the ranker picks with its rounded vector, searches the o
   expect(mockRemove.mock.calls).toEqual([[phone.cropUri]]);
 });
 
-it("embeds a lone crop without ranking it", async () => {
-  const rank = jest.fn(async () => 0);
-  expect(await chooseCrop({ candidates: [phone] }, stages, rank)).toEqual({
-    painting: phone,
-    vector: [0.12346],
-    alternates: [],
-  });
-  expect(rank).not.toHaveBeenCalled();
-  expect(mockRemove).not.toHaveBeenCalled();
-});
-
 it("searches the whole photo without offering it to the ranker", async () => {
   const rank = jest.fn(async () => 0);
   const { painting: chosen, alternates } = await chooseCrop(

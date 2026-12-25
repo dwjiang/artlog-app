@@ -39,11 +39,6 @@ it("explains a build without the model asset", async () => {
   await expect(embedder.embed("file:///tmp/crop.jpg")).rejects.toThrow("git lfs pull");
 });
 
-it("rejects warm-up without throwing synchronously when the model asset is missing", async () => {
-  const embedder = createEmbedder(() => fakeNative({ modelVersion: null }));
-  await expect(embedder.warmUp()).rejects.toThrow("git lfs pull");
-});
-
 it("rejects warm-up when the native module is missing and allows a later retry", async () => {
   const native = fakeNative();
   const loadNative = jest

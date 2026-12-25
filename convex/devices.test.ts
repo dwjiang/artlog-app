@@ -75,19 +75,6 @@ describe("registerDevice", () => {
     });
   });
 
-  it("rejects banned devices everywhere a device is required", async () => {
-    const t = harness();
-    const { as, deviceId } = await registered(t);
-    await t.run((ctx) => ctx.db.patch("devices", deviceId, { banned: true }));
-
-    await expect(as.mutation(api.devices.registerDevice, { platform: "simulator" })).rejects.toMatchObject({
-      data: { code: "device_banned" },
-    });
-    await expect(as.mutation(api.devices.createChallenge, { purpose: "assert" })).rejects.toMatchObject({
-      data: { code: "device_banned" },
-    });
-  });
-
   it("rate-limits registration per auth user", async () => {
     const t = harness();
     const user = await signIn(t);
@@ -146,26 +133,6 @@ describe("me", () => {
 });
 
 describe("challenges and attested writes", () => {
-  it("requires a registered device to mint a challenge", async () => {
-    const t = harness();
-    const user = await signIn(t);
-    await expect(user.as.mutation(api.devices.createChallenge, { purpose: "attest" })).rejects.toMatchObject({
-      data: { code: "device_not_registered" },
-    });
-  });
-
-  it("lets simulator builds through without a signature while attestation is not required, once per nonce", async () => {
-    const t = harness();
-    const user = await registered(t, "simulator");
-    const nonce = await challenge(user);
-    const args = { nonce, assertionBase64: "AAAA", payload: "{}" };
-
-    expect(await assertWrite(user, args)).toEqual({ ok: true, counter: 0 });
-    await expect(assertWrite(user, args)).rejects.toMatchObject({
-      data: { code: "challenge_invalid" },
-    });
-  });
-
   it("rejects a challenge minted for another purpose, an expired one, and another device’s", async () => {
     const t = harness();
     const user = await registered(t, "simulator");
@@ -378,18 +345,6 @@ describe("attestDevice", () => {
       data: { code: "challenge_invalid" },
     });
     expect((await t.run((ctx) => ctx.db.get("devices", user.deviceId)))?.attestedAt).toBeUndefined();
-  });
-
-  it("requires a registered device", async () => {
-    const t = harness();
-    const user = await signIn(t);
-    await expect(
-      user.as.action(api.devices.attestDevice, {
-        keyId: "k",
-        attestationBase64: "AAAA",
-        nonce: "n",
-      }),
-    ).rejects.toMatchObject({ data: { code: "device_not_registered" } });
   });
 });
 

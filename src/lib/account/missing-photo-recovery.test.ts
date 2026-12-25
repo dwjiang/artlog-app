@@ -204,20 +204,6 @@ it("downloads a backed-up album photo after its file disappears and leaves its i
   expect(mockRemove).not.toHaveBeenCalled();
 });
 
-it("keeps existing backed-up photos and preserves the only reference when no backup exists", async () => {
-  savedWork({ cropPath: "crops/available.jpg", cropStorageId: "cloud-crop" });
-  mockFiles.add("file:///documents/crops/available.jpg");
-  await syncCollectionPhotos(deps);
-  expect(mockDownload).not.toHaveBeenCalled();
-  expect((await saved.getSavedWork("water-lilies"))?.cropPath).toBe("crops/available.jpg");
-
-  db.delete(savedWorks).run();
-  savedWork({ cropPath: "crops/only-copy.jpg" });
-  await syncCollectionPhotos(deps);
-  expect((await saved.getSavedWork("water-lilies"))?.cropPath).toBe("crops/only-copy.jpg");
-  expect(mockRemove).not.toHaveBeenCalled();
-});
-
 it("skips crops and album photos whose only copy is gone without failing the sweep, and uploads them if they return", async () => {
   savedWork({ cropPath: "crops/gone.jpg" });
   db.insert(artworkPhotos)

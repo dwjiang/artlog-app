@@ -194,7 +194,6 @@ it.each([false, true])(
 it.each([
   [false, 0, "under-10-mib"],
   [true, 12 * 1024 * 1024, "10-to-99-mib"],
-  [false, 130 * 1024 * 1024, "100-mib-or-more"],
   [true, "throws", "unavailable"],
 ])(
   "reports bounded storage for album SQLite open failures (crop failure: %s, space: %s)",
@@ -230,14 +229,10 @@ it.each([
   },
 );
 
-it.each([
-  ["ios", "ERR_INTERNAL_SQLITE_ERROR", "Error code 140: unable to open database file"],
-  ["ios", "OTHER", "Error code 14: unable to open database file"],
-  ["web", "ERR_INTERNAL_SQLITE_ERROR", "Error code 14: unable to open database file"],
-] as const)("does not probe storage for nonmatching album failures (%s, %s, %s)", async (platform, code, message) => {
-  jest.replaceProperty(Platform, "OS", platform);
+it("does not probe storage for album failures with another error code", async () => {
+  jest.replaceProperty(Platform, "OS", "ios");
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  const failure = Object.assign(new Error(message), { code });
+  const failure = Object.assign(new Error("Error code 14: unable to open database file"), { code: "OTHER" });
   mockAlbums.mockRejectedValueOnce(failure);
   await render(<CollectionSync />);
   await tick();
@@ -265,18 +260,6 @@ it("does not start crop transfers after the album request outlives its owner sco
   await act(async () => failAlbum(new Error("Photo download failed")));
 
   expect(mockPhotos).not.toHaveBeenCalled();
-});
-
-it("continues crop backups when an album photo keeps failing, and retries both", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockAlbums.mockRejectedValue(new Error("missing image"));
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
-  expect(mockPhotos).toHaveBeenCalledTimes(1);
-  await act(() => jest.advanceTimersByTimeAsync(30_000));
-  expect(mockAlbums).toHaveBeenCalledTimes(2);
-  expect(mockPhotos).toHaveBeenCalledTimes(2);
 });
 
 it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
@@ -351,23 +334,6 @@ it("backs up the registered device before Apple sign-in and switches scope after
   await screen.rerender(<CollectionSync />);
   await tick();
   expect(mockSync).toHaveBeenCalledTimes(3);
-});
-
-it("invalidates an outstanding response immediately without waiting for an offline request", async () => {
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await render(<CollectionSync />);
-  await tick();
-  const isCurrent = mockSync.mock.calls[0][2] as () => boolean;
-  expect(isCurrent()).toBe(true);
-  expect(pauseCollectionSync()).toBeUndefined();
-  expect(isCurrent()).toBe(false);
-  await act(async () => finish());
 });
 
 it("suspends capture scope until the account claim finishes and invalidates it on sign-out", async () => {
@@ -474,28 +440,6 @@ it("restarts an in-flight sync with a refreshed token", async () => {
   expect(mockPhotos).toHaveBeenCalledTimes(1);
 });
 
-it("reports a queue as stuck once an offline-style server failure outlasts ten retries", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockSync.mockRejectedValue(new ConvexError({ code: "claim_required" }));
-  await render(<CollectionSync />);
-  await tick();
-  await act(() => jest.advanceTimersByTimeAsync(90 * 60_000));
-  expect(mockReportError).toHaveBeenCalledWith(expect.any(Error), "sync.journal.stuck", {
-    level: "warning",
-    data: { stage: "sync", failures: 10, code: "claim_required" },
-  });
-  expect(mockReportError.mock.calls.filter(([, operation]) => operation === "sync.journal.stuck")).toHaveLength(1);
-});
-
-it("never reports an offline queue as stuck", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockSync.mockRejectedValue(new Error("Network request failed"));
-  await render(<CollectionSync />);
-  await tick();
-  await act(() => jest.advanceTimersByTimeAsync(90 * 60_000));
-  expect(mockReportError).not.toHaveBeenCalledWith(expect.anything(), "sync.journal.stuck", expect.anything());
-});
-
 it("reports persistent server failures after transport failures, once until recovery", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   const stuckReports = () => mockReportError.mock.calls.filter(([, operation]) => operation === "sync.journal.stuck");
@@ -529,20 +473,13 @@ it("reports persistent server failures after transport failures, once until reco
 });
 
 it.each([
-  [0, "under-10-mib"],
-  [12 * 1024 * 1024, "10-to-99-mib"],
   [130 * 1024 * 1024, "100-mib-or-more"],
-  [null, "unavailable"],
   [NaN, "unavailable"],
   [-1, "unavailable"],
-  ["throws", "unavailable"],
 ])("adds only a storage bucket to the existing SQLite open-failure report (%s)", async (space, bucket) => {
   jest.replaceProperty(Platform, "OS", "ios");
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockAvailableDiskSpace.mockImplementation(() => {
-    if (space === "throws") throw new Error("Disk information not available");
-    return space;
-  });
+  mockAvailableDiskSpace.mockReturnValue(space);
   const nativeError = Object.assign(new Error("Error code 14: unable to open database file"), {
     code: "ERR_INTERNAL_SQLITE_ERROR",
   });

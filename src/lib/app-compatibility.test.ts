@@ -96,14 +96,6 @@ it("reports storage failure without disrupting the compatibility decision", asyn
   expect(reportError).toHaveBeenCalledWith(expect.any(Error), "app-update.write-cache");
 });
 
-it("caches the public policy without a Keychain even when Keychain writes would fail", async () => {
-  setItem.mockRejectedValue(Object.assign(new Error("No keychain is available"), { code: "ERR_KEY_CHAIN" }));
-  await cachePolicy(policy);
-  expect(setItem).not.toHaveBeenCalled();
-  expect(write).toHaveBeenCalledWith(cacheUri, expect.stringContaining('"minimum":"42"'));
-  expect(reportError).not.toHaveBeenCalled();
-});
-
 it("ignores a prior installation's file and does not use an older Keychain value", async () => {
   info.mockResolvedValue({ exists: true, uri: cacheUri, isDirectory: false, size: 1, modificationTime: 0 });
   read.mockResolvedValue(

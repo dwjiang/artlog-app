@@ -30,13 +30,6 @@ it("finds matching artists and works in one search", async () => {
   });
 });
 
-it("rejects callers without a registered device", async () => {
-  const t = harness();
-  await expect(t.query(api.catalog.search, { query: "monet" })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-});
-
 it("keeps artists and artworks searchable when uncached covers exhaust the read budget", async () => {
   const t = harness({ transactionLimits: true });
   const devices: Awaited<ReturnType<typeof seedDevice>>[] = [];

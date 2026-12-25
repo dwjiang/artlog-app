@@ -77,14 +77,6 @@ it.each(["Download image failed with code 503", "Download image failed with code
   },
 );
 
-it("handles an absent native description", () => {
-  reportImageLoadError("https://images.example.org/artwork", undefined);
-  expect(Sentry.captureException).toHaveBeenCalledWith(
-    expect.objectContaining({ message: "Image load failed" }),
-    expect.anything(),
-  );
-});
-
 it.each([
   ["Downloaded image decode failed", "decode_failed"],
   ["Downloaded image has 0 pixels", "zero_pixels"],

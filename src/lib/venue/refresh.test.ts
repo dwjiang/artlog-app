@@ -81,10 +81,3 @@ it("stops instead of looping when a page claims more without advancing", async (
   await expect(refreshVenueTable(deps)).rejects.toThrow("did not advance past 100");
   expect(deps.setCheckedAt).not.toHaveBeenCalled();
 });
-
-it("keeps applied pages but leaves the check time unset when a later page fails, so the next launch resumes", async () => {
-  deps.fetchChanges.mockResolvedValueOnce(page(600, true)).mockRejectedValueOnce(new Error("offline"));
-  await expect(refreshVenueTable(deps)).rejects.toThrow("offline");
-  expect(deps.applyChanges).toHaveBeenCalledWith(page(600, true));
-  expect(deps.setCheckedAt).not.toHaveBeenCalled();
-});

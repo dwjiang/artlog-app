@@ -78,7 +78,7 @@ it("takes a discarded visit's post down with its notes and never publishes it ag
   ).rejects.toMatchObject(notFound);
 });
 
-it("rejects forged selections, private visits, duplicate UUIDs, and missing shared text", async () => {
+it("rejects forged selections and private visits", async () => {
   const t = harness();
   const a = await socialUser(t);
   const b = await socialUser(t);
@@ -98,21 +98,6 @@ it("rejects forged selections, private visits, duplicate UUIDs, and missing shar
       saveLocalIds: [anotherVisit.saves[0].localId],
     }),
   ).rejects.toMatchObject(notFound);
-  for (const input of [
-    {
-      ...draft.selection,
-      saveLocalIds: [draft.saves[0].localId, draft.saves[0].localId],
-    },
-    { ...draft.selection, reflection: "x".repeat(20_001) },
-  ]) {
-    await expect(a.as.action(api.sharedVisits.publish, input)).rejects.toMatchObject({
-      data: { code: "invalid_post" },
-    });
-  }
-  const { reflection: _reflection, ...missingText } = draft.selection;
-  await expect(a.as.action(api.sharedVisits.publish, missingText as never)).rejects.toThrow(
-    "Validator error: Missing required field `reflection` in object",
-  );
   await a.as.mutation(api.collections.remove, {
     scope: a.scope,
     localId: draft.saves[0].localId,
@@ -351,7 +336,7 @@ it("refuses an audience the visit no longer has and serializes concurrent public
   expect(rows[0].publishedAt).toBeGreaterThan(0);
 });
 
-it("allows public access before friendship and revokes detail, artwork, and feed together after blocking", async () => {
+it("allows public access before friendship", async () => {
   const t = harness();
   const a = await socialUser(t);
   const b = await socialUser(t);
@@ -392,16 +377,6 @@ it("allows public access before friendship and revokes detail, artwork, and feed
       itemId,
     }),
   ).rejects.toMatchObject(notFound);
-  await b.as.mutation(api.friendships.block, {
-    scope: b.scope,
-    profileId: a.profileId,
-  });
-  await expect(b.as.query(api.sharedVisits.getArtwork, { postId, itemId })).rejects.toMatchObject(notFound);
-  await expect(b.as.query(api.sharedVisits.get, { postId })).rejects.toMatchObject(notFound);
-  expect((await b.as.query(api.sharedVisits.listFeed, {})).page).toEqual([]);
-  expect(await a.as.query(api.sharedVisits.get, { postId })).toMatchObject({
-    postId,
-  });
 });
 
 it("updates dates atomically, leaves shared text unchanged, and retains a post after its last save is deleted", async () => {

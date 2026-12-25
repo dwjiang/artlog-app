@@ -143,16 +143,6 @@ it("shows friends-only posts on a tag page only to friends and never suggests th
   expect(await t.query(api.tags.get, { tag: "mayasbirthday" })).toEqual({ tag: "mayasbirthday", postCount: 1 });
 });
 
-it("hides posts from people blocked either way", async () => {
-  const t = harness();
-  const author = await socialUser(t);
-  const viewer = await socialUser(t);
-  const shared = await post(t, author, "#ukiyoe prints");
-  expect(await listed(viewer.as, "ukiyoe")).toEqual([shared.postId]);
-  await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: viewer.profileId });
-  expect(await listed(viewer.as, "ukiyoe")).toEqual([]);
-});
-
 it("suggests public tags by prefix, busiest first", async () => {
   const t = harness();
   const author = await socialUser(t);

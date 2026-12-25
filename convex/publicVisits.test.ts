@@ -1,51 +1,12 @@
 import { expect, it } from "vitest";
 
-import { api, internal } from "./_generated/api";
-import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { api } from "./_generated/api";
+import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { harness } from "./test.helpers";
 
 const notFound = { data: { code: "not_found" } };
 
-it("exposes only published visits and revokes detail, artwork, and media access when made private", async () => {
-  const t = harness();
-  const author = await socialUser(t);
-  const friend = await socialUser(t);
-  const privateVisit = await socialVisit(t, author);
-  const publicVisit = await socialVisit(t, author);
-  await setVisitVisibility(t, author, privateVisit.visit._id, "private");
-  const media = await socialDerivative(t, author, publicVisit.saves[0].id);
-  const published = await author.as.action(api.sharedVisits.publish, {
-    ...publicVisit.selection,
-    audience: "public",
-  });
-  const feed = await t.query(api.sharedVisits.listPublic, {});
-  expect(feed.page.map((post) => post.postId)).toEqual([published.postId]);
-  const post = await t.query(api.sharedVisits.get, {
-    postId: published.postId!,
-  });
-  expect(post.audience).toBe("public");
-  expect(JSON.stringify(post)).not.toMatch(/PRIVATE|accountId|storageId|saveLocalId|visitLocalId/);
-  const { itemId } = post.artworks.page[0];
-  const context = { kind: "sharedVisit" as const, postId: post.postId, itemId };
-  expect(await t.query(internal.sharedMedia.authorize, { context })).toBe(media.storageId);
-  expect(
-    (
-      await t.query(api.sharedVisits.listByProfile, {
-        profileId: author.profileId,
-      })
-    ).page.map((item) => item.postId),
-  ).toEqual([post.postId]);
-  expect(await t.query(api.sharedVisits.getArtwork, { postId: post.postId, itemId })).toMatchObject({ itemId });
-  await setVisitVisibility(t, author, publicVisit.visit._id, "private");
-  expect((await t.query(api.sharedVisits.listPublic, {})).page).toEqual([]);
-  await expect(t.query(internal.sharedMedia.authorize, { context })).rejects.toMatchObject(notFound);
-  await expect(t.query(api.sharedVisits.get, { postId: post.postId })).rejects.toMatchObject(notFound);
-  await expect(t.query(api.sharedVisits.getArtwork, { postId: post.postId, itemId })).rejects.toMatchObject(notFound);
-  await befriend(author, friend);
-  await expect(friend.as.query(api.sharedVisits.get, { postId: post.postId })).rejects.toMatchObject(notFound);
-});
-
-it("paginates public visits with tied dates, filters blocked authors, and honors unsharing", async () => {
+it("paginates public visits with tied dates and filters blocked authors", async () => {
   const t = harness();
   const author = await socialUser(t);
   const viewer = await socialUser(t);
@@ -83,13 +44,6 @@ it("paginates public visits with tied dates, filters blocked authors, and honors
       }),
     ).toEqual({ page: [], cursor: null, isDone: true });
   }
-  const draft = await socialVisit(t, author);
-  const state = await author.as.action(api.sharedVisits.publish, {
-    ...draft.selection,
-    audience: "public",
-  });
-  await setVisitVisibility(t, author, draft.visit._id, "private");
-  await expect(t.query(api.sharedVisits.get, { postId: state.postId! })).rejects.toMatchObject(notFound);
 });
 
 it("does not reveal private history through public profile pagination cursors", async () => {

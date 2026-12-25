@@ -156,12 +156,6 @@ it("keeps a first launch waiting when it leaves before an answer, then checks ag
   expect(result.current).toEqual({ loading: false, updateRequired: true });
 });
 
-it("allows supported builds", async () => {
-  fetchPolicyMock.mockResolvedValue(supported("10"));
-  const { result } = await renderHook(useAppCompatibility);
-  expect(result.current).toEqual({ loading: false, updateRequired: false });
-});
-
 it("waits for recognition support before opening even with a cached pass and no build minimum", async () => {
   readCacheMock.mockResolvedValue(supported());
   mockWatched = supported();

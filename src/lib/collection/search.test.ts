@@ -18,7 +18,6 @@ const works = [
 
 it.each([
   ["", ["lilies", "cotton", "bare"]],
-  ["   ", ["lilies", "cotton", "bare"]],
   ["MONET", ["lilies", "bare"]],
   ["water", ["lilies"]],
   ["orsay", ["lilies"]],

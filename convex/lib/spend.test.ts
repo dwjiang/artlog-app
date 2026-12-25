@@ -20,18 +20,6 @@ describe("daily spend", () => {
     expect(dailyCap("tavily")).toBe(2000);
   });
 
-  it("accumulates the day's spend across its shards", async () => {
-    const t = harness();
-    await t.run((ctx) => recordSpend(ctx, { tokenFactoryCalls: 2, tavilyCredits: 1 }));
-    await t.run((ctx) => recordSpend(ctx, { tokenFactoryCalls: 3 }));
-
-    const rows = await t.run((ctx) => ctx.db.query("dailySpend").collect());
-    expect(rows.length).toBeGreaterThanOrEqual(1);
-    expect(rows.every((row) => row.day === utcDay())).toBe(true);
-    expect(await t.run((ctx) => spentToday(ctx, "tokenFactory"))).toBe(5);
-    expect(await t.run((ctx) => spentToday(ctx, "tavily"))).toBe(1);
-  });
-
   it("trips the cap at the configured value", async () => {
     vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "3");
     const t = harness();

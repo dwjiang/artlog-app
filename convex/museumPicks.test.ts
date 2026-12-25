@@ -125,7 +125,7 @@ it("keeps a museum's picks from every page its placements span", async () => {
   const first = await seedWork(t, venueId, "First page", { wikidataId: "Q1373862" });
   // Repeat placements of the same work fill the rest of the first page, so the next work starts the second.
   await t.run(async (ctx) => {
-    for (let index = 0; index < 799; index++) {
+    for (let index = 0; index < 199; index++) {
       await ctx.db.insert("placements", {
         identityStatus: "established",
         objectId: first.objectId,

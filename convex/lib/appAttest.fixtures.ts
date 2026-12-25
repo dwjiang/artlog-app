@@ -36,7 +36,7 @@ function derInteger(bytes: Uint8Array): Uint8Array {
   return concat(Uint8Array.from([0x02, body.length]), body);
 }
 
-export function rawToDer(raw: Uint8Array): Uint8Array {
+function rawToDer(raw: Uint8Array): Uint8Array {
   const body = concat(derInteger(raw.slice(0, 32)), derInteger(raw.slice(32)));
   return concat(Uint8Array.from([0x30, body.length]), body);
 }

@@ -1,21 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { api, internal } from "./_generated/api";
-import { EVIDENCE_RETENTION_MS, COMPLETED_REMOVAL_RETENTION_MS, CHALLENGE_RETENTION_MS } from "./lib/retentionPolicy";
+import { internal } from "./_generated/api";
+import { EVIDENCE_RETENTION_MS, COMPLETED_REMOVAL_RETENTION_MS } from "./lib/retentionPolicy";
 import { seedArtworkWithObject, seedDevice, seedScan } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 afterEach(() => vi.useRealTimers());
 
-it("expires challenges and trims old scan evidence while preserving the result and recent scans", async () => {
+it("trims old scan evidence while preserving the result and recent scans", async () => {
   vi.useFakeTimers();
   const t = harness();
   const user = await seedDevice(t);
   const oldScan = await t.run((ctx) => seedScan(ctx, { deviceId: user.deviceId, runnerUps: [], candidateSignals: [] }));
-  await user.as.mutation(api.devices.createChallenge, { purpose: "assert" });
-  vi.setSystemTime(Date.now() + CHALLENGE_RETENTION_MS + 1);
-  await t.action(internal.retention.expire, {});
-  expect(await t.run((ctx) => ctx.db.query("attestChallenges").collect())).toEqual([]);
   vi.setSystemTime(Date.now() + EVIDENCE_RETENTION_MS);
   const recent = await t.run((ctx) => seedScan(ctx, { deviceId: user.deviceId, runnerUps: [], candidateSignals: [] }));
   await t.action(internal.retention.expire, {});

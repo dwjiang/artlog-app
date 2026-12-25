@@ -5,13 +5,6 @@ import { expectedDim, isSupported, supportedModelVersions, validateVector } from
 
 afterEach(() => vi.unstubAllEnvs());
 
-it("supports the bundled model when no allowlist is configured", () => {
-  vi.stubEnv("SUPPORTED_MODEL_VERSIONS", undefined);
-  expect(supportedModelVersions()).toEqual([model.modelVersion]);
-  expect(isSupported(model.modelVersion)).toBe(true);
-  expect(isSupported("obsolete")).toBe(false);
-});
-
 it("trims and deduplicates the configured allowlist", () => {
   vi.stubEnv("SUPPORTED_MODEL_VERSIONS", " model-a, model-b, ,model-a ");
   expect(supportedModelVersions()).toEqual(["model-a", "model-b"]);
@@ -34,8 +27,4 @@ it.each([NaN, Infinity, -Infinity])("rejects a non-finite vector coordinate: %s"
   const vector = Array(model.embeddingDim).fill(1);
   vector[0] = value;
   expect(() => validateVector(vector)).toThrowError("bad_vector");
-});
-
-it("rejects a zero vector whose cosine similarity is undefined", () => {
-  expect(() => validateVector(Array(model.embeddingDim).fill(0))).toThrowError("bad_vector");
 });

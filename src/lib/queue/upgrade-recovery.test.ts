@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import Database from "better-sqlite3";
@@ -38,6 +38,7 @@ function relaunch() {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  mkdirSync(".context", { recursive: true });
   directory = mkdtempSync(join(process.cwd(), ".context/queue-upgrade-"));
   databasePath = join(directory, "artlog.db");
   open();

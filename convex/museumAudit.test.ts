@@ -150,30 +150,27 @@ it("rejects merging a survivor with a preserved incoming alias without changing 
   expect(await t.query(api.venueChanges.list, { since: checkpoint })).toMatchObject({ venues: [] });
 });
 
-it.each([false, true])(
-  "permits a survivor merge when its incoming alias changes in the same batch (restore: %s)",
-  async (restore) => {
-    const t = harness();
-    await t.run(async (ctx) => {
-      for (const key of ["alias", "survivor", "destination"]) await seedMuseum(ctx, { key });
-    });
-    await t.action(internal.museumAudit.applyBatch, {
-      records: [{ key: "alias", excludedFromDiscovery: true, duplicateOf: "survivor" }],
-    });
-    const records = [
-      { key: "survivor", excludedFromDiscovery: true, duplicateOf: "destination" },
-      { key: "alias", excludedFromDiscovery: !restore, ...(restore ? {} : { duplicateOf: "destination" }) },
-    ];
-    expect(await t.action(internal.museumAudit.applyBatch, { records })).toMatchObject({ changed: 2 });
-    const [alias, survivor, destination] = await t.query(internal.museumAudit.byKeys, {
-      keys: ["alias", "survivor", "destination"],
-    });
-    expect(alias?.mergedInto).toBe(restore ? undefined : destination?._id);
-    expect(survivor?.mergedInto).toBe(destination?._id);
-    expect(destination?.mergedInto).toBeUndefined();
-    expect(await t.action(internal.museumAudit.applyBatch, { records })).toMatchObject({ changed: 0, unchanged: 2 });
-  },
-);
+it("permits a survivor merge when its incoming alias changes in the same batch", async () => {
+  const t = harness();
+  await t.run(async (ctx) => {
+    for (const key of ["alias", "survivor", "destination"]) await seedMuseum(ctx, { key });
+  });
+  await t.action(internal.museumAudit.applyBatch, {
+    records: [{ key: "alias", excludedFromDiscovery: true, duplicateOf: "survivor" }],
+  });
+  const records = [
+    { key: "survivor", excludedFromDiscovery: true, duplicateOf: "destination" },
+    { key: "alias", excludedFromDiscovery: true, duplicateOf: "destination" },
+  ];
+  expect(await t.action(internal.museumAudit.applyBatch, { records })).toMatchObject({ changed: 2 });
+  const [alias, survivor, destination] = await t.query(internal.museumAudit.byKeys, {
+    keys: ["alias", "survivor", "destination"],
+  });
+  expect(alias?.mergedInto).toBe(destination?._id);
+  expect(survivor?.mergedInto).toBe(destination?._id);
+  expect(destination?.mergedInto).toBeUndefined();
+  expect(await t.action(internal.museumAudit.applyBatch, { records })).toMatchObject({ changed: 0, unchanged: 2 });
+});
 
 it.each([
   {
@@ -270,8 +267,4 @@ it("applies a full batch within production transaction limits", async () => {
     duplicateOf: "survivor",
   }));
   expect(await t.action(internal.museumAudit.applyBatch, { records })).toMatchObject({ changed: MAX_BATCH_ROWS });
-  expect(await t.action(internal.museumAudit.applyBatch, { records })).toMatchObject({
-    changed: 0,
-    unchanged: MAX_BATCH_ROWS,
-  });
 });

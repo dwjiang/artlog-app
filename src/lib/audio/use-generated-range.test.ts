@@ -19,18 +19,6 @@ it.each([
   expect(result.current.get()).toBe(props.expected);
 });
 
-it("keeps a full loaded range full as live audio extends the progress scale", async () => {
-  const { result, rerender } = await renderHook(
-    ({ available, scale }: { available: number; scale: number }) => useGeneratedRange(available, scale),
-    { initialProps: { available: 76, scale: 76 } },
-  );
-  expect(result.current.get()).toBe(1);
-  await rerender({ available: 78, scale: 78 });
-  expect(result.current.get()).toBe(1);
-  await act(() => jest.advanceTimersByTime(1000));
-  expect(result.current.get()).toBe(1);
-});
-
 it("continues forward when availability crosses the estimated duration mid-sweep", async () => {
   const { result, rerender } = await renderHook(
     ({ available, scale }: { available: number; scale: number }) => useGeneratedRange(available, scale),

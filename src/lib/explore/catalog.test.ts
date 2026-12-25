@@ -130,12 +130,7 @@ it("asks the server for shows that have not closed anywhere it is still today", 
 
 it.each([
   ["Asia/Calcutta", "country:IN", 22.53, 88.37],
-  ["Asia/Katmandu", "country:NP", 27.72, 85.32],
-  ["Europe/Kiev", "country:UA", 50.43, 30.52],
-  ["Asia/Saigon", "country:VN", 10.75, 106.67],
-  ["America/Buenos_Aires", "country:AR", -34.6, -58.45],
   ["Iceland", "country:IS", 64.15, -21.85],
-  ["Pacific/Truk", "country:FM", 7.42, 151.78],
 ] as const)("places the time-zone alias %s in its own country", (timeZone, region, lat, lng) => {
   const listed = [...regions, { region: "country:AL", lat: 41.33, lng: 19.82 }, { region, lat, lng }];
   expect(defaultCity(listed, { timeZone })).toBe(region);

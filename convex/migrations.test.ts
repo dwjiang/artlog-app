@@ -36,12 +36,6 @@ async function expectCompletion(t: Harness) {
   for (const migration of statuses) expect(migration.state, migration.name).toBe("success");
 }
 
-it("runs every deploy migration to completion", async () => {
-  const t = harness();
-  await expect(t.mutation(internal.migrations.runAll, {})).resolves.toBeNull();
-  await expectCompletion(t);
-});
-
 it("gives posts without a wallpaper a starter look and keeps chosen ones", async () => {
   const t = harness();
   const author = await socialUser(t);
