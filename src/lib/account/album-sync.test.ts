@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/react-native";
 
 import { db } from "@/db/client";
-import { findArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { editArtworkPhoto, findArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { artworkPhotos, artworkEncounters, savedWorks, settings } from "@/db/schema";
 
@@ -14,17 +14,24 @@ jest.mock("@/db/client", () => ({
 jest.mock("expo-file-system", () => ({
   Paths: { document: "file:///documents" },
   File: class {
-    exists = true;
+    uri: string;
+    exists: boolean;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+      this.exists = !this.uri.includes("gone");
+    }
   },
 }));
 const mockMutation = jest.fn();
 const mockUpload = jest.fn();
+const mockDownload = jest.fn();
 const mockRemove = jest.fn();
 jest.mock("@/lib/convex-client", () => ({
   convex: { mutation: (...args: unknown[]) => mockMutation(...args) },
 }));
 jest.mock("./photo-transfer", () => ({
   uploadCollectionPhoto: (...args: unknown[]) => mockUpload(...args),
+  downloadCollectionPhoto: (...args: unknown[]) => mockDownload(...args),
   removePhotoFile: (path: string) => mockRemove(path),
 }));
 
@@ -135,6 +142,40 @@ it("removes the files of deleted album photos unless a live row still uses them"
     ]),
   );
 });
+
+it("announces each stored page, so its pictures can download before the next one arrives", async () => {
+  const page = (localId: string, checkpoint: number, hasMore: boolean) => ({
+    photos: [{ ...photo(localId, { storageId: `cloud-${localId}` }), updatedAt: 1, changeVersion: checkpoint }],
+    encounters: [],
+    saves: [],
+    visits: [],
+    checkpoint,
+    hasMore,
+  });
+  mockMutation.mockResolvedValueOnce(page("first", 1, true)).mockResolvedValueOnce(page("second", 2, false));
+  const stored: number[] = [];
+  const onRows = () => stored.push(selectArtworkPhotos("work").all().length);
+  await syncArtworkAlbums(context, "token", () => true, onRows);
+  expect(stored).toEqual([1, 2]);
+});
+
+it.each(["signs out", "deletes the photo"])(
+  "discards a vanished photo downloaded again when the person %s meanwhile",
+  async (change) => {
+    let active = true;
+    db.insert(artworkPhotos)
+      .values(photo("remote", { path: "gone.jpg", storageId: "cloud" }))
+      .run();
+    mockDownload.mockImplementationOnce(async () => {
+      if (change === "signs out") active = false;
+      else editArtworkPhoto("remote", { deletedAt: 2 });
+      return "collection-photos/again.jpg";
+    });
+    await syncArtworkAlbums(context, "token", () => active);
+    expect(mockRemove).toHaveBeenCalledWith("collection-photos/again.jpg");
+    expect(findArtworkPhoto("remote")?.path).not.toBe("collection-photos/again.jpg");
+  },
+);
 
 it("does not acknowledge an upload completed after the account changes", async () => {
   let active = true;

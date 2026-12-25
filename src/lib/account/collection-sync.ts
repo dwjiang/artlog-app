@@ -101,12 +101,19 @@ function reportQueueFailure(queue: Queue, error: unknown): void {
       alwaysReport: queue.rejections,
     });
   }
-  if (queue.stuck.recordFailure(error)) {
-    reportError(new Error(`${queue.label} is stuck`), `${queue.operation}.stuck`, {
-      level: "warning",
-      data: { ...data, code: convexErrorCode(error) ?? (error instanceof Error ? error.name : "unknown") },
-    });
-  }
+  reportIfStuck(queue, error);
+}
+
+function reportIfStuck(queue: Queue, error: unknown): void {
+  if (!queue.stuck.recordFailure(error)) return;
+  reportError(new Error(`${queue.label} is stuck`), `${queue.operation}.stuck`, {
+    level: "warning",
+    data: {
+      stage: queue.stage,
+      failures: queue.failures,
+      code: convexErrorCode(error) ?? (error instanceof Error ? error.name : "unknown"),
+    },
+  });
 }
 
 function schedule(queue: Queue, delay: number): void {
@@ -131,7 +138,10 @@ function clearFailures(queue: Queue): void {
 
 function retryDelay(queue: Queue, error: unknown): number {
   const retryAfter = rateLimitRetryAfterMs(error);
-  if (retryAfter !== undefined) return Math.max(retryAfter, RATE_LIMIT_WAIT_MS);
+  if (retryAfter !== undefined) {
+    reportIfStuck(queue, error);
+    return Math.max(retryAfter, RATE_LIMIT_WAIT_MS);
+  }
   queue.failures++;
   reportQueueFailure(queue, error);
   return Math.min(RETRY_BASE_MS * 2 ** (queue.failures - 1), RETRY_MAX_MS);
@@ -189,7 +199,12 @@ const transfers: Queue = {
     let failure: unknown;
     let photosFailed = false;
     transfers.stage = "albums";
-    await syncArtworkAlbums(context, token, isCurrent, () => schedule(restore, 0)).catch((error: unknown) => {
+    const onRows = () => {
+      // A large restore is refused many times on its way; it is stuck only if no rows arrive in between.
+      transfers.stuck.reset();
+      schedule(restore, 0);
+    };
+    await syncArtworkAlbums(context, token, isCurrent, onRows).catch((error: unknown) => {
       if (!isCurrent()) return;
       if (isTransientError(error)) throw error;
       failure = error;

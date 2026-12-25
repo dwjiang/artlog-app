@@ -392,7 +392,7 @@ it.each(["local-original", "cloud-crop"])(
     });
     expect(mockUpload).toHaveBeenCalledTimes(1);
     const expectedDownloads =
-      source === "cloud-crop" ? [["token", "scope", "water-lilies", "crop", "legacy-cloud", undefined]] : [];
+      source === "cloud-crop" ? [["token", "scope", "water-lilies", "crop", "legacy-cloud", "legacy"]] : [];
     expect(mockDownload.mock.calls).toEqual(expectedDownloads);
   },
 );

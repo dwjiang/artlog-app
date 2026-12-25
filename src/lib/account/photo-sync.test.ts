@@ -1,9 +1,11 @@
 import * as Sentry from "@sentry/react-native";
+import { act, renderHook } from "@testing-library/react-native";
 
 import { db } from "@/db/client";
 import * as repo from "@/db/repos/saved-works";
 import { savedWorks } from "@/db/schema";
 
+import { useCropDownloadFailed } from "./crop-download-failures";
 import { syncCollectionPhotos, type PhotoSyncDependencies } from "./photo-sync";
 
 jest.mock("@/db/client", () => ({
@@ -12,11 +14,15 @@ jest.mock("@/db/client", () => ({
 jest.mock("expo-file-system", () => ({
   Paths: { document: "file:///documents" },
   File: class {
-    exists = true;
+    exists: boolean;
+    constructor(_directory: string, path: string) {
+      this.exists = !path.startsWith("gone");
+    }
   },
 }));
 let deps: PhotoSyncDependencies;
 const upload = jest.fn();
+const download = jest.fn();
 const removeFile = jest.fn();
 const cropStorageId = "cloud-crop" as string;
 beforeEach(async () => {
@@ -27,7 +33,8 @@ beforeEach(async () => {
     storageId: cropStorageId,
     photoUpdatedAt: 1,
   }));
-  deps = { ...repo, upload, download: jest.fn(), removeFile };
+  download.mockReset().mockResolvedValue("collection-photos/again.jpg");
+  deps = { ...repo, upload, download, removeFile };
 });
 
 it("backs up only the crop independently of metadata sync and never uploads it again once acknowledged", async () => {
@@ -196,6 +203,55 @@ it("does not acknowledge an old upload over a crop edited during transfer", asyn
     cropStorageId: "new-storage",
     photoUpdatedAt: 2,
   });
+});
+
+describe("downloading a crop again after its file vanished", () => {
+  beforeEach(() =>
+    repo.insertSavedWork({
+      localId: "a",
+      title: "Painting",
+      artist: "",
+      savedAt: 1,
+      syncedAt: 1,
+      cropPath: "gone.jpg",
+      cropStorageId,
+    }),
+  );
+
+  it.each([
+    ["signs out", async (signOut: () => void) => signOut(), { cropPath: "gone.jpg" }],
+    ["deletes the artwork", () => repo.softDeleteSavedWork("a"), { deletedAt: expect.any(Number) }],
+    ["edits the crop", async () => repo.replaceSavedCrop("a", "edited.jpg", null, null), { cropPath: "edited.jpg" }],
+  ])("discards the file when the person %s meanwhile", async (_name, change, kept) => {
+    let current = true;
+    download.mockImplementationOnce(async () => {
+      await change(() => (current = false));
+      return "collection-photos/again.jpg";
+    });
+    await syncCollectionPhotos(deps, () => current);
+    expect(download.mock.calls).toEqual([["a", "crop", cropStorageId]]);
+    expect(removeFile).toHaveBeenCalledWith("collection-photos/again.jpg");
+    expect(await repo.getSavedWork("a")).toMatchObject(kept);
+  });
+
+  it("marks the crop unavailable until a later sweep downloads it", async () => {
+    const failed = await renderHook(() => useCropDownloadFailed(cropStorageId));
+    download.mockRejectedValueOnce(new Error("Network request failed"));
+    await expect(syncCollectionPhotos(deps)).rejects.toThrow("Network request failed");
+    expect(failed.result.current).toBe(false);
+    download.mockRejectedValueOnce(new Error("Unable to download a file: response has status 404"));
+    await act(() => expect(syncCollectionPhotos(deps)).rejects.toThrow("status 404"));
+    expect(failed.result.current).toBe(true);
+    await act(() => syncCollectionPhotos(deps));
+    expect(failed.result.current).toBe(false);
+    expect(await repo.getSavedWork("a")).toMatchObject({ cropPath: "collection-photos/again.jpg" });
+  });
+});
+
+it("leaves a crop this phone never stored to the restore, so it is not downloaded twice", async () => {
+  await repo.insertSavedWork({ localId: "a", title: "Painting", artist: "", savedAt: 1, syncedAt: 1, cropStorageId });
+  await syncCollectionPhotos(deps);
+  expect(download).not.toHaveBeenCalled();
 });
 
 it("leaves an unsynced save's crop until the server has the save", async () => {

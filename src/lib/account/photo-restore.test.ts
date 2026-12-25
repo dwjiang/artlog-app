@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react-native";
+import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { editArtworkPhoto, findArtworkPhoto } from "@/db/repos/artwork-album";
@@ -29,9 +30,13 @@ jest.mock("expo-file-system", () => ({
 const mockDownload = jest.fn();
 const mockRemove = jest.fn();
 jest.mock("./photo-transfer", () => ({
-  downloadCollectionPhoto: (_token: string, _scope: string, localId: string, kind: string, storageId: string) =>
-    mockDownload(storageId, localId, kind),
+  downloadCollectionPhoto: (...[token, scope, saveId, kind, storageId, photoId]: string[]) =>
+    mockDownload(storageId, { token, scope, saveId, kind, photoId }),
   removePhotoFile: (path: string) => mockRemove(path),
+}));
+const mockReport = jest.fn();
+jest.mock("./photo-transfer-failures", () => ({
+  reportTransferFailure: (...args: unknown[]) => mockReport(...args),
 }));
 
 const owner = "device:test-installation";
@@ -65,6 +70,8 @@ const missing = () =>
   ].toSorted((a, b) => a.localeCompare(b));
 
 beforeEach(() => {
+  // Leaving the account forgets which downloads failed in an earlier test.
+  switchOwner("account:other", "scope");
   switchOwner(owner, "scope");
   db.delete(artworkPhotos).run();
   db.delete(savedWorks).run();
@@ -87,6 +94,9 @@ it("brings back every small crop before any full photo, newest first, a few at a
   const newestFirst = Array.from({ length: 30 }, (_, i) => 29 - i);
   expect(requested()).toEqual([...newestFirst.map((i) => `crop-${i}`), ...newestFirst.map((i) => `full-${i}`)]);
   expect(most).toBe(4);
+  const request = { token: "token", scope: "scope", saveId: "7" };
+  expect(mockDownload).toHaveBeenCalledWith("crop-7", { ...request, kind: "crop" });
+  expect(mockDownload).toHaveBeenCalledWith("full-7", { ...request, kind: "photo", photoId: "photo-7" });
   expect(await saves.getSavedWork("7")).toMatchObject({ cropPath: "collection-photos/crop-7.jpg", photoPath: null });
   expect(findArtworkPhoto("photo-7")).toMatchObject({ path: "collection-photos/full-7.jpg" });
   mockDownload.mockClear();
@@ -138,20 +148,63 @@ it("stops when the connection drops and later fetches only what is missing", asy
   expect(missing()).toEqual([]);
 });
 
-it("keeps restoring past pictures that fail for good and tries those again on the next run", async () => {
-  for (let i = 0; i < 30; i++) remoteWork(String(i), i);
-  const failing = new Set(Array.from({ length: 24 }, (_, i) => `crop-${29 - i}`));
+/** Every download in `failing` is answered with `status`; the rest succeed. */
+function serverFails(failing: { has(storageId: string): boolean }, status: number) {
   mockDownload.mockImplementation(async (storageId) => {
-    if (failing.has(storageId)) throw new Error("Unable to download a file: response has status 404");
+    if (failing.has(storageId)) throw new Error(`Unable to download a file: response has status ${status}`);
     return `collection-photos/${storageId}.jpg`;
   });
+}
+
+it("keeps restoring past pictures that are gone, reports them and tries them again on the next run", async () => {
+  for (let i = 0; i < 30; i++) remoteWork(String(i), i);
+  const failing = new Set(Array.from({ length: 24 }, (_, i) => `crop-${29 - i}`));
+  serverFails(failing, 404);
   await expect(restore()).rejects.toThrow("status 404");
   expect(mockDownload).toHaveBeenCalledTimes(60);
   expect(new Set(missing())).toEqual(failing);
+  expect(mockReport).toHaveBeenCalledWith(expect.objectContaining({ message: expect.any(String) }), "crop", "download");
   mockDownload.mockClear();
   failing.clear();
   await restore();
   expect(mockDownload).toHaveBeenCalledTimes(24);
+});
+
+it.each([401, 503])(
+  "soon stops asking a server that answers %s, then restores everything once it recovers",
+  async (status) => {
+    for (let i = 0; i < 30; i++) remoteWork(String(i), i);
+    serverFails({ has: () => true }, status);
+    await expect(restore()).rejects.toThrow(`status ${status}`);
+    expect(mockDownload.mock.calls.length).toBeLessThan(8);
+    await expect(restore()).rejects.toThrow(`status ${status}`);
+    expect(mockDownload.mock.calls.length).toBeLessThan(24);
+    serverFails(new Set(), status);
+    await restore();
+    expect(missing()).toEqual([]);
+  },
+);
+
+it.each([
+  ["one picture", 1, 1, 1],
+  ["pictures spread over the collection", 6, 5, 1],
+  ["the 12 newest pictures", 12, 1, 4],
+])("gets the rest past %s the server always fails on", async (_name, broken, apart, runs) => {
+  for (let i = 0; i < 30; i++) remoteWork(String(i), i);
+  const failing = new Set(Array.from({ length: broken }, (_, i) => `crop-${29 - i * apart}`));
+  serverFails(failing, 500);
+  for (let run = 0; run < runs; run++) await expect(restore()).rejects.toThrow("status 500");
+  expect(new Set(missing())).toEqual(failing);
+});
+
+it("leaves no unrecorded files when the phone cannot save a round", async () => {
+  remoteWork("a");
+  const write = jest.spyOn(db, "transaction").mockImplementationOnce(() => {
+    throw new Error("database or disk is full");
+  });
+  await expect(restore()).rejects.toThrow("disk is full");
+  expect(removed()).toEqual(["collection-photos/crop-a.jpg"]);
+  write.mockRestore();
 });
 
 it("marks a crop that fails for good as unavailable until it downloads or the owner changes", async () => {
@@ -189,7 +242,14 @@ it("discards every download in flight when the person signs out or switches acco
   let current = true;
   const release: (() => void)[] = [];
   mockDownload.mockImplementation(
-    (storageId) => new Promise((resolve) => release.push(() => resolve(`collection-photos/${storageId}.jpg`))),
+    (storageId) =>
+      new Promise((resolve, reject) =>
+        release.push(() =>
+          storageId === "crop-26"
+            ? reject(new Error("Unable to download a file: response has status 401"))
+            : resolve(`collection-photos/${storageId}.jpg`),
+        ),
+      ),
   );
   const running = restore(() => current);
   await Promise.resolve();
@@ -198,12 +258,28 @@ it("discards every download in flight when the person signs out or switches acco
   for (const done of release) done();
   await running;
   expect(mockDownload).toHaveBeenCalledTimes(4);
-  expect(removed()).toEqual([26, 27, 28, 29].map((i) => `collection-photos/crop-${i}.jpg`));
+  expect(removed()).toEqual([27, 28, 29].map((i) => `collection-photos/crop-${i}.jpg`));
+  expect(mockReport).not.toHaveBeenCalled();
   expect(missing()).toHaveLength(60);
 });
 
-it("leaves another account's pictures on this phone alone", async () => {
-  remoteWork("theirs", 1, { owner: "account:other" });
+it("leaves another account's pictures on this phone alone, even for the same artwork", async () => {
+  const other = "account:other";
+  remoteWork("same", 1, { owner: other });
+  await restore();
+  expect(mockDownload).not.toHaveBeenCalled();
+  remoteWork("same");
+  await restore();
+  expect(await saves.getSavedWork("same")).toMatchObject({ cropPath: "collection-photos/crop-same.jpg" });
+  expect(await saves.getSavedWork("same", other)).toMatchObject({ cropPath: null });
+  expect(findArtworkPhoto("photo-same", other)).toMatchObject({ path: null });
+});
+
+it("asks only for pictures the server will send: accepted, and of artworks that are still here", async () => {
+  remoteWork("deleted", 1, { deletedAt: 2 });
+  remoteWork("unaccepted", 1, { syncedAt: null });
+  remoteWork("moving-photo", 1, { cropPath: "crop.jpg" });
+  db.update(artworkPhotos).set({ syncedAt: null }).where(eq(artworkPhotos.localId, "photo-moving-photo")).run();
   await restore();
   expect(mockDownload).not.toHaveBeenCalled();
 });
@@ -212,19 +288,32 @@ it("discards a picture whose artwork, photo or crop changed during its download"
   remoteWork("deleted", 3);
   remoteWork("edited", 2);
   remoteWork("photo-deleted", 1);
+  remoteWork("edited-elsewhere", 4);
   mockDownload.mockImplementation(async (storageId) => {
     if (storageId === "crop-deleted") await saves.softDeleteSavedWork("deleted");
     if (storageId === "crop-edited") saves.replaceSavedCrop("edited", "edited.jpg", null, null);
+    if (storageId === "crop-edited-elsewhere") {
+      const edited = eq(savedWorks.localId, "edited-elsewhere");
+      db.update(savedWorks).set({ cropStorageId: "crop-newer" }).where(edited).run();
+    }
+    if (storageId === "full-edited-elsewhere") {
+      const withdrawn = eq(artworkPhotos.localId, "photo-edited-elsewhere");
+      db.update(artworkPhotos).set({ storageId: null }).where(withdrawn).run();
+    }
     if (storageId === "full-photo-deleted") editArtworkPhoto("photo-photo-deleted", { deletedAt: 2 });
     return `collection-photos/${storageId}.jpg`;
   });
   await restore();
   expect(await saves.getSavedWork("deleted")).toMatchObject({ cropPath: null, deletedAt: expect.any(Number) });
   expect(await saves.getSavedWork("edited")).toMatchObject({ cropPath: "edited.jpg" });
+  expect(await saves.getSavedWork("edited-elsewhere")).toMatchObject({ cropPath: "collection-photos/crop-newer.jpg" });
+  expect(findArtworkPhoto("photo-edited-elsewhere")).toMatchObject({ path: null, storageId: null });
   expect(findArtworkPhoto("photo-photo-deleted")).toMatchObject({ path: null, deletedAt: 2 });
   expect(removed()).toEqual([
     "collection-photos/crop-deleted.jpg",
+    "collection-photos/crop-edited-elsewhere.jpg",
     "collection-photos/crop-edited.jpg",
+    "collection-photos/full-edited-elsewhere.jpg",
     "collection-photos/full-photo-deleted.jpg",
   ]);
   expect(requested()).not.toContain("full-deleted");

@@ -121,7 +121,8 @@ export async function syncArtworkAlbums(
           const work = !photo.storageId ? await getSavedWork(photo.savedLocalId, context.owner) : undefined;
           if (!isCurrent()) return;
           if (!photo.storageId && work?.cropStorageId !== storageId) continue;
-          // A legacy album may have been recovered from the save's crop. Read it through that owned source.
+          // A legacy album may have been recovered from the save's crop. Read it through that owned source, into a file
+          // named after the photo: the save's own crop may be downloading at the same time.
           const kind = photo.storageId ? "photo" : "crop";
           const path = await downloadCollectionPhoto(
             token,
@@ -129,7 +130,7 @@ export async function syncArtworkAlbums(
             photo.savedLocalId,
             kind,
             storageId,
-            kind === "photo" ? photo.localId : undefined,
+            photo.localId,
           );
           if (!isCurrent() || !updateAlbumTransfer(photo.localId, { path }, context.owner)) {
             removePhotoFile(path);

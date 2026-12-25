@@ -76,7 +76,6 @@ export function storeMissingCrops(crops: DownloadedPicture[], owner: string): Do
               eq(savedWorks.owner, owner),
               eq(savedWorks.localId, localId),
               isNull(savedWorks.deletedAt),
-              isNull(savedWorks.cropPath),
               eq(savedWorks.cropStorageId, storageId),
             ),
           )
@@ -99,7 +98,6 @@ export function storeMissingAlbumPhotos(photos: DownloadedPicture[], owner: stri
               eq(artworkPhotos.owner, owner),
               eq(artworkPhotos.localId, localId),
               isNull(artworkPhotos.deletedAt),
-              isNull(artworkPhotos.path),
               eq(artworkPhotos.storageId, storageId),
             ),
           )

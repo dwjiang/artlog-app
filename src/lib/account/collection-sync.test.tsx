@@ -307,11 +307,15 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   await tick();
   expect(mockSync).toHaveBeenCalledTimes(3);
   await expectRetryAfter(60_000 - 500);
-  for (const wait of [120_000, 240_000, 480_000, 900_000, 900_000]) await expectRetryAfter(wait);
+  for (const wait of [120_000, 240_000, 480_000, 900_000]) await expectRetryAfter(wait);
+  mockRestore.mockRejectedValue(new Error("Unable to download a file: response has status 503"));
+  await expectRetryAfter(900_000);
+  const restores = mockRestore.mock.calls.length;
   mockNetwork({ isConnected: true });
   await tick();
   await tick();
   expect(mockPhotos).toHaveBeenCalledTimes(++attempts);
+  expect(mockRestore).toHaveBeenCalledTimes(restores + 1);
   mockPhotos.mockResolvedValue(undefined);
   await expectRetryAfter(900_000, 1_000);
   mockPhotos.mockRejectedValueOnce(new Error("Photo upload failed with HTTP 500"));
@@ -322,7 +326,7 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   await expectRetryAfter(30_000, 1_000);
 });
 
-it("retries when the server's rate limit allows it, without counting a failure", async () => {
+it("retries when the server's rate limit allows it, and reports only a queue that gets nothing through", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);
   await tick();
@@ -333,12 +337,26 @@ it("retries when the server's rate limit allows it, without counting a failure",
   await tick();
   await tick();
   let attempts = mockAlbums.mock.calls.length;
-  for (let i = 0; i < 12; i++) {
-    await act(() => jest.advanceTimersByTimeAsync(11_000));
-    expect(mockAlbums).toHaveBeenCalledTimes(attempts);
-    await act(() => jest.advanceTimersByTimeAsync(1_000));
-    expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
-  }
+  const expectRefusals = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      await act(() => jest.advanceTimersByTimeAsync(11_000));
+      expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+      await act(() => jest.advanceTimersByTimeAsync(1_000));
+      expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
+    }
+  };
+  mockAlbums.mockImplementation(async (...args: unknown[]) => {
+    (args[3] as () => void)();
+    throw limited(12_000);
+  });
+  await expectRefusals(12);
+  expect(mockReportError).not.toHaveBeenCalled();
+  mockAlbums.mockReset().mockRejectedValue(limited(12_000));
+  attempts = 0;
+  await expectRefusals(12);
+  expect(mockReportError.mock.calls).toEqual([
+    [expect.any(Error), "sync.photos.stuck", expect.objectContaining({ level: "warning" })],
+  ]);
   // A call that frees up at once would be the only one, so the wait lets a few accumulate.
   mockAlbums.mockRejectedValue(limited(200));
   await act(() => jest.advanceTimersByTimeAsync(12_000));
@@ -347,7 +365,6 @@ it("retries when the server's rate limit allows it, without counting a failure",
   expect(mockAlbums).toHaveBeenCalledTimes(attempts);
   await act(() => jest.advanceTimersByTimeAsync(1_000));
   expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
-  expect(mockReportError).not.toHaveBeenCalled();
 
   mockAlbums.mockRejectedValue(new ConvexError({ code: "claim_required" }));
   await act(() => jest.advanceTimersByTimeAsync(10_000));
