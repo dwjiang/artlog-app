@@ -24,8 +24,8 @@ type Save = Pick<SavedWork, "localId" | "savedAt" | "venueId" | "venueName">;
 
 /** Today's saves, in the phone's time zone, that are in no visit and were not marked "Not a visit"; newest first. */
 export function visitlessToday<T extends Save>(
-  works: T[],
-  encounters: Pick<ArtworkEncounter, "savedLocalId">[],
+  works: readonly T[],
+  encounters: readonly Pick<ArtworkEncounter, "savedLocalId">[],
   dismissed: string[],
   now = Date.now(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,

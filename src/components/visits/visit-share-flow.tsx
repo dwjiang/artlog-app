@@ -19,6 +19,7 @@ import { ProfileForm } from "@/components/social/profile-form";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, NavigationTheme, PanelLayout, Spacing, TransparentHeader, Typography } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
+import type { ArtworkPhoto } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -221,7 +222,7 @@ export function VisitShareScreen() {
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
   const worksById = useMemo(() => new Map(visit.works.map((work) => [work.localId, work])), [visit.works]);
   const availablePhotos = useMemo(() => {
-    const bySave = new Map<string, typeof photos.data>();
+    const bySave = new Map<string, ArtworkPhoto[]>();
     for (const photo of photos.data) {
       if (photo.owner !== visit.owner || photo.visitLocalId !== visit.localId || photo.deletedAt !== null) continue;
       const work = worksById.get(photo.savedLocalId);

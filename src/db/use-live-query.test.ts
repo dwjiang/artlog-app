@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react-native";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { enqueuePendingScan, pendingScansQuery } from "@/db/repos/pending-scans";
@@ -29,7 +29,7 @@ async function rowEvents(tableName: string, count = 1) {
 const save = (localId: string, owner = "account:a") =>
   insertSavedWork({ localId, title: localId, artist: "Artist", savedAt: 1 }, owner);
 const useWorks = (owner = "account:a") => useLiveQuery(listSavedWorks(owner), [owner]);
-const titles = (works: { title: string }[]) => works.map((work) => work.title).sort();
+const titles = (works: readonly { title: string }[]) => works.map((work) => work.title).sort();
 
 beforeEach(async () => {
   for (const table of [artworkPhotos, savedWorks, pendingScans, settings]) await db.delete(table);
@@ -182,16 +182,53 @@ it("keeps the rows beside a failed read, and recovers with the write's next even
   expect(titles(works.result.current.data)).toEqual(["a", "b", "c"]);
 });
 
-it("keeps the names each query gives its results", async () => {
+it("gives each query its own names and decoding, even when the SQL is the same", async () => {
   await setSetting("units", "metric");
-  const values = await renderHook(() => useLiveQuery(db.select({ value: settings.value }).from(settings), []));
-  const units = await renderHook(() => useLiveQuery(db.select({ units: settings.value }).from(settings), []));
+  const raw = () => sql<string>`${settings.value}`;
+  const queries = [
+    db.select({ value: settings.value }).from(settings),
+    db.select({ units: settings.value }).from(settings),
+    db.select({ setting: { value: settings.value } }).from(settings),
+    db.select({ setting: { units: settings.value } }).from(settings),
+    db.select({ value: raw() }).from(settings),
+    db.select({ value: raw().mapWith((value: string) => value.length) }).from(settings),
+  ];
+  const results = [];
+  for (const query of queries) results.push(await renderHook(() => useLiveQuery(query, [])));
 
-  expect(values.result.current.data).toEqual([{ value: "metric" }]);
-  expect(units.result.current.data).toEqual([{ units: "metric" }]);
+  expect(results.map((hook) => hook.result.current.data)).toEqual([
+    [{ value: "metric" }],
+    [{ units: "metric" }],
+    [{ setting: { value: "metric" } }],
+    [{ setting: { units: "metric" } }],
+    [{ value: "metric" }],
+    [{ value: 6 }],
+  ]);
 });
 
-it("stays current through deletes that SQLite does not announce", async () => {
+it("returns an error for a query it cannot describe, and recovers with the next query", async () => {
+  await save("a");
+  const works = await renderHook(
+    ({ savedAt }: { savedAt: number | bigint }) =>
+      useLiveQuery(
+        db
+          .select()
+          .from(savedWorks)
+          .where(sql`${savedWorks.savedAt} = ${savedAt}`),
+        [savedAt],
+      ),
+    {
+      initialProps: { savedAt: 1n as number | bigint },
+    },
+  );
+  expect(works.result.current).toMatchObject({ error: expect.any(TypeError), data: [] });
+
+  await works.rerender({ savedAt: 1 });
+  expect(works.result.current.error).toBeUndefined();
+  expect(titles(works.result.current.data)).toEqual(["a"]);
+});
+
+it("gives a newly opened screen the rows left after a delete that SQLite does not announce", async () => {
   await setSetting("units", "metric");
   const select = () => db.select().from(settings);
   await renderHook(() => useLiveQuery(select(), []));

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { Column, is, SQL, sql } from "drizzle-orm";
 import type { AnySQLiteSelect } from "drizzle-orm/sqlite-core";
 import { addDatabaseChangeListener } from "expo-sqlite";
 import { useEffect, useState } from "react";
@@ -32,7 +32,10 @@ function prepareTotalChanges() {
 }
 let totalChangesStatement: ReturnType<typeof prepareTotalChanges> | undefined;
 
-/** Rows the app's one connection has changed since it opened: at an equal count, a read would return the same rows. */
+/**
+ * Rows the app's one connection has changed since it opened. At an equal count a read would return the same rows, because
+ * transactions are synchronous: no component can read inside one that later rolls back, which does not lower the count.
+ */
 function totalChanges(): number | undefined {
   try {
     totalChangesStatement ??= prepareTotalChanges();
@@ -68,14 +71,31 @@ function onChange({ tableName }: { tableName: string }) {
   }
 }
 
-function subscribe(query: LiveQuery, listener: Listener): () => void {
+let expressions = 0;
+/** Keys are equal only for queries that return the same objects: the same SQL can name or decode results differently. */
+function describe(query: LiveQuery): { key: string; sql: string } {
   const { sql: text, params } = query.toSQL();
-  // The same SQL can name its results differently.
-  const key = JSON.stringify([text, params, Object.keys(query._.selectedFields)]);
-  const read: SharedRead = reads.get(key) ?? { query, sql: text, result: NOTHING_READ, listeners: new Set() };
+  const key = JSON.stringify([text, params, query._.selectedFields], (_name, value: unknown) => {
+    if (is(value, Column)) return value.name;
+    // An `sql` expression's decoder cannot be compared, so a query that selects one is never shared.
+    return is(value, SQL) || is(value, SQL.Aliased) ? ++expressions : value;
+  });
+  return { key, sql: text };
+}
+
+function subscribe(query: LiveQuery, listener: Listener): () => void {
+  let described: ReturnType<typeof describe>;
+  try {
+    described = describe(query);
+  } catch (error) {
+    listener({ ...NOTHING_READ, error: error as Error });
+    return () => {};
+  }
+  const { key } = described;
+  const read: SharedRead = reads.get(key) ?? { query, sql: described.sql, result: NOTHING_READ, listeners: new Set() };
+  subscription ??= addDatabaseChangeListener(onChange);
   reads.set(key, read);
   read.listeners.add(listener);
-  subscription ??= addDatabaseChangeListener(onChange);
   refresh(read);
   listener(read.result);
   return () => {
@@ -89,11 +109,11 @@ function subscribe(query: LiveQuery, listener: Listener): () => void {
 
 /**
  * The rows of a select, kept current. Mounted readers of the same query share one read, and one read covers every row a
- * transaction changed. The rows are shared, so callers must not modify them.
+ * transaction changed.
  */
-export function useLiveQuery<T extends LiveQuery>(query: T, deps: unknown[]): LiveResult<Awaited<T>> {
+export function useLiveQuery<T extends LiveQuery>(query: T, deps: unknown[]): LiveResult<Readonly<Awaited<T>>> {
   const [result, setResult] = useState(NOTHING_READ);
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => subscribe(query, setResult), deps);
-  return result as LiveResult<Awaited<T>>;
+  return result as LiveResult<Readonly<Awaited<T>>>;
 }
