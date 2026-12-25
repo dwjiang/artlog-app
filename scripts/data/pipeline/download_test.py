@@ -121,7 +121,6 @@ def factory(server: Server, sleeper: Sleeper):
             user_agent=UA,
             per_host_rps=1000.0,
             robots=False,
-            cache_max_bytes=0,
             transport=httpx.MockTransport(server),
             sleep=sleeper,
             clock=sleeper.clock,

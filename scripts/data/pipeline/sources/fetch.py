@@ -306,9 +306,7 @@ def main() -> None:
     if args.aic_live and not args.aic:
         parser.error("--aic-live requires --aic")
     # These are the institutions' published metadata endpoints, not website crawling.
-    with PoliteClient(
-        user_agent=settings.user_agent, robots=False, cache_max_bytes=0, timeout=120
-    ) as client:
+    with PoliteClient(user_agent=settings.user_agent, robots=False, timeout=120) as client:
         if args.met:
             fetch_met(client, out / "met")
         if args.aic:
@@ -333,7 +331,7 @@ def main() -> None:
         if getattr(args, name):
             # Feeds that read a museum's website pages rather than a published API honour robots.txt.
             with PoliteClient(
-                user_agent=settings.user_agent, robots=feed.ROBOTS, cache_max_bytes=0, timeout=120
+                user_agent=settings.user_agent, robots=feed.ROBOTS, timeout=120
             ) as client:
                 feed.fetch(client, out / name)
     if args.wikidata:

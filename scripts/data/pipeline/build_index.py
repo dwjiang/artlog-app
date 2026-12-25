@@ -219,9 +219,7 @@ def run(
 
 def default_drift(load: Callable, settings: Settings, *, dtype: str) -> dict:
     urls = DEFAULT_URLS.read_text().splitlines()
-    with PoliteClient(
-        user_agent=settings.user_agent, per_host_rps=8.0, robots=False, cache_max_bytes=0
-    ) as client:
+    with PoliteClient(user_agent=settings.user_agent, per_host_rps=8.0, robots=False) as client:
         paths = fetch_calibration_images(
             urls,
             settings.scratch_dir / "calibration",

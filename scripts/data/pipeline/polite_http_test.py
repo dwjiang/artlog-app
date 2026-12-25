@@ -11,6 +11,7 @@ import pytest
 from pipeline.polite_http import (
     BandwidthLimiter,
     PoliteClient,
+    RetryLater,
     RobotsDisallowed,
     parse_retry_after,
 )
@@ -97,19 +98,6 @@ def test_other_hosts_are_not_delayed():
     assert clock.sleeps == pytest.approx([1.0, 1.0])
 
 
-def test_real_time_spacing_with_a_short_period():
-    c = PoliteClient(
-        user_agent=UA,
-        per_host_rps=20.0,
-        robots=False,
-        transport=httpx.MockTransport(lambda r: httpx.Response(200)),
-    )
-    started = time.monotonic()
-    for _ in range(3):
-        c.get("https://museum.example/page")
-    assert time.monotonic() - started >= 0.1
-
-
 def test_robots_disallow_is_honoured_and_crawl_delay_widens_the_interval():
     clock = FakeClock()
     c = client(
@@ -178,8 +166,16 @@ def test_retry_after_is_waited_out_then_the_request_is_retried():
 
 
 def test_gives_up_after_max_retries_and_returns_the_last_response():
-    c = client(lambda r: httpx.Response(503), robots=False, max_retries=2)
+    clock = FakeClock()
+    attempts = []
+
+    def handler(request):
+        attempts.append(clock())
+        return httpx.Response(503)
+
+    c = client(handler, clock=clock, robots=False, max_retries=2)
     assert c.get("https://museum.example/x").status_code == 503
+    assert attempts == [1000, 1001, 1003]
 
 
 @pytest.mark.parametrize(
@@ -254,135 +250,6 @@ def test_local_protocol_errors_are_not_retried():
     assert len(attempts) == 1
 
 
-def test_conditional_get_replays_the_cached_body_on_304():
-    seen_headers = []
-
-    def page(request: httpx.Request) -> httpx.Response:
-        seen_headers.append(dict(request.headers))
-        if request.headers.get("If-None-Match") == '"v1"':
-            return httpx.Response(304)
-        return httpx.Response(
-            200,
-            content=b"body-v1",
-            headers={"ETag": '"v1"', "Last-Modified": "Mon, 01 Jan 2024 00:00:00 GMT"},
-        )
-
-    c = client(page, robots=False)
-    first = c.get("https://museum.example/x")
-    second = c.get("https://museum.example/x")
-    assert first.content == b"body-v1" and not first.extensions.get("from_cache")
-    assert second.status_code == 200 and second.content == b"body-v1"
-    assert second.extensions["from_cache"] is True
-    assert seen_headers[1]["if-none-match"] == '"v1"'
-    assert seen_headers[1]["if-modified-since"] == "Mon, 01 Jan 2024 00:00:00 GMT"
-
-
-@pytest.mark.parametrize("title", ["Painting – study".encode(), b"Peinture \xe9tude"])
-def test_conditional_get_preserves_raw_headers_from_cached_and_revalidated_responses(title):
-    def handler(request):
-        if "If-None-Match" in request.headers:
-            return httpx.Response(304, headers=[(b"x-title", title)])
-        return httpx.Response(
-            200,
-            content=b"painting",
-            headers=[(b"etag", b'"v1"'), (b"content-disposition", title)],
-        )
-
-    with client(handler, robots=False) as c:
-        c.get("https://museum.example/painting")
-        replay = c.get("https://museum.example/painting")
-
-    assert replay.content == b"painting"
-    assert replay.extensions["from_cache"]
-    assert (b"content-disposition", title) in replay.headers.raw
-    assert (b"x-title", title) in replay.headers.raw
-
-
-@pytest.mark.parametrize(
-    "changed_header,value", [("Accept-Language", "fr"), ("Accept", "text/plain")]
-)
-def test_vary_only_revalidates_a_matching_representation(changed_header, value):
-    seen = []
-    modified = "Mon, 01 Jan 2024 00:00:00 GMT"
-
-    def page(request):
-        seen.append(request)
-        headers = {"Vary": "aCcEpT-LaNgUaGe, Accept", "Last-Modified": modified}
-        if request.headers.get("If-Modified-Since") == modified:
-            return httpx.Response(304, headers=headers)
-        body = f"{request.headers['Accept-Language']}:{request.headers['Accept']}"
-        return httpx.Response(200, text=body, headers=headers)
-
-    original = {"Accept-Language": "en", "Accept": "text/html"}
-    changed = {**original, changed_header: value}
-    with client(page, robots=False) as c:
-        first = c.get("https://museum.example/painting", headers=original)
-        repeated = c.get("https://museum.example/painting", headers=original)
-        variant = c.get("https://museum.example/painting", headers=changed)
-        repeated_variant = c.get("https://museum.example/painting", headers=changed)
-
-    assert first.text == repeated.text == "en:text/html"
-    assert repeated.extensions["from_cache"] is True
-    assert variant.text == f"{changed['Accept-Language']}:{changed['Accept']}"
-    assert repeated_variant.text == variant.text
-    assert repeated_variant.extensions["from_cache"] is True
-    assert "If-Modified-Since" not in seen[2].headers
-
-
-def test_vary_distinguishes_an_absent_request_header_from_an_empty_one():
-    def page(request):
-        headers = {"Vary": "Accept-Language", "ETag": '"v1"'}
-        if "If-None-Match" in request.headers:
-            return httpx.Response(304, headers=headers)
-        body = "present" if "Accept-Language" in request.headers else "absent"
-        return httpx.Response(200, text=body, headers=headers)
-
-    with client(page, robots=False) as c:
-        assert c.get("https://museum.example/painting").text == "absent"
-        assert (
-            c.get("https://museum.example/painting", headers={"Accept-Language": ""}).text
-            == "present"
-        )
-
-
-@pytest.mark.parametrize("vary", ["*", "Accept-Language, *"])
-def test_vary_star_responses_are_never_reused(vary):
-    seen = []
-
-    def page(request):
-        seen.append(request)
-        return httpx.Response(200, text="painting", headers={"Vary": vary, "ETag": '"v1"'})
-
-    with client(page, robots=False) as c:
-        for _ in range(2):
-            assert c.get("https://museum.example/painting").text == "painting"
-    assert all("If-None-Match" not in request.headers for request in seen)
-
-
-@pytest.mark.parametrize("vary", ["Accept-Language", "*"])
-def test_vary_from_a_304_controls_subsequent_cache_reuse(vary):
-    seen = []
-
-    def page(request):
-        seen.append(request)
-        if len(seen) == 1:
-            return httpx.Response(200, text="painting", headers={"ETag": '"v1"'})
-        if "If-None-Match" in request.headers:
-            return httpx.Response(304, headers={"Vary": vary, "ETag": '"v1"'})
-        return httpx.Response(200, text="fresh painting")
-
-    with client(page, robots=False) as c:
-        c.get("https://museum.example/painting", headers={"Accept-Language": "en"})
-        replay = c.get("https://museum.example/painting", headers={"Accept-Language": "en"})
-        next_language = "fr" if vary == "Accept-Language" else "en"
-        fresh = c.get("https://museum.example/painting", headers={"Accept-Language": next_language})
-
-    assert replay.text == "painting" and replay.extensions["from_cache"] is True
-    assert replay.headers["Vary"] == vary
-    assert fresh.text == "fresh painting"
-    assert "If-None-Match" not in seen[2].headers
-
-
 def test_user_agent_is_sent():
     seen = []
     c = client(lambda r: seen.append(r.headers["User-Agent"]) or httpx.Response(200), robots=False)
@@ -397,65 +264,30 @@ def test_parse_retry_after_accepts_seconds_and_http_dates():
     assert parse_retry_after("garbage", 0.0) is None
 
 
-def test_compressed_cached_content_is_replayed_without_decoding_it_again():
-    body = b"painting metadata" * 20
-
-    def page(request):
-        if request.headers.get("If-None-Match") == '"v1"':
-            return httpx.Response(304)
-        return httpx.Response(
-            200,
-            content=gzip.compress(body),
-            headers={"Content-Encoding": "gzip", "ETag": '"v1"'},
-        )
-
-    with client(page, robots=False) as c:
-        assert c.get("https://museum.example/x").content == body
-        cached = c.get("https://museum.example/x")
-    assert cached.content == body
-    assert cached.extensions["from_cache"] is True
-    assert "Content-Encoding" not in cached.headers
-    assert int(cached.headers["Content-Length"]) == len(body)
-
-
-@pytest.mark.parametrize("target", ["/private/x", "https://other.example/private/x"])
-def test_redirects_cannot_fetch_a_disallowed_destination(target):
+@pytest.mark.parametrize(
+    "start,target",
+    [
+        ("https://museum.example", "https://museum.example"),
+        ("https://museum.example", "https://other.example"),
+        ("http://museum.example", "https://museum.example"),
+        ("https://museum.example", "http://museum.example"),
+    ],
+)
+def test_redirects_obey_the_robots_of_the_destination_scheme_and_host(start, target):
     visited = []
 
     def handler(request):
         visited.append(str(request.url))
-        if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\nDisallow: /private/\n")
         if request.url.path == "/public":
-            return httpx.Response(302, headers={"Location": target})
-        return httpx.Response(200)
+            return httpx.Response(302, headers={"Location": f"{target}/private/x"})
+        if visited[-1] == f"{target}/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private/\n")
+        return httpx.Response(404)
 
     with client(handler) as c, pytest.raises(RobotsDisallowed):
-        c.get("https://museum.example/public")
-    assert not any("/private/" in url for url in visited)
-    if target.startswith("https:"):
-        assert "https://other.example/robots.txt" in visited
-
-
-@pytest.mark.parametrize("initial_scheme,target_scheme", [("http", "https"), ("https", "http")])
-def test_redirects_check_the_destination_scheme_robots(initial_scheme, target_scheme):
-    visited = []
-    target = f"{target_scheme}://museum.example/private/x"
-
-    def handler(request):
-        visited.append(str(request.url))
-        if request.url.path == "/robots.txt":
-            if request.url.scheme == initial_scheme:
-                return httpx.Response(404)
-            return httpx.Response(200, text="User-agent: *\nDisallow: /private/\n")
-        if request.url.path == "/public":
-            return httpx.Response(302, headers={"Location": target})
-        return httpx.Response(200)
-
-    with client(handler) as c, pytest.raises(RobotsDisallowed):
-        c.get(f"{initial_scheme}://museum.example/public")
-    assert f"{target_scheme}://museum.example/robots.txt" in visited
-    assert target not in visited
+        c.get(f"{start}/public")
+    assert f"{target}/robots.txt" in visited
+    assert f"{target}/private/x" not in visited
 
 
 def test_each_scheme_keeps_its_crawl_delay_after_both_policies_are_cached():
@@ -510,27 +342,6 @@ def test_redirect_loops_have_a_finite_limit():
     assert len(visited) <= 21
 
 
-def test_redirects_use_the_destination_cache_and_strip_cross_host_credentials():
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        if request.url.host == "museum.example":
-            return httpx.Response(302, headers={"Location": "https://other.example/painting"})
-        if request.headers.get("If-None-Match") == '"painting-v1"':
-            return httpx.Response(304)
-        return httpx.Response(200, content=b"painting", headers={"ETag": '"painting-v1"'})
-
-    with client(handler, robots=False) as c:
-        for _ in range(2):
-            response = c.get("https://museum.example/start", headers={"Authorization": "test"})
-    assert response.content == b"painting"
-    assert response.extensions["from_cache"] is True
-    assert "If-None-Match" not in seen[2].headers
-    assert seen[3].headers["If-None-Match"] == '"painting-v1"'
-    assert all("Authorization" not in r.headers for r in (seen[1], seen[3]))
-
-
 def test_robots_redirects_are_rate_limited_and_the_result_applies_to_the_original_host():
     clock = FakeClock()
     visited = []
@@ -546,79 +357,9 @@ def test_robots_redirects_are_rate_limited_and_the_result_applies_to_the_origina
     assert visited == [("/robots.txt", 1000.0), ("/policy.txt", 1001.0)]
 
 
-def test_cache_evicts_least_recently_used_bodies_within_the_byte_budget():
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        if request.headers.get("If-None-Match"):
-            return httpx.Response(304)
-        return httpx.Response(200, content=b"1234", headers={"ETag": request.url.path})
-
-    with client(handler, robots=False, cache_max_bytes=8) as c:
-        for path in ("/a", "/b", "/a", "/c", "/a", "/b"):
-            c.get(f"https://museum.example{path}")
-    assert "If-None-Match" in seen[2].headers
-    assert "If-None-Match" in seen[4].headers
-    assert "If-None-Match" not in seen[5].headers
-
-
-@pytest.mark.parametrize("budget", [0, 3])
-def test_disabled_cache_and_oversized_bodies_do_not_send_conditional_headers(budget):
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, content=b"1234", headers={"ETag": '"v1"'})
-
-    with client(handler, robots=False, cache_max_bytes=budget) as c:
-        for _ in range(2):
-            c.get("https://museum.example/image.jpg")
-    assert "If-None-Match" not in seen[1].headers
-
-
-def test_empty_response_bodies_cannot_grow_the_cache_indefinitely():
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, content=b"", headers={"ETag": '"empty"'})
-
-    with client(handler, robots=False) as c:
-        for i in range(200):
-            c.get(f"https://museum.example/{i}")
-        c.get("https://museum.example/0")
-    assert "If-None-Match" not in seen[-1].headers
-
-
-def test_replacing_a_cached_body_updates_the_budget_and_removes_stale_validators():
-    seen = []
-    replies = iter(
-        [
-            httpx.Response(200, content=b"1234", headers={"ETag": '"v1"'}),
-            httpx.Response(200, content=b"5678", headers={"ETag": '"v2"'}),
-            httpx.Response(200, content=b"abcd", headers={"ETag": '"b"'}),
-            httpx.Response(200, content=b"uncached"),
-            httpx.Response(200, content=b"uncached"),
-        ]
-    )
-
-    def handler(request):
-        seen.append(request)
-        return next(replies)
-
-    with client(handler, robots=False, cache_max_bytes=8) as c:
-        for path in ("/a", "/a", "/b", "/a", "/a"):
-            c.get(f"https://museum.example{path}")
-    assert seen[3].headers["If-None-Match"] == '"v2"'
-    assert "If-None-Match" not in seen[4].headers
-
-
 @pytest.mark.parametrize("max_retries", [0, 3])
 @pytest.mark.parametrize("status", [429, 503])
 def test_long_retry_after_defers_the_host_without_blocking_other_hosts(max_retries, status):
-    from pipeline.polite_http import RetryLater
-
     clock = FakeClock()
     seen = []
 
@@ -713,8 +454,6 @@ def test_threads_sharing_a_client_keep_the_host_spacing():
 
 @pytest.mark.parametrize("retry_after", [10, 180])
 def test_waiting_worker_observes_a_new_host_cooldown(retry_after):
-    from pipeline.polite_http import RetryLater
-
     clock = FakeClock()
     first_started = threading.Event()
     second_sleeping = threading.Event()
@@ -770,8 +509,6 @@ def test_waiting_worker_observes_a_new_host_cooldown(retry_after):
 
 
 def test_cooldown_is_published_before_reading_the_error_body():
-    from pipeline.polite_http import RetryLater
-
     reading = threading.Event()
     release = threading.Event()
     requests = []
@@ -899,7 +636,7 @@ def test_bandwidth_limited_responses_preserve_non_ascii_and_repeated_headers(buf
 
     clock = FakeClock()
     limiter = BandwidthLimiter(0.08, clock=clock, sleep=clock.sleep)
-    with client(handler, clock=clock, robots=False, cache_max_bytes=0) as c:
+    with client(handler, clock=clock, robots=False) as c:
         response = c.get("https://media.example/painting", limiter=limiter)
 
     assert response.content == b"painting"

@@ -76,7 +76,7 @@ def build(
                 else:
                     cache = dumps / "met" / "objects"
                     with PoliteClient(
-                        user_agent=user_agent, per_host_rps=1, robots=False, cache_max_bytes=0
+                        user_agent=user_agent, per_host_rps=1, robots=False
                     ) as client:
                         hydrate = met.MetHydrator(cache, client, retry_denied=retry_met_denied)
                         yield from measured(

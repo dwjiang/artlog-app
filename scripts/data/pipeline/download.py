@@ -356,7 +356,6 @@ def default_client_factory(settings: Settings, rates: dict[str, float]) -> Clien
             user_agent=settings.user_agent,
             per_host_rps=rates[source],
             robots=False,
-            cache_max_bytes=0,
             timeout=60,
         )
 

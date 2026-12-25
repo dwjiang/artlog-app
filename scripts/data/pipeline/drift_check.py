@@ -194,9 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("calibration URLs must be unique and nonempty")
     hashes = json.loads(args.hashes.read_text())
     reference = json.loads(args.reference.read_text())
-    with PoliteClient(
-        user_agent=settings.user_agent, per_host_rps=8.0, robots=False, cache_max_bytes=0
-    ) as client:
+    with PoliteClient(user_agent=settings.user_agent, per_host_rps=8.0, robots=False) as client:
         paths = fetch_calibration_images(
             urls, args.cache or settings.scratch_dir / "calibration", hashes, client
         )
