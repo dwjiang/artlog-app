@@ -18,7 +18,7 @@ export function useVisitSharing(visitLocalId: string, saveLocalIds: string[], in
       initialAudience,
       saveLocalIds: () => input.saveLocalIds,
       transport: (() => {
-        const transport = createVisitSharingTransport(process.env.EXPO_PUBLIC_CONVEX_URL!);
+        const transport = createVisitSharingTransport();
         return {
           ...transport,
           publish: (...[selection, context]: Parameters<typeof transport.publish>) =>

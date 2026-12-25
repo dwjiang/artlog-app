@@ -4,6 +4,7 @@ import { getFunctionName } from "convex/server";
 import { Alert, AppState, Dimensions } from "react-native";
 
 import { db } from "@/db/client";
+import { saveArtworkSession } from "@/db/repos/artwork-album";
 import { enqueuePendingScan, getPendingScan, pendingScansQuery } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
 import * as visits from "@/db/repos/visits";
@@ -1336,24 +1337,31 @@ it("enters details by hand after rejecting a match", async () => {
   expect(screen.queryByLabelText("Title")).toBeNull();
 });
 
+/** The capture is in the collection, with its photo filed as a label. */
+function fileCaptureAsLabel() {
+  saveArtworkSession(
+    "label-work",
+    { localId: "label-work", title: "", artist: "", savedAt: 1 },
+    [{ localId: "capture-1", savedLocalId: "label-work", path: "photos/c1.jpg", kind: "label", capturedAt: 1 }],
+    undefined,
+    "device:test-installation",
+  );
+}
+
 it("opens a label-only capture on its label until the owner confirms what it read", async () => {
-  updatePhotoSession("device:test-installation", "photos/c1.jpg", { primaryKind: "label" });
-  try {
-    results.set("scans:get", missScan);
-    const view = await render(result());
-    await waitFor(() =>
-      expect(mockReplace).toHaveBeenCalledWith({ pathname: "/label/[scanId]", params: { scanId: SCAN_ID } }),
-    );
-    mockReplace.mockClear();
-    results.set("scans:get", confirmedFromLabel);
-    await view.rerender(result("other-scan"));
-    await view.rerender(result());
-    expect(await screen.findByText("From the label")).toBeOnTheScreen();
-    expect(mockReplace).not.toHaveBeenCalled();
-    expect(screen.queryByText(SHARING_NOTICE)).toBeNull();
-  } finally {
-    updatePhotoSession("device:test-installation", "photos/c1.jpg", { primaryKind: undefined });
-  }
+  fileCaptureAsLabel();
+  results.set("scans:get", missScan);
+  const view = await render(result());
+  await waitFor(() =>
+    expect(mockReplace).toHaveBeenCalledWith({ pathname: "/label/[scanId]", params: { scanId: SCAN_ID } }),
+  );
+  mockReplace.mockClear();
+  results.set("scans:get", confirmedFromLabel);
+  await view.rerender(result("other-scan"));
+  await view.rerender(result());
+  expect(await screen.findByText("From the label")).toBeOnTheScreen();
+  expect(mockReplace).not.toHaveBeenCalled();
+  expect(screen.queryByText(SHARING_NOTICE)).toBeNull();
 });
 
 const { probability: _probability, ...linkedLilies } = lilies;
@@ -1398,13 +1406,9 @@ it("names the catalogue work picked from the label as a match and saves it as th
 });
 
 it("stops sending a label-only capture back to its label once the owner picks its work", async () => {
-  updatePhotoSession("device:test-installation", "photos/c1.jpg", { primaryKind: "label" });
-  try {
-    results.set("scans:get", linkedFromLabel);
-    await render(result());
-    expect(await screen.findByLabelText("Match, from the label")).toBeOnTheScreen();
-    expect(mockReplace).not.toHaveBeenCalled();
-  } finally {
-    updatePhotoSession("device:test-installation", "photos/c1.jpg", { primaryKind: undefined });
-  }
+  fileCaptureAsLabel();
+  results.set("scans:get", linkedFromLabel);
+  await render(result());
+  expect(await screen.findByLabelText("Match, from the label")).toBeOnTheScreen();
+  expect(mockReplace).not.toHaveBeenCalled();
 });

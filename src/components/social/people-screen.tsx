@@ -14,13 +14,13 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { pageStatus } from "@/lib/social/cursor-pages";
-import { matchesPerson, peopleSearch } from "@/lib/social/presentation";
+import { matchesPerson } from "@/lib/social/presentation";
 import type { BrowsedProfile, PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
 import { useSuggestions } from "@/lib/social/use-suggestions";
-import { LIMITS } from "@/shared/journal/limits";
+import { LIMITS, peopleSearch } from "@/shared/journal/limits";
 
 import { api } from "../../../convex/_generated/api";
 import { FriendsInvitation } from "./friends-invitation";

@@ -670,21 +670,17 @@ it("stops confirming a scan when saving a venue-only capture without its venue",
   });
 });
 
-it("keeps label-first captures classified as identification material after saving", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    primaryKind: "label",
-  });
+it("keeps captures filed as a label classified as identification material after saving again", async () => {
+  await saveResult({ capture, draft: draftFromCandidate() });
+  editArtworkPhoto(capture.localId, { kind: "label" });
   const result = await saveResult({ capture, draft: draftFromCandidate() });
   expect(selectArtworkPhotos(result.localId).all()[0].kind).toBe("label");
   expect(isLabelCapture(capture)).toBe(true);
 });
 
 it("preserves label classification when a deleted label photo is saved again", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    primaryKind: "label",
-  });
   await saveResult({ capture, draft: draftFromCandidate() });
-  editArtworkPhoto(capture.localId, { deletedAt: 2000 });
+  editArtworkPhoto(capture.localId, { kind: "label", deletedAt: 2000 });
   const restored = await saveResult({ capture, draft: draftFromCandidate() });
   expect(selectArtworkPhotos(restored.localId).all()[0]).toMatchObject({
     path: capture.photoPath,

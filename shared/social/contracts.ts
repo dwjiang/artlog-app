@@ -1,6 +1,6 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
-import { isCountry, isRevision, isUuid, LIMITS, normalizeSearch } from "../journal/limits";
+import { isCountry, isRevision, isUuid, LIMITS, peopleSearch } from "../journal/limits";
 import { WALL_FRAMES } from "../wall/frames";
 import { avatarId, isAvatarId } from "./avatars";
 import { isAllowedIdentity } from "./offensive-text";
@@ -304,15 +304,8 @@ export function validateProfile(input: { username?: string; name: string; bio?: 
   return { name, bio };
 }
 export function validateSearch(query: string): string {
-  const normalized = normalizeSearch(query);
-  if (
-    query.length > LIMITS.searchMax
-    || !normalized
-    || normalized.length > LIMITS.searchMax
-    || normalized.split(" ").length > 16
-  ) {
-    throw new ConvexError({ code: "invalid_profile" });
-  }
+  const normalized = peopleSearch(query);
+  if (!normalized) throw new ConvexError({ code: "invalid_profile" });
   return normalized;
 }
 export function validateGeography(input: { city?: string; country?: string }): void {

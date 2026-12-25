@@ -1,7 +1,7 @@
 import { waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
-import { clearPhotoDraft, updatePhotoSession } from "@/lib/capture/photo-draft";
+import { saveArtworkSession } from "@/db/repos/artwork-album";
 import { handOffLabelRejection } from "@/lib/result/feedback";
 import { contributionPayload } from "@/shared/attestation/attested-payloads";
 
@@ -330,19 +330,28 @@ it.each([
 });
 
 it("rejects label-only captures before their pixels or fingerprints leave the phone", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    primaryKind: "label",
-  });
-  try {
-    await expect(contributeLabel({ scanId, capture, state: formStateFromFlow(flow) })).rejects.toThrow(
-      "An artwork photo is required",
-    );
-    expect(mockResize).not.toHaveBeenCalled();
-    expect(mockUpload).not.toHaveBeenCalled();
-    expect(mockAction).not.toHaveBeenCalled();
-  } finally {
-    clearPhotoDraft(capture.owner, capture.photoPath);
-  }
+  const labelOnly = { ...capture, localId: "label-capture" };
+  saveArtworkSession(
+    "label-work",
+    { localId: "label-work", title: "", artist: "", savedAt: 1 },
+    [
+      {
+        localId: labelOnly.localId,
+        savedLocalId: "label-work",
+        path: labelOnly.photoPath,
+        kind: "label",
+        capturedAt: 1,
+      },
+    ],
+    undefined,
+    labelOnly.owner,
+  );
+  await expect(contributeLabel({ scanId, capture: labelOnly, state: formStateFromFlow(flow) })).rejects.toThrow(
+    "An artwork photo is required",
+  );
+  expect(mockResize).not.toHaveBeenCalled();
+  expect(mockUpload).not.toHaveBeenCalled();
+  expect(mockAction).not.toHaveBeenCalled();
 });
 
 it("words every contribution outcome", () => {

@@ -46,7 +46,6 @@ jest.mock("@/lib/social/use-suggestions", () => ({
   useSuggestions: () => ({
     ...mockSuggestions,
     loading: false,
-    error: undefined,
     refresh: mockRefresh,
     dismiss: mockDismissSuggestion,
   }),
@@ -139,7 +138,6 @@ beforeEach(() => {
     profileId: "viewer" as never,
     status: "ready",
     offline: false,
-    accountReady: true,
     prefetch: { public: false, profile: false },
     error: undefined,
     refresh: mockRefresh,

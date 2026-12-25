@@ -40,7 +40,6 @@ jest.mock("@/lib/queue/queue", () => ({
 }));
 jest.mock("@/lib/queue/use-queue", () => ({
   useQueue: () => ({
-    pending: mockItems.filter((row) => row.status !== "failed").length,
     items: mockItems,
     loading: mockLoading,
     error: mockError,

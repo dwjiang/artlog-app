@@ -910,7 +910,6 @@ export type VenueView = {
   visit?: CurrentVisit;
   /** Where Start visit applies while no visit is open. */
   ready?: VisitReady;
-  visitId?: VenueContext["visitId"];
   options: VenueOption[];
   /** The last location fix, for searches that should look near the phone. */
   fix?: Fix;
@@ -935,7 +934,6 @@ export function useVenue(controller: VenueController = venueController): VenueVi
     venue: snapshot.venue,
     visit: snapshot.visit,
     ready: visitReady(snapshot),
-    visitId: venueContext(snapshot).visitId,
     options: snapshot.options,
     fix: snapshot.fix,
     failure: snapshot.error,

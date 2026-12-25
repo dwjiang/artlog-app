@@ -31,7 +31,6 @@ export type CaptureVisitChoice =
   | { kind: "venue"; venueId: Id<"museums"> };
 export type PhotoSessionDraft = {
   photos: DraftPhoto[];
-  primaryKind?: PhotoKind;
   visit?: CaptureVisitChoice;
   saveInput?: SaveResultInput;
 };
@@ -120,9 +119,6 @@ export function clearPhotoDraft(owner: string, draftId: string) {
     .run();
 }
 
-export function isLabelCapture(capture: { localId: string; owner: string; photoPath: string }) {
-  return (
-    readPhotoSession(capture.owner, capture.photoPath).primaryKind === "label"
-    || findCapturePhoto(capture.localId, capture.owner)?.kind === "label"
-  );
+export function isLabelCapture(capture: { localId: string; owner: string }) {
+  return findCapturePhoto(capture.localId, capture.owner)?.kind === "label";
 }

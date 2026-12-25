@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 
 import { captureOwner, subscribeOwnerChange } from "@/lib/account/owner-store";
+import { convexHttpClient } from "@/lib/convex-http-client";
 import { convexErrorCode, isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 
 import { api } from "../../../convex/_generated/api";
-import { relationshipClient } from "./relationship-client";
 import type { PublicProfile } from "./types";
 import type { SocialSession } from "./use-social-session";
 
@@ -56,7 +56,7 @@ export function useBlock(session: SocialSession) {
     const current = () => owner.isOwnerCurrent() && !controller.signal.aborted;
     setPending(person.profileId);
     try {
-      const client = relationshipClient(session.token, controller.signal);
+      const client = convexHttpClient(session.token, controller.signal);
       const input = { profileId: person.profileId, scope: session.scope };
       if (change.action === "unblock") {
         await client.mutation(

@@ -1,13 +1,7 @@
+import { haversineMeters } from "@/shared/haversine";
+
 import type { Id } from "../../../convex/_generated/dataModel";
-import {
-  boundingBox,
-  formatDistance,
-  haversineMeters,
-  pickVenue,
-  rankCandidates,
-  type VenueCandidate,
-  type VenueRow,
-} from "./resolve";
+import { boundingBox, formatDistance, pickVenue, rankCandidates, type VenueCandidate, type VenueRow } from "./resolve";
 
 const met = { lat: 40.779444444, lng: -73.963333333 };
 

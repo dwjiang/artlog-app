@@ -162,7 +162,6 @@ beforeEach(() => {
     token: "token-a",
     profileId: "profile-a" as never,
     offline: false,
-    accountReady: true,
     prefetch: { public: false, profile: false },
     refresh: jest.fn(),
     error: undefined,
@@ -633,7 +632,6 @@ it("asks for both feeds while the session loads and shows them only once it is r
     status: "loading",
     scope: undefined,
     profileId: undefined,
-    accountReady: false,
     prefetch: { public: true, profile: true },
   };
   await renderHome();
@@ -657,7 +655,6 @@ it("keeps a profile_required failure of an early Friends feed off screen and unr
     status: "loading",
     scope: undefined,
     profileId: undefined,
-    accountReady: false,
     prefetch: { public: true, profile: true },
   };
   await renderHome();

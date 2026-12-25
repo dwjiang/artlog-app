@@ -30,7 +30,6 @@ const session: SocialSession = {
   profileId: "viewer" as never,
   status: "ready",
   offline: false,
-  accountReady: true,
   prefetch: { public: false, profile: false },
   error: undefined,
   refresh: jest.fn(),

@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 
 import { captureOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
+import { convexHttpClient } from "@/lib/convex-http-client";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { api } from "../../../convex/_generated/api";
-import { relationshipClient } from "./relationship-client";
 import type { Suggestion } from "./types";
 import { useSocialQuery } from "./use-social-query";
 import type { SocialSession } from "./use-social-session";
@@ -66,7 +66,7 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
     settle(action === "dismiss" ? "dismissing" : "restoring");
     try {
       // Bind each write and its Undo/Retry to the initiating account, including after a reconnect.
-      await relationshipClient(token).mutation(api.suggestions[action], { profileId, scope }, { skipQueue: true });
+      await convexHttpClient(token).mutation(api.suggestions[action], { profileId, scope }, { skipQueue: true });
       if (!owner.isOwnerCurrent()) return;
       if (action === "restore") {
         settle();
@@ -95,7 +95,6 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
     hiddenProfileIds,
     fewFriends: query.data !== undefined && query.data.friendCount < FEW_FRIENDS,
     loading: query.loading || (withheld && !needed),
-    error: query.error,
     refresh: query.refresh,
     dismiss: (person: Suggestion) => void change(person, "dismiss"),
   };

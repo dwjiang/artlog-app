@@ -222,7 +222,7 @@ export async function saveResult(
       localId: captured ? randomUUID() : capture.localId,
       savedLocalId: localId,
       path: capture.photoPath,
-      kind: session.primaryKind ?? captured?.kind ?? "full",
+      kind: captured?.kind ?? "full",
       capturedAt: capture.capturedAt,
       visitLocalId: visit?.localId,
     });

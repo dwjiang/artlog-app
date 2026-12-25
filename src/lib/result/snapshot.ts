@@ -1,8 +1,7 @@
 import type { SnapshotFields } from "@/shared/journal/contracts";
 import { LIMITS } from "@/shared/journal/limits";
 
-import type { ConfirmedFields } from "../../../convex/lib/validators";
-import type { ResultCandidate, ResultViewState } from "./state";
+import type { ResultViewState } from "./state";
 
 export const SNAPSHOT_FIELDS = ["title", "artist", "date", "medium", "institution"] as const;
 export type SnapshotField = (typeof SNAPSHOT_FIELDS)[number];
@@ -10,23 +9,13 @@ export type SnapshotField = (typeof SNAPSHOT_FIELDS)[number];
 export type SnapshotDraft = Record<SnapshotField, string>;
 export type Suggestion = { title: string; artist: string };
 
-export function draftFromCandidate(candidate?: Pick<ResultCandidate, SnapshotField>): SnapshotDraft {
+export function draftFromCandidate(candidate?: Partial<SnapshotDraft>): SnapshotDraft {
   return {
     title: candidate?.title ?? "",
     artist: candidate?.artist ?? "",
     date: candidate?.date ?? "",
     medium: candidate?.medium ?? "",
     institution: candidate?.institution ?? "",
-  };
-}
-
-export function draftFromConfirmed(fields: ConfirmedFields): SnapshotDraft {
-  return {
-    title: fields.title,
-    artist: fields.artist ?? "",
-    date: fields.date ?? "",
-    medium: fields.medium ?? "",
-    institution: "",
   };
 }
 

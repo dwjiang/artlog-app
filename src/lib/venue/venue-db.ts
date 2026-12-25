@@ -7,6 +7,7 @@ import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
 import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 import { bundledVenueAsset } from "@/lib/venue-asset";
+import { haversineMeters } from "@/shared/haversine";
 import { normalizeVenueName } from "@/shared/venue-name";
 
 import type { api } from "../../../convex/_generated/api";
@@ -14,7 +15,6 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import {
   boundingBox,
   CHOOSE_RADIUS_M,
-  haversineMeters,
   pickVenue,
   rankCandidates,
   type Coordinate,

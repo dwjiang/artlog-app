@@ -10,21 +10,18 @@ import { startPendingShareFlusher } from "@/lib/label/share-saved-label";
 import { startQueueFlusher } from "./queue";
 
 export type QueueState = {
-  pending: number;
   items: RecentScan[];
   loading: boolean;
   error?: Error;
 };
 
-/** Pending counts unfinished requests; items keep every unsaved capture available to resume. */
+/** Items keep every unsaved capture available to resume. */
 export function useQueue(): QueueState {
   const owner = useLocalOwner();
   const { data: rows, updatedAt, error } = useLiveQuery(pendingScansQuery(owner), [owner]);
   useReportError(error, "queue.load");
-  const data = rows.filter((row) => row.owner === owner);
   return {
-    pending: data.filter((row) => row.status === "queued" || row.status === "identifying").length,
-    items: data,
+    items: rows.filter((row) => row.owner === owner),
     loading: !updatedAt && !error,
     error,
   };

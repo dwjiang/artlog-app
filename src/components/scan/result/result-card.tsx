@@ -14,13 +14,7 @@ import { ThemedText } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import type { SaveResultInput } from "@/lib/result/save";
-import {
-  canSave,
-  draftChanged,
-  draftFromCandidate,
-  draftFromConfirmed,
-  type SnapshotDraft,
-} from "@/lib/result/snapshot";
+import { canSave, draftChanged, draftFromCandidate, type SnapshotDraft } from "@/lib/result/snapshot";
 import type { ResultCandidate, ResultViewState } from "@/lib/result/state";
 import { useSavedCopy } from "@/lib/result/use-saved-copy";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
@@ -87,9 +81,7 @@ export function ResultCard({
   saveNotice,
   onViewSaved,
 }: ResultCardProps) {
-  const [baseline] = useState(() =>
-    view.confirmed ? draftFromConfirmed(view.confirmed.fields) : draftFromCandidate(view.primary),
-  );
+  const [baseline] = useState(() => draftFromCandidate(view.confirmed?.fields ?? view.primary));
   const { draft, formProps, readDraft } = useFieldsForm(baseline, (next) =>
     onDraftChange(draftChanged(next, baseline)),
   );

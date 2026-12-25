@@ -52,7 +52,6 @@ export function useSocialSession() {
     status,
     error: account.error,
     offline,
-    accountReady,
     prefetch: { public: checking, profile: checking && likelyProfile },
     refresh: account.refresh,
   };

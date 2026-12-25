@@ -1,4 +1,5 @@
 import type { MeasurementUnits } from "@/lib/settings/measurement-units";
+import { haversineMeters } from "@/shared/haversine";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 
@@ -6,7 +7,6 @@ import type { Id } from "../../../convex/_generated/dataModel";
 export const AUTO_RADIUS_M = 150;
 /** Rows within this distance compete for the "Looks like you're at…" sheet. */
 export const CHOOSE_RADIUS_M = 400;
-const EARTH_RADIUS_M = 6_371_000;
 
 export type Coordinate = { lat: number; lng: number };
 
@@ -31,14 +31,6 @@ export type VenueResolution =
   | { kind: "auto"; venue: VenueCandidate; options: VenueCandidate[] }
   | { kind: "choose"; options: VenueCandidate[] }
   | { kind: "none" };
-
-export function haversineMeters(a: Coordinate, b: Coordinate): number {
-  const rad = Math.PI / 180;
-  const h =
-    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2
-    + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(Math.min(1, h)));
-}
 
 export type BoundingBox = {
   minLat: number;

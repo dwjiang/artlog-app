@@ -104,7 +104,6 @@ beforeEach(() => {
     profileId: "me" as never,
     token: "token",
     status: "ready",
-    accountReady: true,
     prefetch: { public: false, profile: false },
     offline: false,
     error: undefined,

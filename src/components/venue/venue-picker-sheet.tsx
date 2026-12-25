@@ -54,7 +54,7 @@ function nearbyEmptyTitle({ status, failure }: Pick<VenueView, "status" | "failu
 /**
  * One sheet for the venue pill, the open visit's Change Museum, Start visit and the location prompt. `mode=change` offers
  * to keep the open visit rather than leave the museum; a museum chosen from the prompt (`mode=choose`) or after Start
- * visit (`mode=start`) starts a visit there, ending one paused elsewhere. Only the prompt takes a swipe away as "Not here".
+ * visit (`mode=start`) starts a visit there, ending one paused elsewhere. Only the prompt counts a swipe as a decline.
  */
 export function VenuePickerSheet() {
   const router = useRouter();

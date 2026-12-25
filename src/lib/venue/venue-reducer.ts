@@ -75,7 +75,7 @@ export type VenueState = {
   prompt: number;
   /** For the rest of its day, a fix that lists this museum resolves to it instead of asking again, until a visit elsewhere takes over. */
   picked?: VenuePick;
-  /** When "Not here" lapses for each option key it was tapped over: the phone's next midnight. */
+  /** When each declined option may be offered again, by option key: the phone's next midnight. */
   notHere: Record<string, number>;
   /** The museum and day a visit was ended there; location alone starts no new visit at that museum until the next day. */
   ended?: { venueId: Id<"museums"> } & MuseumDay;
@@ -202,7 +202,7 @@ function isNotHere(state: VenueState, key: string, at: number): boolean {
   return (state.notHere[key] ?? 0) > at;
 }
 
-/** Any listed option under "Not here" means the person already turned this spot down. */
+/** Any declined option in the list means the person already turned this spot down. */
 function promptAllowed(state: VenueState, options: VenueOption[], at: number): boolean {
   return options.length > 0 && options.every((option) => !isNotHere(state, venueOptionKey(option), at));
 }
@@ -353,7 +353,7 @@ export function venueReducer(state: VenueState, event: VenueEvent): VenueState {
       };
     }
     case "dismissed": {
-      // "Not here" rejects the listed options and the resolved venue; its visit pauses and stays open for its museum day.
+      // Declining rejects the listed options and the resolved venue; its visit pauses and stays open for its museum day.
       const keys = new Set(state.options.map(venueOptionKey));
       if (state.venue) keys.add(state.venue.venueId);
       const notHere = Object.fromEntries([

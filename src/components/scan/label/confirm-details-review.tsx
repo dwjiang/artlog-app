@@ -13,7 +13,7 @@ import { isLabelCapture } from "@/lib/capture/photo-draft";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { LABEL_FIELD_NAMES, toConfirmedFields } from "@/lib/label/fields";
 import { useMatchPreview } from "@/lib/result/match-preview";
-import { canSave, draftFromConfirmed } from "@/lib/result/snapshot";
+import { canSave, draftFromCandidate } from "@/lib/result/snapshot";
 import { useConfirmDetails } from "@/lib/result/use-confirm-details";
 import { useCorpusMatches } from "@/lib/result/use-corpus-matches";
 import { useSaveResult } from "@/lib/result/use-save-result";
@@ -37,7 +37,7 @@ export function ConfirmDetailsReview({ scanId, sourceKind, capture, ...formProps
   const corpus = useCorpusMatches(scanId, formProps.form);
   const local = useSaveResult();
   const fields = toConfirmedFields(formProps.form);
-  const draft = fields && draftFromConfirmed(fields);
+  const draft = fields && draftFromCandidate(fields);
   const fallback = confirmation.offline || confirmation.unavailable;
   // Edits count from the details as the screen opened with them.
   const [opened] = useState(formProps.form);

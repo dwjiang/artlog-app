@@ -15,7 +15,7 @@ function createSession() {
   let token: string | null = null;
   const repository = createWallRepository({
     transport: (() => {
-      const transport = createWallTransport(process.env.EXPO_PUBLIC_CONVEX_URL!);
+      const transport = createWallTransport();
       return {
         ...transport,
         setLayout: async (...args: Parameters<typeof transport.setLayout>) => {
