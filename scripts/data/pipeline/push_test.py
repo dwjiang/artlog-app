@@ -15,6 +15,7 @@ from pipeline.push import (
     run,
     sample_indices,
     select_objects,
+    verify_sample,
 )
 from pipeline.sources.fetch import write_json
 
@@ -451,6 +452,28 @@ def test_readback_samples_each_source_and_does_not_repeat_on_resume(merged_corpu
         verify_fraction=1,
     )
     assert full["readback"]["stages"]["vectors"]["checked"] == len(corpus.rows["vectors"])
+
+
+def test_readback_accepts_only_the_title_convex_keeps_over_an_item_id(merged_corpus):
+    directory = merged_corpus()
+    path = directory / "artworks.jsonl"
+    path.write_text(path.read_text().replace("Painting 0", "Q100055151"))
+    stats = json.loads((directory / "stats.json").read_text())
+    stats["files"]["artworks.jsonl"] = file_hash(path)
+    write_json(directory / "stats.json", stats)
+    corpus = Corpus(directory)
+    writer = Writer()
+    push(directory, writer)
+    stored = writer.values["artworks"]
+    named, retitled = ('{"key": "art:1"}', '{"key": "art:0"}')
+    stored[retitled] = {**stored[retitled], "title": "Retrato"}
+    assert verify_sample(corpus, writer, 1)["matches"]
+
+    stored[retitled] = {**stored[retitled], "artist": "Someone else"}
+    stored[named] = {**stored[named], "title": "Retrato"}
+    report = verify_sample(corpus, writer, 1)
+    assert not report["matches"]
+    assert report["stages"]["artworks"]["mismatches"] == [{"key": "art:0"}, {"key": "art:1"}]
 
 
 @pytest.mark.parametrize("stage", STAGES)

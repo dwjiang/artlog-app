@@ -67,7 +67,8 @@ data, weaken assertions, raise spending limits, or retrain a calibrator to force
 success. Revoke temporary import credentials and delete their private files when
 the job and verification finish.
 
-After importing, rebuild museum picks and refresh search fields, artist covers,
-and popular tags as described in [production operations](production.md).
+After importing, replace titles that are item IDs, then rebuild museum picks and
+refresh search fields, artist covers, and popular tags as described in
+[production operations](production.md#derived-catalog-data).
 Regenerate the venue asset from the selected deployment and refresh affected
 [museum packages](museum-downloads.md).

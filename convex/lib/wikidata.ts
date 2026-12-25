@@ -9,6 +9,8 @@ const TIMEOUT_MS = 8000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_IDS = 50;
 
+/** Corpus packages can title a work Wikidata gave no label for by its item ID. */
+export const ITEM_ID_TITLE = /^Q\d+$/;
 export const PAINTING = "Q3305213";
 export const ARTIST_OCCUPATIONS = ["Q1028181", "Q483501", "Q3391743"];
 const INSTANCE_OF = "P31";
