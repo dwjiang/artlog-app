@@ -19,7 +19,8 @@ export class ArrivingGuide {
   heard = false;
   /** Why the last attempt to continue the download failed; unset while one is connected. */
   failure?: unknown;
-  private ended = false;
+  /** The download is over, finished or given up. */
+  ended = false;
   private chunks: Uint8Array[] = [];
   private measured?: { since: number; received: number };
   private waiting?: { from: ListeningFrom; start: () => void };

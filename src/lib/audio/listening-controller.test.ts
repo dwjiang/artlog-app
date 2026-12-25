@@ -1324,6 +1324,23 @@ describe("a guide that is still downloading", () => {
   });
 
   it.each([
+    ["once when the phone is online", true, false, 20, ["Narration download timed out"]],
+    ["not when the signal is lost", false, false, 20, []],
+    ["not again after the download gave up and reported it", true, true, 20, []],
+    ["not when the listener stops before it cost them the sound", true, false, 5, []],
+  ])("reports a server that went silent %s", async (_case, online, ended, seconds, reports) => {
+    jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: online, isInternetReachable: online });
+    const { guide, arriving } = arrivingAudio();
+    arriving.failure = new DownloadTimeoutError("idle", 300, 950);
+    if (ended) arriving.end();
+    const { controller } = await runDry(guide);
+    await jest.advanceTimersByTimeAsync(seconds * 1000);
+    controller.dispose();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(jest.mocked(reportError).mock.calls.map(([error]) => (error as Error).message)).toEqual(reports);
+  });
+
+  it.each([
     ["keeps the file saved from a guide that came whole", 100, 0],
     ["drops what had come of an unfinished one", 200, 1],
   ])("when the player fails, %s", async (_case, length, dropped) => {

@@ -234,8 +234,15 @@ export class ListeningController {
         this.update({ position: status.currentTime, duration: status.duration || this.state.duration });
         this.remember();
         this.fail("Audio stopped responding.");
-        // Sound that ran dry because the download failed is the download's to report.
-        if (arriving?.failure) return;
+        if (arriving?.failure) {
+          // Sound that ran dry because the download failed is the download's to report. While it still waits for a
+          // server that does not answer it has not, and a miss only matters once it has cost the listener the sound.
+          const { current } = this.state;
+          if (current && arriving.failure instanceof DownloadTimeoutError && !arriving.ended) {
+            reportPreparationError(arriving.failure, current.work.artworkId, "downloading");
+          }
+          return;
+        }
         void reportWhenOnline("Narration playback stalled", "narration.playback", {
           watchdog: "stall",
           source: arriving ? "arriving" : "live",
