@@ -26,6 +26,7 @@ jest.mock("convex/react", () => ({
 let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
 jest.mock("expo-router", () => ({
   router: { back: () => (mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: mockBack }) : mockBack()) },
+  useRouter: () => ({ dismissTo: jest.fn() }),
   usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
     mockGuard = { prevented, onPrevented };
     return () => {
@@ -86,6 +87,7 @@ beforeEach(() => {
   mockMine.mockReturnValue(profile);
   mockNetwork = { isConnected: true };
   mockAccountLoaded = true;
+  mockGuard = { prevented: false };
   switchOwner("account:a", "scope-a");
 });
 
@@ -106,6 +108,16 @@ it("keeps a profile draft and its pending save when startup sync restores the sa
   expect(screen.getByLabelText("Name")).toHaveDisplayValue("Alex Chen");
   expect(screen.getByLabelText("Bio")).toHaveTextContent("Art in the city.");
   await act(() => finish(profile));
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("opens offline below the sheet's title, with a Cancel that closes it", async () => {
+  mockNetwork = { isConnected: false };
+  await render(<EditProfileScreen />);
+  let around = screen.getByRole("header", { name: "You’re offline." }).parent;
+  while (around && around.type !== "RCTScrollView") around = around.parent;
+  expect(around?.props.contentInsetAdjustmentBehavior).toBe("automatic");
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 

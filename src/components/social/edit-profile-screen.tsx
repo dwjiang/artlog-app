@@ -26,7 +26,7 @@ import { socialErrorMessage } from "@/shared/social/errors";
 import { api } from "../../../convex/_generated/api";
 import { BioField, ProfileField, UsernameField } from "./profile-fields";
 import { ProfilePictureField } from "./profile-picture-field";
-import { SocialGate, SocialState } from "./social-state";
+import { SocialGate, SocialState, StateScreen } from "./social-state";
 
 export function EditProfileScreen() {
   const guest = !useLocalOwner().startsWith("account:");
@@ -43,26 +43,34 @@ function AccountProfileScreen() {
   if (mine.data !== undefined && mine.data !== loaded) setLoaded(mine.data);
   const profile = mine.data === undefined ? loaded : mine.data;
   if (needsToJoin(session.status) || (session.status !== "ready" && profile === undefined)) {
-    return <SocialGate session={session} />;
+    return (
+      <ProfileStateSheet>
+        <SocialGate session={session} />
+      </ProfileStateSheet>
+    );
   }
   if (profile === null) {
     return (
-      <SocialState
-        title="Profile unavailable."
-        detail="Your profile is no longer available for this account."
-        action="Back"
-        onAction={() => router.back()}
-      />
+      <ProfileStateSheet>
+        <SocialState
+          title="Profile unavailable."
+          detail="Your profile is no longer available for this account."
+          action="Back"
+          onAction={() => router.back()}
+        />
+      </ProfileStateSheet>
     );
   }
   if (!profile) {
     return (
-      <SocialState
-        title={mine.error ? "Couldn’t load your profile." : "Opening your profile…"}
-        loading={!mine.error}
-        action={mine.error ? "Try again" : undefined}
-        onAction={mine.refresh}
-      />
+      <ProfileStateSheet>
+        <SocialState
+          title={mine.error ? "Couldn’t load your profile." : "Opening your profile…"}
+          loading={!mine.error}
+          action={mine.error ? "Try again" : undefined}
+          onAction={mine.refresh}
+        />
+      </ProfileStateSheet>
     );
   }
   return <EditProfileForm profile={profile} scope={session.key} offline={session.offline} />;
@@ -219,6 +227,16 @@ function GuestProfileForm() {
         />
       </SettingsGroup>
     </ProfileFormSheet>
+  );
+}
+
+/** Edit profile's sheet while there is no form to show, closed by the same Cancel. */
+function ProfileStateSheet({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <CancelToolbar onPress={() => router.back()} />
+      <StateScreen>{children}</StateScreen>
+    </>
   );
 }
 
