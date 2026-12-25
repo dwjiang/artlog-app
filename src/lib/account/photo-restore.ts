@@ -21,8 +21,9 @@ const ROUND = 20;
 // Enough to hide most of each small crop's round trip. All phones' downloads share the server's request slots.
 const PARALLEL_DOWNLOADS = 4;
 const MIN_FREE_BYTES = 10 * 1024 ** 2;
-// This many failures in a row look like the server's fault, so asking for the rest would only add to its trouble.
-const FAILURES_IN_A_ROW = 8;
+// This many failures in a row look like the server's fault, so asking for the rest would only add to its trouble. A
+// server that still sends half of them seldom gets here: stopping costs a longer wait than asking for the rest.
+const FAILURES_IN_A_ROW = 12;
 
 // Files the server failed to send in an earlier run. Failing again says nothing new about the server, so a few broken
 // ones cannot end every run before the rest arrive.
