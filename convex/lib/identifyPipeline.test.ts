@@ -30,7 +30,6 @@ function candidate(id = "one", similarity = 0.99, features?: OrbFeatures): Loade
   const objectId = id as Id<"objects">;
   return {
     similarity,
-    runnerUpSimilarity: 0,
     object: {
       identityStatus: "established" as const,
       _id: objectId,

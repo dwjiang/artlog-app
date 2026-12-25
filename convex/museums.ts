@@ -26,10 +26,6 @@ const signedPayload = {
 // A website that answers 408, 429 or 5xx, or not at all, is probed again later, a few times at most.
 const PROBE_ATTEMPTS = 3;
 const PROBE_RETRY_MS = 60 * 60 * 1000;
-const collectionSite = v.object({
-  collectionSiteUrl: v.string(),
-  platform: v.union(v.literal("emuseum"), v.literal("iiif"), v.literal("collectionspace"), v.literal("generic")),
-});
 
 function checkPayload(payloadJson: string, expected: object) {
   if (payloadJson !== stableStringify(expected)) {
@@ -178,7 +174,7 @@ export const applyProbe = internalMutation({
   args: {
     venueId: v.id("museums"),
     website: v.string(),
-    result: v.union(collectionSite, v.null()),
+    result: v.union(v.object({ collectionSiteUrl: v.string() }), v.null()),
   },
   returns: v.null(),
   handler: async (ctx, { venueId, website, result }) => {
@@ -192,10 +188,7 @@ export const applyProbe = internalMutation({
     ) {
       return null;
     }
-    await ctx.db.patch("museums", venueId, {
-      collectionSiteUrl: result.collectionSiteUrl,
-      platform: result.platform,
-    });
+    await ctx.db.patch("museums", venueId, result);
     return null;
   },
 });

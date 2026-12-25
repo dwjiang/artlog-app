@@ -329,5 +329,3 @@ export const assertSmoke = mutation({
     }
   },
 });
-
-export type DeviceId = Id<"devices">;

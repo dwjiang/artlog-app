@@ -9,7 +9,6 @@ import { contributionGroup, verifiedAccession } from "./agreement";
 import { readContributionState, patchContributionState } from "./objectContributionState";
 import { newObjectCounters } from "./objectCounters";
 import { patchObjectDetails, readObjectOrb } from "./objectDetails";
-import { findPlacement } from "./placements";
 import {
   contributionRightsIssue,
   eligibleContribution,
@@ -141,9 +140,6 @@ export async function applyReference(
     imageRef: `storage:${source.cropStorageId}`,
     medium: source.fields.medium?.value,
   });
-  const scan = source.scanId ? await ctx.db.get("scans", source.scanId) : null;
-  const placement = await findPlacement(ctx, object._id, source.venueId, "contribution");
-  if (placement) await ctx.db.patch("placements", placement._id, { gallery: scan?.gallery });
   const reference = await readObjectOrb(ctx, object);
   const fields = {
     contributionId: source._id,
@@ -214,12 +210,10 @@ export async function publishContribution(
     });
     await patchContributionState(ctx, objectId, { groupKey: contributionGroup(row) });
     object = (await ctx.db.get("objects", objectId))!;
-    const scan = row.scanId ? await ctx.db.get("scans", row.scanId) : null;
     await ctx.db.insert("placements", {
       identityStatus: "tentative",
       objectId,
       venueId: row.venueId,
-      gallery: scan?.gallery,
       onView: true,
       source: "contribution",
       confidence: 0.7,

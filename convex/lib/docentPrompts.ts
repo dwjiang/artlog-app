@@ -2,8 +2,7 @@ import { isCatalogueLine, normalizePassage } from "../../shared/audio/guide";
 import { sourceScore } from "./sourceScores";
 import type { FactSheetEntry } from "./validators";
 
-// Mirrored by the Python enrichment job; its checkpoints are keyed by PROMPT_VERSION.
-export const PROMPT_VERSION = "docent-v7";
+// The Python enrichment job mirrors these prompts.
 export const FACT_SHEET_MAX_TOKENS = 4000;
 export const DOCENT_MAX_TOKENS = 1024;
 export const MAX_FACTS = 20;

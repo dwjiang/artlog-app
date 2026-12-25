@@ -53,9 +53,7 @@ const loadedCandidate = v.object({
   artwork: schema.doc("artworks"),
   similarity: v.number(),
   cropScores: v.optional(cropScores),
-  runnerUpSimilarity: v.number(),
   placement: v.union(schema.doc("placements"), v.null()),
-  institution: v.optional(v.string()),
   orbStorageId: v.optional(v.id("files")),
   keypointCount: v.union(v.number(), v.null()),
   inputSize: v.optional(v.number()),
@@ -112,10 +110,9 @@ export const loadCandidates = internalQuery({
     const ranked = selectCropCandidates([...byObject.values()], 20, (candidate) => candidate);
     const loaded = await Promise.all(
       ranked.map(async ({ object, similarity, cropScores }): Promise<LoadedCandidate | null> => {
-        const [artwork, descriptors, owner, placement] = await Promise.all([
+        const [artwork, descriptors, placement] = await Promise.all([
           ctx.db.get("artworks", object.artworkId),
           readObjectOrb(ctx, object),
-          object.ownerId ? ctx.db.get("museums", object.ownerId) : null,
           loadCurrentPlacement(ctx, object._id, now),
         ]);
         if (!artwork) return null;
@@ -124,20 +121,14 @@ export const loadCandidates = internalQuery({
           artwork,
           similarity,
           cropScores,
-          runnerUpSimilarity: 0,
           placement,
-          institution: owner?.name,
           orbStorageId: descriptors?.storageId,
           keypointCount: descriptors?.keypointCount ?? null,
           inputSize: descriptors?.inputSize,
         };
       }),
     );
-    const candidates = loaded.filter((candidate) => candidate !== null);
-    for (let i = 0; i < candidates.length; i++) {
-      candidates[i].runnerUpSimilarity = candidates[i === 0 ? 1 : 0]?.similarity ?? 0;
-    }
-    return candidates;
+    return loaded.filter((candidate) => candidate !== null);
   },
 });
 

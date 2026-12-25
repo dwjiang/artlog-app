@@ -7,11 +7,7 @@ import { reportBackendError } from "./observability";
 import { mentions } from "./textMatch";
 import { chatJson } from "./tokenFactory";
 
-export type ModerationResult = {
-  flagged: boolean;
-  method: "model" | "blocklist";
-  calls: number;
-};
+export type ModerationResult = { flagged: boolean; calls: number };
 
 // Personal-information shapes a wall label rarely carries. A phone number starts neither inside a longer number nor
 // with a year, so accession numbers like 1978.412.1254 do not match.
@@ -43,11 +39,9 @@ export async function checkText(values: (string | null | undefined)[]): Promise<
     .map((value) => value?.trim() ?? "")
     .filter(Boolean)
     .join("\n");
-  if (!text) return { flagged: false, method: "blocklist", calls: 0 };
+  if (!text) return { flagged: false, calls: 0 };
   const model = env.MODERATION_MODEL;
-  if (!model) {
-    return { flagged: blocklistFlags(text), method: "blocklist", calls: 0 };
-  }
+  if (!model) return { flagged: blocklistFlags(text), calls: 0 };
   try {
     const { value, calls } = await chatJson({
       model,
@@ -58,12 +52,12 @@ export async function checkText(values: (string | null | undefined)[]): Promise<
       maxTokens: MODERATION_MAX_TOKENS,
       parse: parseModeration,
     });
-    return { flagged: value.flagged, method: "model", calls };
+    return { flagged: value.flagged, calls };
   } catch (error) {
     await reportBackendError(error, "moderation.checkText");
     const calls = error instanceof ConvexError && typeof error.data.calls === "number" ? error.data.calls : 0;
     console.warn("Moderation model unavailable; falling back to the blocklist", error);
-    return { flagged: blocklistFlags(text), method: "blocklist", calls };
+    return { flagged: blocklistFlags(text), calls };
   }
 }
 
