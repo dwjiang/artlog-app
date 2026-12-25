@@ -1,6 +1,6 @@
 import { setStringAsync } from "expo-clipboard";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -33,7 +33,7 @@ import type { VisitVisibility } from "@/shared/journal/contracts";
 
 import { VisitActionBar } from "./visit-action-bar";
 import { VisitDetailsFields } from "./visit-details-fields";
-import { LocalVisitGalleryArtwork, matchesVisitSearch, VisitGallerySearch } from "./visit-gallery";
+import { matchesVisitSearch, VisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
 import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
 
@@ -50,6 +50,9 @@ const CONFIRM_WIDER: Record<"friends" | "public", { title: string; message: stri
     action: "Make Public",
   },
 };
+
+// Two rows in portrait. An iPhone shows about one under the visit's details.
+const OPENING_TILES = 4;
 
 /** Save & end, discard or delete, and opening sharing or sign-in once the note saved; one runs at a time. */
 type VisitAction = "saving" | "discarding" | "opening";
@@ -139,7 +142,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   useEffect(() => {
     if (photos.error) reportError(photos.error, "visit.photos.load");
   }, [photos.error]);
-  const filtered = visit.works.filter((work) => matchesVisitSearch(work, search));
+  const matches = useMemo(() => visit.works.filter((work) => matchesVisitSearch(work, search)), [visit.works, search]);
+  // A long visit opens on the tiles that fit the screen, and the rest follow without holding the page up.
+  const filtered = useDeferredValue(matches, matches.slice(0, OPENING_TILES));
   const generation = useOwnerGeneration();
   const sharing = useVisitSharing(
     visit.localId,
@@ -471,10 +476,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                         flexShrink: 1,
                       }}
                     >
-                      <LocalVisitGalleryArtwork
+                      <VisitGalleryArtwork
                         title={work.title}
                         artist={work.artist}
                         photoCount={album.length}
+                        width={artworkWidth}
                         path={cover?.path ?? work.cropPath}
                         syncing={!cover && cropSyncing(work)}
                       />
@@ -482,7 +488,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                   );
                 })}
               </View>
-              {filtered.length === 0
+              {matches.length === 0
+                && filtered.length === 0
                 && (search.trim() ? (
                   <SearchEmptyState title="No artworks found." detail="Try an artist or artwork title." />
                 ) : (
