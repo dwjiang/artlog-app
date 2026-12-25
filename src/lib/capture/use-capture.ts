@@ -17,6 +17,7 @@ import { isOffline } from "@/lib/network-state";
 import { reportError, addBreadcrumb } from "@/lib/observability";
 import { failureCopy } from "@/lib/result/failure-copy";
 import { toResultViewState } from "@/lib/result/state";
+import { handOffAnswer } from "@/lib/result/use-scan";
 import { reportIfStalled } from "@/lib/stall-report";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { resolveVenueForScan } from "@/lib/venue/use-venue";
@@ -118,9 +119,10 @@ export function useCapture({
       return;
     }
     pendingResult.current = undefined;
-    // Only a named match confirms; a soft or missing one opens the result without a buzz.
-    if (pending.result.kind === "sent" && toResultViewState(pending.result.response).kind === "confident") {
-      playSuccessHaptic();
+    if (pending.result.kind === "sent") {
+      handOffAnswer(pending.result.response);
+      // Only a named match confirms; a soft or missing one opens the result without a buzz.
+      if (toResultViewState(pending.result.response).kind === "confident") playSuccessHaptic();
     }
     navigation.current.push({
       pathname: "/result/[scanId]",

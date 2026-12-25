@@ -1,10 +1,12 @@
 import { act, renderHook } from "@testing-library/react-native";
 
-import { IDENTIFY_STALL_MS } from "@/lib/capture/stages";
+import { confidentScan, missScan, softScan } from "@/components/scan/result/__fixtures__/scan";
+import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
+import { IDENTIFY_STALL_MS, type IdentifyResponse } from "@/lib/capture/stages";
 import { reportIfStalled } from "@/lib/stall-report";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import { useIdentifyStalled, useScan } from "./use-scan";
+import { handOffAnswer, useAnsweredScan, useIdentifyStalled, useScan } from "./use-scan";
 
 let mockScan: unknown;
 let mockNetwork = { isConnected: true, isInternetReachable: true };
@@ -97,6 +99,73 @@ it("does not watch a scan that has a result", async () => {
   mockScan = null;
   await renderHook(() => useScan(scanId));
   expect(reportIfStalled).not.toHaveBeenCalled();
+});
+
+describe("a result opened by the capture that was just identified", () => {
+  type Props = { ready: boolean };
+  const answer = { ...confidentScan, scanId } as IdentifyResponse;
+  const open = (ready = true, id = scanId) =>
+    renderHook<ReturnType<typeof useAnsweredScan>, Props>((props) => useAnsweredScan(id, props.ready), {
+      initialProps: { ready },
+    });
+
+  it("shows the capture's answer until the live scan arrives, and still watches for that", async () => {
+    handOffAnswer(answer);
+    const hook = await open();
+    expect(hook.result.current).toBe(answer);
+    expect(reportIfStalled).toHaveBeenCalledWith(
+      expect.any(Promise),
+      "result.load_scan_stalled",
+      10_000,
+      expect.anything(),
+    );
+    mockScan = { ...softScan, scanId };
+    await hook.rerender({ ready: true });
+    expect(hook.result.current).toBe(mockScan);
+  });
+
+  it.each([
+    ["corrected or withdrawn", { ...missScan, scanId }],
+    ["deleted", null],
+    ["refused", new Error("Server Error")],
+  ])("never returns to the capture's answer once the live scan was %s", async (_case, live) => {
+    handOffAnswer(answer);
+    const hook = await open();
+    mockScan = live;
+    await hook.rerender({ ready: true });
+    expect(hook.result.current).toBe(live);
+    // The device signs in again, so the live scan is asked for afresh.
+    mockScan = undefined;
+    await hook.rerender({ ready: true });
+    expect(hook.result.current).toBeUndefined();
+  });
+
+  it("waits for the live scan when the same result is opened again", async () => {
+    handOffAnswer(answer);
+    const first = await open();
+    await first.unmount();
+    expect((await open()).result.current).toBeUndefined();
+  });
+
+  it("holds the answer back until the screen is ready for it", async () => {
+    handOffAnswer(answer);
+    const hook = await open(false);
+    expect(hook.result.current).toBeUndefined();
+    await hook.rerender({ ready: true });
+    expect(hook.result.current).toBe(answer);
+  });
+
+  it("shows no answer that belongs to another scan or another account", async () => {
+    handOffAnswer(answer);
+    expect((await open(true, "scan-2" as Id<"scans">)).result.current).toBeUndefined();
+    handOffAnswer(answer);
+    try {
+      switchOwner("user:someone-else", "other-scope");
+      expect((await open()).result.current).toBeUndefined();
+    } finally {
+      switchOwner(anonymousOwner(), "test-scope");
+    }
+  });
 });
 
 describe("a scan the server keeps identifying", () => {

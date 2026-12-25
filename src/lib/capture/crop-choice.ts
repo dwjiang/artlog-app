@@ -12,10 +12,14 @@ export const RANK_TIMEOUT_MS = 3000;
 
 type Timed = <T>(stage: "embed" | "rank" | "alternates", task: () => Promise<T>) => Promise<T>;
 type FeatureStages = { embedder: Embedder; orb: OrbExtractor };
+type Crop = { crop: PreparedPainting; vector?: number[] };
+type OrbFeatures = Pick<AlternateCrop, "descriptors" | "keypoints">;
+type ReadCrop = { crop: PreparedPainting } & ({ vector: number[]; orb: OrbFeatures } | { error: unknown });
 
 /**
  * Embeds every candidate crop and keeps the one `rank` picks, else the first. The other crops and the whole frame
- * become alternates, which the search tries too, and their files are deleted.
+ * become alternates, which the search tries too, and their files are deleted. The chosen crop's `features` come along
+ * when they were read during ranking.
  * Ranking waits for `ready`, such as the lookup of the venue it ranks at, outside its timeout.
  */
 export async function chooseCrop(
@@ -23,7 +27,7 @@ export async function chooseCrop(
   stages: FeatureStages,
   rank: CropRanker | undefined,
   { timed = (_stage, task) => task(), ready }: { timed?: Timed; ready?: Promise<unknown> } = {},
-): Promise<{ painting: PreparedPainting; vector: number[]; alternates: AlternateCrop[] }> {
+): Promise<{ painting: PreparedPainting; vector: number[]; features?: OrbFeatures; alternates: AlternateCrop[] }> {
   let chosen = 0;
   try {
     const vectors = await timed("embed", async () => {
@@ -34,19 +38,28 @@ export async function chooseCrop(
       }
       return embedded;
     });
+    const crops: Crop[] = candidates.map((crop, index) => ({ crop, vector: vectors[index] }));
+    if (wholeFrame) crops.push({ crop: wholeFrame });
+    let reading: Promise<ReadCrop[]> | undefined;
     if (rank && vectors.length > 1) {
+      // The scan needs the features of every crop, whichever is chosen, so they are read while the server ranks.
+      reading = readFeatures(crops, stages);
       await ready;
       chosen = await timed("rank", () => rankOrFirst(rank, vectors));
       if (__DEV__) console.debug("Crop choice", { candidates: vectors.length, chosen });
     }
     const painting = candidates[chosen];
-    const others: { crop: PreparedPainting; vector?: number[] }[] = candidates
-      .map((crop, index) => ({ crop, vector: vectors[index] }))
-      .filter(({ crop }) => crop !== painting);
-    if (wholeFrame) others.push({ crop: wholeFrame });
-    const alternates =
-      others.length > 0 ? await timed("alternates", () => extractAlternates(painting, others, stages)) : [];
-    return { painting, vector: vectors[chosen], alternates };
+    if (crops.length === 1) return { painting, vector: vectors[chosen], alternates: [] };
+    return await timed("alternates", async () => {
+      const read = await (reading ?? readFeatures(crops.slice(1), stages));
+      const own = read.find(({ crop }) => crop === painting);
+      return {
+        painting,
+        vector: vectors[chosen],
+        features: own && "orb" in own ? own.orb : undefined,
+        alternates: placeAlternates(painting, read),
+      };
+    });
   } finally {
     for (const crop of [...candidates, wholeFrame]) {
       if (crop && crop !== candidates[chosen]) removeFileIfExists(crop.cropUri);
@@ -54,29 +67,35 @@ export async function chooseCrop(
   }
 }
 
-/** An alternate only widens the search, so one that fails is left out rather than failing the scan. */
-async function extractAlternates(
-  painting: PreparedPainting,
-  others: { crop: PreparedPainting; vector?: number[] }[],
-  { embedder, orb }: FeatureStages,
-): Promise<AlternateCrop[]> {
-  const alternates: AlternateCrop[] = [];
-  for (const { crop, vector } of others) {
-    const square = squareInCrop(crop, painting);
-    if (!square) continue;
+/** One crop at a time, so no more than one is decoded at once. Never rejects: what a failure means depends on the choice. */
+async function readFeatures(crops: Crop[], { embedder, orb }: FeatureStages): Promise<ReadCrop[]> {
+  const read: ReadCrop[] = [];
+  for (const { crop, vector } of crops) {
     try {
       const { descriptors, keypoints } = await orb.extract(crop.cropUri);
-      alternates.push({
+      read.push({
+        crop,
         vector: vector ?? roundVector(await embedder.embed(crop.cropUri)),
-        descriptors,
-        keypoints,
-        square,
+        orb: { descriptors, keypoints },
       });
     } catch (error) {
-      reportError(error, "capture.extract_alternate", { level: "warning" });
+      read.push({ crop, error });
     }
   }
-  return alternates;
+  return read;
+}
+
+/** An alternate only widens the search, so one that failed is left out rather than failing the scan. */
+function placeAlternates(painting: PreparedPainting, read: ReadCrop[]): AlternateCrop[] {
+  return read.flatMap((other) => {
+    if (other.crop === painting) return [];
+    if ("error" in other) {
+      reportError(other.error, "capture.extract_alternate", { level: "warning" });
+      return [];
+    }
+    const square = squareInCrop(other.crop, painting);
+    return square ? [{ vector: other.vector, ...other.orb, square }] : [];
+  });
 }
 
 async function rankOrFirst(rank: CropRanker, vectors: number[][]): Promise<number> {
