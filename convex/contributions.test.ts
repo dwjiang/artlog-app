@@ -1,4 +1,5 @@
 import { getFunctionName, type FunctionArgs, type FunctionReturnType } from "convex/server";
+import type { ConvexError } from "convex/values";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
@@ -843,6 +844,33 @@ async function shareAs(
 }
 
 describe("immediate tentative recognition", () => {
+  it.each([
+    { unreadable: "after the repeat", at: 11, answer: "duplicate", kept: 13 },
+    { unreadable: "before the repeat", at: 1, answer: "vector_archive_missing", kept: 12 },
+  ])(
+    "checks a device’s earlier contributions in order with an unreadable one $unreadable",
+    async ({ at, answer, kept }) => {
+      const { t, user, venueId, contribute, rows } = await fixture();
+      for (let i = 0; i < 12; i++) {
+        await t.run(async (ctx) => {
+          const id = await seedContribution(ctx, {
+            deviceId: user.deviceId,
+            venueId,
+            vector: testVector(i === 9 ? 1 : 0.1),
+          });
+          const { embeddingId } = (await ctx.db.get("contributions", id))!;
+          if (i === at) await r2.remove((await ctx.db.get("scanEmbeddings", embeddingId))!.archiveId);
+        });
+      }
+      const answered = contribute().then(
+        (result) => result.reason,
+        (error: ConvexError<{ code: string }>) => error.data.code,
+      );
+      expect(await answered).toBe(answer);
+      expect(await rows()).toHaveLength(kept);
+    },
+  );
+
   it("finds early and late matches among 64 same-label works within transaction limits", async () => {
     const t = harness({ transactionLimits: true });
     const contributor = await seedDevice(t);

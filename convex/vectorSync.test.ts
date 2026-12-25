@@ -4,6 +4,7 @@ import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
+import { r2 } from "./lib/r2";
 import { seedArtworkWithObject, testVector } from "./lib/testFactories";
 import { deleteVector, insertArchivedVector, packVector, replaceVector } from "./lib/vectorStore";
 import { searchRecordId } from "./lib/vectorSyncQueue";
@@ -151,6 +152,26 @@ it("fails only the job whose archive cannot be read and syncs the rest of its ba
   expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())).toMatchObject([
     { recordId: broken.recordId, state: "pending", attempts: 1 },
   ]);
+});
+
+it("syncs a large batch around the archives it cannot read, each vector under its own record", async () => {
+  const fetch = stubPinecone();
+  const t = harness({ vectorSync: true });
+  const works: Awaited<ReturnType<typeof seedArtworkWithObject>>[] = [];
+  for (let i = 0; i < 20; i++) {
+    works.push(await t.run((ctx) => seedArtworkWithObject(ctx, { vector: testVector(i / 20) })));
+  }
+  const broken = [works[2], works[11]];
+  await t.run(async (ctx) => {
+    for (const work of broken) await r2.remove((await ctx.db.get("vectors", work.vectorId))!.archiveId);
+  });
+  expect(await t.action(internal.vectorSync.drain, {})).toBe(20);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const records = works.map((work, i) => ({ id: work.recordId, values: testVector(i / 20) }));
+  expect(sent(fetch, 0).vectors).toMatchObject(records.filter((_, i) => i !== 2 && i !== 11));
+  expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())).toMatchObject(
+    broken.map((work) => ({ recordId: work.recordId, state: "pending", attempts: 1 })),
+  );
 });
 
 it("rejects old embedding revisions, preserves new ones, and skips unchanged reimports", async () => {
