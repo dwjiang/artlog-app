@@ -26,6 +26,7 @@ jest.mock("@/lib/settings/use-measurement-units", () => ({
 }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => false }));
 let mockCityMuseums: VenueRow[] = [];
+jest.mock("@/lib/venue/refresh", () => ({ refreshVenueTableInBackground: jest.fn() }));
 jest.mock("@/lib/venue/venue-db", () => ({
   regionAt: async () => undefined,
   museumsInRegion: async () => mockCityMuseums,
@@ -44,7 +45,11 @@ jest.mock("@/lib/social/use-social-query", () => ({
     if (args === "skip") return { data: undefined, refresh: jest.fn() };
     const { getFunctionName } = jest.requireActual("convex/server");
     const { bayArea, regions } = jest.requireActual("./__fixtures__/catalog");
-    const data = { "exhibitions:regions": regions, "wantToSee:museums": [] }[getFunctionName(query) as string];
+    const data = {
+      "exhibitions:regions": regions,
+      "exhibitions:unlistedMuseumIds": [],
+      "wantToSee:museums": [],
+    }[getFunctionName(query) as string];
     return { data: data ?? bayArea, refresh: jest.fn() };
   },
 }));
