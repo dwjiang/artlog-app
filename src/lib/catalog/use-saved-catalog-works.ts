@@ -1,8 +1,8 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect, useMemo } from "react";
 
 import { listSavedCatalogWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 

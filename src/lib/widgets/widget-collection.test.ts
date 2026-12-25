@@ -79,6 +79,51 @@ it("uses the selected encounter for both the memory and the artwork link", () =>
   expect(widgetArtworkUrl(old)).toBe("artlog://saved/painting?visitId=old");
 });
 
+it("orders photos by the shown visit, then capture time, then as stored, and skips rows that do not count", () => {
+  const photo = (path: string, visitLocalId: string | null, capturedAt: number, extra = {}) =>
+    ({ ...photos[0], kind: "full", path, visitLocalId, capturedAt, ...extra }) as ArtworkPhoto;
+  const album = [
+    photo("old-visit.jpg", "old", 1),
+    photo("late.jpg", "new", 3),
+    photo("tie-1.jpg", "new", 2),
+    photo("tie-2.jpg", "new", 2),
+    photo("tie-1.jpg", "new", 4),
+    photo("deleted.jpg", "new", 1, { deletedAt: 1 }),
+    photo("detail.jpg", "new", 1, { kind: "detail" }),
+    photo("gone.jpg", "new", 1, { savedLocalId: "gone" }),
+  ];
+  const paths = (source: Parameters<typeof widgetCollection>[5], links = encounters) =>
+    widgetCollection("a", works, visits, links, album, source).map((artwork) => artwork.paths);
+  expect(paths({ kind: "collection" })).toEqual([
+    ["crop.jpg", "tie-1.jpg", "tie-2.jpg", "late.jpg", "old-visit.jpg", "full.jpg"],
+  ]);
+  expect(paths({ kind: "visit", id: "old" })).toEqual([
+    ["crop.jpg", "old-visit.jpg", "tie-1.jpg", "tie-2.jpg", "late.jpg", "full.jpg"],
+  ]);
+  expect(paths({ kind: "collection" }, [])).toEqual([
+    ["crop.jpg", "old-visit.jpg", "tie-1.jpg", "tie-2.jpg", "late.jpg", "full.jpg"],
+  ]);
+});
+
+it("does work in step with the size of the collection", () => {
+  function rowReads(size: number) {
+    const reads = jest.fn(Reflect.get);
+    const rows = <T extends object>(row: T, fields: (index: number) => Partial<T>) =>
+      Array.from({ length: size }, (_, index) => new Proxy({ ...row, ...fields(index) }, { get: reads }));
+    widgetCollection(
+      "a",
+      rows(works[0], (index) => ({ localId: `${index}` })),
+      visits,
+      rows(encounters[0], (index) => ({ savedLocalId: `${index}` })),
+      rows<ArtworkPhoto>({ ...photos[0], kind: "full" }, (index) => ({ savedLocalId: `${index}` })),
+      { kind: "collection" },
+    );
+    return reads.mock.calls.length;
+  }
+  // Four times the artworks is about four times the reads; matching every artwork with every row would be sixteen.
+  expect(rowReads(400)).toBeLessThan(6 * rowReads(100));
+});
+
 it("yields nothing for a selected visit or painting that is unavailable", () => {
   expect(
     widgetCollection("a", works, visits, encounters, photos, {

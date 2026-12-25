@@ -1,8 +1,8 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect } from "react";
 
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
 import type { RecentScan } from "@/db/repos/pending-scans";
+import { useLiveQuery } from "@/db/use-live-query";
 import type { PhotoSessionDraft } from "@/lib/capture/photo-draft";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { reportError } from "@/lib/observability";

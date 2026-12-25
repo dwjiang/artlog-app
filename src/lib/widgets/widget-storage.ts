@@ -4,6 +4,7 @@ import { Directory, File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { widgetsDirectory } from "expo-widgets";
 
+import { getLocalOwner } from "@/lib/account/owner-store";
 import { loadLocalImage } from "@/lib/files/local-image";
 import { captureFileUri } from "@/lib/files/photos";
 import { removeFileIfExists } from "@/lib/files/remove-file";
@@ -39,7 +40,7 @@ export async function prepareWidgetArtwork(
       try {
         const aspect: unknown = JSON.parse(info.textSync()).aspect;
         if (typeof aspect === "number" && Number.isFinite(aspect) && aspect > 0) {
-          return { ...artwork, uri: target.uri, aspect };
+          return { ...artwork, uri: target.uri, aspect, fallback: path !== artwork.paths[0] };
         }
       } catch {
         /* Rebuild incomplete cached metadata from the original photo. */
@@ -59,9 +60,14 @@ export async function prepareWidgetArtwork(
       });
       removeFileIfExists(target);
       await new File(result.uri).move(target);
+      if (owner !== getLocalOwner()) {
+        // The folder was emptied for the next account while this copy was being made.
+        removeFileIfExists(target);
+        return;
+      }
       const aspect = loaded.width / loaded.height;
       info.writeSync(JSON.stringify({ aspect }));
-      return { ...artwork, uri: target.uri, aspect };
+      return { ...artwork, uri: target.uri, aspect, fallback: path !== artwork.paths[0] };
     } catch {
       /* A damaged or unavailable photo must not block the remaining collection. */
     } finally {

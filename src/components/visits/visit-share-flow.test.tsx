@@ -164,8 +164,7 @@ jest.mock("@/lib/social/use-social-query", () => ({
 jest.mock("@/components/settings/account-section", () => ({
   AccountSection: () => null,
 }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({
-  ...jest.requireActual("drizzle-orm/expo-sqlite"),
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: mockPhotos }),
 }));
 const mockWallRepository = { refresh: async () => {} };

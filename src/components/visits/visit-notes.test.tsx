@@ -1,8 +1,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { AppState, type AppStateStatus } from "react-native";
 
 import * as visits from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
 import { anonymousOwner, switchOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { onCollectionChange } from "@/lib/account/sync-events";
 import { dismissToast, useToast } from "@/lib/ui/toast";
