@@ -15,23 +15,21 @@ export function ScanCropEditor({ capture, onCancel }: { capture: PendingScan; on
     return () => navigation.setOptions({ title: "", gestureEnabled: true });
   }, [navigation]);
   return (
-    <>
-      <CropEditor
-        photoPath={capture.photoPath}
-        initialCorners={capture.cropCorners}
-        saveLabel="Use crop and identify"
-        onCancel={onCancel}
-        onSave={async (crop, isCurrent) => {
-          const localId = await saveEditedScanCrop(capture.localId, crop, capture.owner, isCurrent);
-          if (isCurrent()) {
-            router.replace({
-              pathname: "/result/[scanId]",
-              params: { scanId: `local-${localId}` },
-            });
-            void flushQueue();
-          }
-        }}
-      />
-    </>
+    <CropEditor
+      photoPath={capture.photoPath}
+      initialCorners={capture.cropCorners}
+      saveLabel="Use crop and identify"
+      onCancel={onCancel}
+      onSave={async (crop, isCurrent) => {
+        const localId = await saveEditedScanCrop(capture.localId, crop, capture.owner, isCurrent);
+        if (isCurrent()) {
+          router.replace({
+            pathname: "/result/[scanId]",
+            params: { scanId: `local-${localId}` },
+          });
+          void flushQueue();
+        }
+      }}
+    />
   );
 }

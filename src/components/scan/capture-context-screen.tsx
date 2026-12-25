@@ -84,13 +84,7 @@ function CaptureContext({
       captureVisitChoice({ visitLocalId: visitId, venueId, capturedAt: captureTime }, readPhotoSession(owner, draftId)),
     ),
   );
-  const [venue, setVenue] = useState<{
-    name: string;
-    visitedOn: string;
-    timeZone: string;
-    today: boolean;
-    day: string;
-  }>();
+  const [venue, setVenue] = useState<Awaited<ReturnType<typeof venueVisitLabel>>>();
   const availableVisits = visits.data.filter((visit) => visit.owner === owner);
   const venueOption = venueId && !visitId ? venueId : undefined;
   const noVisits = !!visits.updatedAt && !visits.error && availableVisits.length === 0 && !venueOption;

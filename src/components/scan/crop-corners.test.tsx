@@ -30,11 +30,9 @@ jest.mock("react-native-worklets", () => ({
   scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
 }));
 
-async function editor(
-  onChange = jest.fn(),
-  disabled = false,
-  drag?: { onDragStart: () => void; onDragEnd: () => void },
-) {
+async function editor(disabled = false) {
+  const events: string[] = [];
+  const onChange = jest.fn(() => events.push("commit"));
   await render(
     <CropCorners
       uri="file:///painting.jpg"
@@ -42,13 +40,14 @@ async function editor(
       corners={wholePhoto}
       onChange={onChange}
       disabled={disabled}
-      {...drag}
+      onDragStart={() => events.push("start")}
+      onDragEnd={() => events.push("end")}
     />,
   );
   await fireEvent(screen.getByLabelText("Full photo for crop adjustment"), "layout", {
     nativeEvent: { layout: { width: 200, height: 200 } },
   });
-  return onChange;
+  return { onChange, events };
 }
 
 it("opens the crop canvas with native development gesture checks enabled", async () => {
@@ -63,15 +62,7 @@ it("opens the crop canvas with native development gesture checks enabled", async
 });
 
 it("commits one crop after a drag with multiple updates", async () => {
-  const events: string[] = [];
-  const onChange = await editor(
-    jest.fn(() => events.push("commit")),
-    false,
-    {
-      onDragStart: () => events.push("start"),
-      onDragEnd: () => events.push("end"),
-    },
-  );
+  const { onChange, events } = await editor();
   await act(() =>
     fireGestureHandler<LegacyPanGesture>(getByGestureTestId("crop-corner-0"), [
       { state: State.BEGAN, translationX: 0, translationY: 0 },
@@ -91,15 +82,7 @@ it("commits one crop after a drag with multiple updates", async () => {
 });
 
 it("restores a cancelled drag before the next drag starts", async () => {
-  const events: string[] = [];
-  const onChange = await editor(
-    jest.fn(() => events.push("commit")),
-    false,
-    {
-      onDragStart: () => events.push("start"),
-      onDragEnd: () => events.push("end"),
-    },
-  );
+  const { onChange, events } = await editor();
   const corner = getByGestureTestId("crop-corner-0");
   await act(() =>
     fireGestureHandler<LegacyPanGesture>(corner, [
@@ -142,7 +125,7 @@ it.each([
   { how: "lifts without moving", moves: false },
   { how: "is cancelled mid-drag", moves: true },
 ])("keeps a corner's finished move when a touch on another corner $how", async ({ moves }) => {
-  const onChange = await editor();
+  const { onChange } = await editor();
   await act(() => {
     touch(0, State.BEGAN, State.UNDETERMINED);
     if (moves) {
@@ -174,7 +157,7 @@ it.each([
 });
 
 it("keeps the last valid crop when a corner crosses the opposite edge", async () => {
-  const onChange = await editor();
+  const { onChange } = await editor();
   await act(() =>
     fireGestureHandler<LegacyPanGesture>(getByGestureTestId("crop-corner-0"), [
       { state: State.BEGAN },
@@ -193,7 +176,7 @@ it("keeps the last valid crop when a corner crosses the opposite edge", async ()
 });
 
 it("keeps every corner adjustable with VoiceOver actions", async () => {
-  const onChange = await editor();
+  const { onChange } = await editor();
   const corner = screen.getByRole("adjustable", { name: "Top left corner" });
   await fireEvent(corner, "accessibilityAction", { nativeEvent: { actionName: "right" } });
   await fireEvent(corner, "accessibilityAction", { nativeEvent: { actionName: "down" } });
@@ -207,7 +190,7 @@ it("keeps every corner adjustable with VoiceOver actions", async () => {
 });
 
 it("disables crop adjustments while the crop is saving", async () => {
-  const onChange = await editor(jest.fn(), true);
+  const { onChange } = await editor(true);
   const corner = screen.getByRole("adjustable", { name: "Top left corner" });
   expect(corner).toBeDisabled();
   await fireEvent(corner, "accessibilityAction", { nativeEvent: { actionName: "right" } });

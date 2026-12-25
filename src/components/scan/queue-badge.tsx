@@ -7,10 +7,6 @@ import { ThemedText } from "@/components/themed-text";
 import { Colors, Spacing } from "@/constants/theme";
 import { useQueue } from "@/lib/queue/use-queue";
 
-export function queueBadgeLabel(total: number): string {
-  return `Recent Scans, ${total} ${total === 1 ? "scan" : "scans"}`;
-}
-
 /** Includes viewed results until they are saved or discarded. */
 export function QueueBadge({ light = false }: { light?: boolean }) {
   const foreground = light ? "text" : "overlayText";
@@ -21,7 +17,7 @@ export function QueueBadge({ light = false }: { light?: boolean }) {
     <GlassSurface isInteractive tone={light ? "light" : "dark"} style={styles.badge}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={queueBadgeLabel(items.length)}
+        accessibilityLabel={`Recent Scans, ${items.length} ${items.length === 1 ? "scan" : "scans"}`}
         onPress={() => router.push("/queue")}
         style={({ pressed }) => [styles.content, pressed && styles.pressed]}
       >

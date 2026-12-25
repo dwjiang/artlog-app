@@ -19,7 +19,6 @@ import { useRecentScanMetadata } from "@/lib/queue/use-recent-scan-metadata";
 
 export const RETRY_ROW = "Retry Scan";
 
-/** Where a row leads: the scan's local result. */
 export const queueResultHref = (item: Pick<RecentScan, "localId">) =>
   ({ pathname: "/result/[scanId]", params: { scanId: `local-${item.localId}` } }) as const;
 
@@ -30,7 +29,7 @@ type RowAction = {
   run: () => void;
 };
 
-export function queueStatusText(status: PendingScanStatus): string {
+function queueStatusText(status: PendingScanStatus): string {
   switch (status) {
     case "queued":
       return "Waiting for signal";

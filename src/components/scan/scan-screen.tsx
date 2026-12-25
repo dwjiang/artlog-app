@@ -153,7 +153,6 @@ export function ScanScreen() {
   const shutterDisabled = busy || !active || !cameraReady || (!!demoVideo && !demoTargeted);
   const viewfinderError = demoVideo === null ? "No sample video is loaded. You can import a photo." : cameraError;
   const { endResultTransition } = capture;
-  // The demo's photo picker offers its gallery stills and the judge's uploads instead of the phone's library.
   const importPhoto = () => {
     void capture.importPhoto(demoVideo === undefined ? undefined : () => demoPhotos.current!.pick());
   };

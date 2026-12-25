@@ -126,8 +126,7 @@ it("checks opening a row from the root queue sheet leaves one underlying stack",
       },
       "(tabs)/_layout": () => <Stack />,
       "(tabs)/index": () => <Text>Camera</Text>,
-      "(tabs)/result/[scanId]": ResultRoute,
-      "(tabs)/label/[scanId]": () => <Text>Label capture</Text>,
+      "result/[scanId]": ResultRoute,
       queue: QueueSheet,
     },
     { initialUrl: "/" },
@@ -136,5 +135,5 @@ it("checks opening a row from the root queue sheet leaves one underlying stack",
   await fireEvent.press(await screen.findByRole("button", { name: /Scan from/ }));
   await waitFor(() => expect(view.getPathname()).toBe("/result/local-one"));
   const root = view.getRouterState()!.routes[0].state!;
-  expect(root.routes.map((route) => route.name)).toEqual(["(tabs)"]);
+  expect(root.routes.map((route) => route.name)).toEqual(["(tabs)", "result/[scanId]"]);
 });

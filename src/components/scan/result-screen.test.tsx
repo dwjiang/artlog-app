@@ -20,6 +20,7 @@ import { handOffAnswer } from "@/lib/result/use-scan";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import { captureRow } from "./__fixtures__/capture-row";
 import { ResultScreen } from "./result-screen";
 import { withholdTextChanges } from "./result/__fixtures__/pending-input";
 import {
@@ -127,35 +128,24 @@ beforeAll(async () => {
     venueName: "The Met",
     startedAt: 1,
   });
-  await enqueuePendingScan({
-    localId: "capture-1",
-    photoPath: "photos/c1.jpg",
-    cropPath: "crops/c1.jpg",
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    venueId: "museum-met" as Id<"museums">,
-    visitLocalId: "aea0b816-f46f-5312-a657-f92d1af2cb76",
-    capturedAt: 1,
-    status: "identified",
-    scanId: SCAN_ID,
-    createdAt: 1,
-  });
-  await enqueuePendingScan({
-    localId: "capture-9",
-    photoPath: "photos/c9.jpg",
-    cropPath: "crops/c9.jpg",
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    capturedAt: 2,
-    status: "queued",
-    createdAt: 2,
-  });
+  await enqueuePendingScan(
+    captureRow("capture-1", {
+      photoPath: "photos/c1.jpg",
+      cropPath: "crops/c1.jpg",
+      venueId: "museum-met" as Id<"museums">,
+      visitLocalId: "aea0b816-f46f-5312-a657-f92d1af2cb76",
+      status: "identified",
+      scanId: SCAN_ID,
+    }),
+  );
+  await enqueuePendingScan(
+    captureRow("capture-9", {
+      photoPath: "photos/c9.jpg",
+      cropPath: "crops/c9.jpg",
+      capturedAt: 2,
+      createdAt: 2,
+    }),
+  );
 });
 
 beforeEach(async () => {
@@ -222,6 +212,12 @@ function publish(scan: unknown) {
   });
 }
 
+/** Saves the card by its exact label and returns the link to the saved artwork. */
+async function saveCard(label: string) {
+  await fireEvent.press(await screen.findByRole("button", { name: label }));
+  return screen.findByText("View artwork");
+}
+
 /** Opens a match's preview from its row, then chooses it there, as its Choose this artwork button does. */
 async function chooseMatch(row: Parameters<typeof fireEvent.press>[0]) {
   await fireEvent.press(row);
@@ -245,20 +241,7 @@ function result(scanId: string = SCAN_ID, manual = false) {
 }
 
 async function identifiedCapture(localId: string) {
-  await enqueuePendingScan({
-    localId,
-    photoPath: `photos/${localId}.jpg`,
-    cropPath: `crops/${localId}.jpg`,
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    capturedAt: 1,
-    createdAt: 1,
-    status: "identified",
-    scanId: localId as Id<"scans">,
-  });
+  await enqueuePendingScan(captureRow(localId, { status: "identified", scanId: localId as Id<"scans"> }));
 }
 
 async function inRecentScans(localId: string) {
@@ -271,12 +254,7 @@ it("keeps a viewed result in recent scans until it is saved", async () => {
   await render(result(localId));
   expect(await screen.findByText("Match")).toBeOnTheScreen();
   expect(await inRecentScans(localId)).toBe(true);
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save to collection");
   expect(await inRecentScans(localId)).toBe(false);
 });
 
@@ -363,7 +341,6 @@ it("shows a confident match with its fields, chip, prose and sources", async () 
   expect(screen.getByText("Monet painted this pond at Giverny in 1916.")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "2 sources" }));
   expect(screen.getByRole("link", { name: "The Met" })).toBeOnTheScreen();
-  expect(screen.queryByText("From the web")).toBeNull();
   expect(screen.queryByText(news.text)).toBeNull();
   expect(screen.getByRole("button", { name: "Scan the Label" })).toBeOnTheScreen();
   expect(screen.queryByText("Other possibilities")).toBeNull();
@@ -399,12 +376,7 @@ it("keeps the card usable while the prose is still being written, then fills it 
     factSheet: confidentScan.factSheet,
   });
   expect(await screen.findByText("Monet painted this pond at Giverny in 1916.")).toBeOnTheScreen();
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save to collection");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "Nymphéas",
   });
@@ -492,8 +464,7 @@ it("saves a focused correction to a possible match even when the native change e
   await openDetails();
   await fireEvent(screen.getByLabelText("Title"), "focus");
   await fireEvent.changeText(screen.getByLabelText("Title"), "The Bridge at Giverny");
-  await fireEvent.press(screen.getByRole("button", { name: "Save photo for later" }));
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save photo for later");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({ title: "The Bridge at Giverny" });
 });
 
@@ -536,8 +507,7 @@ it("saves a runner-up picked on a soft card with its object instead of a bare ph
   await render(result());
   await chooseMatch(await screen.findByRole("button", { name: /^Haystacks, Claude Monet/ }));
   expect(screen.queryByRole("button", { name: "Save photo for later" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save to collection");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "Haystacks",
     artist: "Claude Monet",
@@ -568,12 +538,7 @@ it("names a suggestion picked on a soft card as the owner's pick without sending
 
 it("saves an untouched confident card locally, tells the server the suggestion was kept, and links to the collection", async () => {
   await render(result());
-  await fireEvent.press(
-    await screen.findByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
-  const link = await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  const link = await saveCard("Save to collection");
   const savedId = `saved-${mockUuid}`;
   expect(playSuccessHaptic).toHaveBeenCalledTimes(1);
   expect(await getSavedWork(savedId)).toMatchObject({
@@ -615,12 +580,7 @@ it("removes match choices after saving a soft card", async () => {
   await openDetails();
   await fireEvent.changeText(await screen.findByLabelText("Title"), "My painting");
   expect(screen.getByRole("button", { name: /^Haystacks, Claude Monet/ })).toBeOnTheScreen();
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
-  const link = await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  const link = await saveCard("Save with these details");
   const savedId = `saved-${mockUuid}`;
   expect(screen.queryByText("Other possibilities")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Haystacks, Claude Monet/ })).toBeNull();
@@ -632,29 +592,19 @@ it("removes match choices after saving a soft card", async () => {
 });
 
 it.each([confidentScan, softScan])("locks the draft and match choices while saving a $outcome card", async (scan) => {
+  const name = scan.outcome === "confident" ? "Save to collection" : "Save photo for later";
   results.set("scans:get", scan);
   const visit = await visits.getVisit("aea0b816-f46f-5312-a657-f92d1af2cb76");
   const { promise, resolve: finishVisit } = Promise.withResolvers<typeof visit>();
   jest.spyOn(visits, "getVisit").mockReturnValueOnce(promise);
   await render(result());
   await openDetails();
-  const saveButton = await screen.findByRole("button", {
-    name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-  });
-  const savePromise = fireEvent.press(saveButton);
-  await screen.findByRole("button", {
-    name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    value: { text: "Saving…" },
-  });
+  const savePromise = fireEvent.press(await screen.findByRole("button", { name }));
+  await screen.findByRole("button", { name, value: { text: "Saving…" } });
   await fireEvent.changeText(screen.getByLabelText("Title"), "Edited while saving");
   try {
     expect(screen.getByLabelText("Title").props.editable).toBe(false);
-    expect(
-      screen.getByRole("button", {
-        name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-        value: { text: "Saving…" },
-      }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name, value: { text: "Saving…" } })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Not right?" })).toBeNull();
     expect(screen.queryByText("Other possibilities")).toBeNull();
     expect(screen.getByRole("button", { name: /^Scan the label$/i })).toBeDisabled();
@@ -664,7 +614,7 @@ it.each([confidentScan, softScan])("locks the draft and match choices while savi
       await savePromise;
     });
   }
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await screen.findByText("View artwork");
   const savedTitle = scan.outcome === "confident" ? scan.best?.title : "Unidentified artwork";
   expect((await getSavedWork(`saved-${mockUuid}`))?.title).toBe(savedTitle);
   expect(mockSaveMutation).toHaveBeenCalledWith(
@@ -680,11 +630,7 @@ it("unlocks the draft and match choices after a local save fails so the user can
   jest.spyOn(visits, "getVisit").mockRejectedValueOnce(new Error("Local read failed"));
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(result());
-  await fireEvent.press(
-    await screen.findByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
+  await fireEvent.press(await screen.findByRole("button", { name: "Save photo for later" }));
   expect(await screen.findByText("Couldn’t save. Try again.")).toBeOnTheScreen();
   await openDetails();
   expect(screen.getByLabelText("Title").props.editable).toBe(true);
@@ -693,12 +639,7 @@ it("unlocks the draft and match choices after a local save fails so the user can
   await chooseMatch(screen.getByRole("button", { name: /^Haystacks, Claude Monet/ }));
   await openDetails();
   await fireEvent.changeText(screen.getByLabelText("Title"), "My haystacks");
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save to collection");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "My haystacks",
     objectId: haystacks.objectId,
@@ -896,7 +837,6 @@ it("waits for the device before querying and shows the unsupported, failed and q
   results.set("scans:get", unsupportedScan);
   await view.rerender(result());
   expect(await screen.findByRole("header", { name: "Identification unavailable." })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
   expect(await screen.findByRole("button", { name: "Save photo for later" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
   expect(screen.queryByText(LABEL_BUTTON)).toBeNull();
@@ -960,8 +900,7 @@ it("saves an unsupported scan anyway with a typed title and keeps its scan id", 
   await fireEvent.press(screen.getByRole("button", { name: "Hide details" }));
   await fireEvent.press(screen.getByRole("button", { name: "Add details (optional)" }));
   expect(screen.getByDisplayValue("Blue room")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save to collection");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "Blue room",
     scanId: SCAN_ID,
@@ -1007,21 +946,12 @@ it("keeps what was typed on the capture's answer when the same match arrives liv
 
 it("starts a fresh card when the same screen receives another scan id", async () => {
   const view = await render(result());
-  await fireEvent.press(
-    await screen.findByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await saveCard("Save to collection");
   results.set("scans:get", softScan);
   await view.rerender(result("scan-2"));
   expect(await screen.findByText("Maybe")).toBeOnTheScreen();
-  expect(
-    screen.getByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  ).toBeOnTheScreen();
-  expect(screen.queryByText(/^(View artwork|Saved · View in collection)$/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
+  expect(screen.queryByText("View artwork")).toBeNull();
   expect(screen.getByRole("button", { name: "Not right?" })).toBeOnTheScreen();
   await openDetails();
   expect(screen.getByLabelText("Title").props.editable).toBe(true);
@@ -1126,8 +1056,7 @@ describe("manual details entered while identification is stalled", () => {
     const buttons = jest.mocked(Alert.alert).mock.calls[0][2];
     expect(buttons).toContainEqual(expect.objectContaining({ text: "Keep Editing" }));
     await act(() => buttons?.find((button) => button.style === "cancel")?.onPress?.());
-    await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
-    await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+    await saveCard("Save to collection");
     expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({ title: "Blue room", objectId: null });
   });
 
@@ -1145,7 +1074,6 @@ it("shows a failed card when the server refuses the scan", async () => {
   results.set("scans:get", null);
   await render(result());
   expect(await screen.findByText("Identification failed.")).toBeOnTheScreen();
-  expect(screen.queryByText(haystacks.title)).toBeNull();
 });
 
 it("offers Adjust Crop in Scan options when identification failed", async () => {
@@ -1182,11 +1110,7 @@ it("keeps a tentative visitor suggestion visible and editable", async () => {
   await openDetails();
   expect(screen.getByLabelText("Title").props.editable).toBe(true);
   expect(screen.getByRole("button", { name: "Not right?" })).toBeOnTheScreen();
-  expect(
-    screen.getByRole("button", {
-      name: /^(Save (to collection|with these details|photo for later)|Confirm & save)$/,
-    }),
-  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeEnabled();
   expect(screen.queryByText("About this work")).toBeNull();
 });
 

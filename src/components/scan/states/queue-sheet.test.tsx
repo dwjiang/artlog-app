@@ -2,6 +2,7 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import { Alert } from "react-native";
 
+import { captureRow } from "@/components/scan/__fixtures__/capture-row";
 import type { PendingScan } from "@/db/schema";
 
 import { RETRY_ROW } from "./queue-row";
@@ -50,34 +51,13 @@ jest.mock("@/lib/queue/use-queue", () => ({
 const renderSheet = () => renderRouter({ index: QueueSheet }, { initialUrl: "/" });
 
 const now = Date.now();
-function row(localId: string, status: PendingScan["status"], minutesAgo: number): PendingScan {
-  return {
-    owner: "device:test-installation",
-    localId,
-    photoPath: `photos/${localId}.jpg`,
-    cropPath: `crops/${localId}.jpg`,
-    cropCorners: null,
-    modelCropGeometry: null,
-    savedPhotoLocalId: null,
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    alternates: null,
-    modelVersion: "m",
-    venueId: null,
-    visitId: null,
-    visitLocalId: null,
+const row = (localId: string, status: PendingScan["status"], minutesAgo: number) =>
+  captureRow(localId, {
     capturedAt: now - minutesAgo * 60_000,
-    labelPhotoPath: null,
-    qrUrl: null,
     status,
-    attemptModelVersion: "m",
-    attempts: 0,
     lastError: status === "failed" ? "bad_features" : null,
-    scanId: null,
     createdAt: now,
-  };
-}
+  });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -151,7 +131,7 @@ it("says so once nothing is waiting", async () => {
   await renderSheet();
   expect(screen.getByText("Recent Scans")).toBeOnTheScreen();
   expect(screen.getByText("No recent scans.")).toBeOnTheScreen();
-  expect(screen.queryByText(QUEUE_FOOTER)).toBeNull();
+  expect(screen.queryByText(/Photos stay on this iPhone/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
   expect(mockDismiss).toHaveBeenCalledTimes(1);
   expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");

@@ -101,28 +101,24 @@ it("asks about unsaved edits under a saved artwork before returning to the one c
   expect(stack()).toEqual(["(tabs)"]);
 });
 
-it.each(["/label/scan-1", "/enter-details/scan-1"] as const)(
-  "confirming on %s returns to the artwork screen it came from instead of opening another",
-  async (path) => {
-    const view = await renderRouter(
-      {
-        _layout: () => <Stack />,
-        index: () => <Text>Camera</Text>,
-        "result/[scanId]": ResultRoute,
-        "label/[scanId]": ConfirmRoute,
-        "enter-details/[scanId]": ConfirmRoute,
-      },
-      { initialUrl: "/" },
-    );
-    await act(() => router.push({ pathname: "/result/[scanId]", params: { scanId: "scan-1", entrance: "capture" } }));
-    const stack = () => view.getRouterState()!.routes[0].state!.routes;
-    const artwork = stack()[1].key;
-    await act(() => router.push(path));
-    await fireEvent.press(await screen.findByRole("button", { name: "Confirm details" }));
-    await waitFor(() => expect(view.getPathname()).toBe("/result/scan-1"));
-    expect(stack().map((route) => route.key)).toEqual([stack()[0].key, artwork]);
-  },
-);
+it("returns to the artwork screen the details came from once they are confirmed, instead of opening another", async () => {
+  const view = await renderRouter(
+    {
+      _layout: () => <Stack />,
+      index: () => <Text>Camera</Text>,
+      "result/[scanId]": ResultRoute,
+      "enter-details/[scanId]": ConfirmRoute,
+    },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push({ pathname: "/result/[scanId]", params: { scanId: "scan-1", entrance: "capture" } }));
+  const stack = () => view.getRouterState()!.routes[0].state!.routes;
+  const artwork = stack()[1].key;
+  await act(() => router.push("/enter-details/scan-1"));
+  await fireEvent.press(await screen.findByRole("button", { name: "Confirm details" }));
+  await waitFor(() => expect(view.getPathname()).toBe("/result/scan-1"));
+  expect(stack().map((route) => route.key)).toEqual([stack()[0].key, artwork]);
+});
 
 it("closes edited details once they are confirmed, without asking to discard them", async () => {
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});

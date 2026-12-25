@@ -63,32 +63,20 @@ const MAX_CHECKS_PER_BATCH = 5;
 
 type PhotoOperation = "camera" | "library" | "saving" | "separating";
 
-export function AddPhotosScreen() {
-  const params = useLocalSearchParams<{
-    draftId: string;
-    title?: string;
-    savedId?: string;
-    visitId?: string;
-    objectId?: string;
-  }>();
-  const owner = useLocalOwner();
-  return <PhotoSession key={`${owner}:${params.draftId}`} {...params} owner={owner} />;
-}
-function PhotoSession({
-  draftId,
-  title,
-  savedId,
-  visitId,
-  objectId,
-  owner,
-}: {
+type PhotoSessionParams = {
   draftId: string;
   title?: string;
   savedId?: string;
   visitId?: string;
   objectId?: string;
-  owner: string;
-}) {
+};
+
+export function AddPhotosScreen() {
+  const params = useLocalSearchParams<PhotoSessionParams>();
+  const owner = useLocalOwner();
+  return <PhotoSession key={`${owner}:${params.draftId}`} {...params} owner={owner} />;
+}
+function PhotoSession({ draftId, title, savedId, visitId, objectId, owner }: PhotoSessionParams & { owner: string }) {
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();
@@ -259,7 +247,6 @@ function PhotoSession({
     const session = captureOwner();
     try {
       if (savedId) {
-        if (photos.length === 0) return;
         const selected = await sessionVisit();
         if (!selected) return;
         const selectedVisitId = selected.id;
@@ -587,7 +574,7 @@ function PhotoSession({
           fullWidth
           busy={operation === "saving"}
           busyLabel="Saving photos…"
-          disabled={busy || !photoCount || room < 0 || hasUnreviewedPhotos(photos)}
+          disabled={busy || room < 0 || hasUnreviewedPhotos(photos)}
           onPress={() => {
             void done();
           }}

@@ -25,10 +25,7 @@ export function formatDetection(samples: DetectionSample[], feedback: CaptureFee
   return `Detect ${hits}/${samples.length} frames · best ${best.toFixed(2)} · ${state}`;
 }
 
-/**
- * Development builds only: the detector's hit rate and best confidence over the last second, and what the
- * controller made of it. Only `DevTimings` subscribes, so recording every detection re-renders nothing else.
- */
+/** Only `DevTimings` subscribes, so recording every detection re-renders nothing else. */
 export class DetectionLog {
   private samples: DetectionSample[] = [];
   private line?: string;
@@ -51,7 +48,6 @@ export class DetectionLog {
 
 const unsubscribed = () => () => {};
 
-/** Development builds only: the stage breakdown of the last capture and the live detection line, tucked bottom-left over the preview. */
 export function DevTimings({ timings, detection }: { timings?: CaptureTimings; detection?: DetectionLog }) {
   const { enabled } = useDevTimings();
   const on = __DEV__ && enabled === true;

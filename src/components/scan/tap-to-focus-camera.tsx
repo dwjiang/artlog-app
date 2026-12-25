@@ -55,10 +55,7 @@ function closeFocusBackCamera(devices: CameraDevice[]) {
   return { device: "back" as const, zoom: undefined };
 }
 
-/**
- * A full-bleed back camera preview that focuses and meters where it is tapped, as the Camera app does. Overlays above
- * it must let taps through (`box-none`) wherever they draw nothing.
- */
+/** Overlays above it must let taps through (`box-none`) wherever they draw nothing. */
 export function TapToFocusCamera(
   props: Omit<CameraViewProps, "ref" | "style" | "onSubjectAreaChanged" | "device" | "zoom">,
 ) {
@@ -144,15 +141,11 @@ export function TapToFocusCamera(
           lastSessionEvent.current = "stopped";
           props.onStopped?.();
         }}
-        onError={
-          props.onError
-            ? (error) => {
-                startup.current?.();
-                recordCameraFailure({ device, isActive: props.isActive }, lastSessionEvent.current);
-                props.onError?.(error);
-              }
-            : undefined
-        }
+        onError={(error) => {
+          startup.current?.();
+          recordCameraFailure({ device, isActive: props.isActive }, lastSessionEvent.current);
+          props.onError?.(error);
+        }}
         onInterruptionStarted={(reason) => {
           interruption.current = reason;
           addBreadcrumb("camera.interrupted", { reason });

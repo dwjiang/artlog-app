@@ -5,14 +5,14 @@ import { announceChange } from "@/__mocks__/expo-sqlite";
 import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
 import { enqueuePendingScan, markIdentified, markIdentifying, retryPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
-import { upsertVisit } from "@/db/repos/visits";
-import type { NewPendingScan } from "@/db/schema";
+import type { PendingScan } from "@/db/schema";
 import { FAILED_TITLE } from "@/lib/result/failure-copy";
 import { getMatchPreview } from "@/lib/result/match-preview";
 import * as resultSave from "@/lib/result/save";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import { captureRow } from "./__fixtures__/capture-row";
 import { LocalScanScreen, MISSING_TITLE } from "./local-scan-screen";
 import { confidentScan } from "./result/__fixtures__/scan";
 import { RETRY_BUTTON } from "./states/failed-card";
@@ -53,27 +53,21 @@ jest.mock("@/lib/venue/venue-db", () => ({
   venueNameById: async () => "Legion of Honor",
 }));
 // A save at the museum starts its visit; the controller is out of scope here, so the visit row is written directly.
-const mockVisitForSave = jest.fn();
 jest.mock("@/lib/venue/use-venue", () => ({
   visitByDefault: () => true,
-  visitForSave: (...args: unknown[]) => mockVisitForSave(...args),
-  linkVisitForSave: async (...args: unknown[]) => ({ visit: await mockVisitForSave(...args), outcome: "started" }),
-  openVisitLocalId: () => undefined,
-}));
-beforeEach(() => {
-  mockVisitForSave.mockImplementation(async (venueId: never, capturedAt: number) => {
+  linkVisitForSave: async (venueId: never, startedAt: number) => {
     const visit = {
       localId: "4d0e6a2f-8b3c-4d9e-af10-2b3c4d5e6f70",
       venueId,
       venueName: "Legion of Honor",
-      startedAt: capturedAt,
+      startedAt,
       visitedOn: "1970-01-01",
       timeZone: "UTC",
     };
-    await upsertVisit(visit);
-    return visit;
-  });
-});
+    await jest.requireActual("@/db/repos/visits").upsertVisit(visit);
+    return { visit, outcome: "started" };
+  },
+}));
 jest.mock("@/lib/queue/queue", () => ({
   retryPendingScan: (localId: string) => mockRetry(localId),
 }));
@@ -97,22 +91,8 @@ jest.mock("expo-router", () => ({
 }));
 jest.mock("@/lib/ui/haptics");
 
-function row(localId: string, fields: Partial<NewPendingScan>): NewPendingScan {
-  return {
-    localId,
-    photoPath: `photos/${localId}.jpg`,
-    cropPath: `crops/${localId}.jpg`,
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    venueId: "museum-legion" as Id<"museums">,
-    capturedAt: 1,
-    createdAt: 1,
-    ...fields,
-  };
-}
+const row = (localId: string, fields: Partial<PendingScan>) =>
+  captureRow(localId, { venueId: "museum-legion" as Id<"museums">, ...fields });
 
 beforeAll(async () => {
   await enqueuePendingScan(row("cap-queued", { status: "queued" }));
@@ -266,12 +246,8 @@ it("keeps a manual draft on completion, then saves it before opening the result"
   await fireEvent.press(screen.getByRole("button", { name: "View result" }));
   expect(alert).toHaveBeenCalledWith("Discard your edits?", expect.any(String), expect.any(Array));
   expect(mockReplace).not.toHaveBeenCalled();
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await screen.findByText("View artwork");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "Pond at dusk",
     artist: "My artist",
@@ -294,22 +270,15 @@ it("finishes an in-flight save when identification completes and keeps the saved
   await render(<LocalScanScreen localId="saving-completion" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(await screen.findByLabelText("Title"), "My saved title");
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
-  await screen.findByRole("button", {
-    name: /^Save (to collection|photo for later)$/,
-    value: { text: "Saving…" },
-  });
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await screen.findByRole("button", { name: "Save to collection", value: { text: "Saving…" } });
   await complete("saving-completion");
   expect(mockReplace).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "View result" })).toBeDisabled();
   await act(() => {
     finishWrite();
   });
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await screen.findByText("View artwork");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "My saved title",
   });
@@ -357,18 +326,10 @@ it("shows the queued capture as waiting for signal, opens its label and saves wi
     pathname: "/label/[scanId]",
     params: { scanId: "local-cap-queued" },
   });
-  expect(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeEnabled();
   await fireEvent.press(screen.getByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(screen.getByLabelText("Title"), "Pond at dusk");
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   await expectReturnedToCamera();
   const savedId = `saved-${mockUuid}`;
   expect(await getSavedWork(savedId)).toMatchObject({
@@ -413,11 +374,7 @@ it.each([
   expect(mockReplace).not.toHaveBeenCalled();
   expect(screen.queryByText("Your result is ready")).toBeNull();
   expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-  expect(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  ).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: LABEL_NOW }));
   expect(mockPush).toHaveBeenCalledWith({
     pathname: "/label/[scanId]",
@@ -450,12 +407,8 @@ it("saves a manual entry during an unsupported retry without presenting the old 
   await fireEvent.changeText(await screen.findByLabelText("Title"), "My painting");
   expect(screen.getByText(WAITING_TITLE)).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await screen.findByText("View artwork");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "My painting",
     scanId,
@@ -464,7 +417,7 @@ it("saves a manual entry during an unsupported retry without presenting the old 
 
   await complete(localId);
   expect(await screen.findByRole("button", { name: "View result" })).toBeEnabled();
-  expect(screen.getByText(/^(View artwork|Saved · View in collection)$/)).toBeOnTheScreen();
+  expect(screen.getByText("View artwork")).toBeOnTheScreen();
   expect(mockReplace).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "View result" }));
   expect(mockReplace).toHaveBeenCalledWith({

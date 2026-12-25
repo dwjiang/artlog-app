@@ -87,6 +87,11 @@ function QueueContent() {
       .finally(() => endOperation(item.localId));
   };
 
+  const openCamera = () => {
+    router.dismiss();
+    router.navigate("/(tabs)/(scan)/scan");
+  };
+
   // The scroll view stays the root: react-native-screens sizes a form sheet's first-child scroll view to the sheet.
   return (
     <SafeAreaScrollView
@@ -103,11 +108,9 @@ function QueueContent() {
       </View>
       {loading && !error && items.length === 0 && <ListSkeleton label="Loading scans…" rows={3} />}
       {error && (
-        <>
-          <ThemedText themeColor="error" accessibilityRole="alert">
-            Couldn’t load recent scans. Close this sheet and reopen it to try again.
-          </ThemedText>
-        </>
+        <ThemedText themeColor="error" accessibilityRole="alert">
+          Couldn’t load recent scans. Close this sheet and reopen it to try again.
+        </ThemedText>
       )}
       {!loading && !error && items.length === 0 && (
         <EmptyState
@@ -116,15 +119,7 @@ function QueueContent() {
           detail="Scans you haven’t saved yet appear here."
           visual={<EmptyScans />}
         >
-          <GalleryButton
-            label="Scan artwork"
-            variant="filled"
-            fullWidth
-            onPress={() => {
-              router.dismiss();
-              router.navigate("/(tabs)/(scan)/scan");
-            }}
-          />
+          <GalleryButton label="Scan artwork" variant="filled" fullWidth onPress={openCamera} />
         </EmptyState>
       )}
       {items.length > 0 && (
@@ -158,17 +153,7 @@ function QueueContent() {
           Photos stay on this iPhone. {items.some((item) => item.status === "queued") ? QUEUE_FOOTER : null}
         </ThemedText>
       )}
-      {items.length > 0 && (
-        <GalleryButton
-          label="Keep scanning"
-          variant="filled"
-          fullWidth
-          onPress={() => {
-            router.dismiss();
-            router.navigate("/(tabs)/(scan)/scan");
-          }}
-        />
-      )}
+      {items.length > 0 && <GalleryButton label="Keep scanning" variant="filled" fullWidth onPress={openCamera} />}
     </SafeAreaScrollView>
   );
 }

@@ -41,12 +41,7 @@ beforeEach(() => {
 
 it("keeps the ring closed once the capture fires, even though detection has stopped", async () => {
   mockFeedback = {
-    quad: [
-      [0.2, 0.2],
-      [0.8, 0.2],
-      [0.8, 0.8],
-      [0.2, 0.8],
-    ],
+    quad,
     progress: 0.875,
     guidance: "hold-still",
   };

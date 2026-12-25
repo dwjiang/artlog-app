@@ -143,19 +143,19 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     }
   }
 
-  async function queueLabel(label: { photoUri?: string; qrUrl?: string }) {
+  async function queueLabel(label: LabelSource) {
     if (!capture) {
       if (mounted.current) {
         setPhase({ kind: "error", message: MISSING_CAPTURE });
       }
       return;
     }
-    if (label.photoUri) {
+    if (label.labelPhotoUri) {
       await setLabelPhoto(
         capture.localId,
         await persistLabelPhoto({
           localId: capture.localId,
-          photoUri: label.photoUri,
+          photoUri: label.labelPhotoUri,
         }),
         capture.owner,
       );
@@ -187,10 +187,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       console.warn("Label flow failed", error);
       if (isTransientError(error instanceof LabelFlowError ? (error.cause ?? error) : error)) {
         keepSource = true;
-        await queueLabel({
-          photoUri: source.labelPhotoUri,
-          qrUrl: source.qrUrl,
-        });
+        await queueLabel(source);
         return;
       }
       if (mounted.current) {
@@ -204,32 +201,33 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     }
   }
 
-  async function handleLabel(
-    getLabel: () => Promise<{ photoUri?: string; qrUrl?: string } | null>,
-    failureMessage = "Couldn’t keep the label. Try again.",
-  ) {
+  /** Runs one label action at a time; a failure leaves its message on the error card. */
+  async function runExclusive(operation: string, failureMessage: string, action: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     try {
-      const label = await getLabel();
-      if (!label) return;
-      if (!mounted.current) {
-        if (label.photoUri) removeFile(label.photoUri);
-        return;
-      }
-      if (storeOnly) await queueLabel(label);
-      else await runFlow({ labelPhotoUri: label.photoUri, qrUrl: label.qrUrl });
+      await action();
     } catch (error) {
-      reportError(error, "label.capture");
-      console.warn("Could not keep the label", error);
-      if (mounted.current) {
-        setPhase({ kind: "error", message: failureMessage });
-      }
+      reportError(error, operation);
+      console.warn(failureMessage, error);
+      if (mounted.current) setPhase({ kind: "error", message: failureMessage });
     } finally {
       inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
+  }
+
+  function handleLabel(
+    getLabel: () => Promise<LabelSource | null>,
+    failureMessage = "Couldn’t keep the label. Try again.",
+  ) {
+    return runExclusive("label.capture", failureMessage, async () => {
+      const label = await getLabel();
+      if (!label) return;
+      if (mounted.current) await (storeOnly ? queueLabel(label) : runFlow(label));
+      else if (label.labelPhotoUri) removeFile(label.labelPhotoUri);
+    });
   }
 
   // The scanner keeps one stable callback; the ref hands it the latest capture and reachability.
@@ -253,7 +251,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       playLightHaptic();
       announce(READING_LABEL);
       const { filePath } = await photoOutput.capturePhotoToFile({}, {});
-      return { photoUri: `file://${filePath}` };
+      return { labelPhotoUri: `file://${filePath}` };
     }, "Couldn’t take the photo. Try again.");
   }
 
@@ -266,51 +264,22 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       });
       if (result.canceled || !result.assets[0]) return null;
       announce(READING_LABEL);
-      return { photoUri: result.assets[0].uri };
+      return { labelPhotoUri: result.assets[0].uri };
     }, "Couldn’t import the photo. Try again.");
   }
 
-  async function retakeLabel() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    const discarded = rowLabel;
-    try {
+  function retakeLabel() {
+    return runExclusive("label.discard", "Couldn’t replace the label. Try again.", async () => {
       if (capture) await discardPendingLabel(capture.localId);
-      if (mounted.current) setPhase({ kind: "capture", restore: false, discarded });
-    } catch (error) {
-      reportError(error, "label.discard");
-      console.warn("Could not discard the pending label", error);
-      if (mounted.current) {
-        setPhase({
-          kind: "error",
-          message: "Couldn’t replace the label. Try again.",
-        });
-      }
-    } finally {
-      inFlight.current = false;
-      if (mounted.current) setBusy(false);
-    }
+      if (mounted.current) setPhase({ kind: "capture", restore: false, discarded: rowLabel });
+    });
   }
 
   async function retryLabel() {
-    if (!capture || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    try {
-      await retryPendingLabel(capture.localId);
-    } catch (error) {
-      reportError(error, "label.retry");
-      if (mounted.current) {
-        setPhase({
-          kind: "error",
-          message: "Couldn’t retry this label. Your scan and label are still on this phone.",
-        });
-      }
-    } finally {
-      inFlight.current = false;
-      if (mounted.current) setBusy(false);
-    }
+    if (!capture) return;
+    await runExclusive("label.retry", "Couldn’t retry this label. Your scan and label are still on this phone.", () =>
+      retryPendingLabel(capture.localId),
+    );
   }
 
   function onChange(name: LabelFieldName, value: string) {

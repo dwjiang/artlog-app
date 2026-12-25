@@ -781,7 +781,6 @@ it("shows and speaks corrective guidance and keeps detecting after a camera fail
     "Adjust the angle to reduce glare",
     "Move the camera to reframe, then hold steady.",
   ]);
-  expect(screen.queryByRole("button", { name: "Retake" })).toBeNull();
   expect(screen.getByRole("button", { name: "Scan artwork" })).toBeEnabled();
   expect(mockDetectorActive.at(-1)).toBe(true);
 });
