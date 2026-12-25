@@ -435,6 +435,45 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     assert reported == ["https://www.metmuseum.org/art/1"]
 
 
+@pytest.mark.parametrize(
+    ("limited", "extracted"),
+    [
+        ("/art/1", ["https://www.metmuseum.org/art/1", "https://www.metmuseum.org/art/2"]),
+        ("/robots.txt", []),
+    ],
+)
+def test_a_cooling_museum_is_read_through_the_extractor_once_robots_allows_the_page(
+    limited, extracted
+):
+    text = "The painting shows the museum's garden pond in early summer light, painted outdoors."
+    extract = Mock(side_effect=lambda urls: [{"url": urls[0], "raw_content": text}])
+    reported = []
+
+    def respond(request):
+        if request.url.path == limited:
+            return httpx.Response(429, headers={"Retry-After": "3600"})
+        return httpx.Response(200, text="User-agent: *\nAllow: /")
+
+    with PoliteClient(
+        user_agent="test", per_host_rps=100, transport=httpx.MockTransport(respond)
+    ) as http:
+        gatherer = SourceGatherer(http, lambda _, domains: [], extract=extract)
+        found = [
+            source["url"]
+            for number in (1, 2)
+            for source in gatherer.gather(
+                {"title": "Test", "artist": "Artist"},
+                {
+                    "pageUrl": f"https://www.metmuseum.org/art/{number}",
+                    "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
+                },
+                unavailable=reported.append,
+            )
+        ]
+    assert found == [call.args[0][0] for call in extract.call_args_list] == extracted
+    assert len(reported) == 2 - len(extracted)
+
+
 def test_owner_redirect_is_rejected_before_fetching_another_host():
     requests = []
 

@@ -686,7 +686,16 @@ class SourceGatherer:
                         section=section,
                     )
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
-                unavailable(error)
+                # The client raises a 429 that asks for a long wait. When robots.txt gets it,
+                # nothing yet shows that the page may be read.
+                if (
+                    isinstance(error, RetryLater)
+                    and error.status_code == 429
+                    and not error.url.endswith("/robots.txt")
+                ):
+                    blocked_owner_page = page_url
+                else:
+                    unavailable(error)
                 log.warning("Owner page unavailable: %s", error)
         if qid:
             try:
