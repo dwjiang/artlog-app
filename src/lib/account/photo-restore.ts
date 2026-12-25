@@ -36,7 +36,12 @@ const isGone = (error: unknown): boolean => error instanceof Error && error.mess
  * Downloads the pictures this phone has never stored: the small crops every list shows, then the full photos. Each round
  * looks again, so crops that arrive during a restore go ahead of the photos still missing.
  */
-export async function restorePhotos(context: SyncContext, token: string, isCurrent: () => boolean): Promise<void> {
+export async function restorePhotos(
+  context: SyncContext,
+  token: string,
+  isCurrent: () => boolean,
+  onStored: () => void,
+): Promise<void> {
   // Left out of later rounds, so one broken picture cannot hold up the rest. The next run tries it again.
   const failed = { crop: new Set<string>(), photo: new Set<string>() };
   let failure: unknown;
@@ -87,6 +92,7 @@ export async function restorePhotos(context: SyncContext, token: string, isCurre
     } finally {
       for (const { path } of unwanted) removePhotoFile(path);
     }
+    if (unwanted.length < downloaded.length) onStored();
     if (kind === "crop") for (const { storageId } of downloaded) clearCropDownloadFailure(storageId);
     if (stopped) break;
   }

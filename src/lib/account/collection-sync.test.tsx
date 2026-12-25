@@ -398,6 +398,30 @@ it("backs up new photos and lets a visit post while a large collection is still 
   finish();
 });
 
+it("asks again every 30 seconds while a failing server still sends some pictures, and less often once it sends none", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const failure = new Error("Unable to download a file: response has status 429");
+  mockRestore.mockImplementation(async (...args: unknown[]) => {
+    (args[3] as () => void)();
+    throw failure;
+  });
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  let attempts = mockRestore.mock.calls.length;
+  const expectRetryAfter = async (wait: number) => {
+    await act(() => jest.advanceTimersByTimeAsync(wait - 1_000));
+    expect(mockRestore).toHaveBeenCalledTimes(attempts);
+    await act(() => jest.advanceTimersByTimeAsync(1_000));
+    expect(mockRestore).toHaveBeenCalledTimes(++attempts);
+  };
+  for (let run = 0; run < 12; run++) await expectRetryAfter(30_000);
+  expect(mockReportError).not.toHaveBeenCalledWith(expect.anything(), "sync.photos.stuck", expect.anything());
+  mockRestore.mockRejectedValue(failure);
+  await expectRetryAfter(30_000);
+  await expectRetryAfter(60_000);
+});
+
 it("starts downloading as soon as the first album rows arrive", async () => {
   await render(<CollectionSync />);
   await tick();

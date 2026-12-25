@@ -41,7 +41,8 @@ jest.mock("./photo-transfer-failures", () => ({
 
 const owner = "device:test-installation";
 const context = { owner, scope: "scope", deviceId: "device" as Id<"devices">, accountId: null };
-const restore = (isCurrent = () => true) => restorePhotos(context, "token", isCurrent);
+const onStored = jest.fn();
+const restore = (isCurrent = () => true) => restorePhotos(context, "token", isCurrent, onStored);
 
 /** An artwork on the server, saved at `savedAt`, whose crop and full photo this phone does not have. */
 function remoteWork(localId: string, savedAt = 1, fields: Partial<typeof savedWorks.$inferInsert> = {}) {
@@ -110,6 +111,7 @@ it("writes a round of pictures at once, because each write makes every open scre
   await restore();
   expect(missing()).toEqual([]);
   expect(write).toHaveBeenCalledTimes(4);
+  expect(onStored).toHaveBeenCalledTimes(4);
   write.mockRestore();
 });
 
@@ -177,13 +179,15 @@ it.each([
 ])(
   "soon stops asking a server that answers every %s download with %s, then restores everything once it recovers",
   async (kind, status) => {
-    for (let i = 0; i < 30; i++) remoteWork(String(i), i);
+    for (let i = 0; i < 60; i++) remoteWork(String(i), i);
     serverFails({ has: (storageId) => storageId.startsWith(kind) }, status);
     const asked = () => requested().filter((storageId) => storageId.startsWith(kind)).length;
     await expect(restore()).rejects.toThrow(`status ${status}`);
     expect(asked()).toBeLessThan(24);
+    onStored.mockClear();
     await expect(restore()).rejects.toThrow(`status ${status}`);
-    expect(asked()).toBeLessThan(55);
+    expect(asked()).toBeLessThan(70);
+    expect(onStored).not.toHaveBeenCalled();
     serverFails(new Set(), status);
     await restore();
     expect(missing()).toEqual([]);

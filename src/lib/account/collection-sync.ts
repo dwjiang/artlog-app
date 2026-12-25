@@ -261,7 +261,12 @@ const restore: Queue = {
   stage: "restore",
   reportedFailures: new Set(),
   stuck: createStuckRetryTracker(),
-  run: restorePhotos,
+  run: (context, token, isCurrent) =>
+    restorePhotos(context, token, isCurrent, () => {
+      // Longer waits are for a server that sends nothing. One that still sends some is asked for the rest soon.
+      restore.failures = 0;
+      restore.stuck.reset();
+    }),
 };
 // Saved-scan uploads get their own queue too: flushCollectionMedia waits on transfers, never on this backlog.
 const recognition: Queue = {
