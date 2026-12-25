@@ -36,7 +36,6 @@ async function makeFeedPhoto(ctx: ActionCtx, { photoId, storageId }: Infer<typeo
   }
 }
 
-/** Copies one batch of queued photos at feed size, then runs again until the queue is empty. */
 export const work = internalAction({
   args: { lease: v.string() },
   returns: v.null(),

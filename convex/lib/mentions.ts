@@ -32,7 +32,6 @@ export async function resolveMentions(
   return resolved;
 }
 
-/** Whether someone may read a post: its author, anyone for a public post, otherwise the author's friends. */
 export async function canSeePost(ctx: QueryCtx, post: Post, profileId: Id<"profiles">) {
   if (profileId === post.profileId) return true;
   if (await blockedEitherWay(ctx, post.profileId, profileId)) return false;
@@ -58,7 +57,6 @@ export async function linkedMentions(
   return linked;
 }
 
-/** The people a mention notice goes to: the first few named who can read the post, minus the people in `skip`. */
 export async function mentionRecipients(
   ctx: QueryCtx,
   mentions: readonly Mention[] | undefined,
@@ -84,6 +82,5 @@ export async function postMentionRecipients(
   return mentionRecipients(ctx, post.mentions, post, [post.profileId, ...companions]);
 }
 
-/** Whether a stored mention list still names someone among the people it notifies. */
 export const notifiesPerson = (mentions: readonly Mention[] | undefined, profileId: Id<"profiles">) =>
   (mentions ?? []).slice(0, MAX_NOTIFIED_MENTIONS).some((row) => row.profileId === profileId);
