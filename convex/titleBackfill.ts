@@ -7,7 +7,7 @@ import { internalAction, internalQuery } from "./_generated/server";
 import { forgetUnwrittenResearch } from "./docent";
 import { internalMutation } from "./functions";
 import { reportBackendError } from "./lib/observability";
-import { getEntities, type WikidataEntity } from "./lib/wikidata";
+import { bestClaims, getEntities, type WikidataEntity } from "./lib/wikidata";
 
 // Corpus imports titled works Wikidata gave no label for by their item ID.
 const UNLABELED = /^Q\d+$/;
@@ -59,11 +59,8 @@ function best(id: string, names: Name[]): string | undefined {
   return candidates[0]?.text;
 }
 
-// The statements SPARQL's wdt: prefix reads: preferred ones when there are any, else every non-deprecated one.
 function publishedTitles(entity: WikidataEntity): Name[] {
-  const claims = (entity.claims?.[PUBLISHED_TITLE] ?? []).filter((claim) => claim.rank !== "deprecated");
-  const preferred = claims.filter((claim) => claim.rank === "preferred");
-  return (preferred.length > 0 ? preferred : claims).flatMap(({ mainsnak }) => {
+  return bestClaims(entity, PUBLISHED_TITLE).flatMap(({ mainsnak }) => {
     const value = mainsnak?.snaktype === "value" ? mainsnak.datavalue?.value : undefined;
     if (!value || typeof value !== "object") return [];
     const { text, language } = value as { text?: unknown; language?: unknown };

@@ -506,6 +506,39 @@ const wikidataWork = (wikidataId: string) => ({
   pageUrl: `https://www.wikidata.org/wiki/${wikidataId}`,
 });
 
+it("matches a museum page by any title Wikidata accepts for the work, not only the preferred one", async () => {
+  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
+  const title = (text: string, rank: string) => ({
+    rank,
+    mainsnak: { snaktype: "value", datavalue: { value: { text } } },
+  });
+  vi.mocked(getEntity).mockResolvedValue({
+    id: "Q3745698",
+    labels: { en: { value: "The Open Window" } },
+    claims: {
+      P1476: [
+        title("Open Window, Collioure", "normal"),
+        title("Fenêtre ouverte, Collioure", "preferred"),
+        title("The Balcony", "deprecated"),
+      ],
+    },
+  });
+  const page = (id: number, name: string) => ({
+    ...found(`https://www.nga.gov/artworks/${id}`, `Henri Matisse, ${name}, 1905. Accession number 1998.74.7.`),
+    title: `${name} | National Gallery of Art`,
+  });
+  const accepted = [page(1, "Open Window, Collioure"), page(2, "Fenêtre ouverte, Collioure")];
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [...accepted, page(3, "The Balcony")] });
+  const result = await gatherSources({} as ActionCtx, {
+    artwork: { title: "The Open Window", artist: "Henri Matisse", wikidataId: "Q3745698" },
+    owner: { name: "National Gallery of Art", website: "https://www.nga.gov" },
+    pageUrl: "https://www.wikidata.org/wiki/Q3745698",
+    accession: "1998.74.7",
+  });
+  const museumPages = result.sources.map(({ url }) => url).filter((url) => url.includes("nga.gov"));
+  expect(museumPages).toEqual(accepted.map(({ url }) => url));
+});
+
 it("reads the English Wikipedia article Wikidata links to the work and keeps its own summary", async () => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
   vi.mocked(getEntity).mockResolvedValue({
