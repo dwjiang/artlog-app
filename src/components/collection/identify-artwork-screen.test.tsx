@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react-native";
+import { act, fireEvent, screen, within } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
@@ -133,6 +133,18 @@ it("searches saved artworks by artist and title", async () => {
   expect(await screen.findByText("No matching artworks. Try another title or artist.")).toBeOnTheScreen();
   await fireEvent.changeText(search, "monet nymph");
   expect(screen.getByRole("button", { name: "Nymphéas · Claude Monet" })).toBeOnTheScreen();
+});
+
+it("clears the search with the first tap while the keyboard shows", async () => {
+  await open();
+  await chooseSaved();
+  const search = screen.getByLabelText("Find saved artwork");
+  await fireEvent.changeText(search, "Vermeer");
+  // Without this, the scroll view spends the first tap on hiding the keyboard.
+  const [page] = screen.root!.queryAll((node) => node.type === "RCTScrollView");
+  expect(page.props.keyboardShouldPersistTaps).toBe("handled");
+  await fireEvent.press(within(page).getByRole("button", { name: "Clear search" }));
+  expect(search).toHaveDisplayValue("");
 });
 
 const combineInto = async (label: string) => {

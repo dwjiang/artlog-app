@@ -150,6 +150,7 @@ function Editor({ work }: { work: SavedWork }) {
         style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five }}
       >
         <SavedWorkImage path={work.cropPath} title={work.title} contain style={{ width: "100%", height: 185 }} />
