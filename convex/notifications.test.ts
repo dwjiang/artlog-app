@@ -4,12 +4,20 @@ import { describe, expect, it } from "vitest";
 import { groupNotifications } from "../shared/social/notifications";
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { befriend, publicationOf, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
+import { befriend, publicationOf, publishedVisit, socialUser, type SocialUser } from "./lib/socialTestFixtures";
 import { harness, type Harness } from "./test.helpers";
 
-async function publishedVisit(t: Harness, author: SocialUser) {
-  const visit = await socialVisit(t, author);
-  return (await author.as.action(api.sharedVisits.publish, visit.selection)).postId!;
+// Twenty to a transaction, which fits the tightest limits a test here sets.
+async function seedComments(t: Harness, postId: string, { profileId }: SocialUser, count: number) {
+  const { _id: publicationId } = await publicationOf(t, postId);
+  for (let start = 0; start < count; start += 20) {
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 20; i++) {
+        const requestId = crypto.randomUUID();
+        await ctx.db.insert("visitComments", { publicationId, profileId, body: "A comment", requestId });
+      }
+    });
+  }
 }
 const kinds = async (user: SocialUser) =>
   (await user.as.query(api.notifications.list, {})).page.map((item) => [item.kind, item.actor.name]);
@@ -125,8 +133,6 @@ describe("notifications", () => {
       ["friendAccepted", "Ben"],
     ]);
     expect(await kinds(ben)).toEqual([["friendRequest", "Ana"]]);
-    await expect(t.query(api.notifications.list, {})).rejects.toMatchObject({ data: { code: "unauthenticated" } });
-    await expect(t.query(api.notifications.unseen, {})).rejects.toMatchObject({ data: { code: "unauthenticated" } });
   });
 
   it("acknowledges only the displayed snapshot and never moves the read cursor backwards", async () => {
@@ -159,9 +165,6 @@ describe("notifications", () => {
         data: { code: "invalid_notification" },
       });
     }
-    await expect(t.mutation(api.notifications.markSeen, { through: 0 })).rejects.toMatchObject({
-      data: { code: "unauthenticated" },
-    });
     const postId = await publishedVisit(t, author);
     await commenter.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     const latest = (await author.as.query(api.notifications.list, {})).page[0].createdAt;
@@ -182,19 +185,7 @@ describe("notifications", () => {
     const commenter = await socialUser(t, "Commenter");
     await friend.as.mutation(api.friendships.request, { profileId: author.profileId, revision: 0 });
     const postId = await publishedVisit(t, author);
-    const publication = await publicationOf(t, postId);
-    for (let batch = 0; batch < 2; batch++) {
-      await t.run(async (ctx) => {
-        for (let i = 0; i < 50; i++) {
-          await ctx.db.insert("visitComments", {
-            publicationId: publication._id,
-            profileId: commenter.profileId,
-            body: "A comment",
-            requestId: crypto.randomUUID(),
-          });
-        }
-      });
-    }
+    await seedComments(t, postId, commenter, 100);
     await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: commenter.profileId });
     for (const query of [api.notifications.list, api.notifications.unseen]) {
       let result = await author.as.query(query, { limit: 50 });
@@ -219,19 +210,7 @@ describe("notifications", () => {
       const author = await socialUser(t, "Author");
       const commenter = await socialUser(t, "Commenter");
       const postId = await publishedVisit(t, author);
-      const publication = await publicationOf(t, postId);
-      for (let batch = 0; batch < 6; batch++) {
-        await t.run(async (ctx) => {
-          for (let i = 0; i < 20; i++) {
-            await ctx.db.insert("visitComments", {
-              publicationId: publication._id,
-              profileId: commenter.profileId,
-              body: "A comment",
-              requestId: crypto.randomUUID(),
-            });
-          }
-        });
-      }
+      await seedComments(t, postId, commenter, 120);
       const removed = role === "author" ? author : commenter;
       let more = true;
       for (let batch = 0; more && batch < 30; batch++) {

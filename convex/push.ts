@@ -14,7 +14,6 @@ import { internalMutation, mutation } from "./functions";
 import { requireDevice } from "./lib/auth";
 import { PUSH_GRACE_MS } from "./lib/notifications";
 import { reportBackendError } from "./lib/observability";
-import { findPublication } from "./lib/publicationAccess";
 import { engagement, visibleParticipant } from "./lib/visitReactions";
 import { received, resolveNotifications, seenAt, type Notification } from "./notifications";
 
@@ -149,7 +148,7 @@ export const eligibleMessages = internalQuery({
       if (row?.recipientId === recipientId) rows.push(row);
     }
     const items = await resolveNotifications(ctx, recipient, rows, false);
-    const content = await compose(ctx, items);
+    const content = compose(items);
     if (!content) return [];
     // Expo has no idempotency key, so a resend after a lost answer would otherwise show up twice on the phone.
     const collapseId = content.collapseId ?? `notification:${items[0].id}`;
@@ -329,13 +328,9 @@ async function recipientTokens(ctx: QueryCtx, accountId: Id<"accounts">, topic: 
   return tokens;
 }
 
-async function compose(
-  ctx: QueryCtx,
-  items: Notification[],
-): Promise<Pick<Message, "body" | "url" | "collapseId"> | null> {
+function compose(items: Notification[]): Pick<Message, "body" | "url" | "collapseId"> | null {
   const [item] = items;
   if (!item) return null;
-  const { actor } = item;
   const text = (summary: NotificationSummary) =>
     notificationSentence(summary)
       .map((segment) => segment.text)
@@ -344,32 +339,19 @@ async function compose(
     case "friendRequest":
       // Accepted within the grace period: the inbox now reads "You and … are now friends", which is no news to them.
       if (item.relationship.state !== "pending") return null;
-      return { body: text({ kind: item.kind, actor, accepted: false }), url: `/profile/${item.actor.profileId}` };
+      return { body: text({ ...item, accepted: false }), url: `/profile/${item.actor.profileId}` };
     case "friendAccepted":
-      return { body: text({ kind: item.kind, actor }), url: `/profile/${item.actor.profileId}` };
-    case "visitComment":
-      return {
-        body: `${text({ kind: item.kind, actor, venue: item.venue })} “${truncate(item.body, COMMENT_CHARACTERS)}”`,
-        url: `/visit/${encodeURIComponent(item.postId)}?comments=1`,
-      };
+      return { body: text(item), url: `/profile/${item.actor.profileId}` };
     case "visitCompanion":
-      return {
-        body: text({ kind: item.kind, actor, venue: item.venue }),
-        url: `/visit/${encodeURIComponent(item.postId)}`,
-      };
+      return { body: text(item), url: `/visit/${encodeURIComponent(item.postId)}` };
+    case "visitComment":
     case "visitMention":
-      return {
-        body: `${text({ kind: item.kind, actor, venue: item.venue })} “${truncate(item.body, COMMENT_CHARACTERS)}”`,
-        url: `/visit/${encodeURIComponent(item.postId)}`,
-      };
     case "commentMention":
       return {
-        body: `${text({ kind: item.kind, actor, owner: item.owner, venue: item.venue })} “${truncate(item.body, COMMENT_CHARACTERS)}”`,
-        url: `/visit/${encodeURIComponent(item.postId)}?comments=1`,
+        body: `${text(item)} “${truncate(item.body, COMMENT_CHARACTERS)}”`,
+        url: `/visit/${encodeURIComponent(item.postId)}${item.kind === "visitMention" ? "" : "?comments=1"}`,
       };
-    case "visitLike": {
-      const publication = await findPublication(ctx, item.postId);
-      if (!publication) return null;
+    case "visitLike":
       return {
         body: text({
           kind: item.kind,
@@ -378,9 +360,8 @@ async function compose(
           venue: item.venue,
         }),
         url: `/visit/${encodeURIComponent(item.postId)}`,
-        collapseId: `like:${publication._id}`,
+        collapseId: `like:${item.postId}`,
       };
-    }
   }
 }
 

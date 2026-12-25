@@ -144,6 +144,10 @@ export const uploadAlbumPhoto = (
     body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
     headers: { "Content-Type": "image/jpeg" },
   });
+export async function publishedVisit(t: Harness, author: SocialUser) {
+  const { selection } = await socialVisit(t, author);
+  return (await author.as.action(api.sharedVisits.publish, selection)).postId!;
+}
 /** The stored post, whatever its visibility; reading it fails when there is none. */
 export const publicationOf = (t: Harness, postId: string) =>
   t.run(async (ctx) => (await findPublication(ctx, postId))!);

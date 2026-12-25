@@ -79,7 +79,7 @@ export async function resolveNotifications(
       }
       readable.set(publicationId, found);
     }
-    return readable.get(publicationId)!;
+    return readable.get(publicationId);
   }
   // Likes and comments are on the viewer's own visits; a companion notice is on the actor's, which must still name them.
   async function visitSummary(publicationId: Id<"sharedVisits">, authorId: Id<"profiles">) {
@@ -176,11 +176,7 @@ export const markSeen = mutation({
       .query("notificationReads")
       .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
       .unique();
-    const latest = await ctx.db
-      .query("notifications")
-      .withIndex("by_recipient", (q) => q.eq("recipientId", profile._id))
-      .order("desc")
-      .first();
+    const latest = await received(ctx, profile._id).first();
     const next = Math.min(through, latest?._creationTime ?? 0);
     if (next <= (read?.seenAt ?? 0)) return null;
     if (read) await ctx.db.patch("notificationReads", read._id, { seenAt: next });
