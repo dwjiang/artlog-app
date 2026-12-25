@@ -2,6 +2,13 @@
 import { register as registerMigrations } from "@convex-dev/migrations/test";
 import { register } from "@convex-dev/rate-limiter/test";
 import { convexTest, type TestConvex } from "convex-test";
+import type {
+  FunctionArgs,
+  FunctionReference,
+  FunctionReturnType,
+  FunctionType,
+  FunctionVisibility,
+} from "convex/server";
 import { v } from "convex/values";
 import { vi } from "vitest";
 
@@ -75,6 +82,10 @@ export async function removeSave(t: Harness, user: Pick<SignedIn, "as"> & { scop
     saves: [{ localId, visitLocalId, venueId, savedAt, snapshot, deletedAt: Date.now() }],
   });
 }
+
+/** A registered function's raw handler, which Convex leaves out of its published types. */
+export const handlerOf = <Ctx, Ref extends FunctionReference<FunctionType, FunctionVisibility>>(fn: unknown) =>
+  (fn as { _handler: (ctx: Ctx, args: FunctionArgs<Ref>) => Promise<FunctionReturnType<Ref>> })._handler;
 
 /** Points error reports at a fetch mock that returns 200, and hands back that mock. */
 export function stubSentry() {

@@ -12,9 +12,9 @@ import { readArtworkContent } from "./lib/artworkContent";
 import { fileStorage } from "./lib/fileStorage";
 import { newObjectCounters } from "./lib/objectCounters";
 import { patchObjectDetails, readObjectDetails } from "./lib/objectDetails";
+import { publishContribution } from "./lib/tentativeEntries";
 import {
   readTestOrb,
-  seedPublishedContribution,
   seedArtworkWithObject,
   seedContribution,
   seedDevice,
@@ -167,7 +167,7 @@ describe("revertObject", () => {
         },
       }),
     );
-    await t.run(async (ctx) => seedPublishedContribution(ctx, (await ctx.db.get("contributions", contributionId))!));
+    await t.run(async (ctx) => publishContribution(ctx, (await ctx.db.get("contributions", contributionId))!));
     const [object] = await all("objects");
     const capture = () => ({
       localId: crypto.randomUUID(),
@@ -811,7 +811,7 @@ it("re-schedules parked rebuilds and scan cleanup when a stalled ban is resumed"
       venueId,
       cropStorageId,
     });
-    const objectId = await seedPublishedContribution(ctx, (await ctx.db.get("contributions", contributionId))!);
+    const objectId = await publishContribution(ctx, (await ctx.db.get("contributions", contributionId))!);
     const object = (await ctx.db.get("objects", objectId))!;
     await seedVector(ctx, {
       objectId: work.objectId,

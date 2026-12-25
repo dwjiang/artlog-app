@@ -12,7 +12,6 @@ import { newObjectCounters } from "./objectCounters";
 import { readObjectDetails, patchObjectDetails, type ObjectDetailsFields } from "./objectDetails";
 import { storeOrb } from "./orbStorage";
 import { evidenceDeviceIds, loadProposalEvidence } from "./proposalEvidence";
-import { groupAnchor, publishContribution } from "./tentativeEntries";
 import { insertArchivedVector, packVector, readVector, vectorHash } from "./vectorStore";
 import { searchRecordId } from "./vectorSyncQueue";
 
@@ -41,22 +40,6 @@ export async function seedVector(
     archiveId: archiveId ?? (await fileStorage.store(ctx, packVector(vector))),
     contentHash: await vectorHash(vector),
   });
-}
-
-export async function seedPublishedContribution(
-  ctx: MutationCtx,
-  row: Doc<"contributions">,
-  groupObjectId?: Id<"objects">,
-) {
-  const object = groupObjectId ? await ctx.db.get("objects", groupObjectId) : null;
-  const anchor = object ? await groupAnchor(ctx, row, object) : null;
-  return publishContribution(
-    ctx,
-    row,
-    object && anchor
-      ? { objectId: object._id, anchorId: anchor._id, ...(await requireEmbedding(ctx, anchor.embeddingId)) }
-      : undefined,
-  );
 }
 
 export async function seedEmbedding(ctx: MutationCtx, { vector, expiresAt }: { vector: number[]; expiresAt?: number }) {
@@ -378,7 +361,6 @@ export async function readyFiles(t: Harness) {
   return files.filter((file) => file.state === "ready");
 }
 
-// Today's spend summed over its shards, or undefined when nothing was recorded.
 export async function readSpend(t: Harness) {
   const rows = await t.run((ctx) => ctx.db.query("dailySpend").collect());
   if (rows.length === 0) return undefined;
