@@ -486,9 +486,11 @@ it("times live detections by their camera frame and passes the phone's motion on
 });
 
 it("announces camera startup errors, keeps import available, and clears the error on recovery", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   await render(<ScanScreen />);
   await act(() => mockCameraProps.onError(new Error("Camera session failed")));
   expect(screen.getByRole("alert")).toHaveTextContent("Could not start the camera. You can import a photo.");
+  expect(speak.mock.calls).toEqual([["Could not start the camera. You can import a photo.", { priority: "low" }]]);
   expect(reportError).toHaveBeenCalledWith(expect.any(Error), "camera.start", {
     data: { screen: "scan" },
   });
@@ -769,6 +771,16 @@ it("keeps denied-camera imports visibly busy until identification finishes", asy
   expect(screen.queryByRole("button", { name: "Scan artwork" })).toBeNull();
 });
 
+it("speaks of identifying an import only once a photo is picked", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
+  mockState = { phase: "capturing", occupied: true, source: "library" };
+  const view = await render(<ScanScreen />);
+  expect(speak).not.toHaveBeenCalled();
+  mockState = { phase: "processing", occupied: true, source: "library" };
+  await view.rerender(<ScanScreen />);
+  expect(speak.mock.calls).toEqual([["Identifying artwork", { priority: "low" }]]);
+});
+
 it("keeps the venue and queue entry points reachable without camera access", async () => {
   mockGranted = false;
   mockCanRequest = false;
@@ -781,7 +793,8 @@ it("keeps the venue and queue entry points reachable without camera access", asy
   expect(screen.queryByRole("button", { name: "Scan artwork" })).toBeNull();
 });
 
-it("shows corrective guidance and keeps detecting after a camera failure", async () => {
+it("shows and speaks corrective guidance and keeps detecting after a camera failure", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   mockMessage = "Adjust the angle to reduce glare";
   mockState = {
     phase: "retry",
@@ -793,6 +806,10 @@ it("shows corrective guidance and keeps detecting after a camera failure", async
   await act(() => mockCameraProps.onStarted());
   expect(screen.getByRole("alert")).toHaveTextContent(/Adjust the angle to reduce glare/);
   expect(screen.getByText("Move the camera to reframe, then hold steady.")).toBeOnTheScreen();
+  expect(speak.mock.calls.map(([message]) => message)).toEqual([
+    "Adjust the angle to reduce glare",
+    "Move the camera to reframe, then hold steady.",
+  ]);
   expect(screen.queryByRole("button", { name: "Retake" })).toBeNull();
   expect(screen.getByRole("button", { name: "Scan artwork" })).toBeEnabled();
   expect(mockDetectorActive.at(-1)).toBe(true);

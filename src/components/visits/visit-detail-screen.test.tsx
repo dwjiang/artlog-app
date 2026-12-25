@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { Profiler } from "react";
-import { Alert, DeviceEventEmitter, Text } from "react-native";
+import { AccessibilityInfo, Alert, DeviceEventEmitter, Text } from "react-native";
 
 import * as visits from "@/db/repos/visits";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -554,6 +554,7 @@ it("does not claim a published visit is private while its privacy change is awai
 });
 
 it("offers a retry when a public visit’s shared version could not be checked", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   mockSharingError = "The request did not finish. Your draft is kept. Check your connection and try again.";
@@ -562,6 +563,7 @@ it("offers a retry when a public visit’s shared version could not be checked",
     { initialUrl: "/journal/visit" },
   );
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t check the shared version.");
+  expect(speak).toHaveBeenCalledWith("Couldn’t check the shared version.", { priority: "low" });
   expect(screen.queryByText(/Your draft is kept/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   expect(mockLoad).toHaveBeenCalledTimes(1);

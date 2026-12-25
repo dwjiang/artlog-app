@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { Alert, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, type AlertButton } from "react-native";
 
 import { getSetting, removeSetting } from "@/db/repos/settings";
 import { getLocalProfileName, setLocalProfileName } from "@/lib/account/local-profile";
@@ -283,6 +283,109 @@ it("blocks an offensive or staff username without asking the server", async () =
   await fireEvent.changeText(screen.getByLabelText("Username"), "fuck_you");
   expect(screen.getByText("That username isn’t allowed. Try another.")).toBeOnTheScreen();
   expect(mockAvailable).not.toHaveBeenCalled();
+});
+
+describe("speaking a username's result", () => {
+  const spoken = () =>
+    jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.map(([message]) => message);
+  const type = async (username: string) => {
+    await fireEvent.changeText(screen.getByLabelText("Username"), username);
+  };
+  const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+  /** Long enough for the availability check to settle and its result to hold. */
+  const pause = async () => {
+    await wait(300);
+    await wait(600);
+  };
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions").mockClear();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("waits for a pause in typing and leaves out the check itself", async () => {
+    mockAvailable.mockImplementation((username) => username !== "monet");
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    for (const username of ["m", "mo", "mon", "mone", "monet"]) {
+      await type(username);
+      await wait(200);
+    }
+    expect(spoken()).toEqual([]);
+    await pause();
+    expect(screen.getByText("That username is taken. Try another.")).toBeOnTheScreen();
+    expect(spoken()).toEqual(["That username is taken. Try another."]);
+    await type("artlog_support");
+    await pause();
+    expect(spoken().at(-1)).toBe("That username isn’t allowed. Try another.");
+    await type("monet_fan");
+    await pause();
+    expect(spoken().slice(2)).toEqual(["Username available"]);
+  });
+
+  it("speaks the same result again for each new username, but the format rule only once", async () => {
+    mockAvailable.mockImplementation((username) => !username.startsWith("monet"));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    for (const username of ["m", "mo", "monet", "monet1", "", "monet1", "manet", "manet1"]) {
+      await type(username);
+      await pause();
+    }
+    expect(spoken()).toEqual([
+      "Use 3–30 lowercase letters, numbers or underscores.",
+      "That username is taken. Try another.",
+      "That username is taken. Try another.",
+      "That username is taken. Try another.",
+      "Username available",
+      "Username available",
+    ]);
+  });
+
+  it.each([
+    { save: "after hearing the result", heard: ["Username available"] },
+    { save: "before the result is spoken", heard: [] },
+  ])("does not follow a save that fails $save with that result", async ({ heard }) => {
+    let fail!: (cause: Error) => void;
+    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await type("monet");
+    await wait(300);
+    if (heard.length > 0) await wait(600);
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await pause();
+    await act(async () => fail(new Error("offline")));
+    await pause();
+    expect(screen.getByText("Your profile was not saved. Please try again.")).toBeOnTheScreen();
+    expect(spoken()).toEqual(heard);
+  });
+
+  it("speaks up when someone else takes the username during a save that then fails", async () => {
+    let fail!: (cause: Error) => void;
+    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await type("monet");
+    await pause();
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    mockAvailable.mockReturnValue(false);
+    await act(async () => fail(new ConvexError({ code: "username_taken" })));
+    await pause();
+    expect(spoken()).toEqual(["Username available", "That username is taken. Try another."]);
+  });
+
+  it("does not call a new username taken once this profile's own save claims it", async () => {
+    let finish!: (saved: typeof profile) => void;
+    mockSave.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const view = await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await type("monet_fan");
+    await pause();
+    expect(spoken()).toEqual(["Username available"]);
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    mockAvailable.mockReturnValue(false);
+    await view.rerender(<EditProfileForm profile={profile} scope="account:a" />);
+    await pause();
+    await act(async () => finish(profile));
+    await view.unmount();
+    await pause();
+    expect(spoken()).not.toContain("That username is taken. Try another.");
+  });
 });
 
 it("shows why the server refused an offensive name", async () => {

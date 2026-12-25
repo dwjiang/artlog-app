@@ -22,6 +22,7 @@ import { markVisitSeen } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
 import { reportError } from "@/lib/observability";
+import { useAnnouncement } from "@/lib/ui/announce";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playErrorHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -53,6 +54,8 @@ const CONFIRM_WIDER: Record<"friends" | "public", { title: string; message: stri
 
 // Two rows in portrait. An iPhone shows about one under the visit's details.
 const OPENING_TILES = 4;
+
+const SHARE_CHECK_FAILED = "Couldn’t check the shared version.";
 
 /** Save & end, discard or delete, and opening sharing or sign-in once the note saved; one runs at a time. */
 type VisitAction = "saving" | "discarding" | "opening";
@@ -169,6 +172,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   // The status check only decides what this screen offers for a shared visit; sharing itself reports its own errors.
   // A retry clears the error as it starts, so the pill steps aside and returns only if the retry fails too.
   const shareCheckFailed = shared && !sharing.profileRequired && !!sharing.error;
+  useAnnouncement(shareCheckFailed ? SHARE_CHECK_FAILED : undefined);
   // An unsynced row only means a pending change once a published version exists that the server still shows to a
   // different audience.
   const pendingChange =
@@ -506,10 +510,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
           </VisitPage>
           {shareCheckFailed && (
             <View collapsable={false} pointerEvents="box-none" style={[detail.toast, toastPadding]}>
-              <ToastPill
-                message="Couldn’t check the shared version."
-                actions={[retryAction(() => void controller.load())]}
-              />
+              <ToastPill message={SHARE_CHECK_FAILED} actions={[retryAction(() => void controller.load())]} />
             </View>
           )}
         </View>

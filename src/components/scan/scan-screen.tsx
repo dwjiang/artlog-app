@@ -196,7 +196,12 @@ export function ScanScreen() {
             <OverlayCaption hint={retryHint}>{message}</OverlayCaption>
           </Animated.View>
         ) : (
-          <CaptureFeedback controller={capture.controller} detecting={detecting} busy={busy} />
+          <CaptureFeedback
+            controller={capture.controller}
+            detecting={detecting}
+            busy={busy}
+            picking={phase === "capturing" && source === "library"}
+          />
         )}
         {failedImport ? (
           <View style={[styles.retryActions, stackRetryActions && styles.stackedRetryActions]}>
