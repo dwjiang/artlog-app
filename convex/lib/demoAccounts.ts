@@ -13,6 +13,7 @@ import { queueFeedPhoto } from "./feedPhotos";
 import { upsertJournalSave, upsertJournalVisit } from "./journal";
 import { resolveMentions } from "./mentions";
 import { activeProfile, findOwnedSave, nextChangeVersion } from "./ownership";
+import { loadCurrentPlacement } from "./placements";
 import { readablePublication } from "./publicationAccess";
 import { isLiveObject } from "./recognitionEligibility";
 import { refreshPublishedWallCount } from "./wallItems";
@@ -28,7 +29,7 @@ export const demoAccountRange = (ctx: QueryCtx) =>
     .withIndex("by_provider_userId", (q) =>
       q.eq("provider", "apple").gte("providerUserId", DEMO_PREFIX).lt("providerUserId", "demo;"),
     );
-const isDemoAccount = (account: Doc<"accounts"> | null) =>
+export const isDemoAccount = (account: Doc<"accounts"> | null) =>
   account?.provider === "apple" && account.providerUserId.startsWith(DEMO_PREFIX);
 
 /** The active profile of a demo account, or null for anyone else. */
@@ -103,18 +104,13 @@ export async function addDemoSave(
     throw new ConvexError({ code: "invalid_object", objectKey: save.objectKey });
   }
   const details = object.detailsId ? await ctx.db.get("objectDetails", object.detailsId) : null;
-  const placement = (
-    await ctx.db
-      .query("placements")
-      .withIndex("by_objectId", (q) => q.eq("objectId", object._id))
-      .take(20)
-  ).find((row) => row.venueId === venue._id && row.closedAt === undefined);
+  const placement = await loadCurrentPlacement(ctx, object._id, save.savedAt);
   const row = await upsertJournalSave(ctx, owner, deviceId, {
     localId: save.localId,
     visitLocalId: visit.localId,
     venueId: venue._id,
     venueName: venue.name,
-    gallery: placement?.gallery,
+    gallery: placement?.venueId === venue._id ? placement.gallery : undefined,
     savedAt: save.savedAt,
     snapshot: {
       title: artwork.title,

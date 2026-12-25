@@ -17,6 +17,7 @@ from pipeline.download import (
     image_filename,
     iter_tasks,
 )
+from pipeline.model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
 from pipeline.polite_http import PoliteClient
 
 
@@ -189,6 +190,22 @@ def test_resume_rejects_changed_weights_before_reusing_or_certifying_features(
     assert (manifest.read_bytes(), checkpoint.read_bytes()) == before
 
 
+@pytest.mark.parametrize("field", ["modelVersion", "orbMaxKeypoints"])
+def test_resume_rejects_features_of_another_model_version_with_the_same_weights(tmp_path, field):
+    settings = settings_with_objects(tmp_path, count=5)
+    run(["download", "embed"], settings=settings, **Recorder(tmp_path).kwargs())
+    path = tmp_path / "features" / "manifest.json"
+    manifest = json.loads(path.read_text()) | {field: "previous"}
+    path.write_text(json.dumps(manifest))
+    resumed = Recorder(tmp_path)
+
+    with pytest.raises(RuntimeError, match="model version"):
+        run(["download", "embed"], settings=settings, **resumed.kwargs())
+
+    assert resumed.calls == []
+    assert json.loads(path.read_text()) == manifest
+
+
 def test_completed_features_need_a_saved_weights_hash(tmp_path):
     settings = settings_with_objects(tmp_path, count=5)
     run(["download", "embed"], settings=settings, **Recorder(tmp_path).kwargs())
@@ -292,6 +309,34 @@ def test_drift_failure_aborts_before_any_download(tmp_path, stages):
 
     assert recorder.calls == [("drift", "auto")]
     assert not (tmp_path / "images").exists()
+
+
+def test_a_model_update_after_a_failed_drift_check_labels_the_features_it_embeds(tmp_path):
+    settings = settings_with_objects(tmp_path, count=5)
+    with pytest.raises(DriftCheckFailed):
+        run(
+            ["download", "embed"],
+            settings=settings,
+            **Recorder(tmp_path, drift_passes=False).kwargs(),
+        )
+    path = tmp_path / "features" / "manifest.json"
+    previous_model = dict.fromkeys(
+        ("modelVersion", "inputSize", "embeddingDim", "orbMaxKeypoints"), "previous"
+    )
+    path.write_text(json.dumps(json.loads(path.read_text()) | previous_model))
+    updated = Recorder(tmp_path)
+    updated.fakequant.write_bytes(b"replacement weights")
+
+    run(["download", "embed"], settings=settings, **updated.kwargs())
+
+    assert ("embed", 0, 5) in updated.calls
+    manifest = json.loads(path.read_text())
+    assert {name: manifest[name] for name in previous_model} == {
+        "modelVersion": MODEL_VERSION,
+        "inputSize": INPUT_SIZE,
+        "embeddingDim": EMBEDDING_DIM,
+        "orbMaxKeypoints": ORB_MAX_KEYPOINTS,
+    }
 
 
 def test_keep_images_needs_a_limit_and_keeps_the_pilot_shard(tmp_path):

@@ -20,7 +20,7 @@ from .config import get_settings, setup_logging
 from .download import key_from_filename
 from .letterbox import letterbox
 from .model import DEFAULT_FAKEQUANT, Embedder, load_embedder, sha256_of
-from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
+from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_FIELDS, ORB_MAX_KEYPOINTS
 from .orb import DESCRIPTOR_BYTES, KEYPOINT_BYTES, OrbFeatures, extract_orb, to_gray
 
 log = logging.getLogger(__name__)
@@ -159,11 +159,7 @@ def update_manifest(
     features_dir = Path(features_dir)
     features_dir.mkdir(parents=True, exist_ok=True)
     path = features_dir / "manifest.json"
-    manifest = json.loads(path.read_text()) if path.exists() else {}
-    manifest.setdefault("modelVersion", MODEL_VERSION)
-    manifest.setdefault("inputSize", INPUT_SIZE)
-    manifest.setdefault("embeddingDim", EMBEDDING_DIM)
-    manifest.setdefault("orbMaxKeypoints", ORB_MAX_KEYPOINTS)
+    manifest = MODEL_FIELDS | (json.loads(path.read_text()) if path.exists() else {})
     manifest.setdefault("startedAt", datetime.now(UTC).isoformat())
     manifest.setdefault("shards", {})
     if run:
@@ -251,10 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     shard = args.shard if args.shard is not None else int(args.images.name.rsplit("-", 1)[1])
     out = args.out or settings.scratch_dir / "features"
     run = {
-        "modelVersion": MODEL_VERSION,
-        "inputSize": INPUT_SIZE,
-        "embeddingDim": EMBEDDING_DIM,
-        "orbMaxKeypoints": ORB_MAX_KEYPOINTS,
+        **MODEL_FIELDS,
         "fakequantSha256": sha256_of(args.fakequant),
         "dtype": args.dtype,
     }

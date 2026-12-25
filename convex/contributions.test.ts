@@ -402,12 +402,19 @@ describe("contribute", () => {
   });
 
   it("discards only the unused replacement upload on retry", async () => {
-    const { t, cropStorageId, contribute } = await fixture();
+    vi.useFakeTimers();
+    const { t, user, cropStorageId, contribute } = await fixture();
     const accepted = await contribute();
-    const replacement = await storeCrop(t);
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+    const { storageId: replacement } = await user.as.mutation(api.contributions.requestCropUpload, {
+      size: bytes.length,
+    });
+    await r2.put(replacement, new Blob([bytes], { type: "image/jpeg" }));
     expect(await contribute({ cropStorageId: replacement })).toEqual(accepted);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.query(internal.files.metadata, { id: replacement })).toBeNull();
+    expect(await r2.get(replacement)).toBeNull();
     expect(await t.run((ctx) => fileStorage.getUrl(ctx, cropStorageId))).not.toBeNull();
-    expect(await t.run((ctx) => fileStorage.getUrl(ctx, replacement))).toBeNull();
   });
 
   it("does not let a retry delete storage files that are not contribution crops", async () => {

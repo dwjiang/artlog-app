@@ -4,8 +4,8 @@ export const production = {
   siteUrl: "https://admired-goldfinch-660.convex.site",
 };
 
-// Directories `npx convex deploy` bundles; the deploy workflow runs whenever they change.
-export const backendPaths = ["convex", "shared", "convex.json"];
+// What `npx convex deploy` bundles, npm packages included; the deploy workflow runs whenever they change.
+export const backendPaths = ["convex", "shared", "convex.json", "package.json", "package-lock.json"];
 
 /** Reads `eas env:list --format short` output into name → value. */
 export function parseEnvList(output: string): Map<string, string> {

@@ -6,17 +6,23 @@ import type { WikidataEntity } from "./wikidata";
 
 export type ArtworkReference = { url: string; referenceUrl: string };
 
+// Some sites read the query as it was written ("frames-e.html?/html/a.html"), so the rest of it stays.
+const TRACKING_PARAMETER = /^(?:utm_|(?:fbclid|gclid)(?:=|$))/;
+
 export function boundedReferences(references: ArtworkReference[]): ArtworkReference[] {
   const seen = new Set<string>();
   return references
     .flatMap((reference) => {
       const url = websiteUrl(reference.url);
       if (!url || url.protocol !== "https:" || url.port) return [];
-      url.search = new URLSearchParams(
-        [...url.searchParams].filter(([key]) => !key.startsWith("utm_") && !["fbclid", "gclid"].includes(key)),
-      ).toString();
-      url.searchParams.sort();
-      const identity = url.href.replace("https://www.", "https://").replace(/\/$/, "");
+      url.search = url.search
+        .slice(1)
+        .split("&")
+        .filter((part) => !TRACKING_PARAMETER.test(part))
+        .join("&");
+      const sorted = new URL(url.href);
+      sorted.searchParams.sort();
+      const identity = sorted.href.replace("https://www.", "https://").replace(/\/$/, "");
       if (seen.has(identity)) return [];
       seen.add(identity);
       return [{ ...reference, url: url.href }];

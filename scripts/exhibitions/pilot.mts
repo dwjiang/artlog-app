@@ -95,6 +95,12 @@ function calendarDate(value: unknown, label: string): string {
   return result;
 }
 
+function countryCode(value: unknown, label: string): string {
+  const result = string(value, label);
+  if (!/^[A-Z]{2}$/.test(result)) throw new Error(`${label} must be a two-letter ISO 3166 code in capitals`);
+  return result;
+}
+
 function nullableString(value: unknown, label: string): string | null {
   return value === null ? null : string(value, label);
 }
@@ -181,6 +187,7 @@ function parseInput(value: unknown, now: number): PilotInput {
       ...(source.venueNames === undefined
         ? {}
         : { venueNames: strings(source.venueNames, `${label}.museum.venueNames`) }),
+      ...(source.country === undefined ? {} : { country: countryCode(source.country, `${label}.museum.country`) }),
     };
     const pageUrls = new Set<string>();
     const pages = array(row.pages, `${label}.pages`).map((value, index): CapturedPage => {

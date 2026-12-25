@@ -15,6 +15,8 @@ from .validator import source_passage
 log = logging.getLogger(__name__)
 POLICY = json.loads((REPO_ROOT / "shared/sources/research-policy.json").read_text())
 REVIEW = json.loads((REPO_ROOT / "shared/sources/reference-review.json").read_text())
+# Some sites read the query as it was written ("frames-e.html?/html/a.html"), so the rest of it stays.
+TRACKING_PARAMETER = re.compile(r"utm_|(?:fbclid|gclid)(?:=|$)")
 
 
 def bounded_references(references):
@@ -39,15 +41,14 @@ def bounded_references(references):
             except ValueError:
                 if re.fullmatch(r"[\d.]+", host):
                     continue
-            query = urlencode(
-                sorted(
-                    (k, v)
-                    for k, v in parse_qsl(url.query)
-                    if not k.startswith("utm_") and k not in {"fbclid", "gclid"}
-                )
+            query = "&".join(
+                part for part in url.query.split("&") if not TRACKING_PARAMETER.match(part)
             )
-            clean = url._replace(query=query, fragment="").geturl()
-            identity = clean.replace("https://www.", "https://").rstrip("/")
+            url = url._replace(query=query, fragment="")
+            clean = url.geturl()
+            sorted_query = urlencode(sorted(parse_qsl(query, keep_blank_values=True)))
+            identity = url._replace(query=sorted_query).geturl()
+            identity = identity.replace("https://www.", "https://").rstrip("/")
             if identity not in seen:
                 seen.add(identity)
                 selected.append({**reference, "url": clean})

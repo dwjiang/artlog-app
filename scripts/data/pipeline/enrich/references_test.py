@@ -43,6 +43,19 @@ def test_bounded_public_references():
     ]
 
 
+def test_references_keep_the_cited_query_and_lose_only_tracking_parameters():
+    urls = [
+        "https://www.wga.hu/frames-e.html?/html/b/bruegel/carnival.html",
+        "https://www.wga.hu/frames-e.html?/html/v/vermeer/lace.html",
+        "https://a.org/view.php?utm_source=x&work/7&gclid=1&b=a%20b&a=1&fbclid",
+        "https://a.org/view.php?a=1&b=a+b&work/7",
+    ]
+    result = bounded_references(
+        [{"url": url, "referenceUrl": SOURCE["referenceUrl"]} for url in urls]
+    )
+    assert [r["url"] for r in result] == [*urls[:2], "https://a.org/view.php?work/7&b=a%20b&a=1"]
+
+
 def test_only_citation_cells_and_statement_references():
     assert commons_references(
         '<a href="https://unrelated.org">Home</a><table><tr><td id="fileinfotpl&#95;art&#95;references">References</td><td><a href="https://auction.example/1">Lot</a></td></tr></table>',

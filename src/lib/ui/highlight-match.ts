@@ -13,12 +13,15 @@ export function highlightMatch(text: string, query: string): MatchPart[] {
     const normalized = normalizeSearch(word[0]);
     const term = terms.filter((candidate) => normalized.startsWith(candidate)).sort((a, b) => b.length - a.length)[0];
     if (!term) continue;
-    let end = 1;
-    while (normalizeSearch(word[0].slice(0, end)).length < term.length) end++;
-    while (end < word[0].length && /\p{M}/u.test(word[0][end])) end++;
+    let typed = "";
+    // By whole letters, not indexes: a letter past U+FFFF takes two, and half of one can't be drawn.
+    for (const letter of word[0]) {
+      if (normalizeSearch(typed).length >= term.length && !/\p{M}/u.test(letter)) break;
+      typed += letter;
+    }
     if (word.index > cursor) parts.push({ text: text.slice(cursor, word.index), match: false });
-    parts.push({ text: word[0].slice(0, end), match: true });
-    cursor = word.index + end;
+    parts.push({ text: typed, match: true });
+    cursor = word.index + typed.length;
   }
   if (cursor < text.length) parts.push({ text: text.slice(cursor), match: false });
   return parts;

@@ -48,10 +48,10 @@ async function gatherEvidence(
   ctx: QueryCtx,
   viewer: Doc<"profiles">,
   accountId: Id<"accounts">,
-  accepted: Doc<"friendships">[],
+  friends: Doc<"profiles">[],
 ) {
   const [mutuals, savers, visitors, likers] = await Promise.all([
-    friendsOfFriends(ctx, viewer, accepted),
+    friendsOfFriends(ctx, friends),
     saversOfTheSame(ctx, accountId),
     visitorsToTheSame(ctx, viewer, accountId),
     likersOfPosts(ctx, viewer),
@@ -72,12 +72,24 @@ async function gatherEvidence(
   return evidence;
 }
 
-async function friendsOfFriends(ctx: QueryCtx, viewer: Doc<"profiles">, accepted: Doc<"friendships">[]) {
+/**
+ * The viewer's friendships, or at least `atMost` of them when there are that many. A friendship outlasts moderation
+ * removing the friend, so only friends the viewer can still see count.
+ */
+async function friendsOf(ctx: QueryCtx, viewer: Doc<"profiles">, atMost?: number) {
+  const accepted = await acceptedRelationships(ctx, viewer._id, atMost);
+  const sampled = await Promise.all(
+    accepted.slice(0, SAMPLE.friends).map((edge) => activeProfile(ctx, otherSide(edge, viewer._id))),
+  );
+  const friends = sampled.filter((friend) => friend !== null);
+  return { accepted, friends, friendCount: accepted.length - (sampled.length - friends.length) };
+}
+
+async function friendsOfFriends(ctx: QueryCtx, friends: Doc<"profiles">[]) {
   const found = await Promise.all(
-    accepted.slice(0, SAMPLE.friends).map(async (edge) => {
-      const friend = otherSide(edge, viewer._id);
-      const profile = await ctx.db.get("profiles", friend);
-      if (!profile || (await isReviewFriend(ctx, profile))) return [];
+    friends.map(async (profile) => {
+      if (await isReviewFriend(ctx, profile)) return [];
+      const friend = profile._id;
       const [first, second] = await Promise.all([
         ctx.db
           .query("friendships")
@@ -212,10 +224,15 @@ export const list = query({
   returns: v.object({ friendCount: v.number(), people: v.array(suggestion) }),
   handler: async (ctx, { fewerThan }) => {
     const { profile: viewer, accountId } = await requireProfile(ctx);
-    const accepted = await acceptedRelationships(ctx, viewer._id, fewerThan);
-    if (fewerThan !== undefined && accepted.length >= fewerThan) return { friendCount: accepted.length, people: [] };
+    let known = await friendsOf(ctx, viewer, fewerThan);
+    if (fewerThan !== undefined && known.accepted.length >= fewerThan) {
+      // Removed friends can fill a short read, so only a full one shows that few friends are left.
+      if (known.friendCount < fewerThan) known = await friendsOf(ctx, viewer);
+      if (known.friendCount >= fewerThan) return { friendCount: known.friendCount, people: [] };
+    }
+    const { accepted, friends, friendCount } = known;
     const excluded = new Set([viewer._id, ...accepted.map((edge) => otherSide(edge, viewer._id))]);
-    const evidence = await gatherEvidence(ctx, viewer, accountId, accepted);
+    const evidence = await gatherEvidence(ctx, viewer, accountId, friends);
     const ranked = [...evidence]
       .filter(([id]) => !excluded.has(id))
       .map(([id, entry]) => ({ id, entry, rank: rank(entry) }))
@@ -227,7 +244,7 @@ export const list = query({
       const next = ranked.splice(0, SHOWN.suggestions - people.length);
       people.push(...(await Promise.all(next.map(({ id, entry }) => suggest(ctx, viewer, id, entry)))).flat());
     }
-    return { friendCount: accepted.length, people };
+    return { friendCount, people };
   },
 });
 

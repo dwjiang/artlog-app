@@ -132,7 +132,8 @@ def build(
                 yield from measured(
                     source, onview.iter_records(source, FEEDS[source].OWNER_KEY, rows, imported)
                 )
-                counts[source]["unmatched"] = len(rows) - counts[source]["objects"]
+                matched = counts[source]["objects"] + counts[source]["existing"]
+                counts[source]["unmatched"] = len(rows) - matched
             elif source in ("cma", "fng"):
                 if fixtures:
                     rows = _source_rows(
