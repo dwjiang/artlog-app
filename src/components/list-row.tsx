@@ -203,6 +203,8 @@ export function ListSection({
   flush?: boolean;
   children: ReactNode;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.4;
   const heading = title && (
     <Text accessibilityRole="header" style={[styles.sectionTitle, flush && styles.flushTitle]}>
       {title}
@@ -211,9 +213,9 @@ export function ListSection({
   return (
     <View style={styles.section}>
       {action ? (
-        <View style={styles.headingRow}>
+        <View style={[styles.headingRow, stacked && styles.stackedHeading]}>
           {heading}
-          <View style={styles.headingAction}>
+          <View style={stacked ? styles.stackedHeadingAction : styles.headingAction}>
             <GalleryButton
               label={action.label}
               accessibilityLabel={title ? `${action.label}: ${title}` : action.label}
@@ -280,6 +282,8 @@ const styles = StyleSheet.create({
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   // The button keeps its 44-point target without pushing the rows below away from their title.
   headingAction: { marginVertical: -Spacing.compact, paddingRight: Spacing.two },
+  stackedHeading: { flexDirection: "column", alignItems: "flex-start" },
+  stackedHeadingAction: { paddingHorizontal: Spacing.two },
   outlined: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Gallery.separator,
