@@ -138,6 +138,18 @@ describe("exhibition URL metadata storage", () => {
     );
   });
 
+  it("stores that a museum has no website", async () => {
+    const { t, museumId } = await fixture({ website: undefined });
+    const record = validated(museumId, {
+      websiteSnapshot: null,
+      status: "missing_website",
+      urls: [],
+      outcomeReason: "The museum has no website.",
+    });
+    await t.action(internal.exhibitionSources.upsertBatch, { records: [record] });
+    expect(await savedSources(t)).toEqual([expect.objectContaining(record)]);
+  });
+
   it("refuses to attach results to a deleted museum", async () => {
     const { t, museumId } = await fixture();
     await t.run((ctx) => ctx.db.delete("museums", museumId));

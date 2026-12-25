@@ -137,3 +137,12 @@ it("keeps consumers behind the gate after a failed launch and recovers on relaun
   expect(db.all(sql`SELECT * FROM __drizzle_migrations`)).toEqual(ledger);
   expect(reportError).toHaveBeenCalledTimes(1);
 });
+
+it("reports a migration that fails as the migrate step", async () => {
+  db.run(sql`DELETE FROM __drizzle_migrations`);
+  await render(<App />);
+  expect(screen.getByText("Could not open the local database")).toBeOnTheScreen();
+  expect(reportError).toHaveBeenCalledWith(expect.any(Error), "database.initialize", {
+    data: { step: "migrate", applied_migrations: 0, bundled_migrations: bundledMigrationCount },
+  });
+});

@@ -210,7 +210,9 @@ it("keeps deletion terminal through stale pushes and preserves its empty visit",
     deletedAt: 2,
     snapshot: { title: "Water Lilies" },
   });
-  expect((await sync()).visits).toHaveLength(1);
+  const { visits } = await sync();
+  expect(visits).toHaveLength(1);
+  expect(visits[0].deletedAt).toBeUndefined();
 });
 
 it("keeps a discarded visit discarded through stale pushes, without its notes or artwork links", async () => {
