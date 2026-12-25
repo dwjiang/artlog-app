@@ -56,7 +56,7 @@ jest.mock("expo-file-system", () => {
   return {
     File: Node,
     Directory: Node,
-    Paths: { document: "file:///documents" },
+    Paths: { document: { uri: "file:///documents" } },
   };
 });
 jest.mock("expo-crypto", () => ({ randomUUID: () => "new-crop-id" }));
