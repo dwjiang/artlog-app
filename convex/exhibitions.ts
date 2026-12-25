@@ -27,10 +27,8 @@ import { isVenueOptedOut } from "./lib/venueOptOut";
 import { latestChangeVersion } from "./venueChanges";
 
 const batchArgs = { records: v.array(exhibitionImport) };
-const venueArgs = { venueKeys: v.array(v.string()) };
 const MAX_BATCH_SIZE = 100;
 const MAX_PAGE_SIZE = 100;
-const MAX_EXPORT_ROWS = 1000;
 // Explore loads a region's current shows in one read, which the phone sorts by distance. Each show's museum costs up to
 // two index reads (the museum and its opt-out), so this many shows stay within a query's 4,096 reads even when no two
 // share a museum; a busier region needs a narrower one.
@@ -588,7 +586,7 @@ export const fillDescriptions = internalMutation({
 });
 
 export const venuesForImport = internalQuery({
-  args: venueArgs,
+  args: { venueKeys: v.array(v.string()) },
   returns: v.array(
     v.object({
       venueKey: v.string(),
@@ -615,20 +613,17 @@ export const venuesForImport = internalQuery({
   },
 });
 
-export const exportByVenueKeys = internalQuery({
-  args: venueArgs,
+// A museum's closed shows stay stored, so an import reads back only the shows it wrote.
+export const exportByTitles = internalQuery({
+  args: { shows: v.array(v.object({ venueKey: v.string(), title: v.string() })) },
   returns: v.array(exhibitionExport),
-  handler: async (ctx, { venueKeys }) => {
-    checkVenueKeys(venueKeys);
+  handler: async (ctx, { shows }) => {
+    if (shows.length > MAX_BATCH_SIZE) throw new ConvexError({ code: "batch_too_large" });
     const result = [];
-    for (const venueKey of venueKeys) {
+    for (const { venueKey, title } of shows) {
       const venue = await requireVenue(ctx, venueKey);
-      const rows = await ctx.db
-        .query("exhibitions")
-        .withIndex("by_museum_title", (q) => q.eq("museumId", venue._id))
-        .take(MAX_EXPORT_ROWS + 1);
-      if (result.length + rows.length > MAX_EXPORT_ROWS) throw new ConvexError({ code: "batch_too_large" });
-      result.push(...rows.map((row) => exportRow(row, venueKey)));
+      const row = await byMuseumTitle(ctx, venue._id, titleKey(title));
+      if (row) result.push(exportRow(row, venueKey));
     }
     return result;
   },

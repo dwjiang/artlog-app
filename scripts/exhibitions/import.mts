@@ -410,6 +410,12 @@ export function verifyReadback(records: ImportRecord[], value: unknown): void {
   if (found.size !== expected.size) throw new Error("Readback is missing imported exhibitions");
 }
 
+function batches<T>(items: T[]): T[][] {
+  return Array.from({ length: Math.ceil(items.length / batchSize) }, (_, index) =>
+    items.slice(index * batchSize, (index + 1) * batchSize),
+  );
+}
+
 async function main() {
   const config = options(process.argv.slice(2));
   await prepareOutput(config.output);
@@ -462,16 +468,11 @@ async function main() {
       { mode: 0o600 },
     );
     await save();
-    const venueRows = array(
-      await runConvex(
-        "exhibitions:venuesForImport",
-        {
-          venueKeys: prepared.museums.map((row) => row.key),
-        },
-        envFile,
-      ),
-      "venue preflight",
-    );
+    const venueRows: unknown[] = [];
+    for (const venueKeys of batches(prepared.museums.map((row) => row.key))) {
+      const rows = await runConvex("exhibitions:venuesForImport", { venueKeys }, envFile);
+      venueRows.push(...array(rows, "venue preflight"));
+    }
     const expectedVenues = new Map(prepared.museums.map((row) => [row.key, row.name]));
     for (const value of venueRows) {
       const row = object(value, "venue preflight row");
@@ -491,8 +492,7 @@ async function main() {
     }
     if (expectedVenues.size > 0) throw new Error("Target deployment is missing museums; no exhibitions were written");
     const totals: Counts = { inserted: 0, updated: 0, unchanged: 0 };
-    for (let offset = 0; offset < prepared.records.length; offset += batchSize) {
-      const records = prepared.records.slice(offset, offset + batchSize);
+    for (const records of batches(prepared.records)) {
       Object.assign(receipt, { stage: "upsert", writesAttempted: true });
       await save();
       process.stdout.write(
@@ -505,13 +505,11 @@ async function main() {
     }
     receipt.stage = "readback";
     await save();
-    const readback = await runConvex(
-      "exhibitions:exportByVenueKeys",
-      {
-        venueKeys: prepared.museums.map((row) => row.key),
-      },
-      envFile,
-    );
+    const readback: unknown[] = [];
+    for (const records of batches(prepared.records)) {
+      const shows = records.map(({ venueKey, title }) => ({ venueKey, title }));
+      readback.push(...array(await runConvex("exhibitions:exportByTitles", { shows }, envFile), "readback"));
+    }
     verifyReadback(prepared.records, readback);
     Object.assign(receipt, {
       status: "completed",

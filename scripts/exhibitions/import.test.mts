@@ -22,8 +22,8 @@ let configPath: string;
 let input: ReturnType<typeof fixture>["input"];
 let museums: ReturnType<typeof fixture>["museums"];
 
-function fixture(count = 53) {
-  const museums = Array.from({ length: 13 }, (_, index) => ({
+function fixture(count = 53, museumCount = 13) {
+  const museums = Array.from({ length: museumCount }, (_, index) => ({
     _id: `production-id-${index}`,
     key: `wikidata:Q${index}`,
     name: `Museum ${index}`,
@@ -54,8 +54,8 @@ function fixture(count = 53) {
     input: {
       asOfDate: "2026-10-09",
       scope: "Local verified pilot",
-      museumsTested: 20,
-      museumsWithVerifiedExhibitions: 13,
+      museumsTested: 120,
+      museumsWithVerifiedExhibitions: museumCount,
       exhibitionCount: count,
       viewingPeriodCount: count + 2,
       exhibitions,
@@ -79,6 +79,7 @@ if (Object.entries(process.env).some(([key, value]) => key.startsWith("ey") && v
 if (args.some(arg => arg.includes("synthetic-private-key"))) throw Error("Credential exposed in command args");
 fs.appendFileSync(process.env.ARTLOG_IMPORT_TEST_LOG, JSON.stringify({ fn, value, args, envPath }) + "\n");
 let state = fs.existsSync(process.env.ARTLOG_IMPORT_TEST_STATE) ? JSON.parse(fs.readFileSync(process.env.ARTLOG_IMPORT_TEST_STATE,"utf8")) : [];
+if ((value.venueKeys ?? value.records ?? value.shows).length > 100) throw Error("batch_too_large");
 if (fn === "exhibitions:venuesForImport") {
   let rows = value.venueKeys.map((venueKey,index) => ({venueKey,museumId:"dev-id-"+index,name:"Museum "+venueKey.slice("wikidata:Q".length),timeZone:"America/Los_Angeles",optOut:false}));
   if (config.mode === "missing-venue") rows.pop();
@@ -101,8 +102,8 @@ if (fn === "exhibitions:venuesForImport") {
   fs.writeFileSync(process.env.ARTLOG_IMPORT_TEST_STATE,JSON.stringify(state));
   if (config.mode === "invalid-count") inserted++;
   console.log(JSON.stringify({inserted,updated,unchanged}));
-} else if (fn === "exhibitions:exportByVenueKeys") {
-  let rows = state.map((row,index) => ({exhibitionId:"dev-exhibition-"+index,museumId:"dev-id-"+index,finalEndAt:1234,...row,
+} else if (fn === "exhibitions:exportByTitles") {
+  let rows = state.filter(row => value.shows.some(show => show.venueKey === row.venueKey && show.title === row.title)).map((row,index) => ({exhibitionId:"dev-exhibition-"+index,museumId:"dev-id-"+index,finalEndAt:1234,...row,
     viewingPeriods:row.viewingPeriods.map(period=>({endDate:period.endDate,startDate:period.startDate}))}));
   if (config.mode === "missing-readback") rows.pop();
   if (config.mode === "changed-readback") rows[0].sourceSha256 = "0".repeat(64);
@@ -183,7 +184,13 @@ async function run(mode = "success", key = secret, extraArgs: string[] = []) {
 async function receipt() {
   return JSON.parse(await readFile(outputPath, "utf8"));
 }
-async function calls(): Promise<{ fn: string; value: { records?: unknown[] }; args: string[]; envPath: string }[]> {
+type Call = {
+  fn: string;
+  value: { venueKeys?: unknown[]; records?: unknown[]; shows?: unknown[] };
+  args: string[];
+  envPath: string;
+};
+async function calls(): Promise<Call[]> {
   try {
     return (await readFile(logPath, "utf8"))
       .trim()
@@ -268,7 +275,7 @@ await test("imports in one atomic pilot batch, isolates a matching credential, a
   const invoked = await calls();
   assert.deepEqual(
     invoked.map((call) => call.fn),
-    ["exhibitions:venuesForImport", "exhibitions:upsertBatch", "exhibitions:exportByVenueKeys"],
+    ["exhibitions:venuesForImport", "exhibitions:upsertBatch", "exhibitions:exportByTitles"],
   );
   assert.equal(invoked[1].value.records?.length, 53);
   assert.ok(invoked.every((call) => !call.args.includes("--push") && !call.args.includes("--prod")));
@@ -284,11 +291,18 @@ await test("replaying the same verified file is idempotent", async () => {
 });
 
 await test("supports bounded batches for larger inputs without claiming an incomplete run finished", async () => {
-  ({ input, museums } = fixture(123));
+  ({ input, museums } = fixture(123, 101));
   await run();
   assert.deepEqual(
-    (await calls()).filter((call) => call.fn === "exhibitions:upsertBatch").map((call) => call.value.records?.length),
-    [100, 23],
+    (await calls()).map(({ fn, value }) => [fn, (value.venueKeys ?? value.records ?? value.shows)?.length]),
+    [
+      ["exhibitions:venuesForImport", 100],
+      ["exhibitions:venuesForImport", 1],
+      ["exhibitions:upsertBatch", 100],
+      ["exhibitions:upsertBatch", 23],
+      ["exhibitions:exportByTitles", 100],
+      ["exhibitions:exportByTitles", 23],
+    ],
   );
   assert.equal((await receipt()).completedBatches, 2);
 });
