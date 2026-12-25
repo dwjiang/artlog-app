@@ -13,6 +13,7 @@ import { playLightHaptic } from "@/lib/ui/haptics";
 import { wallPieceBounds, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
 
+import * as wallArtwork from "./wall-artwork";
 import { WallGallery } from "./wall-gallery";
 
 // Gesture Handler requires a root view above every detector; the collection and profile screens provide it.
@@ -186,8 +187,8 @@ it.each([
     ]),
   );
   expect(onArrange).toHaveBeenCalledWith({ art: { ...artwork.layout, width: expect.closeTo(end) } });
-  // Re-evaluate animated styles while the saved layout still has its original dimensions.
-  await screen.rerender(<WallGallery {...props} pieces={[artwork]} />);
+  // Another ink re-evaluates animated styles while the saved layout still has its original dimensions.
+  await screen.rerender(<WallGallery {...props} wallpaper={{ color: "#101010" }} pieces={[artwork]} />);
   const transforms = labelTransforms();
   const labelTop = savedHeight + 14 + transforms.reduce((sum, operation) => sum + Number(operation.translateY ?? 0), 0);
   const artworkBottom = savedHeight * (end / start);
@@ -428,8 +429,8 @@ describe("one artwork moves or resizes at a time", () => {
     });
     const moved = [{ ...piece, layout: { ...piece.layout, x: 0.3 } }];
     await view.rerender(<WallGallery {...wall} pieces={moved} />);
-    // Re-evaluate animated styles after the reaction to the new layout.
-    await view.rerender(<WallGallery {...wall} pieces={moved} />);
+    // Another ink re-evaluates animated styles after the reaction to the new layout.
+    await view.rerender(<WallGallery {...wall} wallpaper={{ color: "#101010" }} pieces={moved} />);
     expect(leftEdge(screen.getByRole("adjustable", { name: "Water Lilies, Claude Monet" }))).toBeCloseTo(0.1 * 390);
   });
 
@@ -459,19 +460,21 @@ describe("one artwork moves or resizes at a time", () => {
 
 describe("releasing a dragged artwork near a neighbor", () => {
   const neighbor = { ...piece, localId: "neighbor", layout: { ...piece.layout, x: 0.65, width: 0.2 } };
-  async function release(gestureId: string, translationX: number) {
+  async function release(gestureId: string, translationX: number, movedTo = neighbor.layout) {
     const onArrange = jest.fn(() => true);
-    await render(
+    const wall = (layout: typeof neighbor.layout) => (
       <WallGallery
-        pieces={[piece, neighbor]}
+        pieces={[piece, { ...neighbor, layout }]}
         wallpaper={{ color: "#FCFCF9" }}
         width={390}
         editing
         selectedId="art"
         onSelect={jest.fn()}
         onArrange={onArrange}
-      />,
+      />
     );
+    await render(wall(neighbor.layout));
+    await screen.rerender(wall(movedTo));
     await act(() =>
       fireGestureHandler<LegacyPanGesture>(getByGestureTestId(gestureId), [
         { state: State.BEGAN },
@@ -494,6 +497,38 @@ describe("releasing a dragged artwork near a neighbor", () => {
     expect(arrangement.art).toEqual({ ...piece.layout, x: expect.closeTo(0.1 + 120 / 390) });
     expect(arrangement.neighbor.x + neighbor.layout.width).toBeLessThanOrEqual(arrangement.art.x - 0.025 + 1e-9);
   });
+
+  it("reckons with where the neighbor hangs now", async () => {
+    const { art } = await release("resize-art-bottom-right", 190, { ...neighbor.layout, y: 3 });
+    expect(art.x + art.width).toBeGreaterThan(neighbor.layout.x);
+  });
+});
+
+it("draws only the artworks that a new read of the wall changed, and taps the newest handler", async () => {
+  const draws = jest.spyOn(wallArtwork, "WallArtwork");
+  const [taps, newestTaps] = [jest.fn(), jest.fn()];
+  const wall = (onSelect: (piece: WallPiece) => void, second: Partial<WallPiece> = {}) => (
+    <WallGallery
+      // A read brings equal artworks in new objects.
+      pieces={[
+        { ...piece, artwork: { ...piece.artwork } },
+        { ...piece, localId: "second", ...second },
+      ]}
+      wallpaper={{ color: "#FCFCF9" }}
+      width={390}
+      onSelect={onSelect}
+    />
+  );
+  await render(wall(taps));
+  expect(draws).toHaveBeenCalledTimes(2);
+  await screen.rerender(wall(newestTaps));
+  expect(draws).toHaveBeenCalledTimes(2);
+  await screen.rerender(wall(newestTaps, { cropPath: "sharper.jpg" }));
+  expect(draws).toHaveBeenCalledTimes(3);
+  await fireEvent.press(screen.getAllByRole("button", { name: "Water Lilies, Claude Monet" })[1]);
+  expect(taps).not.toHaveBeenCalled();
+  expect(newestTaps).toHaveBeenCalledWith(expect.objectContaining({ localId: "second", cropPath: "sharper.jpg" }));
+  draws.mockRestore();
 });
 
 it("prevents accessible movement and resizing from entering a neighboring artwork", async () => {

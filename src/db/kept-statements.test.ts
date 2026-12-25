@@ -94,6 +94,6 @@ it("reports a failed query to its caller only", () => {
   add();
   expect(add).toThrow("UNIQUE constraint failed");
   expect(() => pushOut(db)).not.toThrow();
-  expect(() => db.run(sql`SELECT * FROM missing`)).toThrow();
+  expect(() => db.run(sql`SELECT * FROM missing`)).toThrow("Failed to run the query");
   expect(value(db, "units")).toBe("metric");
 });

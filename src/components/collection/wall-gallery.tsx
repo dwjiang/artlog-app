@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PixelRatio, Pressable, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -85,8 +85,22 @@ function labelLines(room: number, textScale: number) {
   return Math.max(2, Math.floor((room - LABEL.top - LABEL.gap) / (LABEL.line * textScale) + COVERED_LINE));
 }
 
+/** The same objects while a new read of the wall changes nothing, so only the artworks that changed are drawn again. */
+function useUnchangedPieces(pieces: WallPiece[]): WallPiece[] {
+  const [kept, setKept] = useState(pieces);
+  if (pieces === kept) return kept;
+  const known = new Map(kept.map((piece) => [piece.localId, piece]));
+  const next = pieces.map((piece) => {
+    const previous = known.get(piece.localId);
+    return previous && JSON.stringify(previous) === JSON.stringify(piece) ? previous : piece;
+  });
+  if (next.length === kept.length && next.every((piece, index) => piece === kept[index])) return kept;
+  setKept(next);
+  return next;
+}
+
 export function WallGallery({
-  pieces,
+  pieces: currentPieces,
   wallpaper,
   width,
   minHeight,
@@ -123,6 +137,12 @@ export function WallGallery({
   header?: ReactNode;
   children?: ReactNode;
 }) {
+  const pieces = useUnchangedPieces(currentPieces);
+  // Handlers change whenever any artwork of the collection does; read from here, they redraw nothing on the wall.
+  const handlers = useRef({ onSelect, onArrange });
+  useEffect(() => {
+    handlers.current = { onSelect, onArrange };
+  }, [onSelect, onArrange]);
   const labelColor = wallpaperInk(wallpaper.color);
   const { left, right } = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -133,8 +153,8 @@ export function WallGallery({
   // earlier move's position.
   const drag = useSharedValue<Point>({ x: 0, y: 0 });
   const rest = useSharedValue({ id: "", x: 0, y: 0, since: 0, shown: true });
-  // Gestures read the artworks from here. A worklet copies all it captures, so on a full wall each artwork's gestures
-  // would copy the 99 others at every redraw, and that memory never comes back.
+  // Every worklet keeps its own copy of what it captures, so gestures read the artworks from here: captured, a full wall
+  // would be copied for each of its artworks again.
   const hung = useSharedValue<WallPiece[]>([]);
   useEffect(() => {
     hung.set(pieces);
@@ -170,10 +190,15 @@ export function WallGallery({
     });
   }, [pieces, arrangement]);
 
-  function arrange(next: WallArrangement) {
-    if (!onArrange?.(next)) arrangement.set({});
-  }
+  const select = useCallback((piece: WallPiece) => handlers.current.onSelect(piece), []);
+  const arrange = useCallback(
+    (next: WallArrangement) => {
+      if (!handlers.current.onArrange?.(next)) arrangement.set({});
+    },
+    [arrangement],
+  );
 
+  const rooms = pieces.map((piece) => labelRoom(piece, pieces, width) * width);
   // Kept out of the parameters: the React Compiler skips a component with a conditional default.
   const canvasMinHeight = (minHeight ?? (pieces.length > 0 ? 580 : 440)) - (header ? headerHeight : 0);
   return (
@@ -195,11 +220,11 @@ export function WallGallery({
             onPress={onDeselect}
           />
         )}
-        {pieces.map((piece) => (
+        {pieces.map((piece, index) => (
           <Hanging
             key={piece.localId}
             piece={piece}
-            pieces={pieces}
+            room={rooms[index]}
             hung={hung}
             scrollGesture={scrollGesture}
             width={width}
@@ -210,7 +235,7 @@ export function WallGallery({
             arrangement={arrangement}
             gesture={gesture}
             drag={drag}
-            onSelect={onSelect}
+            onSelect={select}
             onArrange={arrange}
           />
         ))}
@@ -249,7 +274,7 @@ type HangingPlacement = ReturnType<typeof usePlacement>;
 
 const Hanging = memo(function Hanging({
   piece,
-  pieces,
+  room,
   hung,
   scrollGesture,
   width,
@@ -264,7 +289,8 @@ const Hanging = memo(function Hanging({
   selected,
 }: {
   piece: WallPiece;
-  pieces: WallPiece[];
+  /** The points between this artwork and the next one its label would run into. */
+  room: number;
   hung: SharedValue<WallPiece[]>;
   scrollGesture?: ReturnType<typeof Gesture.Native>;
   width: number;
@@ -285,7 +311,7 @@ const Hanging = memo(function Hanging({
   const artworkWidth = layout.width * width;
   const artworkHeight = wallPieceBounds(piece, width).height * width;
   const textScale = useTextScale(LABEL.maxScale);
-  const lines = labelLines(labelRoom(piece, pieces, width) * width, textScale);
+  const lines = labelLines(room, textScale);
   const [artistLines, setArtistLines] = useState(1);
   // A detector that unmounts mid-gesture never finalizes, so its artwork releases the wall here.
   useEffect(
@@ -425,7 +451,7 @@ const Hanging = memo(function Hanging({
               moveDown: { y: layout.y + 0.025 },
             };
             if (patches[actionName]) {
-              onArrange({ [piece.localId]: constrainWallPiece(piece, patches[actionName], pieces, width) });
+              onArrange({ [piece.localId]: constrainWallPiece(piece, patches[actionName], hung.get(), width) });
             }
           }}
           onPress={() => onSelect(piece)}
