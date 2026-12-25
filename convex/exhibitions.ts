@@ -258,9 +258,14 @@ export async function saveExhibition(
   }
   if (imageUrl === undefined && imageCheckedAt === undefined) {
     // A metadata-only import must not erase a separately checked image. A show cited from another page keeps its
-    // picture until the picture lookup has read that page.
-    if (priorImage !== undefined) saved.imageUrl = priorImage;
-    if (priorImageAt !== undefined && existing.sourceUrl === record.sourceUrl) saved.imageCheckedAt = priorImageAt;
+    // picture until the picture lookup has read that page, and so does an open show whose dates may be the next
+    // edition's. A new edition found after the show closed needs a picture of its own.
+    const sameRun = firstRunsOverlap(existing.viewingPeriods, record.viewingPeriods);
+    const stillOpen = existing.finalEndAt >= record.checkedAt;
+    if (priorImage !== undefined && (sameRun || stillOpen)) saved.imageUrl = priorImage;
+    if (priorImageAt !== undefined && sameRun && existing.sourceUrl === record.sourceUrl) {
+      saved.imageCheckedAt = priorImageAt;
+    }
   } else if (imageUrl !== priorImage || imageCheckedAt !== priorImageAt) {
     const nextAt = imageCheckedAt ?? record.checkedAt;
     const previousAt = priorImageAt ?? (priorImage === undefined ? -1 : existing.checkedAt);

@@ -156,34 +156,79 @@ describe("verified exhibition import", () => {
     ).rejects.toThrow("invalid_import_file");
   });
 
-  it.each(["2027-10-01", null])(
-    "keeps a description through an extension but drops it for a new edition with start %s",
-    async (startDate) => {
+  it.each([
+    ["2027-10-01", "https://museum.example/exhibitions/between-worlds"],
+    [null, "https://museum.example/exhibitions/between-worlds-2027"],
+  ])(
+    "keeps a description and picture through an extension but drops them for a new edition with start %s at %s",
+    async (startDate, sourceUrl) => {
       const { t } = await fixture();
-      const description = "Prints by last year's winning artists.";
-      await t.action(internal.exhibitions.upsertBatch, { records: [exhibition({ description })] });
+      const carried = {
+        description: "Prints by last year's winning artists.",
+        imageUrl: "https://museum.example/2026.jpg",
+        imageCheckedAt: NOW - 500,
+      };
+      await t.action(internal.exhibitions.upsertBatch, { records: [exhibition(carried)] });
       await t.action(internal.exhibitions.upsertBatch, {
         records: [exhibition({ checkedAt: NOW, viewingPeriods: [{ startDate: "2026-10-01", endDate: "2026-11-30" }] })],
       });
-      expect((await exportedShow(t)).description).toBe(description);
+      expect(await exportedShow(t)).toMatchObject(carried);
 
       // The page now lists just the closing date of the extended run.
       await t.action(internal.exhibitions.upsertBatch, {
         records: [exhibition({ checkedAt: NOW + 1, viewingPeriods: [{ startDate: null, endDate: "2026-11-30" }] })],
       });
-      expect((await exportedShow(t)).description).toBe(description);
+      expect(await exportedShow(t)).toMatchObject(carried);
 
       vi.setSystemTime(Date.parse("2027-10-09T19:00:00Z"));
       await t.action(internal.exhibitions.upsertBatch, {
         records: [
-          exhibition({
-            checkedAt: Date.now(),
-            sourceUrl: "https://museum.example/exhibitions/between-worlds-2027",
-            viewingPeriods: [{ startDate, endDate: "2027-10-31" }],
-          }),
+          exhibition({ checkedAt: Date.now(), sourceUrl, viewingPeriods: [{ startDate, endDate: "2027-10-31" }] }),
         ],
       });
-      expect((await exportedShow(t)).description).toBeUndefined();
+      const edition = await exportedShow(t);
+      for (const field of Object.keys(carried)) expect(edition).not.toHaveProperty(field);
+    },
+  );
+
+  it.each([
+    {
+      change: "a later closing date in place of an earlier one",
+      stored: [{ startDate: null, endDate: "2026-10-31" }],
+      listed: [{ startDate: null, endDate: "2027-01-31" }],
+      readAt: "2026-10-20",
+    },
+    {
+      change: "just a later closing date",
+      stored: [{ startDate: "2026-10-01", endDate: "2026-10-31" }],
+      listed: [{ startDate: null, endDate: "2027-01-31" }],
+      readAt: "2026-10-31",
+    },
+    {
+      change: "just the run after a closure",
+      stored: [
+        { startDate: "2026-10-01", endDate: "2026-10-31" },
+        { startDate: "2026-11-15", endDate: "2026-12-31" },
+      ],
+      listed: [{ startDate: "2026-11-15", endDate: "2026-12-31" }],
+      readAt: "2026-11-05",
+    },
+  ])(
+    "keeps an open show's picture and looks for a newer one when its page lists $change",
+    async ({ stored, listed, readAt }) => {
+      const { t } = await fixture();
+      const imageUrl = "https://museum.example/2026.jpg";
+      await t.action(internal.exhibitions.upsertBatch, {
+        records: [exhibition({ viewingPeriods: stored, imageUrl, imageCheckedAt: NOW - 500 })],
+      });
+
+      vi.setSystemTime(Date.parse(`${readAt}T19:00:00Z`));
+      await t.action(internal.exhibitions.upsertBatch, {
+        records: [exhibition({ checkedAt: Date.now(), viewingPeriods: listed })],
+      });
+      const show = await exportedShow(t);
+      expect(show).toMatchObject({ viewingPeriods: listed, imageUrl });
+      expect(show).not.toHaveProperty("imageCheckedAt");
     },
   );
 
