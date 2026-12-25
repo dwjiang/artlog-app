@@ -170,7 +170,10 @@ async function download(uri: string, cancel: AbortSignal, due?: AbortSignal): Pr
     const chunks: Uint8Array[] = [];
     for (;;) {
       progressed();
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((cause: unknown) => {
+        // Only a lost connection stops the bytes of an accepted answer. iOS words it in the phone's language.
+        throw new Error("Network request failed", { cause });
+      });
       if (done) break;
       chunks.push(value);
       length += value.byteLength;

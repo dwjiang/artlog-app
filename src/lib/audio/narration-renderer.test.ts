@@ -401,6 +401,23 @@ describe("downloading a finished guide on a slow connection", () => {
     expect(mockFiles.size).toBe(0);
   });
 
+  it("treats a connection lost halfway as a connection failure on a phone in any language", async () => {
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) controller.error(new Error("Die Netzwerkverbindung wurde unterbrochen."));
+        else controller.enqueue(new Uint8Array(1000));
+        sent = true;
+      },
+    });
+    mockFetch.mockResolvedValue({ ok: true, body });
+    const error = await createNarrationRenderer(async () => generated)
+      .render(track)
+      .catch((cause: unknown) => cause);
+    expect(isNetworkError(error)).toBe(true);
+    expect(mockFiles.size).toBe(0);
+  });
+
   it("treats a cancelled download as cancelled, not as a connection failure", async () => {
     mockFetch.mockImplementation(async (_uri: string, { signal }: { signal: AbortSignal }) =>
       trickle([10_000], signal),
