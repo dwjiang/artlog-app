@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalQuery, query, type MutationCtx, type QueryCtx, env } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
-import { appIdHash, verifyAssertion } from "./lib/appAttest";
+import { sha256, verifyAssertion } from "./lib/appAttest";
 import { SERVER_ATTESTATION_REASONS } from "./lib/attestationFailure";
 import {
   anonymousAccountId,
@@ -281,7 +281,7 @@ export async function requireAttestedWrite(ctx: MutationCtx, args: AttestedWrite
     publicKeySpkiBase64: device.attestPublicKey,
     clientData: `${args.nonce}.${args.payload}`,
     assertionBase64: args.assertionBase64,
-    expectedRpIdHash: await appIdHash(appId),
+    expectedRpIdHash: await sha256(appId),
     previousCounter: device.attestCounter,
   });
   if (!result.ok) {

@@ -6,7 +6,8 @@ import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import { listingSource, syncRefresh } from "./exhibitionRefresh";
 import { internalMutation } from "./functions";
-import { exhibitionSource, exhibitionSourceBatchResult } from "./lib/exhibitionSourceValidators";
+import { exhibitionSource } from "./lib/exhibitionSourceValidators";
+import { exhibitionBatchResult } from "./lib/exhibitionValidators";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 
@@ -58,7 +59,7 @@ function checkRecord(record: Infer<typeof exhibitionSource>) {
 
 export const commitBatch = internalMutation({
   args: batchArgs,
-  returns: exhibitionSourceBatchResult,
+  returns: exhibitionBatchResult,
   handler: async (ctx, { records }) => {
     if (records.length > MAX_BATCH_SIZE || JSON.stringify(records).length > 250000) {
       throw new ConvexError({ code: "batch_too_large" });
@@ -110,8 +111,8 @@ export const commitBatch = internalMutation({
 
 export const upsertBatch = internalAction({
   args: batchArgs,
-  returns: exhibitionSourceBatchResult,
-  handler: (ctx, args): Promise<Infer<typeof exhibitionSourceBatchResult>> =>
+  returns: exhibitionBatchResult,
+  handler: (ctx, args): Promise<Infer<typeof exhibitionBatchResult>> =>
     withErrorReporting("exhibitionSources.upsertBatch", () =>
       ctx.runMutation(internal.exhibitionSources.commitBatch, args),
     ),

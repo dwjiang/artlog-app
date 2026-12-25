@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 
-import { validateSave } from "../shared/journal/contracts";
+import { journalSnapshot, validateSave } from "../shared/journal/contracts";
 import { internal } from "./_generated/api";
 import { feedbackChanged } from "./feedbackReplay";
 import { mutation } from "./functions";
@@ -8,7 +8,6 @@ import { upsertJournalSave } from "./lib/journal";
 import { requireJournalOwner, findOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { eligibleObject } from "./lib/recognitionEligibility";
-import { snapshotFields } from "./lib/validators";
 
 const suggestion = v.object({ title: v.string(), artist: v.string() });
 
@@ -24,7 +23,7 @@ export const saveToCollection = mutation({
     artworkId: v.optional(v.id("artworks")),
     venueId: v.optional(v.id("museums")),
     gallery: v.optional(v.string()),
-    snapshot: snapshotFields,
+    snapshot: journalSnapshot,
     suggested: v.union(suggestion, v.null()),
     savedAt: v.number(),
     venueName: v.optional(v.string()),
@@ -96,33 +95,22 @@ export const saveToCollection = mutation({
         : null;
     // A linked scan was named from its label, so saving it confirms nothing about recognition.
     if (kept && scan && !scan.linked && (await eligibleObject(ctx, kept, scan.venueId))) {
-      const event = await ctx.db
-        .query("feedbackEvents")
-        .withIndex("by_save", (q) => q.eq("saveId", collectionId))
-        .unique();
-      if (!event) {
-        await ctx.db.insert("feedbackEvents", {
-          kind: "confirmation",
-          deviceId: device._id,
-          scanId: scan._id,
-          objectId: kept._id,
-          saveId: collectionId,
-        });
-        await ctx.db.patch("objects", kept._id, {
-          confirmCount: kept.confirmCount + 1,
-        });
-        await feedbackChanged(ctx, kept._id, false);
-      }
+      await ctx.db.insert("feedbackEvents", {
+        kind: "confirmation",
+        deviceId: device._id,
+        scanId: scan._id,
+        objectId: kept._id,
+        saveId: collectionId,
+      });
+      await ctx.db.patch("objects", kept._id, {
+        confirmCount: kept.confirmCount + 1,
+      });
+      await feedbackChanged(ctx, kept._id, false);
     }
     // Its photo can still teach recognition what the work its verified label named looks like.
     if (kept && scan?.linked?.source === "label" && scan.linked.objectId === kept._id) {
       await ctx.scheduler.runAfter(0, internal.linkedViews.learn, { scanId: scan._id });
     }
-    return {
-      collectionId,
-      updatedAt,
-      updatedBy,
-      deletedAt: existing?.deletedAt,
-    };
+    return { collectionId, updatedAt, updatedBy };
   },
 });

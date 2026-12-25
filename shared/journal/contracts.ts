@@ -17,6 +17,7 @@ export const journalSnapshot = v.object({
   medium: v.optional(v.string()),
   institution: v.optional(v.string()),
 });
+export type SnapshotFields = Infer<typeof journalSnapshot>;
 export const visitVisibility = v.union(v.literal("private"), v.literal("friends"), v.literal("public"));
 export type VisitVisibility = Infer<typeof visitVisibility>;
 export const journalVisit = v.object({

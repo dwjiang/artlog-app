@@ -97,7 +97,6 @@ export const factSheetEntry = v.object({
 });
 export type FactSheetEntry = Infer<typeof factSheetEntry>;
 
-// A fact's citation as the card shows it: the text stays on the artwork.
 export const factChip = v.object({
   id: v.string(),
   sourceUrl: v.string(),
@@ -149,15 +148,6 @@ export const rightNowCard = v.object({
   sourceUrl: v.string(),
   sourceLabel: v.string(),
 });
-
-export const snapshotFields = v.object({
-  title: v.string(),
-  artist: v.string(),
-  date: v.optional(v.string()),
-  medium: v.optional(v.string()),
-  institution: v.optional(v.string()),
-});
-export type SnapshotFields = Infer<typeof snapshotFields>;
 
 export const contributionField = v.object({
   value: v.string(),

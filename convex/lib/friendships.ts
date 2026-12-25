@@ -1,14 +1,11 @@
 import { ConvexError } from "convex/values";
 
-import { isRevision, LIMITS } from "../../shared/journal/limits";
+import { LIMITS } from "../../shared/journal/limits";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 
 export const canonicalPair = (a: Id<"profiles">, b: Id<"profiles">) => (a < b ? ([a, b] as const) : ([b, a] as const));
 export function checkRevision(observed: number, current: number) {
-  if (!isRevision(observed)) {
-    throw new ConvexError({ code: "invalid_relationship" });
-  }
   if (observed !== current) throw new ConvexError({ code: "conflict" });
 }
 export function findRelationship(ctx: QueryCtx, a: Id<"profiles">, b: Id<"profiles">) {
