@@ -1040,12 +1040,12 @@ it("keeps a companion from the published post who is missing from the friend lis
   expect(screen.getByRole("button", { name: "Went with Maya Chen" })).toBeOnTheScreen();
 });
 
-it("filters companions by username and restores checked friends when search is cleared", async () => {
+it.each(["jonahp", "@jonahp"])("filters companions by %s and restores checked friends on clear", async (typed) => {
   mockPage = "companions";
   mockSharing.draft!.companionIds = ["maya"] as never;
   await render(<VisitShareLayout />);
 
-  await fireEvent.changeText(screen.getByLabelText("Search friends"), "jonahp");
+  await fireEvent.changeText(screen.getByLabelText("Search friends"), typed);
   expect(screen.queryByRole("checkbox", { name: "Maya Chen" })).toBeNull();
   await fireEvent.press(screen.getByRole("checkbox", { name: "Jonah Park" }));
   expect(mockController.edit).toHaveBeenCalledWith({ companionIds: ["maya", "jonah"] });

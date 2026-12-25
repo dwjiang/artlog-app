@@ -605,15 +605,23 @@ it("shows a friendship in Explore and omits the redundant label on your own list
 });
 
 it("narrows your friends as you type, highlighting the match, and opens a friend’s profile", async () => {
+  const jose = { ...profile("José Ortiz"), username: "pepe" };
   queryData({
-    "profiles:friends": [profile("Maya Chen"), profile("Ruth Mendel"), profile("Zoë Martin")],
+    "profiles:friends": [jose, profile("Maya Chen"), profile("Ruth Mendel"), profile("Zoë Martin")],
     "profiles:requests": [],
   });
   await render(<PeopleScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-  expect(screen.getByRole("header", { name: "Your friends 3" })).toBeOnTheScreen();
-  await fireEvent.changeText(screen.getByLabelText("Name or username"), "zoe");
-  expect(screen.getByRole("button", { name: "View Zoë Martin’s profile" })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Your friends 4" })).toBeOnTheScreen();
+  for (const [typed, name] of [
+    ["zoe", "Zoë Martin"],
+    ["Jose", "José Ortiz"],
+    ["@pepe", "José Ortiz"],
+  ]) {
+    await fireEvent.changeText(screen.getByLabelText("Name or username"), typed);
+    expect(screen.getByRole("button", { name: `View ${name}’s profile` })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "View Maya Chen’s profile" })).toBeNull();
+  }
   await fireEvent.changeText(screen.getByLabelText("Name or username"), "ruth");
   expect(screen.queryByRole("button", { name: "View Maya Chen’s profile" })).toBeNull();
   expect(screen.getByText("Ruth", { includeHiddenElements: true })).toHaveStyle({ backgroundColor: Gallery.highlight });
