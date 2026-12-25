@@ -251,24 +251,25 @@ export const requests = query({
   returns: v.array(browsedProfile),
   handler: async (ctx) => {
     const { profile } = await requireProfile(ctx);
-    const edges = (
-      await Promise.all([
-        ctx.db
-          .query("friendships")
-          .withIndex("by_first_state", (q) => q.eq("firstProfileId", profile._id).eq("state", "pending"))
-          .take(LIMITS.friends + 1),
-        ctx.db
-          .query("friendships")
-          .withIndex("by_second_state", (q) => q.eq("secondProfileId", profile._id).eq("state", "pending"))
-          .take(LIMITS.friends + 1),
-      ])
-    ).flat();
+    const sides = [
+      ctx.db
+        .query("friendships")
+        .withIndex("by_first_state", (q) => q.eq("firstProfileId", profile._id).eq("state", "pending")),
+      ctx.db
+        .query("friendships")
+        .withIndex("by_second_state", (q) => q.eq("secondProfileId", profile._id).eq("state", "pending")),
+    ];
     const requests = [];
-    for (const edge of edges) {
-      if (edge.requesterId === profile._id) continue;
-      const person = await activeProfile(ctx, edge.requesterId);
-      if (person && !(await blockedEitherWay(ctx, profile._id, person._id))) {
-        requests.push(await projectBrowsedProfile(ctx, profile, person));
+    for (const side of sides) {
+      let incoming = 0;
+      for await (const edge of side) {
+        // Skipped before the cap counts them: the index mixes in requests the viewer sent, whose number has no limit.
+        if (edge.requesterId === profile._id) continue;
+        const person = await activeProfile(ctx, edge.requesterId);
+        if (person && !(await blockedEitherWay(ctx, profile._id, person._id))) {
+          requests.push(await projectBrowsedProfile(ctx, profile, person));
+        }
+        if (++incoming > LIMITS.friends) break;
       }
     }
     return requests.sort((a, b) => a.name.localeCompare(b.name));

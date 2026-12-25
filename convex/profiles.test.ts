@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 
+import { LIMITS } from "../shared/journal/limits";
 import {
   validateLayout,
   validateMedia,
@@ -11,6 +12,7 @@ import {
 } from "../shared/social/contracts";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { canonicalPair } from "./lib/friendships";
 import { projectArtwork, projectWallArtwork } from "./lib/projections";
 import { requirePublicWallItem, requireSharedVisit } from "./lib/publicationAccess";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
@@ -558,7 +560,7 @@ it("suggests the first free username for a display name without reserving it", a
   await expect(t.query(api.profiles.suggestUsername, { name: "Élodie Martin" })).rejects.toThrow("unauthenticated");
 });
 
-it("lists incoming requests only, removing accepted and blocked connections", async () => {
+it("lists incoming requests behind the viewer's own unanswered ones, removing accepted and blocked connections", async () => {
   const { t, account } = await fixture();
   const a = await account("requests-a");
   const b = await account("requests-b");
@@ -574,6 +576,30 @@ it("lists incoming requests only, removing accepted and blocked connections", as
   const pc = await c.as.action(api.profiles.create, {
     name: "C",
     username: "requests_c",
+  });
+  await t.run(async (ctx) => {
+    for (let i = 0; i <= LIMITS.friends; i++) {
+      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `stranger-${i}` });
+      const profileId = await ctx.db.insert("profiles", {
+        accountId,
+        name: `Stranger ${i}`,
+        username: `stranger_${i}`,
+        searchText: `stranger ${i}`,
+        active: true,
+        publishedWallCount: 0,
+        leaderboardVisibility: "off",
+        updatedAt: 1,
+      });
+      const [firstProfileId, secondProfileId] = canonicalPair(pa.profileId, profileId);
+      await ctx.db.insert("friendships", {
+        firstProfileId,
+        secondProfileId,
+        requesterId: pa.profileId,
+        state: "pending",
+        revision: 1,
+        updatedAt: 1,
+      });
+    }
   });
   await b.as.mutation(api.friendships.request, {
     profileId: pa.profileId,
