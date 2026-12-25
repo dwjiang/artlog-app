@@ -44,11 +44,11 @@ import { extractPage, hasArtworkMetadata } from "./lib/pageExtract";
 import { assessPlausibility } from "./lib/plausibility";
 import { limitDevice } from "./lib/rateLimits";
 import { excludedDomains } from "./lib/sourceScores";
-import { reserveSpend } from "./lib/spend";
 import { searchWithCredit } from "./lib/tavilySpend";
 import { personMatches, webMatchCriteria, type WorkLabel } from "./lib/textMatch";
-import { chatJson } from "./lib/tokenFactory";
+import { reserveChat } from "./lib/tokenFactory";
 import {
+  confirmedFields,
   imageCheck,
   labelFlow,
   labelFlowDisplay,
@@ -62,20 +62,8 @@ import { allowedVenueUrl, fetchVenuePage, venueHosts } from "./lib/venueFetch";
 import { lifespan } from "./lib/wikidata";
 import schema from "./schema";
 
-// The label read and the moderation check are each retried at most once (tokenFactory.chatJson).
-const MAX_READ_CALLS = 4;
-const MAX_MODERATION_CALLS = 2;
 // Label reading allows extra time for provider latency beyond the shared request timeout.
 const READ_TIMEOUT_MS = 20_000;
-
-const labelInput = v.object({
-  title: v.optional(v.string()),
-  artist: v.optional(v.string()),
-  date: v.optional(v.string()),
-  accession: v.optional(v.string()),
-  medium: v.optional(v.string()),
-  creditLine: v.optional(v.string()),
-});
 
 export const load = internalQuery({
   args: { scanId: v.id("scans"), deviceId: v.id("devices") },
@@ -225,11 +213,10 @@ export const readLabel = action({
       await limitDevice(ctx, "labelRead", device._id);
       const model = env.LABEL_MODEL;
       if (!model) throw new ConvexError({ code: "model_unconfigured" });
-      const day = await reserveSpend(ctx, "tokenFactory", MAX_READ_CALLS);
-      let calls = 0;
+      const { ask, reconcile } = await reserveChat(ctx, 2);
       try {
         // The photo stays on the phone; only its OCR lines reach the model, and they are never logged.
-        const reading = await chatJson({
+        const text = await ask({
           model,
           system: LABEL_SYSTEM_PROMPT,
           user: labelUser(usable),
@@ -239,9 +226,7 @@ export const readLabel = action({
           parse: parseLabelReading,
           timeoutMs: READ_TIMEOUT_MS,
         });
-        calls += reading.calls;
-        const text = reading.value;
-        const moderation = await checkText([
+        const moderation = await checkText(ask, [
           text.title,
           text.artist,
           text.artist_dates,
@@ -250,13 +235,12 @@ export const readLabel = action({
           text.accession,
           text.credit_line,
         ]);
-        calls += moderation.calls;
         const flow: LabelFlowDisplay = {
           stage: "read",
-          fields: moderation.flagged ? {} : readFields(text),
+          fields: moderation === "flagged" ? {} : readFields(text),
           evidence: [],
           warnings: [],
-          moderation: moderation.flagged ? "flagged" : "clear",
+          moderation,
           promptVersion: PROMPT_VERSION,
           updatedAt: Date.now(),
         };
@@ -264,21 +248,11 @@ export const readLabel = action({
           scanId,
           deviceId: device._id,
           generation: scan.generation,
-          labelFlow: moderation.flagged ? flow : { ...flow, rawOcr: text },
+          labelFlow: moderation === "flagged" ? flow : { ...flow, rawOcr: text },
         });
         return flow;
-      } catch (error) {
-        if (error instanceof ConvexError && typeof error.data.calls === "number") {
-          calls += error.data.calls;
-        }
-        throw error;
       } finally {
-        await ctx.runMutation(internal.spend.reconcile, {
-          kind: "tokenFactory",
-          day,
-          reserved: MAX_READ_CALLS,
-          actual: calls,
-        });
+        await reconcile();
       }
     }),
 });
@@ -326,7 +300,7 @@ function applyImageCheck(flow: LabelFlow, check: ImageCheck): LabelFlow {
   return { ...flow, fields, evidence: evidenceSummary(fields) };
 }
 
-export async function moderateVerifiedFields(
+async function moderateVerifiedFields(
   ctx: ActionCtx,
   fields: LabelFields,
   stored?: LabelFlow,
@@ -338,29 +312,18 @@ export async function moderateVerifiedFields(
     return "clear";
   }
   const values = FIELD_NAMES.map((name) => fields[name]?.value);
-  const reserved = env.MODERATION_MODEL && values.some(Boolean) ? MAX_MODERATION_CALLS : 0;
-  const day = reserved ? await reserveSpend(ctx, "tokenFactory", reserved) : undefined;
-  let calls = 0;
+  const budget = env.MODERATION_MODEL && values.some(Boolean) ? await reserveChat(ctx, 1) : undefined;
   try {
-    const result = await checkText(values);
-    calls = result.calls;
-    return result.flagged ? "flagged" : "clear";
+    return await checkText(budget?.ask, values);
   } finally {
-    if (day !== undefined) {
-      await ctx.runMutation(internal.spend.reconcile, {
-        kind: "tokenFactory",
-        day,
-        reserved,
-        actual: calls,
-      });
-    }
+    await budget?.reconcile();
   }
 }
 
 export const verifyLabel = action({
   args: {
     scanId: v.id("scans"),
-    fields: labelInput,
+    fields: confirmedFields.partial(),
     imageCheck: v.optional(imageCheck),
   },
   returns: labelFlowDisplay,

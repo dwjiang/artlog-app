@@ -28,7 +28,7 @@ export type ChatJsonRequest<T> = {
 
 type TokenUsage = { promptTokens: number; completionTokens: number };
 
-// `calls` counts every request sent, including the retry, for spend reconciliation.
+// `calls` counts every request sent, including the retry.
 export type ChatJsonResponse<T> = { value: T; calls: number };
 
 // Each request may retry once. Count on dispatch so a cancelled round still pays for in-flight work.
@@ -37,10 +37,7 @@ export async function reserveChat(ctx: ActionCtx, requests: number) {
   const day = await reserveSpend(ctx, "tokenFactory", reserved);
   let actual = 0;
   return {
-    async ask<T>(request: ChatJsonRequest<T>): Promise<T> {
-      const response = await chatJson(request, () => actual++);
-      return response.value;
-    },
+    ask: async <T>(request: ChatJsonRequest<T>): Promise<T> => (await chatJson(request, () => actual++)).value,
     reconcile: () => ctx.runMutation(internal.spend.reconcile, { kind: "tokenFactory", day, reserved, actual }),
   };
 }
