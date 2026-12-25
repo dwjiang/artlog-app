@@ -153,6 +153,7 @@ it("applies changed and new venues to the live table, searchable at once and kep
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
   expect(mockQuery).toHaveBeenCalledWith({ since: 1 });
   expect((await searchVenues("Harbor", live)).map((row) => row.id)).toEqual(["new-gallery"]);
+  expect((await searchVenues("Renamed", live)).map((row) => row.id)).toEqual(["museum-1"]);
   expect(await venueDb.venueNameById("museum-1" as never)).toBe("Renamed Museum");
 
   await live.closeAsync();
