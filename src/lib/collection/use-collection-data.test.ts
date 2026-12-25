@@ -6,7 +6,7 @@ import { scheduleRemoval, usePendingRemovals } from "./pending-removals";
 import { useCollectionData } from "./use-collection-data";
 
 const mockReads: Record<string, { data: unknown[]; updatedAt?: Date; error?: Error }> = {};
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: string) => mockReads[query],
 }));
 jest.mock("@/db/repos/artwork-album", () => ({
@@ -46,6 +46,49 @@ it.each(["encounters", "photos"])("ends loading and surfaces a failed %s read", 
   const view = await renderHook(useCollectionData);
   expect(view.result.current.loading).toBe(false);
   expect(view.result.current.error).toBe(error);
+});
+
+it("counts each artwork's own photos and visits", async () => {
+  const [owner, other] = ["account:a", "account:b"];
+  mockReads.works.data = ["busy", "bare"].map((localId) => ({ owner, localId, deletedAt: null }));
+  mockReads.photos.data = [
+    { owner, savedLocalId: "busy" },
+    { owner, savedLocalId: "gone" },
+    { owner: other, savedLocalId: "busy" },
+    { owner, savedLocalId: "busy" },
+  ];
+  mockReads.encounters.data = [
+    { owner, savedLocalId: "busy", visitLocalId: "visit", deletedAt: null },
+    { owner: other, savedLocalId: "bare", visitLocalId: "visit", deletedAt: null },
+  ];
+  const { result } = await renderHook(useCollectionData);
+  expect(result.current.works).toEqual([
+    expect.objectContaining({ localId: "busy", photoCount: 2, visitCount: 1 }),
+    expect.objectContaining({ localId: "bare", photoCount: 0, visitCount: 0 }),
+  ]);
+});
+
+it("does work in step with the size of the collection", async () => {
+  async function rowReads(size: number) {
+    const reads = jest.fn(Reflect.get);
+    const rows = (row: (index: number) => object) =>
+      Array.from(
+        { length: size },
+        (_, index) => new Proxy({ owner: "account:a", deletedAt: null, ...row(index) }, { get: reads }),
+      );
+    mockReads.works.data = rows((index) => ({ localId: `save-${index}` }));
+    mockReads.photos.data = rows((index) => ({ savedLocalId: `save-${index}` }));
+    mockReads.encounters.data = rows((index) => ({ savedLocalId: `save-${index}`, visitLocalId: `visit-${index}` }));
+    mockReads.visits.data = rows((index) => ({
+      localId: `visit-${index}`,
+      venueId: "museum",
+      visitedOn: "2026-09-22",
+    }));
+    await renderHook(useCollectionData);
+    return reads.mock.calls.length;
+  }
+  // Four times the artworks is about four times the reads; matching every artwork with every row would be sixteen.
+  expect(await rowReads(400)).toBeLessThan(6 * (await rowReads(100)));
 });
 
 it("keeps a removed artwork hidden after Undo expires while the live query catches up", async () => {

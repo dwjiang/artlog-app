@@ -35,7 +35,7 @@ beforeEach(() => {
   AppState.currentState = "active";
 });
 afterEach(() => jest.useRealTimers());
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => {
     const React = jest.requireActual("react");
     const data = React.useSyncExternalStore(

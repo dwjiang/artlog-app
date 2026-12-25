@@ -60,7 +60,7 @@ function CollectionSession() {
   );
 }
 
-// Drizzle retains query errors until remount. Reset only its reader so recovery preserves the editor and visits.
+// A failed read runs again when its reader remounts. Reset only the reader so recovery preserves the editor and visits.
 // Memoization keeps publishing data from triggering another read/render of this component through its parent.
 const CollectionDataReader = memo(function CollectionDataReader({
   onData,

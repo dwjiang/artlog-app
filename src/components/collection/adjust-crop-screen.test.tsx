@@ -5,7 +5,7 @@ import { AdjustCropScreen } from "./adjust-crop-screen";
 type Query = { data: unknown[]; updatedAt?: Date; error?: Error };
 let mockQueries: Record<"works" | "photos", Query>;
 
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: "works" | "photos") => mockQueries[query],
 }));
 jest.mock("@/db/repos/saved-works", () => ({ selectSavedWork: () => "works" }));

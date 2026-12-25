@@ -9,7 +9,7 @@ import * as thumbnail from "./artwork-thumbnail";
 const mockQuery = jest.fn();
 jest.mock("convex/react", () => ({ useConvex: () => ({ query: mockQuery }) }));
 let mockWorks: SavedWork[] = [];
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: mockWorks, updatedAt: new Date() }),
 }));
 jest.mock("@/db/repos/saved-works", () => ({ listSavedWorks: () => undefined }));
