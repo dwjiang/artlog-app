@@ -157,7 +157,7 @@ function yieldWhenBusy(): () => Promise<void> {
 export function keepStoredPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
   return enqueuePhotoWork(async () => {
     const receipts = new Map((await listSettings(RECEIPT)).map(({ key, value }) => [key.slice(RECEIPT.length), value]));
-    const stored = await readStoredFiles();
+    const stored = readStoredFiles();
     const settled = (path: string) =>
       receipts.has(path) && receipts.get(path) !== EXPORTED && stored(path) && !stored(`${path}.original`);
     const recheckFrom = Math.floor(Math.random() * photos.length);

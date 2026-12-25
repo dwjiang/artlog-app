@@ -20,7 +20,7 @@ import {
   photoTransferNeeded,
   photoUnrecoverable,
 } from "@/lib/files/photo-transfer-needed";
-import type { StoredFiles } from "@/lib/files/stored-files";
+import { readStoredFiles } from "@/lib/files/stored-files";
 import type { AlbumEncounter, AlbumPhoto } from "@/shared/collection/album";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
@@ -432,7 +432,8 @@ export function applyAlbum(photos: Doc<"artworkPhotos">[], encounters: Doc<"artw
     }
   });
 }
-export function albumPhotoTransfers(owner: string, afterLocalId?: string, stored?: StoredFiles) {
+export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
+  const stored = readStoredFiles();
   const photos = db
     .select({ photo: artworkPhotos, cropStorageId: savedWorks.cropStorageId })
     .from(artworkPhotos)

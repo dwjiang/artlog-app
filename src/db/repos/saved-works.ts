@@ -265,7 +265,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
 
 /** Crops of saves the server has accepted, even with an edit pending; the rest wait for their journal sync. */
 export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?: string) {
-  const stored = await readStoredFiles();
+  const stored = readStoredFiles();
   const works = db
     .select({
       localId: savedWorks.localId,

@@ -1,5 +1,6 @@
 import { db } from "@/db/client";
 import { artworkPhotos, savedWorks } from "@/db/schema";
+import { photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
 import { readStoredFiles } from "@/lib/files/stored-files";
 
 import { albumPhotoTransfers } from "./artwork-album";
@@ -13,24 +14,29 @@ jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 const mockFiles = new Set<string>();
 const mockChecked = new Set<string>();
 jest.mock("expo-file-system", () => ({
-  Paths: {
-    document: { uri: "file:///documents/" },
-    info: (uri: string) => ({ exists: [...mockFiles].some((file) => file.startsWith(`${uri}/`)) }),
+  Paths: { document: "file:///documents" },
+  Directory: class {
+    uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+    get exists() {
+      return this.listAsRecords().length > 0;
+    }
+    listAsRecords() {
+      return [...mockFiles].filter((uri) => uri.startsWith(`${this.uri}/`)).map((uri) => ({ uri }));
+    }
   },
   File: class {
     uri: string;
-    constructor(...parts: (string | { uri: string })[]) {
-      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("");
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
     }
     get exists() {
       mockChecked.add(this.uri);
       return mockFiles.has(this.uri);
     }
   },
-}));
-jest.mock("expo-file-system/legacy", () => ({
-  readDirectoryAsync: async (uri: string) =>
-    [...mockFiles].filter((file) => file.startsWith(`${uri}/`)).map((file) => file.slice(uri.length + 1)),
 }));
 
 const owner = "device:one";
@@ -78,7 +84,7 @@ it("checks no file on its own when every photo is in place", async () => {
   transferredWorks(100);
 
   expect(await listPhotoTransfers(owner)).toEqual([]);
-  expect(albumPhotoTransfers(owner, undefined, await readStoredFiles())).toEqual([]);
+  expect(albumPhotoTransfers(owner)).toEqual([]);
 
   expect(mockChecked.size).toBe(0);
 });
@@ -86,31 +92,38 @@ it("checks no file on its own when every photo is in place", async () => {
 it("downloads again every photo whose file is gone, looking for one batch at a time", async () => {
   transferredWorks(100);
   mockFiles.clear();
-  const stored = await readStoredFiles();
 
   const crops = await listPhotoTransfers(owner);
-  const photos = albumPhotoTransfers(owner, undefined, stored);
+  const photos = albumPhotoTransfers(owner);
   expect([crops.length, photos.length]).toEqual([20, 20]);
   // One look for each crop, and one each for a photo and the original it may have left behind.
   expect(mockChecked.size).toBe(60);
 
   expect((await listPhotoTransfers(owner, crops.at(-1)!.localId))[0]!.localId).toBe("020");
-  expect(albumPhotoTransfers(owner, "098", stored).map((photo) => photo.localId)).toEqual(["099"]);
+  expect(albumPhotoTransfers(owner, "098").map((photo) => photo.localId)).toEqual(["099"]);
 });
 
-it("finds a photo that arrived after the folders were read", async () => {
-  transferredWorks(1);
-  mockFiles.clear();
-  const stored = await readStoredFiles();
+it("finds a photo that arrived after the folders were read", () => {
+  const stored = readStoredFiles();
   mockFiles.add("file:///documents/photos/000.jpg");
 
-  expect(albumPhotoTransfers(owner, undefined, stored)).toEqual([]);
+  expect(photoTransferNeeded("photos/000.jpg", "photo-000", "album", stored)).toBe(false);
 });
 
-it("does not download a photo again while its original waits to be put back", async () => {
+it("knows a stored photo whose name an address has to escape", () => {
+  mockFiles.add("file:///documents/collection-photos/account%253Aabc-1.jpg");
+  mockFiles.add("file:///documents/photos/caf%C3%A9%20au%20lait.jpg");
+  const stored = readStoredFiles();
+
+  expect(stored("collection-photos/account%3Aabc-1.jpg")).toBe(true);
+  expect(stored("photos/café au lait.jpg")).toBe(true);
+  expect(stored("photos/other.jpg")).toBe(false);
+});
+
+it("does not download a photo again while its original waits to be put back", () => {
   transferredWorks(2);
   mockFiles.delete("file:///documents/photos/001.jpg");
   mockFiles.add("file:///documents/photos/001.jpg.original");
 
-  expect(albumPhotoTransfers(owner, undefined, await readStoredFiles())).toEqual([]);
+  expect(albumPhotoTransfers(owner)).toEqual([]);
 });

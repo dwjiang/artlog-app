@@ -17,7 +17,6 @@ import { convex } from "@/lib/convex-client";
 import { restorePhotoForUpload } from "@/lib/files/photo-original";
 import { photoSourceExists } from "@/lib/files/photo-transfer-needed";
 import { scanPreviewPath } from "@/lib/files/photos";
-import { readStoredFiles } from "@/lib/files/stored-files";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { isTransientError } from "@/lib/network-error";
 
@@ -84,7 +83,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
   let failure: unknown;
   let afterLocalId: string | undefined;
   while (isCurrent()) {
-    const photos = albumPhotoTransfers(context.owner, afterLocalId, await readStoredFiles());
+    const photos = albumPhotoTransfers(context.owner, afterLocalId);
     if (photos.length === 0) {
       if (failure) throw failure;
       if (afterLocalId === undefined) return;

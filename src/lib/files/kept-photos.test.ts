@@ -38,7 +38,18 @@ jest.mock("expo-media-library", () => ({
   Asset: { create: (uri: string) => mockCreateAsset(uri) },
 }));
 jest.mock("expo-file-system", () => ({
-  Paths: { document: { uri: "file:///documents/" }, info: () => ({ exists: true }) },
+  Paths: { document: "file:///documents" },
+  Directory: class {
+    exists = true;
+    uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+    listAsRecords() {
+      if (mockFolderFailure) throw new Error("Folder unavailable");
+      return [...mockExisting].filter((uri) => uri.startsWith(`${this.uri}/`)).map((uri) => ({ uri }));
+    }
+  },
   File: class {
     uri: string;
     constructor(uri: string) {
@@ -73,12 +84,6 @@ jest.mock("expo-file-system", () => ({
       if (!this.uri.endsWith(".original")) mockEvents.push(`delete ${this.uri}`);
       mockExisting.delete(this.uri);
     }
-  },
-}));
-jest.mock("expo-file-system/legacy", () => ({
-  readDirectoryAsync: async (uri: string) => {
-    if (mockFolderFailure) throw new Error("Folder unavailable");
-    return [...mockExisting].filter((file) => file.startsWith(`${uri}/`)).map((file) => file.slice(uri.length + 1));
   },
 }));
 jest.mock("expo-image-manipulator", () => {

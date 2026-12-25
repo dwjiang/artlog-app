@@ -1,11 +1,8 @@
-import { Paths } from "expo-file-system";
-// The current API lists a folder only by also building an object or reading the size of every file in it.
-import { readDirectoryAsync } from "expo-file-system/legacy";
+import { Directory, Paths } from "expo-file-system";
 
 import { reportError } from "@/lib/observability";
 
 import { PHOTO_FOLDERS } from "./photo-folders";
-import { captureFileUri } from "./photos";
 
 export type StoredFiles = (path: string) => boolean;
 
@@ -13,9 +10,9 @@ export type StoredFiles = (path: string) => boolean;
  * Reads the names of all stored photos at once, which costs far less than a check per file. Only a yes is certain: a
  * folder that cannot be read answers no for everything in it, so confirm a no before acting on it.
  */
-export async function readStoredFiles(): Promise<StoredFiles> {
+export function readStoredFiles(): StoredFiles {
   const folders = new Map<string, Set<string>>(
-    await Promise.all(Object.values(PHOTO_FOLDERS).map(async (folder) => [folder, await fileNames(folder)] as const)),
+    Object.values(PHOTO_FOLDERS).map((folder) => [folder, fileNames(folder)] as const),
   );
   return (path) => {
     const slash = path.lastIndexOf("/");
@@ -23,11 +20,14 @@ export async function readStoredFiles(): Promise<StoredFiles> {
   };
 }
 
-async function fileNames(folder: string): Promise<Set<string>> {
+function fileNames(folder: string): Set<string> {
   try {
-    const uri = captureFileUri(folder);
+    const directory = new Directory(Paths.document, folder);
     // A folder appears with its first photo.
-    return new Set(Paths.info(uri).exists ? await readDirectoryAsync(uri) : []);
+    if (!directory.exists) return new Set();
+    // list() also builds a File for each photo, and an async listing waits its turn behind other native modules.
+    const names = directory.listAsRecords().map(({ uri }) => uri.slice(uri.lastIndexOf("/") + 1));
+    return new Set(names.map(decodeURIComponent));
   } catch (error) {
     reportError(error, "photos.read_folder", { level: "warning" });
     return new Set();
