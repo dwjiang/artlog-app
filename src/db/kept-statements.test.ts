@@ -93,6 +93,14 @@ it("still runs a prepared query whose statement was finalized meanwhile", () => 
   expect(one.get({ key: "units" })).toEqual({ key: "units", value: "metric" });
 });
 
+it("sees a table as it is after a migration changed it", () => {
+  const { db } = open();
+  const columns = () => db.all<{ name: string }>(sql`PRAGMA table_info(settings)`).map((column) => column.name);
+  expect(columns()).toEqual(["key", "value"]);
+  db.run(sql`ALTER TABLE settings ADD COLUMN note text`);
+  expect(columns()).toEqual(["key", "value", "note"]);
+});
+
 it("reports a failed query to its caller only", () => {
   const { db } = open();
   const add = () => db.insert(settings).values({ key: "units", value: "metric" }).run();
