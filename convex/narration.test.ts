@@ -9,7 +9,7 @@ import { fileStorage } from "./lib/fileStorage";
 import { FRAME_BYTES, speechChunk, speechEvent, speechMp3, speechResponse } from "./lib/hls.fixtures";
 import { completion as chat, jsonResponse } from "./lib/labelFixtures";
 import { r2 } from "./lib/r2";
-import { readSpend, seedArtworkWithObject, seedDevice } from "./lib/testFactories";
+import { readSpend, seedArtworkWithObject, seedDevice, seedSpeechSegments } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
 
 const AI_GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
@@ -631,12 +631,39 @@ it("hands over a finished guide exactly as a play of it would, and never starts 
 it("clears every rendering and its audio so the next play renders again", async () => {
   const { t, write, say, rows, files, render } = await setup();
   const first = await render();
-  expect(await t.mutation(internal.narration.clear, {})).toBe(1);
+  expect(await t.action(internal.narration.clear, {})).toBe(1);
   expect(await rows()).toHaveLength(0);
   expect(await files()).toEqual([]);
   expect((await render()).renderId).not.toBe(first.renderId);
   expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
   expect(say).toHaveBeenCalledTimes(2);
+});
+
+it("clears more recordings than one transaction can remove", async () => {
+  vi.useFakeTimers();
+  const t = harness({ transactionLimits: true });
+  const guides = 12;
+  for (let i = 0; i < guides; i++) {
+    await t.run(async (ctx) => {
+      const { artworkId } = await seedArtworkWithObject(ctx);
+      const segments = (await seedSpeechSegments(ctx)).map((storageId) => ({ storageId, duration: 2 }));
+      const provenance = { opening: "", guideModel: DEEPSEEK, speechModel: SPEECH_MODEL, voice: SPEECH_VOICE };
+      await ctx.db.insert("narrationAudio", { artworkId, claim: `${i}`, ...provenance, segments });
+    });
+  }
+  vi.advanceTimersByTime(1000);
+  expect(await t.action(internal.narration.clear, {})).toBe(guides);
+  expect(await t.run((ctx) => ctx.db.query("narrationAudio").collect())).toEqual([]);
+  const files = await t.run((ctx) => ctx.db.query("files").collect());
+  expect(files.filter((file) => file.contentType === "audio/mpeg" && file.state === "ready")).toEqual([]);
+});
+
+it("keeps a guide written after the clearing began", async () => {
+  const { t, rows, render } = await setup();
+  await render();
+  const [guide] = await rows();
+  expect(await t.mutation(internal.narration.clearBatch, { before: guide._creationTime - 1 })).toBe(0);
+  expect(await rows()).toEqual([guide]);
 });
 
 it.each([true, false])(
@@ -1239,7 +1266,7 @@ it("retains reported audio and transcript through cache replacement and clearing
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
   const replacement = await render();
   expect(replacement.renderId).not.toBe(first.renderId);
-  await t.mutation(internal.narration.clear, {});
+  await t.action(internal.narration.clear, {});
   const retained = await t.run(async (ctx) => (await fileStorage.get(ctx, storageId!))!.arrayBuffer());
   expect(new Uint8Array(retained)).toEqual(spokenBytes);
   expect(await t.query(internal.files.downloadable, { id: storageId! })).toBeNull();
