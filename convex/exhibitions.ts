@@ -500,17 +500,22 @@ export const search = query({
     if (!isCalendarDate(args.today)) invalidMetadata();
     const text = catalogSearchText(args.query);
     if (!text) return { museums: [], exhibitions: [] };
-    const matches = await ctx.db
+    let open: Doc<"exhibitions">[] = [];
+    let scanned = 0;
+    // Each match is a read of its own, so this stops at the last one shown.
+    for await (const row of ctx.db
       .query("exhibitions")
-      .withSearchIndex("search_text", (q) => q.search("searchText", text))
-      .take(SEARCH_SCAN);
-    const found = await buildCatalog(
-      ctx,
-      matches.filter((row) => row.viewingPeriods.some((period) => period.endDate >= args.today) && pictureSettled(row)),
-    );
-    const exhibitions = found.exhibitions.slice(0, SEARCH_RESULTS);
-    const shown = new Set(exhibitions.map((row) => row.museumId));
-    return { museums: found.museums.filter((museum) => shown.has(museum.museumId)), exhibitions };
+      .withSearchIndex("search_text", (q) => q.search("searchText", text))) {
+      if (row.viewingPeriods.some((period) => period.endDate >= args.today) && pictureSettled(row)) open.push(row);
+      if (open.length === SEARCH_RESULTS) {
+        const found = await buildCatalog(ctx, open);
+        if (found.exhibitions.length === SEARCH_RESULTS) return found;
+        const visible = new Set(found.museums.map((museum) => museum.museumId));
+        open = open.filter((show) => visible.has(show.museumId));
+      }
+      if (++scanned === SEARCH_SCAN) break;
+    }
+    return buildCatalog(ctx, open);
   },
 });
 
