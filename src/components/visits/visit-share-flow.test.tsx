@@ -5,6 +5,7 @@ import { Alert } from "react-native";
 
 import { alertButton } from "@/components/alert-button.testing";
 import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
+import { mockGrid } from "@/components/sortable-grid-mock";
 import type { ArtworkPhoto } from "@/db/schema";
 import { captureFileUri } from "@/lib/files/photos";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
@@ -28,34 +29,13 @@ const mockController = {
   publish: jest.fn(),
 };
 const mockPatchVisit = jest.fn();
-const mockGrid = jest.fn();
 const mockUseSharing = jest.fn();
 const mockMentionQuery = jest.fn();
 let mockAudience: string | undefined;
-// Drag gestures cannot run under Jest, so the grid renders its items in order and exposes its props for reordering.
-jest.mock("react-native-sortables", () => {
-  const React = jest.requireActual("react");
-  const { View } = jest.requireActual("react-native");
-  return {
-    __esModule: true,
-    default: {
-      Grid: (props: {
-        data: unknown[];
-        keyExtractor: (item: unknown) => string;
-        renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
-      }) => {
-        mockGrid(props);
-        return React.createElement(
-          View,
-          null,
-          props.data.map((item, index) =>
-            React.createElement(View, { key: props.keyExtractor(item) }, props.renderItem({ item, index })),
-          ),
-        );
-      },
-    },
-  };
-});
+jest.mock("react-native-sortables", () => ({
+  __esModule: true,
+  default: { Grid: jest.requireActual("@/components/sortable-grid-mock").mockGrid },
+}));
 jest.mock("@/db/repos/visits", () => ({
   patchVisit: (...args: unknown[]) => mockPatchVisit(...args),
 }));
@@ -504,7 +484,7 @@ it("numbers the shared artworks in order and opens a shared artwork's photo choi
   mockSharing.draft = { ...mockSharing.draft!, saveLocalIds: ["d", "b", "a", "c"] };
   await render(<VisitShareLayout />);
   expect(screen.getByText("4 of 5 · drag to reorder")).toBeOnTheScreen();
-  const order = mockGrid.mock.lastCall![0].data.map((work: { localId: string }) => work.localId);
+  const order = mockGrid.mock.lastCall![0].data.map((work) => work.localId);
   expect(order).toEqual(["d", "b", "a", "c", "e"]);
   expect(screen.getByRole("checkbox", { name: "Share Work d", value: { text: "1" } })).toBeOnTheScreen();
   expect(screen.getByRole("checkbox", { name: "Share Work a", value: { text: "3" } })).toBeOnTheScreen();
@@ -554,7 +534,7 @@ it("keeps a left-out artwork in its place and includes it there again", async ()
   expect(playToggleHaptic).toHaveBeenLastCalledWith(false);
   mockSharing.draft = { ...mockSharing.draft, saveLocalIds: ["a", "c"] };
   await view.rerender(<VisitShareLayout />);
-  const grid = mockGrid.mock.lastCall![0].data.map((work: { localId: string }) => work.localId);
+  const grid = mockGrid.mock.lastCall![0].data.map((work) => work.localId);
   expect(grid).toEqual(["a", "b", "c"]);
   expect(screen.getByRole("checkbox", { name: "Share Work c", value: { text: "2" } })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("checkbox", { name: "Share Work b", checked: false }));

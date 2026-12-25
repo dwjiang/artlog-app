@@ -63,7 +63,7 @@ function NarrationToggle({
     </View>
   );
 }
-/** The bar's tappable summary: a tap opens the player, a long press offers listening actions without opening it. */
+
 function PlayerSummary({
   audio,
   accessibilityLabel,

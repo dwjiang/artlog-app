@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
+import { mockGrid } from "@/components/sortable-grid-mock";
 import { CompactBarMaxTextScale } from "@/constants/theme";
 import type { ListeningTrack } from "@/lib/audio/narration";
 
@@ -27,31 +28,10 @@ jest.mock("react-native-gesture-handler/ReanimatedSwipeable", () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
-const mockDrag = { onDragEnd: undefined as undefined | ((event: { fromIndex: number; toIndex: number }) => void) };
-jest.mock("react-native-sortables", () => {
-  const React = jest.requireActual("react");
-  const { View } = jest.requireActual("react-native");
-  return {
-    __esModule: true,
-    default: {
-      Grid: (props: {
-        data: unknown[];
-        keyExtractor: (item: unknown) => string;
-        renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
-        onDragEnd: (event: { fromIndex: number; toIndex: number }) => void;
-      }) => {
-        mockDrag.onDragEnd = props.onDragEnd;
-        return React.createElement(
-          View,
-          null,
-          props.data.map((item, index) =>
-            React.createElement(View, { key: props.keyExtractor(item) }, props.renderItem({ item, index })),
-          ),
-        );
-      },
-    },
-  };
-});
+jest.mock("react-native-sortables", () => ({
+  __esModule: true,
+  default: { Grid: jest.requireActual("@/components/sortable-grid-mock").mockGrid },
+}));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -111,7 +91,7 @@ it("reorders and removes queued works by drag or VoiceOver actions", async () =>
   await fireEvent(last, "accessibilityAction", { nativeEvent: { actionName: "remove" } });
   expect(mockController.remove).toHaveBeenCalledWith("e");
   mockController.move.mockClear();
-  mockDrag.onDragEnd?.({ fromIndex: 1, toIndex: 0 });
+  mockGrid.mock.lastCall![0].onDragEnd({ fromIndex: 1, toIndex: 0 });
   expect(mockController.move.mock.calls).toEqual([[1, 0]]);
   expect(mockController.play).not.toHaveBeenCalled();
 });
