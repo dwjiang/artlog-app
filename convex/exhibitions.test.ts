@@ -25,10 +25,10 @@ function exhibition(overrides: Partial<Import> = {}): Import {
   };
 }
 
-async function fixture(overrides = {}) {
+async function fixture(overrides = {}, transactionLimits?: { documentsRead: number }) {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  const t = harness();
+  const t = harness({ transactionLimits });
   const museumId = await t.run((ctx) =>
     seedMuseum(ctx, {
       key: VENUE_KEY,
@@ -960,12 +960,15 @@ describe("exhibition search", () => {
     });
   });
 
-  it("skips yesterday's shows before choosing five matches and keeps shows closing today", async () => {
+  it("skips yesterday's and hidden museums' shows before choosing five matches and keeps shows closing today", async () => {
     const { t } = await fixture();
+    const hidden = { key: "hidden", website: "https://museum.example", lat: 37.785, lng: -122.401 };
+    await t.run((ctx) => seedMuseum(ctx, { ...hidden, excludedFromDiscovery: true }));
     await t.action(internal.exhibitions.upsertBatch, {
-      records: Array.from({ length: 10 }, (_, index) =>
-        lookedUp({ title: `Prints ${index + 1}`, viewingPeriods: [{ startDate: null, endDate: today }] }),
-      ),
+      records: Array.from({ length: 10 }, (_, index) => {
+        const show = lookedUp({ title: `Prints ${index + 1}`, viewingPeriods: [{ startDate: null, endDate: today }] });
+        return [{ ...show, venueKey: "hidden" }, show];
+      }).flat(),
     });
     const first = await t.query(api.exhibitions.search, { query: "prints", today });
     expect(first.exhibitions).toHaveLength(5);
@@ -983,6 +986,18 @@ describe("exhibition search", () => {
       remaining.exhibitions.every((show) => !first.exhibitions.some((old) => old.exhibitionId === show.exhibitionId)),
     ).toBe(true);
     expect((await t.query(api.exhibitions.search, { query: "prints", today: "2026-10-10" })).exhibitions).toEqual([]);
+  });
+
+  it.each([
+    { stop: "at the fifth show it lists", matches: 40, endDate: "2026-10-31", documentsRead: 20 },
+    { stop: "after a hundred matches when all have closed", matches: 120, endDate: "2026-10-08", documentsRead: 110 },
+  ])("stops reading $stop", async ({ matches, endDate, documentsRead }) => {
+    const { t } = await fixture({}, { documentsRead });
+    const records = Array.from({ length: matches }, (_, index) =>
+      lookedUp({ title: `Prints ${index + 1}`, viewingPeriods: [{ startDate: null, endDate }] }),
+    );
+    while (records.length > 0) await t.action(internal.exhibitions.upsertBatch, { records: records.splice(0, 4) });
+    expect(await titles(t, "prints")).toHaveLength(endDate < today ? 0 : 5);
   });
 
   it("rejects invalid device calendar dates", async () => {

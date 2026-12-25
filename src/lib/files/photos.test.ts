@@ -72,6 +72,7 @@ jest.mock("expo-file-system", () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMove.mockReset();
   mockExisting.clear();
   mockDocumentsUri = "file:///documents/";
   mockUuid = 0;
@@ -203,6 +204,22 @@ it("still rejects when a required move fails after the preview is skipped", asyn
     }),
   ).rejects.toBe(moveFailure);
   expect(mockMove).toHaveBeenCalledTimes(1);
+});
+
+it("deletes the files already moved into Documents when a later move fails", async () => {
+  mockMove.mockImplementation((from: string, to: string) => {
+    if (from === "file:///tmp/preview.jpg") throw new Error("Preview move failed");
+    mockExisting.add(to);
+  });
+  await expect(
+    persistCapture({
+      photoUri: "file:///tmp/photo.jpg",
+      cropUri: "file:///tmp/model.jpg",
+      localId: "scan",
+      contentBounds,
+    }),
+  ).rejects.toThrow("Preview move failed");
+  expect(mockDelete.mock.calls).toEqual([["file:///documents/photos/scan.jpg"], ["file:///documents/crops/scan.jpg"]]);
 });
 
 it("does not swallow a preview file write failure with a different cause", async () => {

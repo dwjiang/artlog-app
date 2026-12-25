@@ -335,7 +335,15 @@ def test_unknown_value_image_claims_are_excluded_without_becoming_urls():
     assert list(iter_records(source, owners=OwnerMap(set()))) == []
 
 
-def test_truncated_json_response_is_recovered_with_decade_slicing(tmp_path):
+@pytest.mark.parametrize(
+    ("death", "decade"),
+    [
+        ("1901-01-01T00:00:00Z", "1900"),
+        ("-0043-01-01T00:00:00Z", "unknown"),
+        ("http://www.wikidata.org/.well-known/genid/unknown", "unknown"),
+    ],
+)
+def test_truncated_json_response_is_recovered_with_decade_slicing(tmp_path, death, decade):
     attempts = 0
 
     def fetch(query, **kwargs):
@@ -343,7 +351,7 @@ def test_truncated_json_response_is_recovered_with_decade_slicing(tmp_path):
         if "SELECT DISTINCT" in query:
             return [binding("Q1")]
         if "SELECT ?item ?death" in query:
-            return [binding("Q1", death="1901-01-01T00:00:00Z")]
+            return [binding("Q1", death=death)]
         attempts += 1
         if attempts == 1:
             raise json.JSONDecodeError("truncated", "{", 1)
@@ -352,7 +360,7 @@ def test_truncated_json_response_is_recovered_with_decade_slicing(tmp_path):
     result = fetch_artworks(tmp_path, user_agent="test", fetch=fetch)
     assert result["complete"] is True
     assert len(result["files"]) == 1
-    assert "death-1900" in result["files"][0]
+    assert f"death-{decade}-" in result["files"][0]
 
 
 def test_unknown_coauthor_and_coowner_claims_do_not_disappear_during_parsing():

@@ -1,6 +1,5 @@
 import { ConvexError, v } from "convex/values";
 
-import { clearDocent, holdFactSheet } from "./docent";
 import { mutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
@@ -9,8 +8,7 @@ import { limitDevice } from "./lib/rateLimits";
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_CONTACT_CHARS = 200;
 
-// Museums and estates can flag a fact from the card; the sheet is held for review and
-// the cached sentences are dropped so a disputed fact never stays on screen.
+// Queues a disputed fact for an operator; the artwork stays as it is until review.decideCorrection accepts it.
 export const correctFact = mutation({
   args: {
     artworkId: v.id("artworks"),
@@ -41,8 +39,6 @@ export const correctFact = mutation({
       deviceId: device._id,
       status: "open",
     });
-    await ctx.db.patch("artworks", artwork._id, holdFactSheet(artwork, "correction"));
-    await clearDocent(ctx, artwork);
     return null;
   },
 });

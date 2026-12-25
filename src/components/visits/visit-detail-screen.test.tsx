@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
+import { Profiler } from "react";
 import { Alert, DeviceEventEmitter, Text } from "react-native";
 
 import * as visits from "@/db/repos/visits";
@@ -144,9 +145,28 @@ jest.mock("@/lib/visits/use-visit-sharing", () => ({
   }),
 }));
 jest.mock("@/components/loading-ring", () => ({ LoadingRing: () => null }));
-jest.mock("@/components/collection/saved-work-image", () => ({
-  SavedWorkImage: () => null,
-}));
+/** The titles of the artworks and empty states drawn, in the order they reached the screen. */
+const mockShown: string[] = [];
+jest.mock("@/components/empty-state", () => {
+  const { useLayoutEffect } = jest.requireActual("react");
+  const actual = jest.requireActual("@/components/empty-state");
+  return {
+    ...actual,
+    EmptyState: function EmptyState(props: { title: string }) {
+      useLayoutEffect(() => void mockShown.push(props.title), [props.title]);
+      return <actual.EmptyState {...props} />;
+    },
+  };
+});
+jest.mock("@/components/collection/saved-work-image", () => {
+  const { useLayoutEffect } = jest.requireActual("react");
+  return {
+    SavedWorkImage: function SavedWorkImage({ title }: { title: string }) {
+      useLayoutEffect(() => void mockShown.push(title), [title]);
+      return null;
+    },
+  };
+});
 const mockMarkSeen = jest.fn();
 jest.mock("@/lib/journal/visit-seen", () => ({
   markVisitSeen: (...args: unknown[]) => mockMarkSeen(...args),
@@ -170,6 +190,7 @@ beforeEach(() => {
     },
   ] as VisitSummary["works"];
   mockPublication = null;
+  mockShown.length = 0;
   mockVisit.owner = "device:test-installation";
   mockVisit.endedAt = 5;
   mockVisit.visibility = "public";
@@ -324,7 +345,7 @@ it("saves the latest note when navigating to an artwork before autosave runs", a
   });
 });
 
-it("shows all ten artworks and restores them after searching by artist", async () => {
+const addNineArtworks = () => {
   mockVisit.works = [
     ...mockVisit.works,
     ...Array.from({ length: 9 }, (_, i) => ({
@@ -334,6 +355,27 @@ it("shows all ten artworks and restores them after searching by artist", async (
       artist: "Other",
     })),
   ];
+};
+
+it("opens a long visit on its first artworks and draws the rest right after", async () => {
+  addNineArtworks();
+  await renderRouter(
+    {
+      _layout: () => <Stack />,
+      "journal/[visitId]": () => (
+        <Profiler id="visit" onRender={() => mockShown.push("(drawn)")}>
+          <VisitDetailScreen />
+        </Profiler>
+      ),
+    },
+    { initialUrl: "/journal/visit" },
+  );
+  expect(mockShown.slice(0, 5)).toEqual(["Water Lilies", "Other 0", "Other 1", "Other 2", "(drawn)"]);
+  expect(screen.getAllByRole("link")).toHaveLength(10);
+});
+
+it("shows all ten artworks and restores them after searching by artist", async () => {
+  addNineArtworks();
   await renderRouter(
     { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
     { initialUrl: "/journal/visit" },
@@ -348,7 +390,9 @@ it("shows all ten artworks and restores them after searching by artist", async (
   await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "unmatched");
   expect(screen.queryByRole("link", { name: "Water Lilies, Claude Monet" })).toBeNull();
   expect(screen.getByText("No artworks found.")).toBeOnTheScreen();
+  mockShown.length = 0;
   await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+  expect(mockShown).not.toContain("No artworks linked to this visit.");
   expect(screen.getByRole("link", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   expect(screen.getByLabelText("Search visit artworks")).toHaveProp("value", "");
   expect(screen.getByPlaceholderText("Search this visit")).toBeOnTheScreen();

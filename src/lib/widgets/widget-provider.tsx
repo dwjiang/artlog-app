@@ -16,10 +16,15 @@ import { createWidgetPublisher } from "./widget-publisher";
 import { readWidgetSettings, widgetSettingsKey, type WidgetSettings } from "./widget-settings";
 import {
   clearWidgetCollection,
-  prepareWidgetArtwork,
   prepareWidgetFont,
-  pruneWidgetImages,
-  writeWidgetManifest,
+  prepareWidgetPhoto,
+  pruneWidgetPhotos,
+  readPublishedWidget,
+  readWidgetEntries,
+  reloadWidget,
+  removeWidgetPhotos,
+  widgetBuild,
+  writePublishedWidget,
 } from "./widget-storage";
 
 function readOwnerWidgetSettings(owner: string): WidgetSettings {
@@ -89,9 +94,14 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
   const [revision, refresh] = useState(0);
   const [publisher] = useState(() =>
     createWidgetPublisher({
-      prepare: prepareWidgetArtwork,
-      write: writeWidgetManifest,
-      prune: pruneWidgetImages,
+      build: widgetBuild,
+      read: readPublishedWidget,
+      readEntries: readWidgetEntries,
+      prepare: prepareWidgetPhoto,
+      write: writePublishedWidget,
+      reload: reloadWidget,
+      remove: removeWidgetPhotos,
+      prune: pruneWidgetPhotos,
       currentOwner: getLocalOwner,
     }),
   );
@@ -149,7 +159,7 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
         await prepareWidgetFont();
         if (cancelled) return;
         stage = "publish";
-        const result = await publisher.publish(owner, artworks, preferences, revision);
+        const result = await publisher.publish(owner, artworks, preferences);
         if (!cancelled && result) {
           setPrepared(result);
           setPublishFailed(false);

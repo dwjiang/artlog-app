@@ -38,7 +38,7 @@ import {
 } from "@/lib/result/state";
 import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
-import { useIdentifyStalled, useScan } from "@/lib/result/use-scan";
+import { useAnsweredScan, useIdentifyStalled } from "@/lib/result/use-scan";
 
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -84,13 +84,14 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const router = useRouter();
   const isActive = useScreenActive();
   const client = useConvex();
-  const scan = useScan(scanId);
-  const identifyStalled = useIdentifyStalled(scan);
   const {
     data: captures,
     updatedAt: captureUpdatedAt,
     error: captureError,
   } = useLiveQuery(selectCaptureForScan(scanId, owner), [scanId, owner]);
+  // The capture brings the photo, the visit and what a save keeps.
+  const scan = useAnsweredScan(scanId, !!captureUpdatedAt || !!captureError);
+  const identifyStalled = useIdentifyStalled(scan);
   useEffect(() => {
     if (captureError) reportError(captureError, "result.load_capture");
   }, [captureError]);

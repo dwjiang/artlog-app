@@ -1,12 +1,10 @@
 import { Image } from "expo-image";
-import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { SearchField } from "@/components/search-field";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
-import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { normalizeSearch } from "@/shared/journal/limits";
 
 const STAGE_ASPECT = 1.04;
@@ -34,24 +32,27 @@ export function VisitGalleryArtwork({
   title,
   artist,
   photoCount,
-  aspectRatio = 1,
-  children,
+  width,
+  path,
+  syncing,
 }: {
   title: string;
   artist: string | null;
   photoCount: number;
-  aspectRatio?: number;
-  children: (imageWidth: number) => ReactNode;
+  width: number;
+  path: string | null;
+  syncing?: string | false | null;
 }) {
-  const width = useSafeAreaWidth();
-  const [measuredWidth, setMeasuredWidth] = useState(0);
-  const stageWidth = measuredWidth || Math.max(1, (width - 53) / 2);
-  const ratio = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
-  const frameWidth = Math.max(stageWidth, (stageWidth / STAGE_ASPECT) * ratio);
   return (
     <>
-      <View style={styles.stage} onLayout={(event) => setMeasuredWidth(event.nativeEvent.layout.width)}>
-        <View style={{ width: frameWidth }}>{children(frameWidth)}</View>
+      <View style={styles.stage}>
+        <SavedWorkImage
+          thumbnail
+          path={path}
+          syncing={syncing}
+          title={title}
+          style={{ width, height: width / STAGE_ASPECT }}
+        />
         {photoCount !== 1 && (
           <View style={styles.badge}>
             {photoCount > 1 && (
@@ -64,37 +65,6 @@ export function VisitGalleryArtwork({
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.artist}>{artist || "Artist unknown"}</Text>
     </>
-  );
-}
-
-export function LocalVisitGalleryArtwork({
-  title,
-  artist,
-  photoCount,
-  path,
-  syncing,
-}: {
-  title: string;
-  artist: string | null;
-  photoCount: number;
-  path: string | null;
-  syncing?: string | false | null;
-}) {
-  const [image, setImage] = useState<{ path: string | null; ratio: number }>();
-  const ratio = image?.path === path ? image.ratio : 1;
-  return (
-    <VisitGalleryArtwork title={title} artist={artist} photoCount={photoCount} aspectRatio={ratio}>
-      {(width) => (
-        <SavedWorkImage
-          contain
-          path={path}
-          syncing={syncing}
-          title={title}
-          style={{ width, aspectRatio: ratio }}
-          onLoad={({ width: imageWidth, height }) => setImage({ path, ratio: imageWidth / height })}
-        />
-      )}
-    </VisitGalleryArtwork>
   );
 }
 

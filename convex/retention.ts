@@ -10,6 +10,8 @@ import { resetMultiView } from "./revert";
 import { deleteEmbedding } from "./scanEmbeddings";
 
 const BATCH = 50;
+// Each holds a file per speech segment, all released in the same transaction.
+const NARRATION_BATCH = 10;
 export const expireBatch = internalMutation({
   args: {},
   returns: v.boolean(),
@@ -19,9 +21,9 @@ export const expireBatch = internalMutation({
     const narrations = await ctx.db
       .query("narrationFailures")
       .withIndex("by_expiresAt", (q) => q.lte("expiresAt", now))
-      .take(BATCH);
+      .take(NARRATION_BATCH);
     for (const row of narrations) await ctx.db.delete("narrationFailures", row._id);
-    more ||= narrations.length === BATCH;
+    more ||= narrations.length === NARRATION_BATCH;
     const challenges = await ctx.db
       .query("attestChallenges")
       .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))

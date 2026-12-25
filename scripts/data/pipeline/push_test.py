@@ -15,6 +15,7 @@ from pipeline.push import (
     run,
     sample_indices,
     select_objects,
+    verify_sample,
 )
 from pipeline.sources.fetch import write_json
 
@@ -27,12 +28,18 @@ class Writer:
         self.values = {stage: {} for stage in STAGES}
         self.readbacks = []
         self.after_commit = False
+        self.museums = {"museum:1", "museum:2", "museum:3"}
 
     def query(self, name, args=None):
         if name == "vectorSync:status":
             return {"ready": True, "failed": False}
         if name == "ingest:counts":
-            return {"museums": 1, **{s: len(self.stored[s]) for s in STAGES[:-1]}}
+            return {
+                "museums": len(self.museums),
+                **{s: len(self.stored[s]) for s in STAGES[:-1]},
+            }
+        if name == "ingest:exportVenues":
+            return {"page": [{"key": key} for key in sorted(self.museums)], "isDone": True}
         if name == "ingest:countExisting":
             return sum(
                 json.dumps(row, sort_keys=True) in self.stored[args["table"]]
@@ -252,7 +259,7 @@ def test_order_batches_metadata_without_vectors_and_multiview(merged_corpus):
     assert max(len(rows) for stage, rows in writer.calls if stage == "vectors") == 100
     assert result["countsMatch"]
     assert result["actual"] == {
-        "museums": 1,
+        "museums": 3,
         "artworks": 1002,
         "objects": 1003,
         "placements": 1002,
@@ -447,6 +454,28 @@ def test_readback_samples_each_source_and_does_not_repeat_on_resume(merged_corpu
     assert full["readback"]["stages"]["vectors"]["checked"] == len(corpus.rows["vectors"])
 
 
+def test_readback_accepts_only_the_title_convex_keeps_over_an_item_id(merged_corpus):
+    directory = merged_corpus()
+    path = directory / "artworks.jsonl"
+    path.write_text(path.read_text().replace("Painting 0", "Q100055151"))
+    stats = json.loads((directory / "stats.json").read_text())
+    stats["files"]["artworks.jsonl"] = file_hash(path)
+    write_json(directory / "stats.json", stats)
+    corpus = Corpus(directory)
+    writer = Writer()
+    push(directory, writer)
+    stored = writer.values["artworks"]
+    named, retitled = ('{"key": "art:1"}', '{"key": "art:0"}')
+    stored[retitled] = {**stored[retitled], "title": "Retrato"}
+    assert verify_sample(corpus, writer, 1)["matches"]
+
+    stored[retitled] = {**stored[retitled], "artist": "Someone else"}
+    stored[named] = {**stored[named], "title": "Retrato"}
+    report = verify_sample(corpus, writer, 1)
+    assert not report["matches"]
+    assert report["stages"]["artworks"]["mismatches"] == [{"key": "art:0"}, {"key": "art:1"}]
+
+
 @pytest.mark.parametrize("stage", STAGES)
 def test_readback_detects_corruption_without_rewriting_on_resume(merged_corpus, stage):
     directory = merged_corpus()
@@ -567,6 +596,17 @@ def test_preflight_resume_refuses_changed_baseline_before_any_write(merged_corpu
     with pytest.raises(ValueError, match="baseline changed"):
         push(directory, writer)
     assert writer.calls == []
+
+
+def test_missing_museums_are_named_before_any_write_and_the_push_resumes_once_seeded(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    writer.museums.remove("museum:1")
+    with pytest.raises(ValueError, match="museum:1"):
+        push(directory, writer)
+    assert writer.calls == []
+    writer.museums.add("museum:1")
+    assert push(directory, writer)["countsMatch"]
 
 
 def test_additions_import_after_checking_the_imported_rows_they_point_at(delta_package, tmp_path):

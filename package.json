@@ -51,6 +51,7 @@
     "convex": "^1.45.0",
     "convex-helpers": "^0.1.124",
     "drizzle-orm": "^0.45.2",
+    "entities": "^6.0.1",
     "eventsource-parser": "^3.1.1",
     "expo": "~58.1.4",
     "expo-apple-authentication": "~58.0.3",

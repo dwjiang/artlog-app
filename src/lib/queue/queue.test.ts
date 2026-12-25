@@ -176,6 +176,17 @@ it("persists both files before inserting the row with its crop corners and the r
   expect(mockFlush).not.toHaveBeenCalled();
 });
 
+it("deletes the files it moved into Documents when the row cannot be stored", async () => {
+  mockRepo.enqueuePendingScan.mockRejectedValueOnce(new Error("database or disk is full"));
+  await expect(captureStore.enqueue(payload, "queued")).rejects.toThrow("database or disk is full");
+  expect(jest.mocked(jest.requireMock("@/lib/label/crop").removeFile).mock.calls).toEqual([
+    ["file:///documents/photos/cap-1.jpg"],
+    ["file:///documents/crops/cap-1.jpg"],
+    ["file:///documents/crops/cap-1.preview.jpg"],
+  ]);
+  expect(mockFlush).not.toHaveBeenCalled();
+});
+
 it("records identified scans, keeps unsupported versions as failed, and requeues without counting", async () => {
   await captureStore.recordResult("cap-1", {
     scanId,

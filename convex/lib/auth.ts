@@ -20,6 +20,12 @@ export async function requireAuthUserId(ctx: QueryCtx | MutationCtx | ActionCtx)
   return userId;
 }
 
+/** The anonymous sign-in account of a phone's random 256-bit credential; only this hash is stored on the server. */
+export async function anonymousAccountId(secret: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function findDeviceForUser(
   ctx: QueryCtx | MutationCtx,
   userId: Id<"users">,
