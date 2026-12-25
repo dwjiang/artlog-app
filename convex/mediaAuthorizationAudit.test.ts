@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { fileStorage, retainFile } from "./lib/fileStorage";
-import { narrationProvenance, renderedNarration } from "./lib/narrationCache";
+import { narrationEntry, narrationProvenance, renderedNarration } from "./lib/narrationCache";
 import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { publishContribution } from "./lib/tentativeEntries";
 import { seedArtworkWithObject, seedContribution, seedMuseum } from "./lib/testFactories";
@@ -167,7 +167,9 @@ it.each([
   });
   const uri =
     kind === "finished"
-      ? (await t.run(async (ctx) => renderedNarration(ctx, (await ctx.db.get("artworks", artworkId))!)))!.uri
+      ? (await t.run(async (ctx) =>
+          renderedNarration(ctx, await narrationEntry(ctx, artworkId), (await ctx.db.get("artworks", artworkId))!),
+        ))!.uri
       : (await t.query(internal.narration.listing, { artworkId, render }))!.segments[0].uri;
   const path = relativeUrl(uri);
   expect((await t.fetch(path)).status).toBe(302);

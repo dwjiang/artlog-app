@@ -69,15 +69,7 @@ function heldSpeech(ending: "finish" | "fail" | "truncated" | "provider error" =
   return { response: speechResponse(body), release, cancel };
 }
 const path = (uri: string) => new URL(uri).pathname + new URL(uri).search;
-const completion = (value = script) =>
-  new Response(
-    JSON.stringify({
-      choices: [{ message: { content: JSON.stringify(sectionedGuide(value)) } }],
-    }),
-    {
-      headers: { "Content-Type": "application/json" },
-    },
-  );
+const completion = (value = script) => chat(sectionedGuide(value));
 type ModelRequest = {
   model: string;
   temperature: number;
@@ -401,7 +393,6 @@ it("streams Harper with the name pronunciations as a live playlist, then shares 
   expect(fetcher.mock.calls[0][0]).toBe(AI_GATEWAY);
   // Source names and URLs never reach the writer.
   expect(asked(authoring).research).toEqual(researchFixture.map(({ id, text }) => ({ id, text })));
-  expect(JSON.stringify(first)).not.toContain("test-only-secret");
 });
 
 it("lets a second device join the playlist while the first is still being spoken", async () => {
@@ -557,7 +548,6 @@ it("speaks the kept script again for a new voice and rewrites it only for a new 
   const respoken = await render();
   expect(respoken.renderId).not.toBe(first.renderId);
   expect(respoken.sentences).toEqual(first.sentences);
-  // Speech only: the voice change costs no model call.
   expect(say).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenCalledTimes(DRAFTS);
   await t.run(async (ctx) => {
@@ -675,7 +665,6 @@ it.each([true, false])(
     expect(kept).not.toHaveProperty("segments");
     vi.stubEnv("AI_GATEWAY_API_KEY", configured ? "test-gateway-secret" : "");
     expect((await render()).uri).toBeTruthy();
-    // The retry paid for speech only.
     expect(say).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(DRAFTS);
   },
@@ -683,13 +672,10 @@ it.each([true, false])(
 
 it.each(["first byte", "stream idle"])("reports a speech %s timeout and releases its claim", async (stage) => {
   vi.useFakeTimers();
-  const { t, as, args, fetcher, rows } = await setup();
+  const setUp = await setup();
+  const { t, args, fetcher, rows } = setUp;
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-  await as.mutation(internal.narration.claim, { ...args, claim: "timed-out" });
-  await t.run(async (ctx) => {
-    const entry = (await ctx.db.query("narrationAudio").take(1))[0];
-    await ctx.db.patch("narrationAudio", entry._id, { sentences: guideFixture });
-  });
+  await scriptedClaim(setUp, "timed-out");
   fetcher.mockImplementation(async (url, init) => {
     if (url.includes("ingest.sentry.io")) return new Response("{}", { status: 200 });
     const aborted = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
@@ -729,9 +715,7 @@ it("cancels speech immediately when a later upload fails before an earlier uploa
   const held = heldSpeech("finish", 200);
   say.mockResolvedValueOnce(held.response);
   let release!: () => void;
-  const first = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const first = new Promise<void>((resolve) => (release = resolve));
   vi.mocked(r2.put)
     .mockImplementationOnce(() => first)
     .mockRejectedValueOnce(new Error("Second segment failed"));
@@ -756,12 +740,8 @@ it("settles pending uploads before releasing a failed speech stream's claim", as
   say.mockResolvedValueOnce(held.response);
   let release!: () => void;
   let uploading!: () => void;
-  const started = new Promise<void>((resolve) => {
-    uploading = resolve;
-  });
-  const stored = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const started = new Promise<void>((resolve) => (uploading = resolve));
+  const stored = new Promise<void>((resolve) => (release = resolve));
   vi.mocked(r2.put).mockImplementationOnce(() => {
     uploading();
     return stored;

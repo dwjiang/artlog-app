@@ -48,13 +48,9 @@ it("verifies 32 files concurrently and accepts the batch only after every file p
   for (const file of files) await r2.put(file.id, body);
   const originalHead = vi.mocked(r2.head).getMockImplementation()!;
   let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const released = new Promise<void>((resolve) => (release = resolve));
   let startWave!: () => void;
-  const waveStarted = new Promise<void>((resolve) => {
-    startWave = resolve;
-  });
+  const waveStarted = new Promise<void>((resolve) => (startWave = resolve));
   let active = 0;
   let peak = 0;
   const head = vi.spyOn(r2, "head").mockImplementation(async (key) => {

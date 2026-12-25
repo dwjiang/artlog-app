@@ -72,8 +72,8 @@ export const enrichment = query({
     const content = await readArtworkContent(ctx, artwork);
     const research = narrationResearch(artwork, content);
     const narrationFacts = research === "ready" ? guideResearch(content?.factSheet ?? []) : [];
-    const rendered = narrationFacts.length > 0 ? await renderedNarration(ctx, artwork) : null;
     const entry = narrationFacts.length > 0 ? await narrationEntry(ctx, artworkId) : null;
+    const rendered = await renderedNarration(ctx, entry, artwork);
     // The script shows as soon as it is written, before its audio; a claimed row without one is being written.
     const script = entry && scriptCurrent(entry, artwork) ? entry : null;
     return {

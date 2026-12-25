@@ -270,18 +270,7 @@ it("probes again later after a temporary failure and records the site it then fi
 });
 
 it("returns the canonical geography when MapKit confirms an existing museum", async () => {
-  const { t, user, venueId } = await fixture({
-    name: poi.name,
-    lat: poi.lat,
-    lng: poi.lng,
-  });
-  await t.run((ctx) =>
-    ctx.db.patch("museums", venueId, {
-      city: "Paris",
-      country: "FR",
-      cityKey: "wikidata:Q90",
-    }),
-  );
+  const { user, venueId } = await fixture({ ...poi, city: "Paris", country: "FR", cityKey: "wikidata:Q90" });
   expect(await confirm(user, { ...poi, city: "Unverified city", country: "US" })).toMatchObject({
     venueId,
     venue: {

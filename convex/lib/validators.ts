@@ -127,6 +127,15 @@ export const guideSentence = v.object({
 });
 export type GuideSentence = Infer<typeof guideSentence>;
 
+export const guideAudio = v.object({
+  uri: v.string(),
+  sentences: v.array(guideSentence),
+  renderId: v.string(),
+  // A playlist that grows while speech is still being generated, instead of the finished file.
+  live: v.boolean(),
+});
+export type GuideAudio = Infer<typeof guideAudio>;
+
 export const docentStatus = v.union(
   v.literal("ready"),
   v.literal("writing"),
