@@ -12,7 +12,7 @@ const mockReportError = jest.fn();
 const mockRouter = { back: mockBack, replace: mockReplace };
 let mockOwner = "device:guest";
 let mockOnline = true;
-let mockAccount = {
+const signedOut = () => ({
   account: { linked: false, accountId: "account-a", hasProfile: false },
   googleAvailable: true,
   busy: false,
@@ -21,7 +21,8 @@ let mockAccount = {
   deviceFailed: false,
   signInWithApple: mockSignIn,
   signInWithGoogle: mockGoogleSignIn,
-};
+});
+let mockAccount = signedOut();
 jest.mock("@/lib/observability", () => ({
   ...jest.requireActual("@/lib/observability"),
   reportError: (...args: unknown[]) => mockReportError(...args),
@@ -50,15 +51,7 @@ beforeEach(() => {
   takeProfileSetupOffer();
   mockOwner = "device:guest";
   mockOnline = true;
-  mockAccount = {
-    ...mockAccount,
-    account: { linked: false, accountId: "account-a", hasProfile: false },
-    busy: false,
-    ready: true,
-    deviceFailed: false,
-    googleAvailable: true,
-    error: undefined,
-  };
+  mockAccount = signedOut();
 });
 
 afterEach(() => {
@@ -108,7 +101,6 @@ it("shows sign-in progress inside the chosen provider button", async () => {
   await view.rerender(<SignInScreen />);
   expect(screen.getByRole("button", { name: "Continue with Google", busy: true })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Continue with Apple", busy: false })).toBeDisabled();
-  expect(screen.queryByText("Signing in…")).toBeNull();
 });
 
 it("starts Google sign-in from its own button", async () => {

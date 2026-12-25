@@ -11,8 +11,6 @@ import { chooseProfilePhoto } from "@/lib/social/profile-photo";
 import { ProfileSetupPrompt } from "./profile-setup-prompt";
 import { WelcomeScreen } from "./welcome-screen";
 
-type Permission = { granted: boolean; canAskAgain: boolean } | null;
-
 const mockBack = jest.fn();
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -33,8 +31,6 @@ const mockRequestCamera = jest.fn();
 const mockRequestPhotos = jest.fn();
 const mockRequestLocation = jest.fn();
 let mockCamera = { hasPermission: false, canRequestPermission: true };
-let mockPhotos: Permission = null;
-let mockLocation: Permission = null;
 jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("expo-router", () => ({
@@ -52,18 +48,14 @@ jest.mock("expo-audio", () => ({
 }));
 let mockReduced = true;
 jest.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => mockReduced }));
-jest.mock("react-native-reanimated", () => ({
-  ...jest.requireActual("react-native-reanimated/mock"),
-  cubicBezier: () => "ease-out",
-}));
 jest.mock("react-native-vision-camera", () => ({
   useCameraPermission: () => ({ ...mockCamera, requestPermission: mockRequestCamera }),
 }));
 jest.mock("expo-media-library", () => ({
-  usePermissions: () => [mockPhotos, mockRequestPhotos],
+  usePermissions: () => [null, mockRequestPhotos],
 }));
 jest.mock("expo-location", () => ({
-  useForegroundPermissions: () => [mockLocation, mockRequestLocation],
+  useForegroundPermissions: () => [null, mockRequestLocation],
 }));
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => mockAccount,
@@ -110,8 +102,6 @@ beforeEach(async () => {
   await settings.setSetting("local-profile-avatar", "vermeer");
   await settings.removeSetting("welcome-seen");
   mockCamera = { hasPermission: false, canRequestPermission: true };
-  mockPhotos = null;
-  mockLocation = null;
   mockRequestCamera.mockResolvedValue(true);
   mockRequestPhotos.mockResolvedValue(allowed);
   mockRequestLocation.mockResolvedValue(allowed);
@@ -131,7 +121,6 @@ it("raises each iPhone prompt before saving a name and completing onboarding", a
   expect(screen.getByRole("header", { name: /Welcome to Artlog/ })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-  // Every painting around Pearl plays its story.
   for (const title of ["Washington Crossing the Delaware", "The Starry Night", "Mona Lisa", "Sunflowers"]) {
     expect(screen.getByRole("button", { name: title })).toBeOnTheScreen();
   }

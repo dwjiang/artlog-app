@@ -23,7 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
 import { MotionPressable } from "@/components/motion-pressable";
-import { askCopy } from "@/components/permissions/permission-ask";
+import { PERMISSION_COPY } from "@/components/permissions/permission-ask";
 import { ProfileAvatar } from "@/components/social/profile-avatar";
 import { ProfilePicturePicker } from "@/components/social/profile-picture-picker";
 import { ThemedText as Text } from "@/components/themed-text";
@@ -208,7 +208,6 @@ export function WelcomeScreen() {
       tone={ROOMS[key].tone}
       active={index === page}
       shown={reached >= page}
-      width={width}
       art={art}
       actions={actions}
     >
@@ -236,7 +235,6 @@ export function WelcomeScreen() {
           tone={Gallery.pastels.stone}
           active={index === 0}
           shown
-          width={width}
           art={() => <WelcomeGallery active={index === 0} />}
           actions={
             <>
@@ -302,7 +300,6 @@ export function WelcomeScreen() {
           <NamePage
             active={index === namePage}
             shown={reached >= namePage}
-            width={width}
             picture={shown}
             actions={
               <GalleryButton
@@ -425,9 +422,8 @@ export function WelcomeScreen() {
   );
 }
 
-/** A permission step's headline and reasons, on the page's own pastel. */
 function StepCopy({ kind }: { kind: AccessKey }) {
-  const { name, headline, use, limit } = askCopy(kind);
+  const { name, headline, use, limit } = PERMISSION_COPY[kind];
   const { tone } = ROOMS[kind];
   return (
     <View style={styles.ask}>
@@ -456,20 +452,18 @@ function StepCopy({ kind }: { kind: AccessKey }) {
 function NamePage({
   active,
   shown,
-  width,
   picture,
   actions,
   renderRow,
 }: {
   active: boolean;
   shown: boolean;
-  width: number;
   picture: ShownPicture;
   actions: ReactNode;
   renderRow: (avatarRef: RefObject<ViewInstance | null>) => ReactNode;
 }) {
   const reduced = useReducedMotion();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const sheet = useRef<ViewInstance>(null);
   const avatar = useRef<ViewInstance>(null);
   const [to, setTo] = useState<{ left: number; top: number; width: number; height: number }>();
@@ -490,7 +484,6 @@ function NamePage({
       tone={ROOMS.name.tone}
       active={active}
       shown={shown}
-      width={width}
       art={(stage) => <NameArt stage={stage} picture={picture} />}
       overlay={(stage, sheetLeft) =>
         !reduced
@@ -538,7 +531,6 @@ function WelcomePage({
   tone,
   active,
   shown,
-  width,
   art,
   overlay,
   actions,
@@ -548,7 +540,6 @@ function WelcomePage({
   tone: Pastel;
   active: boolean;
   shown: boolean;
-  width: number;
   art: (stage: Stage) => ReactNode;
   overlay?: (stage: Stage, sheetLeft: number) => ReactNode;
   actions: ReactNode;
@@ -556,7 +547,7 @@ function WelcomePage({
 }) {
   const { top, bottom, left, right } = useSafeAreaInsets();
   const sheetLeft = SHEET_GUTTER + left;
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [artHeight, setArtHeight] = useState(0);
   // The tallest the picture has been at this window size. The keyboard shrinks the room, and the picture then rides
   // up with the sheet at its full size instead of shrinking under the visitor's typing.

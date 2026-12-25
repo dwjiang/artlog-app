@@ -284,7 +284,6 @@ const ENTRANCES = {
     "80%": { transform: [{ translateY: "0%" }, { scaleY: 0.97 }] },
     "100%": { transform: [{ translateY: "0%" }, { scaleY: 1 }] },
   }),
-  /** Slapped onto the wall: big, tilted the other way, then settling. */
   slap: (tilt: number) => ({
     "0%": { opacity: 0, transform: [{ rotate: `${tilt - 14}deg` }, { scale: 1.6 }] },
     "55%": { opacity: 1, transform: [{ rotate: `${tilt + 3}deg` }, { scale: 0.92 }] },
@@ -591,7 +590,6 @@ export function RoomHeadline({
   );
 }
 
-/** A step's reasons on a card of the page's pastel, each led by a crayon sticker. */
 export function RoomReasons({ tint, reasons }: { tint: string; reasons: { sticker: ImageSource; text: string }[] }) {
   return (
     <View style={[styles.reasons, { backgroundColor: tint }]}>

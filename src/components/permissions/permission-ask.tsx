@@ -12,21 +12,16 @@ export type PermissionKind = "camera" | "photos" | "location" | "notifications";
  */
 export type AskKind = PermissionKind | "exhibitionReminders";
 
-type AskReason = { symbol: string; text: string };
-
 type PermissionCopy = {
   name: string;
-  symbol: string;
   headline: string;
-  use: AskReason;
+  use: { symbol: string; text: string };
   limit: string;
 };
 
-/** What each permission page says: the headline, what the access does, and where it stops. */
-const PERMISSION_COPY: Record<AskKind, PermissionCopy> = {
+export const PERMISSION_COPY: Record<AskKind, PermissionCopy> = {
   camera: {
     name: "Camera",
-    symbol: "camera.fill",
     headline: "Scan artworks.",
     // No on-device promise: saved photos can reach the Wall, shared visits, and account backups.
     use: { symbol: "camera.viewfinder", text: "Identifies paintings and reads their wall labels." },
@@ -34,21 +29,18 @@ const PERMISSION_COPY: Record<AskKind, PermissionCopy> = {
   },
   photos: {
     name: "Photos",
-    symbol: "photo.badge.plus.fill",
     headline: "Keep the photo.",
     use: { symbol: "photo", text: "Adds the full-size original of each artwork you save." },
     limit: "Artlog can’t see your other photos.",
   },
   location: {
     name: "Location",
-    symbol: "location.fill",
     headline: "Find the museum.",
     use: { symbol: "building.columns", text: "Names the museum you’re in and groups each visit." },
     limit: "Only used while Artlog is open.",
   },
   notifications: {
     name: "Notification",
-    symbol: "bell.fill",
     headline: "Hear back from friends.",
     use: {
       symbol: "bell",
@@ -58,38 +50,40 @@ const PERMISSION_COPY: Record<AskKind, PermissionCopy> = {
   },
   exhibitionReminders: {
     name: "Notification",
-    symbol: "bell.fill",
     headline: "Get show reminders.",
     use: { symbol: "calendar", text: "Reminds you when a saved show opens and a week before it closes." },
     limit: "Choose which in Settings.",
   },
 };
 
-/** What a permission page says, for layouts other than `PermissionAsk`'s. */
-export function askCopy(kind: AskKind): Pick<PermissionCopy, "name" | "headline" | "use" | "limit"> {
-  return PERMISSION_COPY[kind];
-}
+type NotificationAskKind = "notifications" | "exhibitionReminders";
 
 /** A permission page's copy with Artlog's icon linked to the permission's tile, for asks shown without a picture. */
-export function PermissionAsk({ kind }: { kind: AskKind }) {
+export function PermissionAsk({ kind }: { kind: NotificationAskKind }) {
+  const { headline, use, limit } = PERMISSION_COPY[kind];
   return (
     <View style={styles.ask}>
       <PermissionMark kind={kind} />
       <ThemedText variant="display" accessibilityRole="header" style={styles.headline}>
-        {PERMISSION_COPY[kind].headline}
+        {headline}
       </ThemedText>
-      <AskReasons
-        reasons={[PERMISSION_COPY[kind].use, { symbol: "hand.raised.fill", text: PERMISSION_COPY[kind].limit }]}
-      />
+      <View style={styles.reasons}>
+        <Reason symbol={use.symbol}>{use.text}</Reason>
+        <Reason symbol="hand.raised.fill">{limit}</Reason>
+      </View>
     </View>
   );
 }
 
 /** Artlog's icon linked to the permission's tile, so the page reads as a permission request before any text. */
-function PermissionMark({ kind }: { kind: AskKind }) {
-  const { name, symbol } = PERMISSION_COPY[kind];
+function PermissionMark({ kind }: { kind: NotificationAskKind }) {
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={`${name} permission`} style={styles.mark}>
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={`${PERMISSION_COPY[kind].name} permission`}
+      style={styles.mark}
+    >
       <AppIcon size={TILE} />
       <View style={styles.link}>
         {[0, 1, 2].map((dot) => (
@@ -97,21 +91,8 @@ function PermissionMark({ kind }: { kind: AskKind }) {
         ))}
       </View>
       <View style={styles.tile}>
-        <Image source={`sf:${symbol}`} tintColor={Gallery.surface} style={styles.symbol} />
+        <Image source="sf:bell.fill" tintColor={Gallery.surface} style={styles.symbol} />
       </View>
-    </View>
-  );
-}
-
-/** The ask's reasons, one row each, on one gray card. */
-function AskReasons({ reasons }: { reasons: AskReason[] }) {
-  return (
-    <View style={styles.reasons}>
-      {reasons.map(({ symbol, text }) => (
-        <Reason key={text} symbol={symbol}>
-          {text}
-        </Reason>
-      ))}
     </View>
   );
 }

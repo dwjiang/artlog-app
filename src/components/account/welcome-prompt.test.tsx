@@ -13,13 +13,11 @@ jest.mock("@/hooks/use-screen-active", () => ({
   useScreenActive: () => mockActive,
 }));
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
-jest.mock("@/lib/judges-demo", () => ({ isJudgesDemo: () => false }));
 let installs = 0;
 beforeEach(async () => {
   jest.clearAllMocks();
   mockActive = true;
   await removeSetting("welcome-seen");
-  await removeSetting("local-profile-name");
   // Each test is a fresh install, which reads the welcome-seen flag again.
   initializeOwner(`install-${++installs}`);
 });

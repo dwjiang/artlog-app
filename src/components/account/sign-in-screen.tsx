@@ -2,8 +2,10 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { AppIcon } from "@/components/app-icon";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { CloseButton } from "@/components/sheet-controls";
+import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useFittedFormSheetStyle } from "@/hooks/use-fitted-sheet";
 import { useLocalOwner } from "@/lib/account/owner-store";
@@ -12,7 +14,6 @@ import { signInTitles, type SignInContext } from "@/lib/account/sign-in-context"
 import { useAccount } from "@/lib/account/use-account";
 
 import { SignInActions } from "./sign-in-actions";
-import { SignInHeader } from "./sign-in-header";
 
 export function SignInScreen({
   context = "account",
@@ -66,7 +67,12 @@ export function SignInScreen({
         <View style={styles.close}>
           <CloseButton label="Close sign-in" disabled={busy} onPress={() => router.back()} />
         </View>
-        <SignInHeader title={signInTitles[context]} />
+        <View style={styles.header}>
+          <AppIcon size={64} />
+          <Text variant="display" accessibilityRole="header" style={styles.title}>
+            {signInTitles[context]}
+          </Text>
+        </View>
         <View style={styles.actions}>
           {/* The chosen provider keeps its progress until the linked journal is ready to open. */}
           <SignInActions state={state} waitingForJournal={waitingForJournal} />
@@ -88,5 +94,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   close: { position: "absolute", top: Spacing.compact, right: Spacing.compact },
+  header: { alignItems: "center", gap: Spacing.three },
+  title: { textAlign: "center" },
   actions: { paddingTop: Spacing.two },
 });
