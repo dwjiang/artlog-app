@@ -260,6 +260,12 @@ it("discards a visit for good, keeping its artworks and photos but not its notes
   expect(() => linkArtworkVisit("kept", first, owner)).toThrow("Visit is unavailable");
 });
 
+it("lists only the asked owner's visits to push", async () => {
+  await repo.upsertVisit({ ...visit, reflection: "Private note" }, "account:other");
+  expect(await repo.listUnsyncedVisits()).toEqual([]);
+  expect(await repo.listUnsyncedVisits("account:other")).toEqual([expect.objectContaining({ localId: first })]);
+});
+
 it("applies a discard made on another device", async () => {
   await repo.upsertVisitsFromRemote([{ ...remoteVisit, deletedAt: 5, updatedAt: 6 }]);
   expect(await repo.listVisits()).toEqual([]);

@@ -5,6 +5,7 @@ import { artworkPhotos, savedWorks, visits } from "@/db/schema";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
+  acknowledgeAlbum,
   albumMediaPending,
   albumPhotoTransfers,
   applyAlbum,
@@ -503,4 +504,37 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
   db.update(savedWorks).set({ syncedBy: null }).where(lostWork).run();
   expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toEqual([]);
   expect(listMissingAlbumPhotos(owner, [], 10)).toEqual([]);
+});
+
+it("pushes only the asked owner's photos and visit links, also when two owners hold the same ids", async () => {
+  const venue = { venueId: "museum" as never, venueName: "Museum" };
+  const visitLocalId = "ab7f8f54-0af5-4ac0-8839-bc5fc00e3345";
+  const [reader, other] = ["account:reader", "account:other"];
+  for (const account of [reader, other]) {
+    await upsertVisit({ ...venue, localId: visitLocalId, visitedOn: "2026-09-04", timeZone: "UTC" }, account);
+    await insertSavedWork(
+      {
+        ...venue,
+        localId: "shared",
+        title: "Shared",
+        artist: "",
+        savedAt: 1,
+        photoPath: `${account}.jpg`,
+        visitLocalId,
+      },
+      account,
+    );
+  }
+  const accepted = { syncedAt: 5, syncedBy: "device" as Id<"devices"> };
+  db.update(savedWorks).set(accepted).where(eq(savedWorks.localId, "shared")).run();
+  db.update(visits).set(accepted).where(eq(visits.localId, visitLocalId)).run();
+  for (const account of [reader, other]) {
+    expect(pendingAlbum(account)).toEqual({
+      photos: [expect.objectContaining({ owner: account, path: `${account}.jpg` })],
+      encounters: [expect.objectContaining({ owner: account, savedLocalId: "shared" })],
+    });
+  }
+  acknowledgeAlbum(pendingAlbum(reader), reader);
+  expect(pendingAlbum(reader)).toEqual({ photos: [], encounters: [] });
+  expect(pendingAlbum(other)).toMatchObject({ photos: [{ owner: other }], encounters: [{ owner: other }] });
 });

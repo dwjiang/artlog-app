@@ -244,6 +244,15 @@ it("replaces the pending label source and keeps it with the row for the flusher"
   expect(await repo.getPendingScan("a")).toBeUndefined();
 });
 
+it("lists only the asked owner's labels to send", async () => {
+  await repo.enqueuePendingScan(
+    row("theirs", { status: "identified", scanId, qrUrl: "https://a.example" }),
+    "account:a",
+  );
+  expect(await repo.listPendingLabels()).toEqual([]);
+  expect(await repo.listPendingLabels("account:a")).toEqual([expect.objectContaining({ localId: "theirs" })]);
+});
+
 it("keeps a replacement label when an older read completes", async () => {
   await enqueueAll(row("replacement", { status: "identified", scanId }));
   await repo.setLabelPhoto("replacement", "labels/first.jpg");
