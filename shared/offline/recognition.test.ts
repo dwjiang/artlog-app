@@ -112,6 +112,39 @@ it("keeps the primary margin across chunks when a rejected crop fills the search
   expect(await recognizeEntries(scan, rankEntries(vectors, others, first))).toBeUndefined();
 });
 
+describe("an object with views in several parts of a package", () => {
+  const crops = [
+    [1, 0, 0],
+    [0, 1, 0],
+  ];
+  const view = (keypointCount: number, reference: number[]) => {
+    const { candidate } = entry("one");
+    return { vectors: [reference], candidate: { ...candidate, keypointCount } };
+  };
+  const rankParts = (...views: MuseumEntry[]) => {
+    const ranked = views.reduce<MuseumEntry[]>((previous, part) => rankEntries(crops, [part], previous), []);
+    expect(ranked).toHaveLength(1);
+    return ranked[0].candidate;
+  };
+
+  it("keeps the best score of each crop", () => {
+    const { cropScores, similarity } = rankParts(view(1, [0.8, 0, 0.6]), view(2, [0, 0.6, 0.8]));
+    expect(cropScores).toEqual([expect.closeTo(0.8), expect.closeTo(0.6)]);
+    expect(similarity).toBeCloseTo(0.8);
+  });
+
+  it("compares the photo with the closest view, whichever part it is in", () => {
+    const close = view(1, [0.8, 0, 0.6]);
+    const far = view(2, [0.6, 0, 0.8]);
+    expect(rankParts(close, far).keypointCount).toBe(1);
+    expect(rankParts(far, close).keypointCount).toBe(1);
+  });
+
+  it("compares the photo with the first of two equally close views", () => {
+    expect(rankParts(view(1, [0.8, 0, 0.6]), view(2, [0.8, 0, 0.6])).keypointCount).toBe(1);
+  });
+});
+
 it("leaves conflicting artwork identities unresolved offline", async () => {
   const firstChunk = rankEntries([vector], [entry("one")]);
   const candidates = rankEntries([vector], [entry("copy")], firstChunk);

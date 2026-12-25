@@ -83,16 +83,21 @@ it("keeps matching the remaining museums when one downloaded package cannot be r
   expect(JSON.stringify(mockReportError.mock.calls)).not.toContain("damaged-v1");
 });
 
-it("leaves out a shortlisted work whose features cannot be read and keeps the rest of its museum", async () => {
+it("gives no answer when a shortlisted work cannot be read, because a missing rival can make the wrong work look certain", async () => {
   mockDownloads = { one: downloaded("one") };
-  mockRead.mockResolvedValue([entry("obj-damaged", [1, 0]), entry("obj-intact", [1, 1])]);
-  mockUnreadable.mockImplementation((value) => (value as MuseumEntry).candidate.object._id === "obj-damaged");
+  mockRead.mockResolvedValue([
+    entry("obj-damaged", [1, 0]),
+    entry("obj-damaged-too", [2, 1]),
+    entry("obj-rival", [1, 1]),
+  ]);
+  mockUnreadable.mockImplementation((value) => (value as MuseumEntry).candidate.object._id !== "obj-rival");
+  mockRecognize.mockReturnValue({ outcome: "confident" });
 
-  await identifyOffline(capture);
-  expect(rankedIds()).toEqual(["obj-intact"]);
-  expect(mockReportError).toHaveBeenCalledWith(expect.any(Error), "capture.offline_reference_unreadable", {
-    level: "warning",
-  });
+  expect(await identifyOffline(capture)).toBeUndefined();
+  expect(mockRecognize).not.toHaveBeenCalled();
+  expect(mockReportError.mock.calls).toEqual([
+    [expect.any(Error), "capture.offline_reference_unreadable", { level: "warning" }],
+  ]);
 });
 
 it("lets waiting timers run once the JS thread has been held for a frame, and not sooner", async () => {
@@ -108,10 +113,33 @@ it("lets waiting timers run once the JS thread has been held for a frame, and no
     clock.mockReturnValue(30);
     await pause();
     expect(timer).toHaveBeenCalledTimes(1);
+    // The next frame counts from the pause, not from the start of the scan.
+    setTimeout(timer, 0);
+    clock.mockReturnValue(40);
+    await pause();
+    expect(timer).toHaveBeenCalledTimes(1);
   });
 
   await identifyOffline(capture);
   expect(mockRecognize).toHaveBeenCalledTimes(1);
+});
+
+it("lets waiting timers run while the shortlist is unpacked", async () => {
+  mockDownloads = { one: downloaded("one") };
+  mockRead.mockResolvedValue([entry("obj-one", [1, 0]), entry("obj-two", [1, 1])]);
+  let now = 0;
+  jest.spyOn(performance, "now").mockImplementation(() => now);
+  const timer = jest.fn();
+  const timersRunBeforeEach: number[] = [];
+  mockUnreadable.mockImplementation(() => {
+    timersRunBeforeEach.push(timer.mock.calls.length);
+    setTimeout(timer, 0);
+    now += 20;
+    return false;
+  });
+
+  await identifyOffline(capture);
+  expect(timersRunBeforeEach).toEqual([0, 1]);
 });
 
 it("ranks across every package built for the bundled model and skips the others", async () => {

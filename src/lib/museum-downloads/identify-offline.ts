@@ -41,6 +41,8 @@ export async function identifyOffline(payload: OfflineCapture) {
       shortlist.push(decodeEntry(entry));
     } catch (error) {
       reportError(error, "capture.offline_reference_unreadable", { level: "warning" });
+      // Going on without this work could make a wrong one look certain, because its closest rival would be missing.
+      return;
     }
   }
   return recognizeEntries({ ...payload, alternates }, shortlist, pause);
