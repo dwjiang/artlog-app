@@ -413,9 +413,14 @@ await test("requires an explicit literal target instead of a default or ambiguou
 });
 
 await test("missing target venues, changed names, opted-out venues, or wrong time zones block writes", async () => {
-  for (const mode of ["missing-venue", "wrong-name", "wrong-timezone", "opt-out"]) {
+  for (const [mode, reason] of [
+    ["missing-venue", /missing museums: wikidata:Q12; no exhibitions were written/],
+    ["wrong-name", /names or keys do not match/],
+    ["wrong-timezone", /opt-out status or time zone does not match/],
+    ["opt-out", /opt-out status or time zone does not match/],
+  ] as const) {
     await rm(logPath, { force: true });
-    await assert.rejects(run(mode));
+    await assert.rejects(run(mode), reason);
     assert.equal((await receipt()).status, "failed");
     assert.equal((await receipt()).writesAttempted, false);
     assert.deepEqual(

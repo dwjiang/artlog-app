@@ -490,7 +490,10 @@ async function main() {
       }
       expectedVenues.delete(key);
     }
-    if (expectedVenues.size > 0) throw new Error("Target deployment is missing museums; no exhibitions were written");
+    if (expectedVenues.size > 0) {
+      const missing = [...expectedVenues.keys()].join(", ");
+      throw new Error(`Target deployment is missing museums: ${missing}; no exhibitions were written`);
+    }
     const totals: Counts = { inserted: 0, updated: 0, unchanged: 0 };
     for (const records of batches(prepared.records)) {
       Object.assign(receipt, { stage: "upsert", writesAttempted: true });

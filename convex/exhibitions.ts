@@ -126,11 +126,15 @@ function checkVenueKeys(venueKeys: string[]) {
   if (new Set(venueKeys).size !== venueKeys.length) throw new ConvexError({ code: "duplicate_entry" });
 }
 
-async function requireVenue(ctx: QueryCtx, venueKey: string) {
-  const venue = await ctx.db
+function venueByKey(ctx: QueryCtx, venueKey: string) {
+  return ctx.db
     .query("museums")
     .withIndex("by_key", (q) => q.eq("key", venueKey))
     .unique();
+}
+
+async function requireVenue(ctx: QueryCtx, venueKey: string) {
+  const venue = await venueByKey(ctx, venueKey);
   if (!venue) throw new ConvexError({ code: "not_found" });
   return venue;
 }
@@ -585,6 +589,7 @@ export const fillDescriptions = internalMutation({
   },
 });
 
+/** Leaves out keys with no museum here, so the importer can name them. */
 export const venuesForImport = internalQuery({
   args: { venueKeys: v.array(v.string()) },
   returns: v.array(
@@ -600,7 +605,8 @@ export const venuesForImport = internalQuery({
     checkVenueKeys(venueKeys);
     const venues = [];
     for (const venueKey of venueKeys) {
-      const venue = await requireVenue(ctx, venueKey);
+      const venue = await venueByKey(ctx, venueKey);
+      if (!venue) continue;
       venues.push({
         venueKey,
         museumId: venue._id,

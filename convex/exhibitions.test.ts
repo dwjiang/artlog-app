@@ -445,7 +445,7 @@ describe("verified exhibition import", () => {
     );
     const records = [exhibition(), exhibition({ venueKey: "wikidata:second-museum" })];
     const venueKeys = records.map((record) => record.venueKey);
-    expect(await t.query(internal.exhibitions.venuesForImport, { venueKeys })).toEqual([
+    expect(await t.query(internal.exhibitions.venuesForImport, { venueKeys: ["missing", ...venueKeys] })).toEqual([
       { venueKey: VENUE_KEY, museumId, name: "Verified Museum", timeZone: "America/Los_Angeles", optOut: false },
       {
         venueKey: "wikidata:second-museum",
@@ -463,9 +463,6 @@ describe("verified exhibition import", () => {
       expect.objectContaining({ ...records[1], museumId: secondId }),
     ]);
     expect(exported[0].exhibitionId).not.toEqual(exported[1].exhibitionId);
-    await expect(t.query(internal.exhibitions.venuesForImport, { venueKeys: ["missing"] })).rejects.toThrow(
-      "not_found",
-    );
     await expect(
       t.query(internal.exhibitions.exportByTitles, { shows: Array.from({ length: 101 }, () => shows[0]) }),
     ).rejects.toThrow("batch_too_large");
