@@ -524,8 +524,8 @@ it("purges the deleted account’s journal, photos and sync state without extra 
       "accounts:purgeJournal",
       "accounts:purgeRetiredDevice",
       "accounts:advancePurge",
-      "files:discard",
-      "files:deleteRemote",
+      "files:expire",
+      "files:sweep",
     ]),
   );
   expect(

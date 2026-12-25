@@ -7,6 +7,7 @@ vi.unmock("./r2");
 const FILE_ID = "kh7abcdefghjkmnpqrstvwxyz0123456";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -162,4 +163,29 @@ it("verifies uploaded metadata with HEAD without fetching the file body", async 
   expect(fetcher.mock.calls[0][1]).toEqual({ method: "HEAD" });
   fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await expect(r2.head("file-id")).rejects.toThrow("R2 metadata read failed (503)");
+});
+
+it("gives up on a deletion that storage does not answer", async () => {
+  vi.useFakeTimers();
+  configure();
+  // Fake timers do not reach the clock behind AbortSignal.timeout.
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  const fetcher = vi.fn<typeof fetch>(
+    (_url, init) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const outcome = vi.fn<(error?: Error) => void>();
+  void r2.remove("file-id").then(() => outcome(), outcome);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(outcome).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ name: "TimeoutError" }));
 });
