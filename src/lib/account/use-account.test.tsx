@@ -258,6 +258,15 @@ it("asks to try again while this device's attestation isn't ready", async () => 
   expect(mockMutation).not.toHaveBeenCalledWith("accounts:linkAccount", expect.anything());
 });
 
+it("offers Apple sign-in unless the iPhone answers that it is unavailable", async () => {
+  let answer!: (available: boolean) => void;
+  mockAvailable.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+  const { result } = await renderHook(useAccount);
+  expect(result.current.available).toBe(true);
+  await act(() => answer(false));
+  expect(result.current.available).toBe(false);
+});
+
 it("reports a native availability failure while keeping sign-in unavailable", async () => {
   const failure = new Error("Native availability failed");
   mockAvailable.mockRejectedValueOnce(failure);
