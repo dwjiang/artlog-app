@@ -326,8 +326,9 @@ async function runConvex(functionName: string, args: unknown, envFile: string): 
     let stdout = "";
     let exceeded = false;
     const timeout = setTimeout(() => child.kill("SIGTERM"), 120_000);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
       if (stdout.length > 8_000_000) {
         exceeded = true;
         child.kill("SIGTERM");

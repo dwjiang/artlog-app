@@ -108,7 +108,13 @@ if (fn === "exhibitions:venuesForImport") {
   if (config.mode === "changed-readback") rows[0].sourceSha256 = "0".repeat(64);
   if (config.mode === "duplicate-readback") rows.push(rows[0]);
   if (config.mode === "unrelated-readback") rows.push({...rows[0],title:"Previously imported unrelated exhibition"});
-  if (config.mode === "invalid-json") console.log("not-json"); else console.log(JSON.stringify(rows));
+  if (config.mode === "invalid-json") console.log("not-json");
+  else if (config.mode === "split-readback") {
+    const bytes = Buffer.from(JSON.stringify(rows));
+    const middle = bytes.indexOf("é") + 1;
+    // The pause lets the importer read the first half of the letter on its own.
+    process.stdout.write(bytes.subarray(0, middle), () => setTimeout(() => process.stdout.write(bytes.subarray(middle)), 200));
+  } else console.log(JSON.stringify(rows));
 } else throw Error("Unexpected function");
 `;
 
@@ -285,6 +291,12 @@ await test("supports bounded batches for larger inputs without claiming an incom
     [100, 23],
   );
   assert.equal((await receipt()).completedBatches, 2);
+});
+
+await test("verifies accented text whose letters arrive split between two reads of the CLI's output", async () => {
+  input.exhibitions[0].title = "Café Society";
+  await run("split-readback");
+  assert.equal((await receipt()).status, "completed");
 });
 
 await test("rejects malformed counts, hashes, dates, time zones, or official source URLs before invoking Convex", async () => {
