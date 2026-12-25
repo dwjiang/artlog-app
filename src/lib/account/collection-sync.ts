@@ -13,7 +13,13 @@ import { getSetting, setSetting } from "@/db/repos/settings";
 import { listUnsyncedVisits } from "@/db/repos/visits";
 import { convex } from "@/lib/convex-client";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
-import { convexErrorCode, isNetworkError, isTransientError, SyncUnavailableError } from "@/lib/network-error";
+import {
+  convexErrorCode,
+  isNetworkError,
+  isTransientError,
+  rateLimitRetryAfterMs,
+  SyncUnavailableError,
+} from "@/lib/network-error";
 import { hasInternetSignal } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { createStuckRetryTracker } from "@/lib/stuck-retry-tracker";
@@ -22,6 +28,7 @@ import { useDeviceReady } from "@/lib/use-device-ready";
 import { api } from "../../../convex/_generated/api";
 import { syncArtworkAlbums } from "./album-sync";
 import { anonymousOwner, captureOwner, getLocalOwner, invalidateOwnerIdentity, switchOwner } from "./owner-store";
+import { restorePhotos } from "./photo-restore";
 import { syncCollectionPhotos } from "./photo-sync";
 import { downloadCollectionPhoto, removePhotoFile, uploadCollectionPhoto } from "./photo-transfer";
 import { syncSavedRecognition } from "./recognition-sync";
@@ -50,6 +57,9 @@ type Queue = {
 };
 
 const RETRY_BASE_MS = 30_000;
+// The server names the moment its next call frees up. Waiting longer frees several, so a restore is not turned away
+// after every one.
+const RATE_LIMIT_WAIT_MS = 10_000;
 const RETRY_MAX_MS = 15 * 60_000;
 
 function sqliteOpenFailureStorage(error: unknown): string | undefined {
@@ -91,12 +101,19 @@ function reportQueueFailure(queue: Queue, error: unknown): void {
       alwaysReport: queue.rejections,
     });
   }
-  if (queue.stuck.recordFailure(error)) {
-    reportError(new Error(`${queue.label} is stuck`), `${queue.operation}.stuck`, {
-      level: "warning",
-      data: { ...data, code: convexErrorCode(error) ?? (error instanceof Error ? error.name : "unknown") },
-    });
-  }
+  reportIfStuck(queue, error);
+}
+
+function reportIfStuck(queue: Queue, error: unknown): void {
+  if (!queue.stuck.recordFailure(error)) return;
+  reportError(new Error(`${queue.label} is stuck`), `${queue.operation}.stuck`, {
+    level: "warning",
+    data: {
+      stage: queue.stage,
+      failures: queue.failures,
+      code: convexErrorCode(error) ?? (error instanceof Error ? error.name : "unknown"),
+    },
+  });
 }
 
 function schedule(queue: Queue, delay: number): void {
@@ -117,6 +134,17 @@ function clearFailures(queue: Queue): void {
   queue.retryAt = 0;
   queue.reportedFailures.clear();
   queue.stuck.reset();
+}
+
+function retryDelay(queue: Queue, error: unknown): number {
+  const retryAfter = rateLimitRetryAfterMs(error);
+  if (retryAfter !== undefined) {
+    reportIfStuck(queue, error);
+    return Math.max(retryAfter, RATE_LIMIT_WAIT_MS);
+  }
+  queue.failures++;
+  reportQueueFailure(queue, error);
+  return Math.min(RETRY_BASE_MS * 2 ** (queue.failures - 1), RETRY_MAX_MS);
 }
 
 function ready(): { context: SyncContext; token: string } | null {
@@ -142,9 +170,7 @@ async function flush(queue: Queue): Promise<unknown> {
       failure = error;
       if (!isCurrent()) return;
       console.warn(`${queue.label} will retry`, error);
-      queue.failures++;
-      reportQueueFailure(queue, error);
-      queue.retryAt = Date.now() + Math.min(RETRY_BASE_MS * 2 ** (queue.failures - 1), RETRY_MAX_MS);
+      queue.retryAt = Date.now() + retryDelay(queue, error);
       schedule(queue, 0);
     })
     .finally(() => {
@@ -173,7 +199,11 @@ const transfers: Queue = {
     let failure: unknown;
     let photosFailed = false;
     transfers.stage = "albums";
-    await syncArtworkAlbums(context, token, isCurrent).catch((error: unknown) => {
+    const onRows = () => {
+      transfers.stuck.reset();
+      schedule(restore, 0);
+    };
+    await syncArtworkAlbums(context, token, isCurrent, onRows).catch((error: unknown) => {
       if (!isCurrent()) return;
       if (isTransientError(error)) throw error;
       failure = error;
@@ -220,6 +250,24 @@ const transfers: Queue = {
     }
   },
 };
+// Bringing back a large collection takes minutes, so its downloads never hold up this phone's own uploads.
+const restore: Queue = {
+  label: "Photo download",
+  operation: "sync.photos",
+  running: null,
+  requested: false,
+  failures: 0,
+  retryAt: 0,
+  stage: "restore",
+  reportedFailures: new Set(),
+  stuck: createStuckRetryTracker(),
+  run: (context, token, isCurrent) =>
+    restorePhotos(context, token, isCurrent, () => {
+      // Longer waits are for a server that sends nothing. One that still sends some is asked for the rest soon.
+      restore.failures = 0;
+      restore.stuck.reset();
+    }),
+};
 // Saved-scan uploads get their own queue too: flushCollectionMedia waits on transfers, never on this backlog.
 const recognition: Queue = {
   label: "Saved scan upload",
@@ -255,7 +303,11 @@ const sync: Queue = {
           ...savedWorks,
           ...createJournalRepository(context.owner, isCurrent),
           getCheckpoint: () => getSetting(`journalSync:${context.owner}`),
-          setCheckpoint: (value) => setSetting(`journalSync:${context.owner}`, value),
+          setCheckpoint: async (value) => {
+            await setSetting(`journalSync:${context.owner}`, value);
+            // A large restore is refused many times on its way; it is stuck only if no page is stored in between.
+            sync.stuck.reset();
+          },
           sync: (args) => convex.mutation(api.sync.syncJournal, args),
           removeUnreferencedPhotos,
         },
@@ -275,6 +327,7 @@ const sync: Queue = {
 function scheduleMedia(context: SyncContext, isCurrent: () => boolean): void {
   const session = captureOwner();
   if (!isCurrent() || session.owner !== context.owner || session.scope !== context.scope) return;
+  schedule(restore, 0);
   schedule(transfers, 0);
   schedule(recognition, 0);
 }
@@ -299,7 +352,7 @@ export async function completeJournalClaim(
   switchOwner(owner, account.scope);
 }
 
-const queues = [sync, transfers, recognition];
+const queues = [sync, restore, transfers, recognition];
 
 function scheduleSync(delay = 500): void {
   schedule(sync, delay);

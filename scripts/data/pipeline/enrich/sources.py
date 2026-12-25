@@ -37,6 +37,8 @@ PROPERTIES = {
     "P217": "Inventory number",
     "P6216": "Copyright status",
 }
+# Names spelled alike in many languages are often stored only under this code, with no English label.
+MULTILINGUAL = "mul"
 UNITS = {"Q174728": "cm", "Q11573": "m", "Q174789": "mm", "Q218593": "in"}
 ARTIC_ID = "P4610"
 EDITORIAL_PATH = (
@@ -450,6 +452,11 @@ def claim_values(entity: dict, prop: str) -> list:
     ]
 
 
+def entity_label(entity: dict) -> str:
+    labels = entity.get("labels", {})
+    return (labels.get("en") or labels.get(MULTILINGUAL) or {}).get("value", "")
+
+
 class SourceGatherer:
     def __init__(
         self,
@@ -497,14 +504,12 @@ class SourceGatherer:
                     f"https://www.wikidata.org/wiki/Special:EntityData/{item_id}.json",
                     "wikidata.org",
                 )
-                self.labels[item_id] = (
-                    data["entities"][item_id].get("labels", {}).get("en", {}).get("value", "")
-                )
+                self.labels[item_id] = entity_label(data["entities"][item_id])
             except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
                 log.warning("Wikidata label unavailable for %s: %s", item_id, error)
         labels = self.labels
         lines = []
-        label = entity.get("labels", {}).get("en", {}).get("value")
+        label = entity_label(entity)
         if label:
             lines.append(f"Label: {label}")
         for prop, vs in values.items():
@@ -696,7 +701,7 @@ class SourceGatherer:
                     if isinstance(value, str)
                 )
                 add(f"https://www.wikidata.org/wiki/{qid}", "Wikidata", summary)
-                for language in RESEARCH_POLICY["languages"]:
+                for language in [*RESEARCH_POLICY["languages"], MULTILINGUAL]:
                     label = entity.get("labels", {}).get(language, {}).get("value")
                     if label:
                         titles.append(label)
