@@ -5,6 +5,7 @@ import type { JournalRepository } from "@/db/repos/journal";
 import type * as saves from "@/db/repos/saved-works";
 import type * as visits from "@/db/repos/visits";
 import { visitInput } from "@/lib/journal/visit-payload";
+import { whenIdle } from "@/lib/when-idle";
 import { type JournalSave, type JournalVisit, sameOwner } from "@/shared/journal/contracts";
 import { LIMITS, utf8Bytes } from "@/shared/journal/limits";
 
@@ -31,7 +32,7 @@ export async function syncJournal(deps: SyncDependencies, context: SyncContext, 
   const stored = await deps.getCheckpoint();
   let checkpoint = stored ? Number(stored) : 0;
   if (!Number.isSafeInteger(checkpoint) || checkpoint < 0) checkpoint = 0;
-  while (isCurrent()) {
+  for (let page = 0; isCurrent(); page++) {
     const pendingVisits = await deps.listUnsyncedVisits(context.owner);
     const pendingSaves = await deps.listUnsynced(context.owner);
     if (!isCurrent()) return;
@@ -75,6 +76,8 @@ export async function syncJournal(deps: SyncDependencies, context: SyncContext, 
       since: checkpoint,
       scope: context.scope,
     });
+    // Every page makes the open screens reread and redraw. Without a pause, a long restore would never let them finish.
+    if (page > 0) await whenIdle();
     if (!isCurrent()) return;
     const expectedOwner = context.accountId
       ? { kind: "account" as const, accountId: context.accountId }

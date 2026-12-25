@@ -20,6 +20,7 @@ import { validateVisit } from "@/shared/journal/contracts";
 
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { tombstoneEncounters } from "./artwork-album";
+import { changesRow } from "./changes-row";
 
 /** Sync state is owned by markVisitsSynced and upsertVisitsFromRemote; callers describe only the visit itself. */
 export type VisitDraft = Omit<NewVisit, "owner" | "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
@@ -56,7 +57,7 @@ export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), ar
       endedAt: visit.endedAt ?? null,
       deletedAt: null,
     };
-    if (!existing || Object.entries(fields).some(([key, value]) => existing[key as keyof Visit] !== value)) {
+    if (!existing || changesRow(existing, fields)) {
       tx.insert(visits)
         .values({ ...fields, owner })
         .onConflictDoUpdate({
@@ -321,6 +322,7 @@ export async function upsertVisitsFromRemote(rows: Doc<"visits">[], owner = getL
         syncedAt: row.updatedAt,
         syncedBy: row.updatedBy,
       };
+      if (existing && !changesRow(existing, fields)) continue;
       tx.insert(visits)
         .values(fields)
         .onConflictDoUpdate({

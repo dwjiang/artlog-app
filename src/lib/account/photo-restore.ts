@@ -8,6 +8,7 @@ import {
   storeMissingCrops,
 } from "@/db/repos/missing-pictures";
 import { isTransientError } from "@/lib/network-error";
+import { whenIdle } from "@/lib/when-idle";
 
 import { clearCropDownloadFailure, recordCropDownloadFailure } from "./crop-download-failures";
 import { subscribeOwnerSwitch } from "./owner-store";
@@ -84,6 +85,8 @@ export async function restorePhotos(
       }
     };
     await Promise.all(Array.from({ length: PARALLEL_DOWNLOADS }, worker));
+    // As in the journal sync: let the open screens catch up with the last write first.
+    await whenIdle();
 
     const store = kind === "crop" ? storeMissingCrops : storeMissingAlbumPhotos;
     let unwanted = downloaded;

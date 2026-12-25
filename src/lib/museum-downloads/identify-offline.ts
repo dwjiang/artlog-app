@@ -1,5 +1,6 @@
 import type { CapturePayload } from "@/lib/capture/stages";
 import { reportError } from "@/lib/observability";
+import { whenIdle } from "@/lib/when-idle";
 import { rankEntries, recognizeEntries } from "@/shared/offline/recognition";
 import type { MuseumEntry, RankedEntry } from "@/shared/offline/types";
 import { hasEnoughOrbFeatures } from "@/shared/orb/verify";
@@ -66,7 +67,7 @@ function pauses() {
   let resumedAt = performance.now();
   return async () => {
     if (performance.now() - resumedAt < FRAME_MS) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await whenIdle();
     resumedAt = performance.now();
   };
 }
