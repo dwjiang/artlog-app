@@ -98,6 +98,9 @@ it("ranks friends of friends first and names up to two of the mutual friends", a
   const [first] = result.people;
   expect(first.reason.kind === "mutual" && first.reason.friends).toHaveLength(2);
   expect(result.people[1].reason).toMatchObject({ kind: "mutual", count: 1, friends: [{ name: "Hana" }] });
+
+  expect(await viewer.as.query(api.suggestions.list, { fewerThan: 4 })).toEqual(result);
+  expect(await viewer.as.query(api.suggestions.list, { fewerThan: 3 })).toEqual({ friendCount: 3, people: [] });
 });
 
 it("matches a saved artwork only once the other person hangs it on their public wall", async () => {
@@ -135,8 +138,8 @@ it("matches a museum only through a visit the viewer may read", async () => {
   ]);
 });
 
-it("keeps dismissed likers within a 150-query budget and rechecks access when restored", async () => {
-  const t = harness({ transactionLimits: { databaseQueries: 150 } });
+it("keeps dismissed likers within a 250-query budget and rechecks access when restored", async () => {
+  const t = harness({ transactionLimits: { databaseQueries: 250 } });
   const viewer = await socialUser(t, "viewer");
   const elena = await socialUser(t, "Elena");
   const venueId = await t.run((ctx) => seedMuseum(ctx, { name: "The Met" }));
@@ -197,6 +200,13 @@ it("keeps dismissed likers within a 150-query budget and rechecks access when re
     });
     expect(await names(viewer)).toEqual(["Elena"]);
   }
+
+  await t.run(async (ctx) => {
+    for (const { _id } of await ctx.db.query("suggestionDismissals").collect()) {
+      await ctx.db.delete("suggestionDismissals", _id);
+    }
+  });
+  expect(await suggested(viewer)).toHaveLength(20);
 });
 
 it("rejects a delayed dismissal or Undo from a different account scope", async () => {

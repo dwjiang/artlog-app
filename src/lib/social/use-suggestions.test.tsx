@@ -23,8 +23,17 @@ jest.mock("convex/browser", () => ({
   },
 }));
 let mockPeople: Suggestion[];
+type Answer = { data?: { friendCount: number; people: Suggestion[] }; error?: Error; loading: boolean };
+// What the server says to someone it is asked about only when they have few friends, and to anyone.
+let mockFew: Answer;
+let mockAll: Answer;
+let mockAsked: object[];
 jest.mock("./use-social-query", () => ({
-  useSocialQuery: () => ({ data: { friendCount: 1, people: mockPeople }, loading: false, refresh: jest.fn() }),
+  useSocialQuery: (_: unknown, args: { fewerThan?: number } | "skip") => {
+    if (args === "skip") return { loading: false };
+    mockAsked.push(args);
+    return args.fewerThan ? mockFew : mockAll;
+  },
 }));
 
 const session = {
@@ -55,8 +64,38 @@ beforeEach(() => {
   jest.clearAllMocks();
   switchOwner("account:a", "scope-a");
   mockPeople = [person("maya"), person("priya")];
+  mockFew = { data: { friendCount: 1, people: mockPeople }, loading: false };
+  mockAll = { loading: true };
+  mockAsked = [];
   mockMutations["suggestions:dismiss"] = jest.fn().mockResolvedValue(null);
   mockMutations["suggestions:restore"] = jest.fn().mockResolvedValue(null);
+});
+
+it("asks for everyone only when someone with enough friends needs people, and never for someone with few", async () => {
+  const view = await renderHook(({ needed }: { needed: boolean }) => useSuggestions(session, { needed }), {
+    initialProps: { needed: true },
+  });
+  expect(view.result.current).toMatchObject({ people: mockPeople, fewFriends: true, loading: false });
+  expect(mockAsked).toEqual([{ fewerThan: 5 }]);
+
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  mockAsked = [];
+  await view.rerender({ needed: false });
+  expect(view.result.current).toMatchObject({ people: [], fewFriends: false, loading: true });
+  expect(mockAsked).toEqual([{ fewerThan: 5 }]);
+
+  await view.rerender({ needed: true });
+  expect(view.result.current).toMatchObject({ people: [], loading: true });
+  mockAll = { data: { friendCount: 12, people: mockPeople }, loading: false };
+  await view.rerender({ needed: true });
+  expect(view.result.current).toMatchObject({ people: mockPeople, fewFriends: false, loading: false });
+});
+
+it("asks a server that does not know the limit yet for everyone", async () => {
+  mockFew = { error: new Error("ArgumentValidationError"), loading: false };
+  mockAll = { data: { friendCount: 1, people: mockPeople }, loading: false };
+  const { result } = await renderHook(() => useSuggestions(session, { needed: false }));
+  expect(result.current).toMatchObject({ people: mockPeople, fewFriends: true, loading: false });
 });
 
 it("resets dismissals when the viewer changes and ignores the old Undo action", async () => {
