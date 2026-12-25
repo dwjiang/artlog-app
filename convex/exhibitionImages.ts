@@ -16,27 +16,27 @@ const PAGE_SIZE = 30;
 const MUSEUM_READERS = 6;
 // Actions stop after ten minutes, and a site may ask for ten seconds between requests; shows left are looked up next run.
 const BATCH_BUDGET_MS = 5 * 60 * 1000;
-// By now an action that started on time has ended, on its own or stopped by Convex.
+// Convex ends an action after ten minutes, so by now one that started on time is over.
 const BATCH_CHECK_MS = 11 * 60 * 1000;
-// What Convex records for an action it stopped because of the work it did, rather than for a fault of its own.
+// How Convex words the end of an action that asked too much of it, rather than one its own faults cut short.
 const STOPPED_BY_WORK = /ran out of memory|timed out/;
 
 const dueShow = v.object({ exhibitionId: v.id("exhibitions"), title: v.string(), sourceUrl: v.string() });
 
-/** Where a run goes on: first the `alone` museums, each in a batch of its own, then the shows from `cursor`. */
-const rest = {
+/** What a run still has to do: first the `alone` museums, each in a batch of its own, then the shows from `cursor`. */
+const remaining = {
   asOf: v.number(),
   cursor: v.optional(v.string()),
   alone: v.optional(v.array(v.id("museums"))),
 };
-const batch = { museumIds: v.array(v.id("museums")), ...rest };
+const batchArgs = { museumIds: v.array(v.id("museums")), ...remaining };
 
-async function startBatch(ctx: MutationCtx, args: ObjectType<typeof batch>) {
+async function startBatch(ctx: MutationCtx, args: ObjectType<typeof batchArgs>) {
   const batchId = await ctx.scheduler.runAfter(0, internal.exhibitionImages.lookUpBatch, args);
   await ctx.scheduler.runAfter(BATCH_CHECK_MS, internal.exhibitionImages.checkBatch, { batchId, ...args });
 }
 
-async function goOn(ctx: ActionCtx | MutationCtx, { asOf, cursor, alone = [] }: ObjectType<typeof rest>) {
+async function continueRun(ctx: ActionCtx | MutationCtx, { asOf, cursor, alone = [] }: ObjectType<typeof remaining>) {
   if (cursor === undefined && alone.length === 0) return;
   await ctx.scheduler.runAfter(0, internal.exhibitionImages.lookUpDue, { asOf, cursor, alone });
 }
@@ -46,7 +46,7 @@ async function goOn(ctx: ActionCtx | MutationCtx, { asOf, cursor, alone = [] }: 
  * listing refresh; shows whose pages were unavailable stay due for the next run.
  */
 export const lookUpDue = internalMutation({
-  args: { ...rest, asOf: v.optional(v.number()) },
+  args: { ...remaining, asOf: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, { asOf = Date.now(), cursor, alone = [] }) => {
     if (!isEnabled("exhibitionRefresh")) return null;
@@ -139,7 +139,7 @@ async function lookUpMuseum(
  * scheduled-job slots, so other background work is not kept waiting.
  */
 export const lookUpBatch = internalAction({
-  args: batch,
+  args: batchArgs,
   returns: v.null(),
   handler: (ctx, { museumIds, ...next }) =>
     withErrorReporting("exhibitionImages.lookUpBatch", async () => {
@@ -153,18 +153,18 @@ export const lookUpBatch = internalAction({
           await reportBackendError(error, "exhibitionImages.lookUpMuseum");
         }
       });
-      await goOn(ctx, next);
+      await continueRun(ctx, next);
       return null;
     }),
 });
 
 /**
- * Goes on with the run when its last batch died: an action that Convex stops, as when its memory runs out, runs no
- * more code to start the next one. The museums it left are looked up one at a time, which spares the others the one
- * that stopped it. A museum that stops a batch of its own has shows we cannot look up, so they are not tried again.
+ * Continues the run when a batch died: an action Convex stops, as when its memory runs out, runs no more code, not
+ * even to start the next batch. The museums it left are looked up one at a time, so the one that stopped it costs the
+ * others nothing. Shows of a museum that stops even a batch of its own cannot be looked up and are not tried again.
  */
 export const checkBatch = internalMutation({
-  args: { batchId: v.id("_scheduled_functions"), ...batch },
+  args: { batchId: v.id("_scheduled_functions"), ...batchArgs },
   returns: v.null(),
   handler: async (ctx, { batchId, ...args }) => {
     const state = (await ctx.db.system.get("_scheduled_functions", batchId))?.state;
@@ -188,7 +188,7 @@ export const checkBatch = internalMutation({
         }
       }
     }
-    await goOn(ctx, { ...run, alone: [...left, ...alone] });
+    await continueRun(ctx, { ...run, alone: [...left, ...alone] });
     return null;
   },
 });
