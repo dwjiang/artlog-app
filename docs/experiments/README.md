@@ -128,13 +128,11 @@ contains no private key and supports regression coverage.
 Museum search combines MapKit category and natural-language candidates; a
 museum-only category filter can omit valid museums.
 
-## Tavily and Right now
+## Tavily
 
-Keep `FLAG_RIGHT_NOW=off`: recent timestamps and high retrieval scores do not
-establish semantic grounding. Fabricated artist queries received confident
-answers in the evaluation, and an answer contradicted its cited source. The
-0.60 retrieval cutoff is not a factuality score. Complete-source-sentence and
-explicit-event-date checks are conservative acceptance guards.
+Recent timestamps and high retrieval scores do not establish semantic
+grounding. Fabricated artist queries received confident answers in the
+evaluation, and an answer contradicted its cited source.
 
 Museum-scoped searches found all ten tested title/artist pairs, but top-level
 images were wrong in two cases and canonical pages sometimes ranked fifth.
@@ -142,7 +140,6 @@ Search proposes evidence; embedding and homography confirm images. Exact host
 checks remain necessary for museum URLs; a provider's external-link setting
 alone does not establish host membership.
 
-Region-domain filtering constrains publishers, not the location of an event.
 Empty outcomes and concurrent misses need the same caching/coalescing treatment
 as successful results. Response-reported usage and provider billing are separate
 measurements; reconcile them before making cost claims.

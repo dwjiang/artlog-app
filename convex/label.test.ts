@@ -1044,6 +1044,15 @@ describe("verifyLabel", () => {
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
   });
 
+  it("refunds the credit when Tavily has no key", async () => {
+    const { user, scanId, spend } = await fixture();
+    wikidata();
+    vi.stubEnv("TAVILY_API_KEY", "");
+    await user.as.action(api.label.verifyLabel, { scanId, fields: { title: "Water Lilies", artist: "Claude Monet" } });
+    expect(calls(TAVILY)).toHaveLength(0);
+    expect(await spend()).toMatchObject({ tavilyCredits: 0 });
+  });
+
   it("keeps qr evidence for unchanged values and does not question the museum on a Wikidata miss", async () => {
     const { user, scanId } = await fixture();
     page("https://www.metmuseum.org/art/collection/search/437137", jsonLdPage);
