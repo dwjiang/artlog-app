@@ -14,7 +14,8 @@ import { eligibleContribution } from "./lib/recognitionEligibility";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import schema from "./schema";
 
-const SWEEP_BATCH = 50;
+// Verifying an import sends storage as many requests at once.
+export const SWEEP_BATCH = 32;
 // Longer than an action's maximum lifetime: a sweep that died cannot race the one that takes its files over.
 const SWEEP_CLAIM_MS = 60 * 60 * 1000;
 
@@ -62,16 +63,19 @@ export const expire = internalMutation({
   },
 });
 
-// One sweep deletes a batch at once, and the next batch waits for it: however many files go, they hold one
-// scheduler slot and leave the others to work people wait for.
+// A sweep deletes one batch at once and starts the next one when it is done, so the files that one change releases
+// hold a single scheduler slot. Each further change that comes while files are waiting starts a sweep of its own.
 export const sweep = internalAction({
   args: {},
   returns: v.null(),
   handler: (ctx) =>
     withErrorReporting("files.sweep", async () => {
       const { ids, more } = await ctx.runMutation(internal.files.claimDeletions, {});
-      if (ids.length > 0) await removeFiles(ctx, ids);
-      if (more) await ctx.scheduler.runAfter(0, internal.files.sweep, {});
+      try {
+        if (ids.length > 0) await removeFiles(ctx, ids);
+      } finally {
+        if (more) await ctx.scheduler.runAfter(0, internal.files.sweep, {});
+      }
       return null;
     }),
 });

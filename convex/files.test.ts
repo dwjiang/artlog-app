@@ -4,13 +4,21 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { fileStorage, FILE_LEASE_MS, reserveFile, retainFile } from "./lib/fileStorage";
+import { SWEEP_BATCH } from "./files";
+import { fileStorage, FILE_LEASE_MS, findFile, reserveFile, retainFile } from "./lib/fileStorage";
 import { r2 } from "./lib/r2";
 import { seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, runScheduled, type Harness } from "./test.helpers";
 
+vi.mock("./lib/fileStorage", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./lib/fileStorage")>();
+  return { ...original, findFile: vi.fn<typeof findFile>(original.findFile) };
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -189,7 +197,7 @@ const activeJobs = (t: Harness) =>
     ),
   );
 
-it.each([0, 1, 50, 51, 1000])(
+it.each([0, 1, SWEEP_BATCH, SWEEP_BATCH + 1, 1000])(
   "removes %i files released together and leaves the scheduler to other work",
   async (count) => {
     vi.useFakeTimers();
@@ -270,6 +278,47 @@ it("removes the rest of a batch when some deletions fail, and retries only those
   expect(await remaining(t)).toEqual([]);
   expect(remove.mock.calls.filter(([id]) => id === ids[0])).toHaveLength(1);
   remove.mockImplementation(removeStored);
+});
+
+it("reports a batch with failed deletions once, with how many failed", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", sentry);
+  const t = harness();
+  const ids = await storeFiles(t, 5);
+  for (let i = 0; i < 2; i++) {
+    vi.mocked(r2.remove).mockImplementationOnce(async () => {
+      throw Object.assign(new Error("R2 failure"), { code: "storage_failed", reason: "http_503" });
+    });
+  }
+  await t.run(async (ctx) => {
+    for (const id of ids) await fileStorage.delete(ctx, id);
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await remaining(t)).toEqual([]);
+  expect(sentry).toHaveBeenCalledTimes(1);
+  const event = String(sentry.mock.calls[0][1]?.body);
+  expect(event).toContain('"operation":"files.delete"');
+  expect(event).toContain('"reason":"http_503"');
+  expect(event).toContain('"operation":{"failed":2,"batch":5}');
+});
+
+it("goes on with the next batch when the result of one cannot be saved", async () => {
+  vi.useFakeTimers();
+  const t = harness();
+  const ids = await storeFiles(t, SWEEP_BATCH + 10);
+  await t.run(async (ctx) => {
+    for (const id of ids) await fileStorage.delete(ctx, id);
+  });
+  vi.mocked(findFile).mockRejectedValueOnce(new Error("Too many retries"));
+  await runScheduled(t, Date.now() + 1000);
+  expect((await remaining(t)).map((file) => file._id)).toEqual(ids.slice(0, SWEEP_BATCH));
+
+  vi.setSystemTime(Date.now() + 60 * 60_000);
+  await t.mutation(internal.files.expire, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await remaining(t)).toEqual([]);
 });
 
 it("finishes a batch whose sweep died halfway once its claim ends", async () => {
