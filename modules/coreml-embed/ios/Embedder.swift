@@ -51,7 +51,7 @@ struct WarmUpResult {
 }
 
 /// Loads the compiled model once and turns upright `inputSize`×`inputSize` crop files into
-/// L2-normalized vectors. Safe to call from several threads; loading holds the lock.
+/// L2-normalized vectors. Safe to call from several threads.
 final class Embedder {
   /// Restricts inference to CPU and Neural Engine to limit resident memory.
   static let computeUnits: MLComputeUnits = .cpuAndNeuralEngine
