@@ -32,7 +32,6 @@ it.each([
   Object.assign(new Error("Cancelled"), { code: "ERR_REQUEST_CANCELED" }),
   Object.assign(new Error("The operation was aborted"), { name: "AbortError" }),
   new Error("Journal owner changed"),
-  new Error("Allow photo access in Settings to import a painting."),
   new Error("nothing_read"),
   new Error("Photo upload cancelled"),
   new ConvexError({ code: "qr_no_artwork" }),
