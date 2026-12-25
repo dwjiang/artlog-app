@@ -14,13 +14,28 @@ import type { SocialSession } from "./use-social-session";
 /** Every status keeps the person out of the list; a failed restore returns to `dismissed`, a failed dismiss drops out. */
 type HiddenSuggestion = "dismissing" | "dismissed" | "restoring";
 
-/** People to suggest and the viewer's friend count; a hidden person leaves the list before the server confirms. */
-export function useSuggestions(session: SocialSession) {
-  const query = useSocialQuery(
+// Suggestions sit above Home's Friends feed only until there are enough friends for the feed to carry the screen.
+const FEW_FRIENDS = 5;
+
+/**
+ * People to suggest; a hidden person leaves the list before the server confirms. Finding them reads the viewer's journal,
+ * again after each save, so someone who has enough friends gets no one, and stays `loading`, until they are `needed`.
+ */
+export function useSuggestions(session: SocialSession, { needed = true } = {}) {
+  const few = useSocialQuery(
     api.suggestions.list,
-    session.status === "ready" && !session.offline ? {} : "skip",
+    session.status === "ready" && !session.offline ? { fewerThan: FEW_FRIENDS } : "skip",
     session.key,
   );
+  const withheld = few.data !== undefined && few.data.friendCount >= FEW_FRIENDS;
+  // A server older than this build refuses `fewerThan`; it still answers in full.
+  const all = useSocialQuery(api.suggestions.list, few.error || (withheld && needed) ? {} : "skip", session.key);
+  const query = few.error || withheld ? all : few;
+  // Making the fifth friend empties the short answer; its last people stay until the full answer replaces them.
+  const [kept, setKept] = useState<{ key: string; people: Suggestion[] }>();
+  const listed = withheld ? undefined : few.data?.people;
+  const keeping = withheld && all.loading && kept?.key === session.key;
+  if (!keeping && kept?.people !== listed) setKept(listed && { key: session.key, people: listed });
   // Hides are scoped to the owner, not `session.key`, and writes are never aborted: after a network change or a closed
   // screen each still ends in its confirmation or retry toast. Only a new owner drops them unanswered.
   const identity = useOwnerIdentityGeneration();
@@ -74,10 +89,12 @@ export function useSuggestions(session: SocialSession) {
   };
   const hiddenProfileIds = [...currentHidden.byId.keys()];
   return {
-    people: query.data?.people.filter((person) => !currentHidden.byId.has(person.profile.profileId)) ?? [],
+    people: (keeping ? kept.people : (query.data?.people ?? [])).filter(
+      (person) => !currentHidden.byId.has(person.profile.profileId),
+    ),
     hiddenProfileIds,
-    friendCount: query.data?.friendCount,
-    loading: query.loading,
+    fewFriends: query.data !== undefined && query.data.friendCount < FEW_FRIENDS,
+    loading: query.loading || (withheld && !needed),
     error: query.error,
     refresh: query.refresh,
     dismiss: (person: Suggestion) => void change(person, "dismiss"),

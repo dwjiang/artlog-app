@@ -47,16 +47,17 @@ export async function relationshipSnapshot(ctx: QueryCtx, actor: Id<"profiles">,
     },
   };
 }
-export async function acceptedRelationships(ctx: QueryCtx, profileId: Id<"profiles">) {
+/** The profile's friendships, or at least `atMost` of them when there are that many. */
+export async function acceptedRelationships(ctx: QueryCtx, profileId: Id<"profiles">, atMost = LIMITS.friends + 1) {
   const [first, second] = await Promise.all([
     ctx.db
       .query("friendships")
       .withIndex("by_first_state", (q) => q.eq("firstProfileId", profileId).eq("state", "accepted"))
-      .take(LIMITS.friends + 1),
+      .take(atMost),
     ctx.db
       .query("friendships")
       .withIndex("by_second_state", (q) => q.eq("secondProfileId", profileId).eq("state", "accepted"))
-      .take(LIMITS.friends + 1),
+      .take(atMost),
   ]);
   return [...first, ...second];
 }
