@@ -2,8 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { pendingScans, savedWorks, settings, visits } from "@/db/schema";
-import { notAVisitKey, parseNotAVisit } from "@/lib/journal/not-a-visit";
-import { parseSeenVisits, seenVisitsKey } from "@/lib/journal/visit-seen";
+import { notAVisitKey, parseIdList } from "@/lib/journal/not-a-visit";
+import { seenVisitsKey } from "@/lib/journal/visit-seen";
 import { privateWallKey } from "@/lib/wall/local-wall-repository";
 import { widgetSettingsKey } from "@/lib/widgets/widget-settings";
 
@@ -116,10 +116,7 @@ export async function claimLocalJournal(source: string, accountOwner: string, cl
       tx.delete(settings).where(eq(settings.key, manual.key)).run();
     }
     // Visits already opened stay seen and saves set aside as "Not a visit" stay hidden; each id list joins the account's.
-    for (const [listKey, parse] of [
-      [seenVisitsKey, parseSeenVisits],
-      [notAVisitKey, parseNotAVisit],
-    ] as const) {
+    for (const listKey of [seenVisitsKey, notAVisitKey]) {
       const list = tx
         .select()
         .from(settings)
@@ -128,7 +125,7 @@ export async function claimLocalJournal(source: string, accountOwner: string, cl
       if (!list) continue;
       const target = listKey(accountOwner);
       const existing = tx.select().from(settings).where(eq(settings.key, target)).get()?.value;
-      const value = JSON.stringify([...new Set([...parse(existing), ...parse(list.value)])]);
+      const value = JSON.stringify([...new Set([...parseIdList(existing), ...parseIdList(list.value)])]);
       tx.insert(settings)
         .values({ key: target, value })
         .onConflictDoUpdate({ target: settings.key, set: { value } })

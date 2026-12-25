@@ -32,7 +32,6 @@ const metadata = new Map<string, VenueRow>([
     {
       region: "paris",
       city: "Paris",
-      cityKey: "paris",
       country: "FR",
       lat: 48.86,
       lng: 2.32,

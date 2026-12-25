@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { findCapturePhoto } from "@/db/repos/artwork-album";
+import { readSetting, writeSetting } from "@/db/repos/settings";
 import { settings } from "@/db/schema";
 import { reportError } from "@/lib/observability";
 import type { SaveResultInput } from "@/lib/result/save";
@@ -61,11 +62,7 @@ function key(owner: string, draftId: string) {
   return `photoDraft:${owner}:${draftId}`;
 }
 export function readPhotoSession(owner: string, draftId: string): PhotoSessionDraft {
-  const value = db
-    .select()
-    .from(settings)
-    .where(eq(settings.key, key(owner, draftId)))
-    .get()?.value;
+  const value = readSetting(key(owner, draftId));
   if (!value) return { photos: [] };
   try {
     const parsed = JSON.parse(value) as PhotoSessionDraft;
@@ -93,14 +90,7 @@ export function readPhotoDraft(owner: string, draftId: string): DraftPhoto[] {
   return readPhotoSession(owner, draftId).photos;
 }
 export function updatePhotoSession(owner: string, draftId: string, patch: Partial<PhotoSessionDraft>) {
-  const value = JSON.stringify({
-    ...readPhotoSession(owner, draftId),
-    ...patch,
-  });
-  db.insert(settings)
-    .values({ key: key(owner, draftId), value })
-    .onConflictDoUpdate({ target: settings.key, set: { value } })
-    .run();
+  writeSetting(key(owner, draftId), JSON.stringify({ ...readPhotoSession(owner, draftId), ...patch }));
 }
 export function writePhotoDraft(owner: string, draftId: string, photos: DraftPhoto[]) {
   updatePhotoSession(owner, draftId, { photos });

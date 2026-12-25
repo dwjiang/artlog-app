@@ -67,7 +67,6 @@ export type ListeningState = {
   waiting: boolean;
   availableDuration: number;
   rate: number;
-  revision: number;
 };
 
 export function canSeekTo(state: Pick<ListeningState, "phase" | "duration" | "availableDuration">, position: number) {
@@ -113,7 +112,6 @@ export class ListeningController {
     availableDuration: 0,
     waiting: false,
     rate: 1,
-    revision: 0,
   };
   private listeners = new Set<() => void>();
   private player?: AudioHandle;
@@ -135,7 +133,7 @@ export class ListeningController {
     };
   };
   private update(patch: Partial<ListeningState>) {
-    const next = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    const next = { ...this.state, ...patch };
     // A guide waits for the listener only until it plays, including from the lock screen or headphones.
     if (next.playing) next.waiting = false;
     this.state = next;

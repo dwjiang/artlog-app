@@ -259,9 +259,9 @@ const permission = (status: number) => ({ status: "", granted: status === 2, ios
 const orchard = bayArea.exhibitions.find((show) => show.exhibitionId === "orchard")!.viewingPeriods[0];
 const tides = bayArea.exhibitions.find((show) => show.exhibitionId === "tides")!.viewingPeriods[0];
 /** 9 AM on a fixture date, `back` days earlier, as a reminder names it. */
-function reminderDay(date: string, back = 0, options: Intl.DateTimeFormatOptions = { weekday: "long" }) {
+function reminderDay(date: string, back = 0) {
   const [year, month, day] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { ...options, month: "short", day: "numeric" }).format(
+  return new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric" }).format(
     new Date(year, month - 1, day - back, 9),
   );
 }

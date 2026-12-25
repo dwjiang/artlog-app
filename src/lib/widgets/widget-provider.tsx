@@ -1,11 +1,9 @@
-import { eq } from "drizzle-orm";
 import { createContext, memo, use, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { db } from "@/db/client";
 import { selectAllArtworkPhotos, selectArtworkEncounters } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
+import { readSetting, writeSetting } from "@/db/repos/settings";
 import { listVisits } from "@/db/repos/visits";
-import { settings as settingsTable } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useReportError } from "@/hooks/use-report-error";
 import { getLocalOwner, subscribeOwnerSwitch, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
@@ -28,15 +26,7 @@ import {
   writePublishedWidget,
 } from "./widget-storage";
 
-function readOwnerWidgetSettings(owner: string): WidgetSettings {
-  return readWidgetSettings(
-    db
-      .select()
-      .from(settingsTable)
-      .where(eq(settingsTable.key, widgetSettingsKey(owner)))
-      .get()?.value,
-  );
-}
+const readOwnerWidgetSettings = (owner: string) => readWidgetSettings(readSetting(widgetSettingsKey(owner)));
 
 function useWidgetQueries(owner: string) {
   const works = useLiveQuery(listSavedWorks(owner), [owner]);
@@ -179,13 +169,7 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
   const save = (next: WidgetSettings) => {
     if (getLocalOwner() !== owner) return;
     try {
-      db.insert(settingsTable)
-        .values({ key: widgetSettingsKey(owner), value: JSON.stringify(next) })
-        .onConflictDoUpdate({
-          target: settingsTable.key,
-          set: { value: JSON.stringify(next) },
-        })
-        .run();
+      writeSetting(widgetSettingsKey(owner), JSON.stringify(next));
       setPreferences(next);
       setUnsaved(undefined);
     } catch (error) {

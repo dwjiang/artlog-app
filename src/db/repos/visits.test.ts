@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { artworkEncounters, artworkPhotos, pendingScans, savedWorks, settings, visits } from "@/db/schema";
 import { onCollectionChange } from "@/lib/account/sync-events";
-import { parseSeenVisits, seenVisitsKey } from "@/lib/journal/visit-seen";
+import { parseIdList } from "@/lib/journal/not-a-visit";
+import { seenVisitsKey } from "@/lib/journal/visit-seen";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { acknowledgeAlbum, linkArtworkVisit, pendingAlbum, selectArtworkEncounters } from "./artwork-album";
@@ -405,7 +406,7 @@ it("counts a visit the server sends already ended as seen, so only one that ends
   };
   const seen = async () =>
     new Set(
-      parseSeenVisits(
+      parseIdList(
         (
           await db
             .select()

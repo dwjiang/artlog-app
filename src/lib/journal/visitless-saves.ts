@@ -12,7 +12,7 @@ import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import type { SavedCaptureContext } from "@/lib/capture/completion";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";
-import { notAVisitKey, parseNotAVisit } from "@/lib/journal/not-a-visit";
+import { notAVisitKey, parseIdList } from "@/lib/journal/not-a-visit";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { visitForSave } from "@/lib/venue/use-venue";
@@ -62,7 +62,7 @@ export function useVisitlessSavesToday(owner: string) {
   const error = works.error ?? encounters.error ?? setting.error;
   useReportError(error, "journal.visitless-saves.load", { level: "warning" });
   const loaded = !!works.updatedAt && !!encounters.updatedAt && !!setting.updatedAt;
-  const dismissed = parseNotAVisit(setting.data.find((row) => row.key === key)?.value);
+  const dismissed = parseIdList(setting.data.find((row) => row.key === key)?.value);
   const saves =
     loaded && !error
       ? visitlessToday(
