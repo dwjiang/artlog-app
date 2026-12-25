@@ -53,8 +53,8 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
   const stage = row && localScanStage(row, { labelCapture: !manual && labelOnly });
   const frame = row && scanFrame(row.capturedAt, labelOnly);
   const scanId = stage?.kind === "answered" ? stage.scanId : undefined;
-  const { saving, savedId, completion, error: saveError, save } = useSaveResult();
-  const offlineCard = row && offlineResult && !manual && !completion;
+  const { saving, savedId, error: saveError, save } = useSaveResult();
+  const offlineCard = row && offlineResult && !manual && !savedId;
   // The on-device match replaces the save-anyway form, so that form's draft is gone.
   const edits = useCardEdits(offlineCard ? undefined : localId);
   const hasDraft = edits.hasEdits;

@@ -238,7 +238,7 @@ function PhotoSession({ draftId, title, savedId, visitId, objectId, owner }: Pho
     });
   }
   async function done() {
-    if (busyRef.current || newArtwork.completion) return;
+    if (busyRef.current || newArtwork.savedId) return;
     if (hasUnreviewedPhotos(photos)) {
       setError("Review the unconfirmed photos before saving.");
       return;

@@ -31,12 +31,7 @@ import {
 } from "@/lib/result/feedback";
 import { useSheetMatchPreview } from "@/lib/result/match-preview";
 import { draftFromCandidate, type SnapshotDraft } from "@/lib/result/snapshot";
-import {
-  toResultViewState,
-  type ResultCandidate,
-  type ResultSelection,
-  type ResultViewState,
-} from "@/lib/result/state";
+import { toResultViewState, type ResultCandidate, type ResultViewState } from "@/lib/result/state";
 import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
 import { useAnsweredScan, useIdentifyStalled } from "@/lib/result/use-scan";
@@ -99,7 +94,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   // A label-only capture opens on its label until the owner confirms the details it read or links their work.
   const labelOnly = !!capture && isLabelCapture(capture);
   const labelCapture = labelOnly && !loaded?.confirmed && !loaded?.linked;
-  const [selection, setSelection] = useState<ResultSelection>({});
+  const [chosenObjectId, setChosenObjectId] = useState<Id<"objects">>();
   const [retryError, setRetryError] = useState<string>();
   const [retrying, setRetrying] = useState(false);
   const [retriedLocalId, setRetriedLocalId] = useState<string>();
@@ -108,7 +103,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   // Consume feedback before awaiting the network so revisiting a match cannot submit another resolution.
   const rejections = useRef(new Map<Id<"objects">, Rejection>());
   const rejection = useRef<Rejection>(undefined);
-  const liveView = toResultViewState(scan, selection, identifyStalled);
+  const liveView = toResultViewState(scan, chosenObjectId, identifyStalled);
   const fallback = useCardEdits(capture && !labelCapture ? scanId : undefined);
   // Keep a manual entry separate from a late match until the user opts into that match.
   const keepForm = fallback.hasEdits && liveView.kind !== "failed" && liveView.kind !== "unsupported";
@@ -228,10 +223,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   }
 
   function pickRunnerUp(candidate: ResultCandidate) {
-    setSelection((current) => ({
-      ...current,
-      chosenObjectId: candidate.objectId,
-    }));
+    setChosenObjectId(candidate.objectId);
     setSheet({ open: false });
     const pending = consumeRejection(rejection.current);
     rejection.current = undefined;
@@ -327,7 +319,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
           onAdjustCrop={cropAction}
           onLabel={openLabel}
           onEnterDetails={namedBy ? editConfirmed : enterDetails}
-          photoOnlyIfUnedited={(view.kind === "unidentified" || view.kind === "soft") && !selection.chosenObjectId}
+          photoOnlyIfUnedited={(view.kind === "unidentified" || view.kind === "soft") && !chosenObjectId}
           saveNotice={disclosed && SHARING_NOTICE}
           onSavePhoto={() => {
             void save({ scanId, capture, draft: draftFromCandidate() });

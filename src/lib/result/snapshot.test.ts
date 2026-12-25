@@ -31,8 +31,7 @@ it("counts a draft as changed only while a field differs from the details it ope
 it("never suggests on soft, chosen or unidentified cards", () => {
   expect(buildSnapshot(draftFromCandidate(softScan.best), toResultViewState(softScan)).suggested).toBeNull();
   expect(
-    buildSnapshot(draftFromCandidate(bridge), toResultViewState(confidentScan, { chosenObjectId: bridge.objectId }))
-      .suggested,
+    buildSnapshot(draftFromCandidate(bridge), toResultViewState(confidentScan, bridge.objectId)).suggested,
   ).toBeNull();
   expect(
     buildSnapshot({ ...draftFromCandidate(undefined), title: "Typed" }, toResultViewState(missScan)).suggested,

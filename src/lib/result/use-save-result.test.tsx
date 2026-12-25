@@ -48,6 +48,7 @@ const capture = {
   descriptors: new ArrayBuffer(0),
   keypoints: new ArrayBuffer(0),
 };
+const draft = { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" };
 const contribution = {
   scanId: "scan-1" as Id<"scans">,
   capture,
@@ -77,7 +78,6 @@ beforeEach(async () => {
 });
 
 describe("a completed save", () => {
-  const draft = { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" };
   async function saveWith(completion: Partial<CaptureCompletion>) {
     jest.mocked(saveResult).mockResolvedValue({
       ...saved,
@@ -133,7 +133,6 @@ it("starts one save for repeated taps while it runs", async () => {
   const { promise, resolve: finish } = Promise.withResolvers<Awaited<ReturnType<typeof saveResult>>>();
   jest.mocked(saveResult).mockReturnValue(promise);
   const hook = await renderHook(useSaveResult);
-  const draft = { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" };
   let first!: Promise<void>;
   await act(async () => {
     first = hook.result.current.save({ capture, draft });
@@ -150,9 +149,7 @@ it("starts one save for repeated taps while it runs", async () => {
 
 it("asks for the capture before saving without one", async () => {
   const hook = await renderHook(useSaveResult);
-  await act(() =>
-    hook.result.current.save({ draft: { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" } }),
-  );
+  await act(() => hook.result.current.save({ draft }));
   expect(saveResult).not.toHaveBeenCalled();
   expect(hook.result.current).toMatchObject({
     saving: false,
@@ -167,19 +164,7 @@ it("reports the shared index's answer in toasts, with a retry when the share att
     contribution: Promise.reject(new Error("database is locked")),
   }));
   const hook = await renderHook(useSaveResult);
-  await act(() =>
-    hook.result.current.save({
-      capture,
-      contribution,
-      draft: {
-        title: "Water Lilies",
-        artist: "",
-        date: "",
-        medium: "",
-        institution: "",
-      },
-    }),
-  );
+  await act(() => hook.result.current.save({ capture, contribution, draft }));
   expect(hook.result.current.savedId).toBe("saved-1");
   await waitFor(() =>
     expect(getToast()).toMatchObject({
@@ -199,18 +184,7 @@ it("reports a failed local save while leaving the draft available to retry", asy
   const error = new Error("database is locked");
   jest.mocked(saveResult).mockRejectedValue(error);
   const hook = await renderHook(useSaveResult);
-  await act(() =>
-    hook.result.current.save({
-      capture,
-      draft: {
-        title: "Private title",
-        artist: "",
-        date: "",
-        medium: "",
-        institution: "",
-      },
-    }),
-  );
+  await act(() => hook.result.current.save({ capture, draft }));
   expect(reportError).toHaveBeenCalledWith(error, "result.save");
   expect(hook.result.current).toMatchObject({
     saving: false,
@@ -220,7 +194,6 @@ it("reports a failed local save while leaving the draft available to retry", asy
 });
 
 describe("a save that would start a visit while another is open", () => {
-  const draft = { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" };
   const open = {
     localId: "open-visit",
     venueId: "museum-other" as Id<"museums">,

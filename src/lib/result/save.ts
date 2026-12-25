@@ -62,7 +62,6 @@ export type SaveResultOutcome = {
 };
 
 const ACTIONABLE = new Set(["Review your added photos before saving.", "Choose an available visit before saving."]);
-/** Failures the person can resolve keep their message; anything else is a retry prompt. */
 export function saveErrorMessage(cause: unknown): string {
   return cause instanceof Error && ACTIONABLE.has(cause.message) ? cause.message : "Couldn’t save. Try again.";
 }
@@ -83,10 +82,7 @@ export function savedCopyOf(
   );
 }
 
-type LinkedVisit = Pick<
-  Visit,
-  "localId" | "venueId" | "venueName" | "visitedOn" | "timeZone" | "startedAt" | "remoteVisitId"
->;
+type LinkedVisit = Pick<Visit, "localId" | "venueId" | "venueName" | "remoteVisitId">;
 
 type SaveContext = { venueId?: Id<"museums">; visitLocalId?: string };
 

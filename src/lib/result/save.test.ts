@@ -204,7 +204,6 @@ beforeEach(() => {
       timeZone: "UTC",
     };
     await upsertVisit(visit);
-    // The controller opens the visit it starts, as the app's would.
     mockOpenVisitId = STARTED_VISIT;
     return { visit, outcome: "started" };
   });
@@ -281,7 +280,7 @@ it("keeps the suggestion when the title was edited so the server decides the con
 });
 
 it("starts the museum visit for a venue-only capture, dated by the shutter, and confirms the scan into it", async () => {
-  const view = toResultViewState(softScan, { chosenObjectId: bridge.objectId });
+  const view = toResultViewState(softScan, bridge.objectId);
   const venueOnly = { ...capture, visitLocalId: null, visitId: null };
   const { localId, synced, completion } = await saveResult({
     scanId: SCAN_ID,
