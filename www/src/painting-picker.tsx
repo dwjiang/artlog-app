@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 
 import viewfinder from "../media/phone/viewfinder.json" with { type: "json" };
 import { API } from "./api.ts";
+import { responseError } from "./response-error.ts";
 
 const thumbnails = import.meta.glob<string>("../media/phone/thumbs/*.jpg", {
   eager: true,
@@ -34,10 +35,7 @@ export function PaintingPicker({ sessionId }: { sessionId: string | undefined })
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ painting }),
       });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(body.message ?? "Your iPhone could not be reached. Try again.");
-      }
+      if (!res.ok) throw await responseError(res, "Your iPhone could not be reached. Try again.");
       setWalk({ kind: "idle" });
     } catch (error) {
       setWalk({ kind: "error", message: error instanceof Error ? error.message : String(error) });
