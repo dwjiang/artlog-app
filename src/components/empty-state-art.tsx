@@ -113,7 +113,6 @@ export function EmptyScans() {
   );
 }
 
-/** A flat painting: highlight ground, accent sun and a soft hill. */
 function Canvas({ width, height }: { width: number; height: number }) {
   const sun = Math.round(width * 0.2);
   const hill = Math.round(width * 1.12);

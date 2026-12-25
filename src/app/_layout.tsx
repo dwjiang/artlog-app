@@ -117,16 +117,7 @@ function AppContent() {
                 <Stack.Screen name="label/[scanId]" options={{ title: "Label" }} />
                 <Stack.Screen name="enter-details/[scanId]" options={{ title: "Details" }} />
                 <Stack.Screen name="match-preview" options={{ title: "" }} />
-                <Stack.Screen
-                  name="sign-in"
-                  dangerouslySingular
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
+                <Stack.Screen name="sign-in" dangerouslySingular options={fittedSheet} />
                 <Stack.Screen
                   name="welcome"
                   options={{
@@ -191,43 +182,10 @@ function AppContent() {
                   options={{ ...visitSheet, ...TransparentHeader, title: "Choose Museum" }}
                 />
                 <Stack.Screen name="visit-share/[visitId]" options={{ headerShown: false }} />
-                <Stack.Screen
-                  name="venue-picker"
-                  dangerouslySingular
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="visit-add"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="dont-miss"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="visit-wrap-up"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
+                <Stack.Screen name="venue-picker" dangerouslySingular options={fittedSheet} />
+                <Stack.Screen name="visit-add" options={fittedSheet} />
+                <Stack.Screen name="dont-miss" options={fittedSheet} />
+                <Stack.Screen name="visit-wrap-up" options={fittedSheet} />
                 <Stack.Screen
                   name="turn-on-notifications"
                   dangerouslySingular
@@ -239,34 +197,9 @@ function AppContent() {
                     headerShown: false,
                   }}
                 />
-                <Stack.Screen
-                  name="send-feedback"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="report"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="queue"
-                  dangerouslySingular
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
+                <Stack.Screen name="send-feedback" options={fittedSheet} />
+                <Stack.Screen name="report" options={fittedSheet} />
+                <Stack.Screen name="queue" dangerouslySingular options={fittedSheet} />
               </Stack>
               <NotificationResponder />
               {isJudgesDemo() && <DemoWalkResponder />}
@@ -286,6 +219,13 @@ const visitSheet = {
   sheetAllowedDetents: [1],
   sheetGrabberVisible: true,
   headerTintColor: Gallery.accent,
+};
+
+const fittedSheet = {
+  presentation: "formSheet" as const,
+  sheetAllowedDetents: "fitToContents" as const,
+  sheetGrabberVisible: true,
+  headerShown: false,
 };
 
 const navigationTheme = {

@@ -70,7 +70,6 @@ export function EmptyState({
   );
 }
 
-/** An empty state's primary button with an optional text button flush beneath it. */
 export function EmptyActions({ action, secondaryAction }: { action?: EmptyAction; secondaryAction?: EmptyAction }) {
   return (
     <ActionStack

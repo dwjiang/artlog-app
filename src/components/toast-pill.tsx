@@ -9,7 +9,7 @@ import { LoadingRing } from "./loading-ring";
 import { MotionPressable } from "./motion-pressable";
 import { ThemedText } from "./themed-text";
 
-const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
+const easeOut = Easing.bezier(...Motion.easeOut);
 const enter = FadeInDown.duration(Motion.enter).easing(easeOut).reduceMotion(ReduceMotion.System);
 const exit = FadeOutDown.duration(Motion.exit).easing(easeOut).reduceMotion(ReduceMotion.System);
 const fadeIn = FadeIn.duration(Motion.state).easing(easeOut).reduceMotion(ReduceMotion.Never);
