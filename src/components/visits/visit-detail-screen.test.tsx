@@ -538,6 +538,22 @@ it.each([
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("makes a published visit Private without asking and syncs it before refreshing publication state", async () => {
+  mockVisit.owner = "account:test-account";
+  switchOwner(mockVisit.owner);
+  mockPublication = published("public");
+  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await chooseVisibility("Private");
+  expect(Alert.alert).not.toHaveBeenCalled();
+  await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
+  expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, mockVisit.owner);
+  expect(mockFlush).toHaveBeenCalledTimes(1);
+});
+
 it("warns when a privacy change cannot sync and retries without toggling again", async () => {
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);

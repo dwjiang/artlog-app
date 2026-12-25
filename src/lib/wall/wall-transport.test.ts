@@ -26,3 +26,22 @@ it("sends one abortable HTTP mutation with the captured token and scope", async 
     args: [{ scope: "account:a:1" }],
   });
 });
+
+it("does not retry a failed network request and preserves conflict error codes", async () => {
+  const fetcher = jest.fn().mockRejectedValueOnce(new Error("Network request failed"));
+  const transport = createWallTransport("https://example.convex.cloud", fetcher);
+  const context = { token: "token", signal: new AbortController().signal };
+  const layout = { scope: "account:a:1", revision: 0, color: "#45524B", items: [] };
+  await expect(transport.setLayout(layout, context)).rejects.toThrow("Network request failed");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fetcher.mockResolvedValueOnce({
+    ok: false,
+    status: 560,
+    json: async () => ({
+      status: "error",
+      errorMessage: "Conflict",
+      errorData: { code: "conflict" },
+    }),
+  });
+  await expect(transport.setLayout(layout, context)).rejects.toMatchObject({ data: { code: "conflict" } });
+});

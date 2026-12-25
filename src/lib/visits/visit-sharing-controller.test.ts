@@ -150,6 +150,17 @@ it("flushes before every request and sends no request when sync fails", async ()
   expect(transport.getState).toHaveBeenCalledTimes(1);
 });
 
+it("posts the notes as the visit last saved them", async () => {
+  transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Before" });
+  await controller.load();
+  transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Edited on the share screen" });
+  expect(await controller.publish("Edited on the share screen")).toBe("published");
+  expect(transport.publish).toHaveBeenCalledWith(
+    expect.objectContaining({ reflection: "Edited on the share screen" }),
+    expect.anything(),
+  );
+});
+
 it("keeps an omitted journal note private through updates and retries unless explicitly included", async () => {
   transport.getState.mockResolvedValue({
     ...initial,

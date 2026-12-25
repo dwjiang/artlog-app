@@ -49,7 +49,20 @@ it("sends code locations and operation names without error text, input, or crede
   }
 });
 
-it.each(["spend_cap", "unauthenticated"])("ignores expected %s failures", async (code) => {
+it.each([
+  "spend_cap",
+  "rate_limited",
+  "not_found",
+  "scan_restarted",
+  "invalid_photo",
+  "unauthenticated",
+  "invalid_attestation",
+  "key_mismatch",
+  "batch_too_large",
+  "reviewer_required",
+  "proposal_not_ready",
+  "invalid_proposal_evidence",
+])("ignores expected %s failures", async (code) => {
   expect(await reportBackendError(new ConvexError({ code }), "test.expected")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
 });

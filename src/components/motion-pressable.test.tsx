@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { createRef } from "react";
 import { Text, type ViewInstance } from "react-native";
 
@@ -46,6 +46,19 @@ it("gives feedback on contact, preserves caller transforms, and forwards press e
   expect(onPress).toHaveBeenCalledWith(
     expect.objectContaining({ nativeEvent: expect.objectContaining(event.nativeEvent) }),
   );
+});
+
+it("keeps render-prop children and long presses working through the native pressable", async () => {
+  const onLongPress = jest.fn();
+  await render(
+    <MotionPressable accessibilityRole="button" accessibilityLabel="Artwork actions" onLongPress={onLongPress}>
+      {({ pressed }) => <Text>{pressed ? "Holding artwork" : "Artwork"}</Text>}
+    </MotionPressable>,
+  );
+
+  await userEvent.longPress(screen.getByRole("button", { name: "Artwork actions" }));
+  expect(onLongPress).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Artwork")).toBeOnTheScreen();
 });
 
 it("blocks disabled activation and clears feedback when an action becomes disabled", async () => {

@@ -681,31 +681,42 @@ it("ignores the shutter while a capture is already running", async () => {
   });
 });
 
-it("keeps the explicitly selected visit when capturing from the camera", async () => {
-  mockVisit.mockResolvedValue({
-    localId: "chosen-visit",
-    venueId: "chosen-museum",
-    remoteVisitId: "remote-visit",
-  });
-  mockResolveVenue.mockResolvedValue({
-    visitLocalId: "another-visit",
-    venueId: "another-museum",
-  });
-  const hook = await renderHook(() => useCapture({ visitLocalId: "chosen-visit" }));
-  await act(async () => {
-    await hook.result.current.captureManually(async () => ({
-      filePath: "/photo.jpg",
-      turns: 0,
-    }));
-  });
-  expect(await pipelineInput()).toMatchObject({
-    visitLocalId: "chosen-visit",
-    venueId: "chosen-museum",
-    visitId: "remote-visit",
-    source: "camera",
-  });
-  expect(mockResolveVenue).not.toHaveBeenCalled();
-});
+it.each(["camera", "library"] as const)(
+  "keeps the explicitly selected visit when capturing from %s",
+  async (source) => {
+    mockVisit.mockResolvedValue({
+      localId: "chosen-visit",
+      venueId: "chosen-museum",
+      remoteVisitId: "remote-visit",
+    });
+    mockResolveVenue.mockResolvedValue({
+      visitLocalId: "another-visit",
+      venueId: "another-museum",
+    });
+    mockPicker.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///library.jpg" }],
+    });
+    const hook = await renderHook(() => useCapture({ visitLocalId: "chosen-visit" }));
+    await act(async () => {
+      if (source === "library") {
+        await hook.result.current.importPhoto();
+      } else {
+        await hook.result.current.captureManually(async () => ({
+          filePath: "/photo.jpg",
+          turns: 0,
+        }));
+      }
+    });
+    expect(await pipelineInput()).toMatchObject({
+      visitLocalId: "chosen-visit",
+      venueId: "chosen-museum",
+      visitId: "remote-visit",
+      source,
+    });
+    expect(mockResolveVenue).not.toHaveBeenCalled();
+  },
+);
 
 it("reports an unavailable visit before taking the photo instead of assigning the scan elsewhere", async () => {
   mockVisit.mockResolvedValue(undefined);

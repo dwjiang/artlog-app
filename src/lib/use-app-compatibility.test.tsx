@@ -194,13 +194,15 @@ it("blocks an open app immediately when the server retires its recognition model
   expect(cachePolicy).toHaveBeenLastCalledWith(retiredModel);
 });
 
-it("keeps the saved minimum when the startup check times out, without reporting it", async () => {
-  readCacheMock.mockResolvedValue(supported("11"));
+it.each([null, "11"])("keeps saved minimum %s when the startup check times out", async (cached) => {
+  readCacheMock.mockResolvedValue(supported(cached));
   fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
+  expect(result.current.loading || result.current.updateRequired).toBe(true);
   await act(() => jest.advanceTimersByTimeAsync(4_000));
-  expect(result.current).toEqual({ loading: false, updateRequired: true });
+  expect(result.current).toEqual({ loading: false, updateRequired: cached !== null });
   expect(reportError).not.toHaveBeenCalled();
+  expect(cachePolicy).not.toHaveBeenCalled();
 });
 
 it("opens a first launch without a connection once the check times out", async () => {

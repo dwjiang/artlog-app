@@ -11,11 +11,12 @@ import { PushRegistration } from "./push-registration";
 
 const mockRegister = jest.fn(async (_: unknown) => null);
 const mockReportError = jest.fn();
+let mockReady = true;
 const online = { isConnected: true, isInternetReachable: true };
 let mockNetwork: Partial<NetworkState> = online;
 const mockNetworkListeners = new Set<(state: Partial<NetworkState>) => void>();
 jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => mockReady }));
 jest.mock("convex/react", () => ({ useMutation: () => mockRegister }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("expo-network", () => ({
@@ -37,6 +38,7 @@ const changeNetwork = (state: Partial<NetworkState>) =>
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockReady = true;
   mockNetwork = online;
   mockNetworkListeners.clear();
   appStateListeners.clear();
@@ -77,10 +79,14 @@ it("registers this iPhone's push token with the pushes it wants, again after a c
   );
 });
 
-it("asks for no token until notifications are allowed", async () => {
+it("asks for no token until notifications are allowed and the device is registered", async () => {
   jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(1));
-  await render(<PushRegistration />);
+  const view = await render(<PushRegistration />);
   await waitFor(() => expect(Notifications.getPermissionsAsync).toHaveBeenCalled());
+
+  mockReady = false;
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
+  await view.rerender(<PushRegistration />);
 
   expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
   expect(mockRegister).not.toHaveBeenCalled();

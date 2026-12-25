@@ -219,7 +219,7 @@ it.each(["source-replaced", "save-deleted", "revoked"] as const)(
   },
 );
 
-it.each(["withdrawn", "missing-source", "missing-derivative"] as const)(
+it.each(["removed", "save-deleted", "inactive-profile", "withdrawn", "missing-source", "missing-derivative"] as const)(
   "rechecks every media read before cleanup: %s",
   async (change) => {
     const f = await fixture();
@@ -227,6 +227,13 @@ it.each(["withdrawn", "missing-source", "missing-derivative"] as const)(
       saveId: f.a.saveId,
     });
     await f.t.run(async (ctx) => {
+      if (change === "removed") await ctx.db.patch("wallItems", f.itemId, { active: false });
+      if (change === "save-deleted") {
+        await ctx.db.patch("collections", f.a.saveId, { deletedAt: 1 });
+      }
+      if (change === "inactive-profile") {
+        await ctx.db.patch("profiles", f.a.profile.profileId, { active: false });
+      }
       if (change === "withdrawn") {
         await ctx.db.patch("contributions", f.contributionId, {
           status: "rejected",

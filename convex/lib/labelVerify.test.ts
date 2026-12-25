@@ -254,6 +254,29 @@ describe("Tavily evidence selection with recorded responses", () => {
     },
   );
 
+  it("returns a sketch image when the label identifies that sketch", async () => {
+    const sketch = tavilySeurat.results[1];
+    const title = "Oil Sketch for A Sunday on La Grande Jatte — 1884";
+    const node = {
+      "@type": "VisualArtwork",
+      name: title,
+      creator: "Georges Seurat",
+      image: sketch.images[0],
+    };
+    fetchMock.mockResolvedValueOnce(
+      new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
+    );
+    const evidence = await selectTavilyEvidence(
+      parseSearchResponse({ results: [sketch] }),
+      { title, artist: "Georges Seurat" },
+      ["artic.edu"],
+    );
+    expect(evidence).toEqual({
+      sourceUrl: sketch.url,
+      imageUrls: [sketch.images[0]],
+    });
+  });
+
   it("cannot tell two casts apart by title and artist but resolves them with the accession", async () => {
     const response = parseSearchResponse(tavilyRodin);
     expect(

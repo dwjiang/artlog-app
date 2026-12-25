@@ -30,6 +30,11 @@ it("verifies Apple issuer, product audience, expiry, RS256 and nonce before retu
   });
 });
 
+it("rejects a token that fails verification", async () => {
+  vi.mocked(jwtVerify).mockRejectedValue(new Error("wrong audience"));
+  await expect(verifyAppleIdentityToken("token", "challenge")).rejects.toThrow("wrong audience");
+});
+
 it.each([
   { sub: "", nonce: "challenge" },
   { sub: "user", nonce: "other" },

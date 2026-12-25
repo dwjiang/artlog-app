@@ -607,6 +607,23 @@ it("does not open the frame sheet for the next selection after its piece leaves 
   expect(screen.queryByRole("header", { name: "Edit Frame" })).toBeNull();
 });
 
+it("keeps a conflicted edit on the wall and saves it on retry when the latest wall could not be read", async () => {
+  await openWall();
+  mockTransport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await chooseWallColor("Burgundy");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
+  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({ color: "#6C2F2B" }),
+    expect.anything(),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("keeps editor controls visible and locked during a save", async () => {
   await openWall();
   let resolveSave!: (wall: OwnerWall) => void;

@@ -82,6 +82,16 @@ await test("rejects non-day precision and an unknown end", () => {
   assert.ok(validate({ endDate: null }).rejected[0]?.reasons.includes("missing_end_date"));
 });
 
+await test("infers the previous year only from a joined range crossing new year", () => {
+  assert.equal(
+    validate({
+      dateText: "September 12 – January 3, 2027",
+      dateEvidence: "September 12 – January 3, 2027",
+    }).accepted.length,
+    1,
+  );
+});
+
 await test("rejects dates with no explicit year", () => {
   assert.ok(
     validate({
@@ -343,6 +353,21 @@ await test("accepts a closing date announced with closes or ends, with or withou
   for (const dateText of ["Closes Sunday, 3 January 2027", "Ends 3 January 2027", "Closes Sun, January 3, 2027"]) {
     const result = validate({ startDate: null, dateText, dateEvidence: dateText });
     assert.equal(result.accepted.length, 1, dateText);
+  }
+});
+
+await test("accepts SVMA's explicit US numeric dot dates without inventing day precision", () => {
+  for (const dateText of ["02.06.27 - 06.13.27", "02/06/27 - 06/13/27", "02.06.2027 - 06.13.2027"]) {
+    assert.equal(
+      validate({
+        startDate: "2027-02-06",
+        endDate: "2027-06-13",
+        dateText,
+        dateEvidence: dateText,
+      }).accepted.length,
+      1,
+      dateText,
+    );
   }
 });
 

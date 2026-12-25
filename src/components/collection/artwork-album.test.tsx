@@ -171,6 +171,22 @@ it("falls back to the first available photo if the requested photo was removed",
   expect(screen.getByRole("button", { name: "Show full photo 1", selected: true })).toBeOnTheScreen();
 });
 
+it("adds photos to the displayed artwork from an empty album", async () => {
+  mockPhotos = [];
+  mockPhotosUpdatedAt = new Date();
+  await render(<ArtworkAlbum frame="oak" work={work} />);
+  await fireEvent.press(screen.getByRole("button", { name: "Add photos" }));
+  expect(router.push).toHaveBeenCalledWith({
+    pathname: "/add-photos",
+    params: {
+      draftId: "saved:work",
+      savedId: "work",
+      title: "Water Lilies",
+      visitId: undefined,
+    },
+  });
+});
+
 it("keeps the selected visit for new photos and offers the complete album", async () => {
   mockPhotosUpdatedAt = new Date();
   await render(<ArtworkAlbum frame="oak" work={work} visitId="visit-a" />);

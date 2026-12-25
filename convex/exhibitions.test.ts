@@ -783,6 +783,29 @@ describe("Explore region catalog", () => {
     });
   });
 
+  it.each(["flag", "registry", "deleted"] as const)("hides imported venues later %s", async (kind) => {
+    const { t, museumId } = await fixture({ region: REGION });
+    await t.action(internal.exhibitions.upsertBatch, { records: [lookedUp()] });
+    await t.run(async (ctx) => {
+      if (kind === "deleted") {
+        await ctx.db.delete("museums", museumId);
+      } else if (kind === "flag") {
+        await ctx.db.patch("museums", museumId, { optOut: true });
+      } else {
+        await ctx.db.insert("optOuts", {
+          target: { kind: "venue", venueId: museumId },
+          requester: "museum",
+          receivedAt: NOW,
+        });
+      }
+    });
+    expect(await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW })).toEqual({
+      museums: [],
+      exhibitions: [],
+    });
+    expect(await t.query(api.exhibitions.regions, { asOf: NOW })).toEqual([]);
+  });
+
   it("validates local museum candidates against current region and discovery visibility", async () => {
     const { t, museumId } = await fixture({ region: REGION });
     const ids = await t.run(async (ctx) => {

@@ -217,6 +217,22 @@ it("gives failed rows another run after a model update", async () => {
   await repo.deletePendingScan("a");
 });
 
+it("replaces the pending label source and keeps it with the row for the flusher", async () => {
+  await enqueueAll(row("a"));
+  await repo.setLabelPhoto("a", "labels/a.jpg");
+  expect(await repo.getPendingScan("a")).toMatchObject({
+    labelPhotoPath: "labels/a.jpg",
+    qrUrl: null,
+  });
+  await repo.setQrUrl("a", "https://museum.example/qr/1");
+  expect(await repo.getPendingScan("a")).toMatchObject({
+    labelPhotoPath: null,
+    qrUrl: "https://museum.example/qr/1",
+  });
+  await repo.deletePendingScan("a");
+  expect(await repo.getPendingScan("a")).toBeUndefined();
+});
+
 it("keeps a replacement label when an older read completes", async () => {
   await enqueueAll(row("replacement", { status: "identified", scanId }));
   await repo.setLabelPhoto("replacement", "labels/first.jpg");

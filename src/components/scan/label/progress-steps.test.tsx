@@ -28,3 +28,9 @@ it("walks the photo path: reading first, the three checks together, images last"
   expect([STEP_LABELS.read, STEP_LABELS.records, STEP_LABELS.web].map(status)).toEqual(["done", "done", "done"]);
   expect(status(STEP_LABELS.images)).toBe("active");
 });
+
+it("names the museum page fetch on the QR path", async () => {
+  await render(<ProgressSteps stage="qr" qr />);
+  expect(status(STEP_LABELS.qr)).toBe("active");
+  expect(screen.queryByLabelText(STEP_LABELS.read)).toBeNull();
+});

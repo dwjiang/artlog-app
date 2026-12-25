@@ -178,7 +178,12 @@ it("persists both files before inserting the row with its crop corners and the r
   expect(mockFlush).not.toHaveBeenCalled();
 });
 
-it("keeps unsupported versions as failed", async () => {
+it("records identified scans, keeps unsupported versions as failed, and requeues without counting", async () => {
+  await captureStore.recordResult("cap-1", {
+    scanId,
+    status: "identified",
+  } as IdentifyResponse);
+  expect(mockRepo.markIdentified).toHaveBeenCalledWith("cap-1", scanId, payload.owner);
   await captureStore.recordResult("cap-1", {
     scanId,
     status: "unsupported_version",
@@ -190,6 +195,13 @@ it("keeps unsupported versions as failed", async () => {
     status: "unsupported_version",
   } as IdentifyResponse);
   expect(mockRepo.markFailed).toHaveBeenLastCalledWith("cap-1", "Update the app to identify.", scanId, payload.owner);
+  await captureStore.requeue("cap-1", "Network request failed");
+  expect(mockRepo.recordAttemptFailure).toHaveBeenCalledWith(
+    "cap-1",
+    "Network request failed",
+    { countAttempt: false },
+    payload.owner,
+  );
 });
 
 describe("snapping recognized crops", () => {

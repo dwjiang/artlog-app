@@ -149,9 +149,14 @@ function runArchive(names: string[], env: Record<string, string> = {}) {
   };
 }
 
-await test("closes the window of every simulator it deletes, including purpose suffixes", () => {
-  const result = runArchive(["Artlog Ndjamena", "Artlog ndjamena Review"]);
+await test("deletes only this workspace’s named simulators, including purpose suffixes", () => {
+  const result = runArchive(["Artlog Ndjamena", "Artlog ndjamena Review", "Artlog Sanaa", "iPhone 17 Pro"]);
   assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.shutdowns, [
+    ["simctl", "shutdown", "device-0"],
+    ["simctl", "shutdown", "device-1"],
+  ]);
+  assert.deepEqual(result.deletions, ["device-0", "device-1"]);
   assert.deepEqual(result.windows, ["Artlog Ndjamena", "Artlog ndjamena Review"]);
 });
 

@@ -1133,6 +1133,20 @@ describe("manual details entered while identification is stalled", () => {
   });
 });
 
+it("shows a failed card when the server refuses the scan", async () => {
+  results.set("scans:get", null);
+  await render(result());
+  expect(await screen.findByText("Identification failed.")).toBeOnTheScreen();
+  expect(screen.queryByText(haystacks.title)).toBeNull();
+});
+
+it("offers Adjust Crop in Scan options when identification failed", async () => {
+  results.set("scans:get", failedScan);
+  await render(result());
+  expect(await screen.findByText("Identification failed.")).toBeOnTheScreen();
+  expect(within(screen.getByLabelText("Scan options")).getByRole("button", { name: "Adjust Crop" })).toBeEnabled();
+});
+
 it("explains an invalid scan link without exposing server details and offers a way out", async () => {
   results.set(
     "scans:get",

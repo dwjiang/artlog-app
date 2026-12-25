@@ -12,7 +12,7 @@ import { seedArtworkWithObject, seedMuseum, seedVector, testVector } from "./tes
 import { deleteVector, packVector, readVector, replaceVector, VECTOR_ARCHIVE_GRACE_MS } from "./vectorStore";
 import { searchRecordId } from "./vectorSyncQueue";
 
-it("does not upload an unchanged corpus vector again", async () => {
+it("archives imported vectors without a persistent or queued corpus payload in Convex", async () => {
   const t = harness();
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));
   const object = (await t.run((ctx) => ctx.db.get("objects", work.objectId)))!;
@@ -26,9 +26,26 @@ it("does not upload an unchanged corpus vector again", async () => {
     },
   ];
   const { ids } = await importTestVectors(t, { rows });
+  const id = Object.values(ids)[0];
+  const row = (await t.run((ctx) => ctx.db.get("vectors", id)))!;
+  expect(row.archiveId).toEqual(expect.any(String));
+  expect(row).not.toHaveProperty("vector");
+  expect(await t.run((ctx) => readVector(ctx, row))).toEqual(rows[0].vector);
+  const job = await t.run((ctx) =>
+    ctx.db
+      .query("vectorSyncJobs")
+      .withIndex("by_recordId", (q) => q.eq("recordId", searchRecordId(row)))
+      .unique(),
+  );
+  expect(job).not.toHaveProperty("pendingVector");
   const putCount = vi.mocked(r2.put).mock.calls.length;
   expect(await importTestVectors(t, { rows })).toEqual({ ids });
   expect(vi.mocked(r2.put).mock.calls.length).toBe(putCount);
+  await t.run((ctx) => deleteVector(ctx, row));
+  expect(await t.run((ctx) => fileStorage.getMetadata(ctx, row.archiveId))).toMatchObject({
+    state: "ready",
+    expiresAt: expect.any(Number),
+  });
 });
 
 it("keeps the original archive on unchanged imports and rejects corrupt archive bytes", async () => {

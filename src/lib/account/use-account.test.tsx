@@ -194,6 +194,19 @@ it("offers profile setup with the name Apple shares only on first authorization"
   expect(takeProfileSetupOffer()).toEqual({});
 });
 
+it("treats Apple cancellation as a normal dismissal without linking", async () => {
+  mockApple.mockRejectedValueOnce({ code: "ERR_REQUEST_CANCELED" });
+  const { result } = await renderHook(useAccount);
+  await act(() => result.current.signInWithApple());
+  expect(result.current.error).toBeUndefined();
+  expect(result.current.busy).toBe(false);
+  expect(mockSignIn).not.toHaveBeenCalled();
+  expect(mockSignPayload).not.toHaveBeenCalled();
+  expect(mockReportError).not.toHaveBeenCalled();
+  expect(mockBreadcrumb).not.toHaveBeenCalledWith("auth.apple_sign_in.success");
+  expect(takeProfileSetupOffer()).toBeUndefined();
+});
+
 it("does not link when token verification fails", async () => {
   const failure = new Error("invalid audience");
   mockSignIn.mockRejectedValueOnce(failure);

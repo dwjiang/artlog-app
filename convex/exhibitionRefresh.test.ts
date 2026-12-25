@@ -252,6 +252,28 @@ describe("exhibition listing refresh", () => {
     expect(await readSpend(t)).toEqual({ tokenFactoryCalls: 2, tavilyCredits: 0 });
   });
 
+  it("saves the category the model reads for a show, and leaves the show generic when it cannot tell", async () => {
+    const t = harness();
+    const { museumId, url } = await listedMuseum(t, "museum.example");
+    web[url] = { body: listing(`${TIDES.html}<p>Paper Worlds, November 1 – November 30, 2026.</p>`) };
+    const paper = paperWorlds(url);
+    answer = (request) => {
+      expect(request.messages[0].content).toContain("Choose the medium over the subject");
+      return modelAnswer([
+        { ...TIDES.candidate(url), category: "photography" },
+        { ...paper, category: "unknown" },
+      ]);
+    };
+
+    await readDue(t);
+
+    const catalog = await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW });
+    expect(catalog.exhibitions.map((row) => [row.title, row.category])).toEqual([
+      ["Tides of Light", "photography"],
+      ["Paper Worlds", undefined],
+    ]);
+  });
+
   it("describes new shows from the pages they were read on", async () => {
     const t = harness();
     const { museumId, url } = await listedMuseum(t, "museum.example");
@@ -1262,6 +1284,27 @@ describe("exhibition listing refresh", () => {
     expect(await refreshRow(t, museumId)).toEqual(checked);
     await readDue(t);
     expect(requested(url)).toHaveLength(1);
+  });
+
+  it("keeps the schedule and reading the validated listing when discovery reports a temporary failure", async () => {
+    const t = harness();
+    const { museumId, url } = await listedMuseum(t, "museum.example");
+    web[url] = { body: listing(TIDES.html) };
+    answer = () => modelAnswer([TIDES.candidate(url)]);
+    await readDue(t);
+    const checked = (await refreshRow(t, museumId))!;
+    expect(checked).toMatchObject({ checkedAt: expect.any(Number), pageHash: expect.any(String), failures: 0 });
+
+    await t.action(internal.exhibitionSources.upsertBatch, {
+      records: [
+        source(museumId, url, { status: "temporary_failure", urls: [], outcomeReason: "Timed out.", checkedAt: NOW }),
+      ],
+    });
+    expect(await refreshRow(t, museumId)).toEqual(checked);
+
+    vi.setSystemTime(checked.dueAt);
+    await readDue(t);
+    expect(requested(url)).toHaveLength(2);
   });
 
   it.each(["flag", "registry", "deleted"] as const)(

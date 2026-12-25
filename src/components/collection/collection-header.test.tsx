@@ -118,6 +118,13 @@ describe("signed in", () => {
     expect(screen.queryByRole("button", { name: /friends?$/ })).toBeNull();
   });
 
+  it("leaves the bio out when your profile has none", async () => {
+    mockProfile = { profileId: "alex", name: "Alex Morgan", username: "alex", publishedWallCount: 0 };
+    await render(<CollectionHeader />);
+    expect(screen.getByText("@alex")).toBeOnTheScreen();
+    expect(screen.queryByText("No bio")).toBeNull();
+  });
+
   it("holds the counts until the collection loads", async () => {
     await render(<CollectionHeader loading />);
     expect(screen.getByRole("progressbar", { name: "Opening profile…" })).toBeOnTheScreen();

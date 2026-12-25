@@ -562,6 +562,20 @@ it("waits for the reopened camera to start before taking another photo", async (
   expect(screen.getByRole("button", { name: "Take photo" })).toBeEnabled();
 });
 
+it("keeps a camera failure apart from photo imports", async () => {
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({ canceled: true, assets: null });
+  await render(<AddPhotosScreen />);
+  await act(async () => mockCameraProps?.onStarted());
+  await act(async () => mockCameraProps?.onError(new Error("Camera session failed")));
+  expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
+  expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
+  await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Import a photo" })).toBeEnabled());
+  expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
+  expect(screen.queryByRole("progressbar", { name: "Starting camera…" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
+});
+
 it("drops the review when a flagged full view is relabelled as a detail", async () => {
   updatePhotoSession(owner, mockParams.draftId, {
     photos: [{ localId: "other", path: "other.jpg", kind: "full", capturedAt: 2, review: "conflict" }],

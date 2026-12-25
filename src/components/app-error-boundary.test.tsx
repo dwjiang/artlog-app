@@ -46,3 +46,15 @@ it("shows the update screen instead of the crash when the build is no longer sup
   expect(screen.queryByText("Artlog could not open this screen")).toBeNull();
   expect(reportError).not.toHaveBeenCalled();
 });
+
+it("waits for the update check before showing or reporting the crash", async () => {
+  mockCompatibility = { loading: true, updateRequired: false };
+  const error = new Error("accounts:me not found");
+  const view = await render(<AppErrorBoundary error={error} retry={jest.fn()} />);
+  expect(screen.getByRole("progressbar", { name: "Opening Artlog" })).toBeOnTheScreen();
+  expect(reportError).not.toHaveBeenCalled();
+  mockCompatibility = { loading: false, updateRequired: false };
+  await view.rerender(<AppErrorBoundary error={error} retry={jest.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Artlog could not open this screen");
+  expect(reportError).toHaveBeenCalledWith(error, "app.render", { alwaysReport: "all" });
+});

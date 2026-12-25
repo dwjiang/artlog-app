@@ -65,6 +65,13 @@ it("revokes a moderated profile photo at its previously published file URL", asy
   expect((await t.fetch(path)).status).toBe(404);
 });
 
+it("revokes a deleted account's profile photo before asynchronous purge", async () => {
+  const { t, owner, path } = await profilePhotoFixture();
+  await owner.as.mutation(api.accounts.deleteAccount, {});
+  expect(await t.query(api.profiles.getPublic, { profileId: owner.profileId })).toBeNull();
+  expect((await t.fetch(path)).status).toBe(404);
+});
+
 it.each(["unlink", "replace"] as const)(
   "does not finish a private photo read after %s during storage IO",
   async (change) => {

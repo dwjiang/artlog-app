@@ -320,6 +320,24 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe("Explore", () => {
+  it("switches only the exhibitions row from its heading menu", async () => {
+    await render(<ExploreScreen />);
+    expect(card("Tides of Memory")).toBeOnTheScreen();
+    expect(card("Fog Studies")).toBeOnTheScreen();
+    expect(card("Orchard Light")).toBeNull();
+
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Opening soon" }));
+
+    expect(screen.getByText("Opening soon")).toBeOnTheScreen();
+    expect(card("Orchard Light")).toBeOnTheScreen();
+    expect(card("The Returning Room")).toBeOnTheScreen();
+    expect(card("Tides of Memory")).toBeNull();
+    // The museums keep their content.
+    expect(
+      screen.getByRole("button", { name: "Oakland Museum of California, 1 exhibition, 1 ending soon" }),
+    ).toBeOnTheScreen();
+  });
+
   it("lists the museums nearest the phone first, with their distance", async () => {
     await render(<ExploreScreen />);
     expect(screen.getByRole("header", { name: "Museums" })).toBeOnTheScreen();
@@ -652,6 +670,21 @@ describe("Explore", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "My Location" }));
     expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
+  });
+
+  it("asks for location from the native city menu on iOS 18.7", async () => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue("18.7");
+    mockPermission = { granted: false, canAskAgain: false };
+    const openSettings = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
+    // React Native's Linking mock keeps its calls from earlier tests.
+    openSettings.mockClear();
+    await render(<ExploreScreen />);
+    const useMyLocation = screen.getByRole("button", { name: "Use My Location" });
+    expect(useMyLocation).toHaveProp("accessibilityHint", "Turn on in Settings");
+
+    await fireEvent.press(useMyLocation);
+
+    expect(openSettings).toHaveBeenCalledTimes(1);
   });
 
   it("opens a city with nothing open now on what opens next", async () => {

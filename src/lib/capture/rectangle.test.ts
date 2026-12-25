@@ -11,6 +11,7 @@ import {
   quadArea,
   selectCaptureQuad,
   toQuad,
+  turnQuad,
   visibleFrame,
 } from "./rectangle";
 import type { Quad } from "./stages";
@@ -197,6 +198,20 @@ describe("previewQuad", () => {
   });
 });
 
+describe("turnQuad", () => {
+  // A wide painting seen in the portrait preview while the phone is held sideways: it stands on its end.
+  const onItsSide = toQuad(box(0.2, 0.1, 0.6, 0.7));
+  const rounded = (quad: Quad) => quad.map((corner) => corner.map((v) => Math.round(v * 1000) / 1000));
+
+  it.each([
+    ["a quarter turn clockwise", 1, box(0.3, 0.2, 0.9, 0.6)],
+    ["a half turn", 2, box(0.4, 0.3, 0.8, 0.9)],
+    ["a quarter turn counterclockwise", -1, box(0.1, 0.4, 0.7, 0.8)],
+  ])("moves the corners with the image over %s and puts the new top-left first", (_, turns, upright) => {
+    expect(rounded(turnQuad(onItsSide, turns))).toEqual(rounded(toQuad(upright)));
+  });
+});
+
 type Subject = { quad: Quad; quadFill: number; area?: number };
 const still = (rectangles: Quad[] = [], subjects: Subject[] = []) => ({
   width: 1280,
@@ -378,6 +393,11 @@ describe("selectCaptureQuad", () => {
     expect(selectCaptureQuad(null, portrait([pastLeftEdge, offCenter]), phone)).toBeNull();
     // An imported photo was framed whole, so its largest boundary stands.
     expect(selectCaptureQuad(null, portrait([pastLeftEdge, onScreen]))).toEqual(pastLeftEdge);
+  });
+
+  it("refines the preview quad with the still rectangle closest to it when nothing was lifted", () => {
+    const detection = still([toQuad(shifted(framed, 0.02)), toQuad(box(0.2, 0.05, 0.9, 0.2))]);
+    expect(selectCaptureQuad(previewQuad, detection)).toEqual(toQuad(shifted(framed, 0.02)));
   });
 
   it("uses still evidence when no rectangle matches the preview", () => {

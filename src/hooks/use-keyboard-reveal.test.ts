@@ -16,6 +16,12 @@ jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 })
 const page = { barBottom: 116, keyboardTop: 540, margin: 12 };
 
 describe("revealOffset", () => {
+  it("scrolls a region the keyboard covers just far enough to show its bottom above the keyboard", () => {
+    for (const keep of ["top", "bottom", "nearest"] as const) {
+      expect(revealOffset({ ...page, keep, offset: -116, top: 420, bottom: 640 })).toBe(112);
+    }
+  });
+
   it("leaves the page still when the region already shows between the bar and the keyboard", () => {
     expect(revealOffset({ ...page, keep: "top", offset: 200, top: 420, bottom: 640 })).toBe(200);
     expect(revealOffset({ ...page, keep: "top", offset: -116, top: 100, bottom: 300 })).toBe(-116);

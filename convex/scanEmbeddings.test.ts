@@ -123,7 +123,7 @@ it("clears a backlog larger than one transaction can delete", async () => {
   expect(await t.run((ctx) => ctx.db.query("scanEmbeddings").collect())).toEqual([]);
 });
 
-it("resumes an interrupted scan on retry after its vector expires", async () => {
+it.each([false, true])("resumes an interrupted scan on retry (expired=%s)", async (expired) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
   const t = harness({ transactionLimits: true });
   const user = await seedDevice(t);
@@ -134,8 +134,10 @@ it("resumes an interrupted scan on retry after its vector expires", async () => 
     capturedAt: NOW,
   };
   const { scan } = await t.action(internal.scans.create, { ...args, deviceId: user.deviceId });
-  clock.mockReturnValue(NOW + 180 * DAY);
-  await t.action(internal.scanEmbeddings.expire, {});
+  if (expired) {
+    clock.mockReturnValue(NOW + 180 * DAY);
+    await t.action(internal.scanEmbeddings.expire, {});
+  }
   await expect(
     user.as.action(api.identify.identify, {
       ...args,

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { AccessibilityInfo, AppState, DeviceEventEmitter } from "react-native";
 
 import type { PendingScan } from "@/db/schema";
+import { formStateFromFlow, setFieldValue } from "@/lib/label/fields";
 import { LabelFlowError, type LabelStage } from "@/lib/label/flow";
 import { reportError } from "@/lib/observability";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
@@ -877,6 +878,25 @@ it("confirms a title-only label and needs a title to continue", async () => {
   await fireEvent.changeText(screen.getByLabelText("Title"), "Water Lilies");
   await fireEvent.press(screen.getByRole("button", { name: CONFIRM_BUTTON }));
   expect(confirmedFields()?.fields).toEqual({ title: "Water Lilies" });
+});
+
+it("restores the edited values from a persisted sharing draft", async () => {
+  mockScan = {
+    labelFlow: {
+      ...verified,
+      fields: {
+        ...verified.fields,
+        date: { ...verified.fields.date!, value: "1917" },
+      },
+    },
+  };
+  const draft = setFieldValue(formStateFromFlow(verified), "date", "1917");
+  mockLoadDraft.mockResolvedValue(draft);
+  await start();
+  expect(await screen.findByLabelText("Date")).toHaveProp("defaultValue", "1917");
+  expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
+  await fireEvent.press(screen.getByRole("button", { name: CONFIRM_BUTTON }));
+  expect(confirmedFields()?.fields).toMatchObject({ date: "1917" });
 });
 
 it("waits for persisted edits and offers a retry if they cannot be loaded", async () => {

@@ -113,6 +113,32 @@ describe("resolving a fix", () => {
     expect(state.prompt).toBe(0);
   });
 
+  it("keeps a same-day visit at one of the ambiguous venues instead of asking again", () => {
+    const state = reduce([
+      {
+        type: "hydrated",
+        at: fix.at,
+        visit: visitAt("Neue", fix.at - 60_000, "remote-neue"),
+      },
+      {
+        type: "resolved",
+        fix,
+        resolution: {
+          kind: "choose",
+          options: [candidate("Met", 90), candidate("Neue", 300)],
+        },
+      },
+    ]);
+    expect(state.status).toBe("resolved");
+    expect(state.venue?.name).toBe("Neue");
+    expect(state.prompt).toBe(0);
+    expect(venueContext(state)).toEqual({
+      venueId: "id-Neue",
+      visitLocalId: "local-Neue",
+      visitId: "remote-neue",
+    });
+  });
+
   it("keeps a museum picked from the list whenever a fix lists it that day, then asks again the next day", () => {
     const choose = {
       type: "resolved" as const,

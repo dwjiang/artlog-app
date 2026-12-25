@@ -379,6 +379,13 @@ describe("holding the phone still", () => {
     });
   });
 
+  it("captures a capture-ready outline with its corners first", () => {
+    expect(keepStill(new CaptureController(), 0, STABLE_WINDOW_MS, [painting])).toMatchObject({
+      quad: painting,
+      steady: false,
+    });
+  });
+
   it.each([
     ["moving", { rotationRate: 0.5, upright: true }],
     ["lying flat", { rotationRate: 0.01, upright: false }],

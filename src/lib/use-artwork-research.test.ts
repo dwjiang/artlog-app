@@ -27,6 +27,19 @@ beforeEach(() => {
   mockEnrichment = story({});
 });
 
+it("asks once for a work's missing story and shows it as writing until the run is claimed", async () => {
+  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
+  expect(mockStart).toHaveBeenCalledWith({ artworkId });
+  expect(result.current.status).toBe("writing");
+  mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });
+  await rerender({});
+  expect(result.current.status).toBe("writing");
+  mockEnrichment = story({ docent: [{ sentence: "Monet painted this pond.", factIds: ["f1"] }], docentGeneration: 4 });
+  await rerender({});
+  expect(result.current.status).toBeUndefined();
+  expect(mockStart).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   ["has never been researched", "writing", undefined],
   ["failed recently", "failed", "failed"],
@@ -63,6 +76,25 @@ it("shows nothing to read at once for a work the backend can't research again, o
   mockEnrichment = new Error("Server error");
   await rerender({});
   expect(result.current.status).toBeUndefined();
+});
+
+it("offers a retry once a run ends without a story, and asks again only when it is tapped", async () => {
+  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
+  mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });
+  await rerender({});
+  // The backend released an expired or failed claim without writing anything.
+  mockEnrichment = story({ docentGeneration: 4, docentStatus: "failed" });
+  await rerender({});
+  expect(result.current.status).toBe("failed");
+  expect(mockStart).toHaveBeenCalledTimes(1);
+
+  await act(() => result.current.retry());
+  expect(mockStart).toHaveBeenCalledTimes(2);
+  expect(mockStart).toHaveBeenLastCalledWith({ artworkId, retry: true });
+  expect(result.current.status).toBe("writing");
+  mockEnrichment = story({ docentWriting: true, docentGeneration: 5 });
+  await rerender({});
+  expect(result.current.status).toBe("writing");
 });
 
 it("offers a retry for a work whose story failed even though its audio guide is unavailable", async () => {

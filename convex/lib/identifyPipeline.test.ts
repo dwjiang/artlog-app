@@ -313,6 +313,13 @@ describe("several impressions of one print", () => {
     ]);
   });
 
+  it("names the work when they are catalogued as one artwork", () => {
+    const { artwork } = impressions[0];
+    const decision = away([...impressions.map((entry) => ({ ...entry, artwork })), ...others]);
+    expect(decision.outcome).toBe("confident");
+    expect(decision.best?.candidate.artwork._id).toBe(artwork._id);
+  });
+
   it("keeps a rescued artwork confident when a different verified work falls below threshold", () => {
     const partial = (matches: number) => {
       const { ref } = makeSyntheticPair({ count: 380, seed: 88 });

@@ -261,6 +261,28 @@ it("restores an existing session and passes the saved attestation key without si
   expect(mockAppAttest.attestKey).not.toHaveBeenCalled();
 });
 
+it("attests a supported phone when server enforcement is on", async () => {
+  mockAuth.isLoading = false;
+  mockAuth.isAuthenticated = true;
+  mockRegister.mockResolvedValue({
+    deviceId: "device-1",
+    attested: false,
+    attestRequired: true,
+  });
+  mockAppAttest.isSupported.mockReturnValue(true);
+  mockAppAttest.generateKey.mockResolvedValue("new-key");
+  mockAppAttest.attestKey.mockResolvedValue("attestation");
+  mockChallenge.mockResolvedValue({ nonce: "nonce" });
+  await renderHook(useDeviceIdentity);
+  expect(mockSetItem).toHaveBeenCalledWith("appAttestKeyId", "new-key");
+  expect(mockAppAttest.attestKey).toHaveBeenCalledWith("new-key", "nonce");
+  expect(mockAttest).toHaveBeenCalledWith({
+    keyId: "new-key",
+    attestationBase64: "attestation",
+    nonce: "nonce",
+  });
+});
+
 it.each(["key_mismatch", "invalid_attestation"])(
   "replaces a key rejected with %s once, using a fresh challenge",
   async (code) => {
@@ -382,22 +404,25 @@ it("reports the original system failure when fresh-key challenge recovery goes o
   expect(mockReportError.mock.calls.filter(([error]) => error === systemFailure)).toHaveLength(1);
 });
 
-it("bounds recovery when Apple repeatedly rejects keys with a system failure", async () => {
-  mockAuth.isLoading = false;
-  mockAuth.isAuthenticated = true;
-  mockAppAttest.isSupported.mockReturnValue(true);
-  const error = { code: "ERR_APP_INTEGRITY_SYSTEM_FAILURE" };
-  mockAppAttest.attestKey.mockRejectedValue(error);
-  await renderHook(useDeviceIdentity);
-  await act(() => jest.advanceTimersByTimeAsync(60_000));
-  expect(mockAppAttest.attestKey).toHaveBeenCalledTimes(2);
-  expect(mockStorage.has("appAttestKeyId")).toBe(false);
-  expect(mockReportError).toHaveBeenCalledTimes(1);
-  expect(console.warn).toHaveBeenCalledWith("Device identity setup failed", error);
-  expect(mockReportError).toHaveBeenCalledWith(error, "auth.device_registration", {
-    data: { attempt: 1, retrying: false, step: "attest_key" },
-  });
-});
+it.each(["ERR_APP_INTEGRITY_INVALID_KEY", "ERR_APP_INTEGRITY_INVALID_INPUT", "ERR_APP_INTEGRITY_SYSTEM_FAILURE"])(
+  "bounds recovery when Apple repeatedly rejects keys with %s",
+  async (code) => {
+    mockAuth.isLoading = false;
+    mockAuth.isAuthenticated = true;
+    mockAppAttest.isSupported.mockReturnValue(true);
+    const error = { code };
+    mockAppAttest.attestKey.mockRejectedValue(error);
+    await renderHook(useDeviceIdentity);
+    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockAppAttest.attestKey).toHaveBeenCalledTimes(2);
+    expect(mockStorage.has("appAttestKeyId")).toBe(false);
+    expect(mockReportError).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith("Device identity setup failed", error);
+    expect(mockReportError).toHaveBeenCalledWith(error, "auth.device_registration", {
+      data: { attempt: 1, retrying: false, step: "attest_key" },
+    });
+  },
+);
 
 it("replaces an expired attestation proof with a fresh key and challenge", async () => {
   mockAuth.isLoading = false;

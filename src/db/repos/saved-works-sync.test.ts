@@ -24,6 +24,21 @@ beforeEach(async () => {
   await db.delete(savedWorks);
 });
 
+it("imports metadata without a photo, then deduplicates a replay", async () => {
+  await repo.upsertFromRemote([remote]);
+  await repo.upsertFromRemote([remote]);
+  expect(await repo.listSavedWorks()).toHaveLength(1);
+  expect(await repo.getSavedWork("work")).toMatchObject({
+    title: "Water Lilies",
+    institution: "Museum",
+    photoPath: null,
+    cropPath: null,
+    syncedAt: 10,
+    syncedBy: "sibling",
+  });
+  expect(await repo.listUnsynced()).toEqual([]);
+});
+
 it("imports the crop source before its album photo is downloaded and clears a removed source", async () => {
   const crop = { ...remote, cropStorageId: "crop" as Id<"files">, cropPhotoLocalId: "source-photo", photoUpdatedAt: 1 };
   await repo.upsertFromRemote([crop]);

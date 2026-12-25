@@ -269,6 +269,21 @@ describe("went with", () => {
     expect(await companionNames(ana, postId)).toEqual(["Ben"]);
   });
 
+  it("lets a companion leave, which drops the listing, the notice, and the credit", async () => {
+    const t = harness();
+    const ana = await socialUser(t, "Ana");
+    const ben = await socialUser(t, "Ben");
+    await befriend(ana, ben);
+    const { postId } = await post(t, ana, [ben]);
+
+    await ben.as.mutation(api.visitCompanions.leave, { postId });
+
+    expect(await companionNames(ana, postId)).toEqual([]);
+    expect(await profileVisits(ben, ben)).toEqual([]);
+    expect(await notices(ben)).toEqual([]);
+    expect(await visitScore(t, ben)).toBe(0);
+  });
+
   it("keeps a companion's removal when an already prepared update finishes", async () => {
     vi.useFakeTimers();
     const t = harness();

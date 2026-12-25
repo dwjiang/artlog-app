@@ -522,6 +522,22 @@ describe("push notifications", () => {
     },
   );
 
+  it("counts only visible notifications in the push badge", async () => {
+    const t = harness();
+    const sent = stubExpo();
+    const author = await socialUser(t, "Author");
+    const ana = await socialUser(t, "Ana");
+    const ben = await socialUser(t, "Ben");
+    const postId = await publishedVisit(t, author);
+    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    await ben.as.action(api.visitReactions.addComment, { postId, body: "Hidden.", requestId: crypto.randomUUID() });
+    await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: ben.profileId });
+    await ana.as.mutation(api.friendships.request, { profileId: author.profileId, revision: 0 });
+    expect((await author.as.query(api.notifications.unseen, {})).page).toHaveLength(1);
+    await flush(t);
+    expect(sent.flat().map(({ badge }) => badge)).toEqual([1]);
+  });
+
   it("refreshes the badge when notifications are read before a retry", async () => {
     const t = harness();
     const author = await socialUser(t, "Author");

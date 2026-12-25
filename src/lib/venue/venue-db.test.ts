@@ -449,6 +449,34 @@ it("rejects an invalid bundle without marking it installed and retries after it 
   expect(mockSettings.get("venueTableAssetHash")).toBe("bundle");
 });
 
+it("round-trips canonical geography and clears missing metadata", async () => {
+  const db = await venueDb.openVenueDb();
+  const venue = {
+    id: "museum-1" as never,
+    key: "wikidata:Q1",
+    name: "Museum",
+    lat: 40,
+    lng: -73,
+    region: "US",
+    city: "New York",
+    cityKey: "wikidata:Q60",
+    country: "US",
+  };
+  await venueDb.applyVenueMetadata(db, [venue]);
+  expect((await venueDb.venueMetadataForIds([venue.id]))[0]).toMatchObject({
+    name: "Museum",
+    cityKey: "wikidata:Q60",
+    city: "New York",
+    country: "US",
+  });
+  await venueDb.applyVenueMetadata(db, [{ ...venue, city: undefined, country: undefined, cityKey: undefined }]);
+  expect((await venueDb.venueMetadataForIds([venue.id]))[0]).toMatchObject({
+    city: null,
+    country: null,
+    cityKey: null,
+  });
+});
+
 it("carries journal venues across a new bundled asset and lets published rows supersede them", async () => {
   const live = await venueDb.openVenueDb();
   await venueDb.applyVenueMetadata(live, [

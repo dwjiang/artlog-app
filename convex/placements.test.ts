@@ -948,23 +948,26 @@ it("recomputes the agreement window after removing missing evidence and can beco
   expect(await proposal()).toMatchObject({ status: "promoted" });
 });
 
-it("review retries are idempotent and later evidence cannot reopen a reject decision", async () => {
-  const { t, ready, propose, proposal } = await fixture("multiple");
-  const p = await ready();
-  const args = { proposalId: p._id, decision: "reject" as const, reviewer: "curator" };
-  await t.action(internal.placements.reviewPlacement, args);
-  const before = await proposal();
-  await t.action(internal.placements.reviewPlacement, args);
-  await propose(2, NOW + 2 * DAY);
-  expect(await proposal()).toEqual(before);
-  expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(1);
-  await expect(
-    t.action(internal.placements.reviewPlacement, {
-      ...args,
-      decision: "approve",
-    }),
-  ).rejects.toMatchObject({ data: { code: "proposal_already_reviewed" } });
-});
+it.each(["approve", "reject"] as const)(
+  "review retries are idempotent and later evidence cannot reopen a %s decision",
+  async (decision) => {
+    const { t, ready, propose, proposal } = await fixture("multiple");
+    const p = await ready();
+    const args = { proposalId: p._id, decision, reviewer: "curator" };
+    await t.action(internal.placements.reviewPlacement, args);
+    const before = await proposal();
+    await t.action(internal.placements.reviewPlacement, args);
+    await propose(2, NOW + 2 * DAY);
+    expect(await proposal()).toEqual(before);
+    expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(decision === "approve" ? 2 : 1);
+    await expect(
+      t.action(internal.placements.reviewPlacement, {
+        ...args,
+        decision: decision === "approve" ? "reject" : "approve",
+      }),
+    ).rejects.toMatchObject({ data: { code: "proposal_already_reviewed" } });
+  },
+);
 
 it.each(["unique", "multiple"] as const)(
   "review retries and later evidence cannot reopen an approval reverted with its evidence device (%s work)",
