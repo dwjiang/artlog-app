@@ -1262,6 +1262,81 @@ describe("a guide that is still downloading", () => {
     controller.dispose();
   });
 
+  async function runDry(rendered: Awaited<ReturnType<ListeningDependencies["render"]>>) {
+    const session = setup();
+    session.deps.render.mockResolvedValue(rendered);
+    await session.controller.play(track("a"));
+    const player = session.players.at(-1)!;
+    player.emit();
+    await Promise.resolve();
+    player.emit({ currentTime: 9, playing: true });
+    player.currentStatus = { ...player.currentStatus, ...dry };
+    await jest.advanceTimersByTimeAsync(1000);
+    player.play.mockClear();
+    return { ...session, player };
+  }
+
+  it.each([
+    ["arriving", () => arrivingAudio().guide],
+    ["live", () => liveAudio],
+  ])("gives a phone that slept in the silence 15 seconds to reconnect (%s)", async (_source, rendered) => {
+    const { controller, deps, player } = await runDry(rendered());
+    await jest.advanceTimersByTimeAsync(5000);
+    jest.setSystemTime(Date.now() + 10 * 60_000); // Asleep, the clock moves on while no timer runs.
+    await jest.advanceTimersByTimeAsync(14_000);
+    expect(controller.snapshot().phase).toBe("ready");
+    expect(player.play).not.toHaveBeenCalled();
+    expect(deps.render).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(controller.snapshot().phase).toBe("error");
+    controller.dispose();
+  });
+
+  it.each([
+    ["arriving", () => arrivingAudio().guide],
+    ["live", () => liveAudio],
+  ])("offers Pause in the silence, since the sound goes on by itself (%s)", async (_source, rendered) => {
+    const { controller, player } = await runDry(rendered());
+    expect(controller.snapshot().playing).toBe(true);
+    controller.toggle();
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(controller.snapshot().playing).toBe(false);
+    controller.toggle();
+    expect(player.play).toHaveBeenCalledTimes(1);
+    controller.dispose();
+  });
+
+  it.each([
+    [
+      "a player stuck with audio at hand",
+      undefined,
+      [expect.objectContaining({ watchdog: "stall", source: "arriving" })],
+    ],
+    ["no stall for a failed download, which reports itself", new Error("Narration download failed with HTTP 403"), []],
+  ])("reports %s", async (_case, failure, reports) => {
+    const { guide, arriving } = arrivingAudio();
+    arriving.failure = failure;
+    const { controller } = await runDry(guide);
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(controller.snapshot().phase).toBe("error");
+    expect(jest.mocked(reportError).mock.calls.map(([, , options]) => options?.data)).toEqual(reports);
+    controller.dispose();
+  });
+
+  it.each([
+    ["keeps the file saved from a guide that came whole", 100, 0],
+    ["drops what had come of an unfinished one", 200, 1],
+  ])("when the player fails, %s", async (_case, length, dropped) => {
+    const { guide, arriving } = arrivingAudio();
+    arriving.length = length;
+    arriving.add(new Uint8Array(100));
+    const { controller, deps, player } = await runDry(guide);
+    player.emit({ error: "The operation could not be completed." });
+    expect(controller.snapshot().phase).toBe("error");
+    expect(deps.invalidate).toHaveBeenCalledTimes(dropped);
+    controller.dispose();
+  });
+
   it("does not offer Retry while the listener has it paused without a connection", async () => {
     const { controller, deps, players } = setup();
     deps.render.mockResolvedValue(arrivingAudio().guide);

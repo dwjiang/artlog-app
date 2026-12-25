@@ -461,7 +461,9 @@ describe("hearing a finished guide while it downloads", () => {
         { highWaterMark: 0 },
       );
       const headers = new Headers({ "content-length": String(audio.length - start) });
-      return { ok: true, status: start > 0 ? 206 : 200, headers, body };
+      if (start === 0) return { ok: true, status: 200, headers, body };
+      headers.set("content-range", `bytes ${start}-${audio.length - 1}/${audio.length}`);
+      return { ok: true, status: 206, headers, body };
     };
   }
   const uri = "file:///cache/narration/render-1.mp3";
@@ -553,6 +555,103 @@ describe("hearing a finished guide while it downloads", () => {
     expect(mockFiles.get(uri)).toEqual(audio);
   });
 
+  it.each([
+    ["answers the wrong part of the file", { "content-range": `bytes 5-${audio.length - 1}/${audio.length}` }],
+    ["does not say which part it sent", {}],
+  ])("asks for the whole file again when the server %s", async (_case, headers) => {
+    mockFetch.mockImplementationOnce(link(8, { stopAt: 20 * SECOND }));
+    mockFetch.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 206,
+      headers: new Headers(headers),
+      body: body(audio.subarray(5)),
+    }));
+    mockFetch.mockImplementation(link(8));
+    const heard = listen(createNarrationRenderer(async () => generated));
+    await wait(2);
+    heard.guide!.arriving!.open();
+    await wait(20);
+    expect(mockFetch.mock.calls.map(([, request]) => from(request))).toEqual([0, 20 * SECOND, 0]);
+    expect(mockStreams[0].bytes).toEqual([...audio]);
+    expect(mockFiles.get(uri)).toEqual(audio);
+  });
+
+  it("does not take a drop for the end when more has come than the server declared", async () => {
+    mockFetch.mockImplementationOnce(async (address: string, request: Request) => ({
+      ...(await link(8, { stopAt: 30 * SECOND })(address, request)),
+      headers: new Headers({ "content-length": String(20 * SECOND) }),
+    }));
+    mockFetch.mockImplementation(link(8));
+    listen(createNarrationRenderer(async () => generated));
+    await wait(20);
+    expect(mockFiles.get(uri)).toEqual(audio);
+  });
+
+  it("starts another guide from its beginning, not from what came of the last one", async () => {
+    mockFetch.mockImplementation(link(8));
+    const generate = jest.fn(async () => ({ ...generated, renderId: "render-2" })).mockResolvedValueOnce(generated);
+    const renderer = createNarrationRenderer(generate);
+    listen(renderer);
+    await wait(2);
+    renderer.cancel();
+    listen(renderer);
+    await wait(10);
+    expect(mockFetch.mock.calls.map(([, request]) => from(request))).toEqual([0, 0]);
+    expect(mockFiles.get("file:///cache/narration/render-2.mp3")).toEqual(audio);
+  });
+
+  // The phone has a connection as far as it knows, but no request gets an answer.
+  const unanswered = (_uri: string, { signal }: Request) =>
+    new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("The operation was aborted.")));
+    });
+
+  it("gives a weak signal longer to answer after each miss", async () => {
+    mockFetch.mockImplementationOnce(link(8, { stopAt: 20 * SECOND }));
+    const asked: number[] = [];
+    mockFetch.mockImplementation((address: string, request: Request) => {
+      asked.push(Date.now());
+      return unanswered(address, request);
+    });
+    listen(createNarrationRenderer(async () => generated));
+    await wait(150);
+    // Each attempt's patience and the pause after it.
+    const gaps = asked.slice(1).map((at, index) => (at - asked[index]) / 1000);
+    expect(gaps.slice(0, 4)).toEqual([10 + 2, 20 + 4, 30 + 4, 30 + 4]);
+  });
+
+  it("reconnects after the phone slept through a gap in the signal, without asking for the guide again", async () => {
+    mockFetch.mockImplementationOnce(link(8, { stopAt: 20 * SECOND }));
+    mockFetch.mockImplementationOnce(unanswered);
+    mockFetch.mockImplementation(link(8));
+    const generate = jest.fn(async () => generated);
+    listen(createNarrationRenderer(generate));
+    await wait(5);
+    jest.setSystemTime(Date.now() + 5 * 60_000); // Asleep, the clock moves on while no timer runs.
+    await wait(30);
+    expect(mockFiles.get(uri)).toEqual(audio);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "the server refused the rest",
+      async () => ({ ok: false, status: 403 }),
+      ["Narration download failed with HTTP 403"],
+    ],
+    ["the signal was lost", async () => Promise.reject(lost()), []],
+    ["nothing answered", unanswered, []],
+  ])("reports a refusal but not a lost signal when a play ends early because %s", async (_case, answer, reports) => {
+    mockFetch.mockImplementationOnce(link(8, { stopAt: 20 * SECOND }));
+    mockFetch.mockImplementation(answer);
+    const renderer = createNarrationRenderer(async () => generated);
+    listen(renderer);
+    await wait(35);
+    renderer.cancel();
+    await wait(300);
+    expect(jest.mocked(reportError).mock.calls.map(([error]) => (error as Error).message)).toEqual(reports);
+  });
+
   it("fails at once when the connection is lost before there is sound, and Retry asks only for the rest", async () => {
     mockFetch.mockImplementationOnce(link(8, { stopAt: 4 * SECOND }));
     const renderer = createNarrationRenderer(async () => generated);
@@ -629,6 +728,37 @@ describe("hearing a finished guide while it downloads", () => {
     expect(lookUp).not.toHaveBeenCalled();
     await wait(25);
     renderer.prepare(other);
+    expect(lookUp).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "the one being heard was stopped",
+      async (renderer: ReturnType<typeof createRenderer>) => {
+        listen(renderer);
+        await wait(2);
+        renderer.cancel();
+      },
+    ],
+    [
+      "a readied one lost its connection and its turn came offline",
+      async (renderer: ReturnType<typeof createRenderer>) => {
+        renderer.prepare(track);
+        await wait(5);
+        jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: false, isInternetReachable: false });
+        const turn = listen(renderer);
+        await wait(1);
+        expect(turn.error).toBeInstanceOf(OfflineError);
+      },
+    ],
+  ])("still readies the guide up next after %s", async (_case, happen) => {
+    mockFetch.mockImplementationOnce(link(8, { stopAt: 12 * SECOND })).mockRejectedValue(lost());
+    const lookUp = jest.fn(async () => generated);
+    const renderer = createNarrationRenderer(async () => generated, lookUp);
+    await happen(renderer);
+    await wait(5);
+    lookUp.mockClear();
+    renderer.prepare({ work: { ...track.work, artworkId: "other" as never } });
     expect(lookUp).toHaveBeenCalledTimes(1);
   });
 

@@ -5,7 +5,7 @@ import { fetch } from "expo/fetch";
 
 import { removeFileIfExists } from "@/lib/files/remove-file";
 import { isJudgesDemo } from "@/lib/judges-demo";
-import { OfflineError } from "@/lib/network-error";
+import { isNetworkError, OfflineError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { GUIDE_SECTIONS, validateGuide } from "@/shared/audio/guide";
@@ -171,19 +171,24 @@ async function download(uri: string, guide: ArrivingGuide, cancel: AbortSignal, 
     watch();
   };
   try {
-    const response = await fetch(uri, {
-      signal: transfer.signal,
-      headers: guide.received > 0 ? { Range: `bytes=${guide.received}-` } : undefined,
-    });
+    const ask = (start: number) =>
+      fetch(uri, { signal: transfer.signal, headers: start > 0 ? { Range: `bytes=${start}-` } : undefined });
+    let response = await ask(guide.received);
+    const range = response.status === 206 ? response.headers?.get("content-range") : undefined;
+    const resumed = range?.startsWith(`bytes ${guide.received}-`) === true;
+    // A part from anywhere else would leave a hole in the guide, so the whole file is asked for instead.
+    if (response.status === 206 && !resumed) {
+      response.body?.cancel().catch(() => {});
+      response = await ask(0);
+    }
     const reader = response.ok ? response.body?.getReader() : undefined;
     if (!reader) throw new Error(`Narration download failed with HTTP ${response.status}`);
-    const resumed = response.status === 206;
     // A response without a declared length still downloads, but plays only once it is saved.
     const declared = Number(response.headers?.get("content-length"));
     if (!resumed && Number.isFinite(declared) && declared > 0) guide.length = declared;
     // A server that ignores the range sends the file from its start again.
     let repeated = resumed ? 0 : guide.received;
-    guide.connected();
+    guide.failure = undefined;
     for (;;) {
       progressed();
       const { done, value } = await reader.read();
@@ -216,19 +221,29 @@ async function download(uri: string, guide: ArrivingGuide, cancel: AbortSignal, 
 // stopped, so a gap in the signal goes unheard if the audio already here outlasts it.
 async function downloadAll(uri: string, guide: ArrivingGuide, cancel: AbortSignal, due?: AbortSignal) {
   let misses = 0;
-  let progressedAt = Date.now();
+  let waited = 0;
   for (;;) {
     const before = guide.received;
+    const startedAt = Date.now();
     try {
       return await download(uri, guide, cancel, misses, due);
     } catch (error) {
-      if (guide.received > before) {
+      if (cancel.aborted) throw error;
+      guide.failure = error;
+      const took = Date.now() - startedAt;
+      // An attempt waits for the reply and then for bytes. One that took longer slept, as iOS makes the app do once
+      // the sound has run out, and after that the connection gets its full time again.
+      const slept = took > 2 * DOWNLOAD_IDLE_MS + 5_000;
+      if (guide.received > before || slept) {
         misses = 0;
-        progressedAt = Date.now();
+        waited = 0;
+      } else {
+        waited += took;
       }
-      if (cancel.aborted || !guide.heard || Date.now() - progressedAt >= DOWNLOAD_LIMIT_MS) throw error;
+      if (!guide.heard || waited >= DOWNLOAD_LIMIT_MS) throw error;
     }
     const pause = RECONNECT_MS * Math.min(2 ** misses++, 4);
+    waited += pause;
     await new Promise((resolve) => setTimeout(resolve, pause));
   }
 }
@@ -286,10 +301,14 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       } catch (error) {
         // Nobody is waiting for a guide that is up next or already playing, so its failure is reported here.
         const stage = arriving.heard ? "downloading" : due ? "ahead" : undefined;
-        if (stage && !cancel.aborted) reportPreparationError(error, artworkId, stage);
+        // A play that ends first, as after 15 s of silence, cancels the download. What kept the rest from coming is
+        // still reported if the server refused it, but not if the signal was lost.
+        const kept = isNetworkError(arriving.failure) ? undefined : arriving.failure;
+        const failure = cancel.aborted ? kept : error;
+        if (stage && failure) reportPreparationError(failure, artworkId, stage);
         throw error;
       } finally {
-        arriving.heard = false;
+        arriving.end();
       }
     };
     return { guide, saved: save(), arriving };

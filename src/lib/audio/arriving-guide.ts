@@ -17,6 +17,9 @@ export class ArrivingGuide {
   length?: number;
   /** Someone started listening while this was still arriving. */
   heard = false;
+  /** Why the last attempt to continue the download failed; unset while one is connected. */
+  failure?: unknown;
+  private ended = false;
   private chunks: Uint8Array[] = [];
   private measured?: { since: number; received: number };
   private waiting?: { from: ListeningFrom; start: () => void };
@@ -37,14 +40,17 @@ export class ArrivingGuide {
     return this.length !== undefined && this.received >= this.length;
   }
 
-  /** A new connection says nothing about the speed of the last one. */
-  connected() {
-    this.measured = undefined;
+  /** Nothing more will come, so nobody can start listening ahead of the rest. */
+  end() {
+    this.ended = true;
+    this.heard = false;
   }
 
   add(bytes: Uint8Array) {
     this.chunks.push(bytes);
     this.received += bytes.byteLength;
+    // More bytes than declared, as from a compressed reply, leave the size unknown rather than reached.
+    if (this.length !== undefined && this.received > this.length) this.length = undefined;
     this.stream?.append(bytes);
     this.measured ??= { since: Date.now(), received: this.received };
     this.startIfReady();
@@ -78,7 +84,7 @@ export class ArrivingGuide {
   }
 
   private startIfReady() {
-    if (!this.waiting || this.length === undefined) return;
+    if (!this.waiting || this.ended || this.length === undefined) return;
     const { from, start } = this.waiting;
     const played = from.position * SPEECH_BYTES_PER_SECOND;
     const pace = from.rate * SPEECH_BYTES_PER_SECOND;

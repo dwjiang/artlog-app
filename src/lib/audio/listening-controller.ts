@@ -28,6 +28,7 @@ function preparationError(error: unknown) {
 // A guide that finishes preparing this long after the tap, such as one requested just before the connection
 // dropped, waits for the listener instead of starting on its own.
 const LATE_RENDER_MS = 2 * 60_000;
+const LATE_CHECK_MS = 5_000;
 // Time to download the next guide, about 1 MB, over slow museum cellular; one still arriving when needed is waited for.
 const PREPARE_NEXT_SECONDS = 40;
 
@@ -80,6 +81,9 @@ export function canSeekTo(state: Pick<ListeningState, "phase" | "duration" | "av
     && position < (state.duration || state.availableDuration)
   );
 }
+
+// Sound that ran dry goes on by itself once more arrives, so until then the button still offers Pause.
+const wantsToPlay = (status: Playback) => status.playing || status.timeControlStatus === "waitingToPlayAtSpecifiedRate";
 
 type Progress = Record<string, { position: number; duration: number; text: string; script: string; renderId?: string }>;
 export type ListeningDependencies = {
@@ -208,7 +212,13 @@ export class ListeningController {
     let position = player.currentStatus.currentTime;
     let received = arriving?.received;
     let progressedAt = Date.now();
+    let checkedAt = progressedAt;
     this.progressWatch = setInterval(() => {
+      // iOS puts the app to sleep once the sound has run out. The time asleep is no sign of a failure, so a check
+      // that comes late starts the count again and leaves a reopened app time to reconnect.
+      const now = Date.now();
+      if (now - checkedAt > LATE_CHECK_MS) progressedAt = now;
+      checkedAt = now;
       // AVPlayer can stop sending events while an HLS playlist returns 404. Read native state
       // so a lock-screen pause or background playback with delayed JS events is not a failure.
       const status = player.currentStatus;
@@ -219,13 +229,16 @@ export class ListeningController {
       if (status.timeControlStatus === "paused" || status.didJustFinish || moved) {
         position = status.currentTime;
         received = arriving?.received;
-        progressedAt = Date.now();
-      } else if (Date.now() - progressedAt >= 15_000) {
+        progressedAt = now;
+      } else if (now - progressedAt >= 15_000) {
         this.update({ position: status.currentTime, duration: status.duration || this.state.duration });
         this.remember();
         this.fail("Audio stopped responding.");
+        // Sound that ran dry because the download failed is the download's to report.
+        if (arriving?.failure) return;
         void reportWhenOnline("Narration playback stalled", "narration.playback", {
           watchdog: "stall",
+          source: arriving ? "arriving" : "live",
           ...playbackDiagnostics(status),
         });
       }
@@ -317,7 +330,8 @@ export class ListeningController {
       const onStatus = (status: Playback) => {
         if (generation !== this.generation) return;
         if (status.playbackState === "failed" || status.playbackState === "error" || status.error) {
-          if (local) {
+          // Until Retry plays it, the file saved from an arriving guide has not been to blame for anything.
+          if (local && !rendered.arriving?.complete) {
             try {
               this.dependencies.invalidate?.(rendered.renderId);
             } catch (error) {
@@ -377,12 +391,13 @@ export class ListeningController {
           player.setPlaybackRate(expectedRate);
         }
         const duration = status.duration || this.state.duration;
+        const playing = wantsToPlay(status);
         if (
           status.currentTime !== this.state.position
           || duration !== this.state.duration
-          || status.playing !== this.state.playing
+          || playing !== this.state.playing
         ) {
-          this.update({ position: status.currentTime, duration, playing: status.playing });
+          this.update({ position: status.currentTime, duration, playing });
         }
         this.remember();
         if (status.playing && duration > 0 && duration - status.currentTime < PREPARE_NEXT_SECONDS) {
@@ -446,7 +461,7 @@ export class ListeningController {
     const { player } = this;
     if (this.state.phase !== "ready" || !player) return;
     const status = player.currentStatus;
-    if (status.playing || status.timeControlStatus === "waitingToPlayAtSpecifiedRate") {
+    if (wantsToPlay(status)) {
       this.desiredPlaying = false;
       player.pause();
     } else if (reachedEnd(this.state)) {
