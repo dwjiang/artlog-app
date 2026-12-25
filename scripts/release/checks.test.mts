@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
+  backendPaths,
   deployedBackendSha,
   migrationProblems,
   parseEnvList,
@@ -80,6 +82,14 @@ await test("names release tags by build number and reads the version back from t
   });
   assert.throws(() => parseRelease("ios-build-32", releaseTagMessage("1.0.4", "31")), /does not name a build/);
   assert.throws(() => parseRelease("ios-build-31", "1.0.4"), /does not name a build/);
+});
+
+await test("waits for the deploy of every backend change that starts one", async () => {
+  const workflow = await readFile(new URL("../../.github/workflows/convex-deploy.yml", import.meta.url), "utf8");
+  const deployPaths = [...workflow.matchAll(/^ {6}- "(.+?)(?:\/\*\*)?"$/gm)].map((match) => match[1]);
+  // These start a deploy but are not part of the backend it ships.
+  const tooling = ["scripts/convex-api", "scripts/release/checks.mts", ".github/workflows/convex-deploy.yml"];
+  assert.deepEqual(new Set(deployPaths), new Set([...backendPaths, ...tooling]));
 });
 
 await test("uses the deployed backend even when migration polling fails and a revert is queued", () => {

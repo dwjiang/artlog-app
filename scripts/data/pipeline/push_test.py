@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from pipeline.convex_writer import UploadError
 from pipeline.features import file_hash, read_jsonl, write_jsonl
 from pipeline.model_version import EMBEDDING_DIM
 from pipeline.push import (
@@ -302,6 +303,30 @@ def test_existing_rows_are_accounted_for_before_mutations(merged_corpus):
     assert report["expected"] == writer.query("ingest:counts")
 
 
+def test_app_activity_during_an_import_passes_its_audit_but_a_lost_row_does_not(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    original = writer.action
+
+    def action(name, args):
+        if name == "ingest:upsertVectors":
+            writer.museums.add("museum:confirmed-in-the-app")
+            writer.stored["artworks"].add("artwork contributed in the app")
+        return original(name, args)
+
+    writer.action = action
+    for _ in ("import", "resume"):
+        report = push(directory, writer)
+        assert not report["countsMatch"]
+        assert report["missingRows"] == {}
+
+    writer.stored["placements"].pop()
+    with pytest.raises(RuntimeError, match="Import audit failed"):
+        push(directory, writer)
+    report = json.loads((directory / "push.report.json").read_text())
+    assert report["missingRows"] == {"placements": 1}
+
+
 def test_changed_inputs_or_destination_cannot_reuse_checkpoint(merged_corpus):
     directory = merged_corpus()
     writer = Writer()
@@ -337,14 +362,17 @@ def test_rights_gate_runs_before_any_write(merged_corpus):
         Corpus(directory)
 
 
-def test_size_error_halves_persisted_batch_and_stops(merged_corpus):
+@pytest.mark.parametrize(
+    "error", [RuntimeError("BadJsonBody: length limit exceeded"), UploadError(413)]
+)
+def test_size_error_halves_persisted_batch_and_stops(merged_corpus, error):
     directory = merged_corpus()
     writer = Writer()
     original = writer.action
 
     def action(name, args):
         if name == "ingest:upsertVectors":
-            raise RuntimeError("BadJsonBody: length limit exceeded")
+            raise error
         return original(name, args)
 
     writer.action = action

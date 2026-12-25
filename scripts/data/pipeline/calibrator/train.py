@@ -279,7 +279,7 @@ def train(rows: list[dict], *, seed: int = 20260911) -> TrainingResult:
     auc = float(roc_auc_score(y[held_ids], probabilities))
     errors = []
     if auc < 0.9:
-        errors.append(f"STOP: held-out AUC {auc:.6f} < 0.9; do not ship v2")
+        errors.append(f"STOP: held-out AUC {auc:.6f} < 0.9; do not ship {VERSION}")
     if confident is None:
         errors.append("No confident threshold reaches precision >= 0.99 with nonzero support")
     if soft is None:

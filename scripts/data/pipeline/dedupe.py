@@ -14,7 +14,7 @@ import numpy as np
 from .config import get_settings, setup_logging
 from .download import iter_tasks, task_fingerprint
 from .features import Features, file_hash, read_jsonl, write_jsonl
-from .rights import merge_rights
+from .rights import RightsStatus, merge_rights
 from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
@@ -123,6 +123,22 @@ def find_merges(
     return mapping, audit
 
 
+def admit_thumbnails(
+    objects: dict[str, dict], mapping: dict[str, str], rights: dict[str, RightsStatus]
+) -> None:
+    """Keeps only thumbnails of public-domain artworks and gives each survivor the first one in its merge group."""
+    thumbnails = {}
+    for row in sorted(objects.values(), key=lambda row: priority(row["key"])):
+        if rights[row["artworkKey"]] != "public_domain":
+            row.pop("thumbnailUrl", None)
+        elif row.get("thumbnailUrl"):
+            thumbnails.setdefault(mapping[row["key"]], row["thumbnailUrl"])
+    for key, thumbnail in thumbnails.items():
+        # An imported survivor is never rewritten, and a new one can have narrower rights than its alias.
+        if key in objects and rights[objects[key]["artworkKey"]] == "public_domain":
+            objects[key]["thumbnailUrl"] = thumbnail
+
+
 def merge_display_metadata(artworks: list[dict], objects: list[dict], mapping: dict[str, str]):
     works = {row["key"]: dict(row) for row in artworks}
     merged = {row["key"]: dict(row) for row in objects}
@@ -152,14 +168,7 @@ def merge_display_metadata(artworks: list[dict], objects: list[dict], mapping: d
         for key in component:
             works[key]["rightsStatus"] = rights
 
-    thumbnails = {}
-    for row in sorted(merged.values(), key=lambda row: priority(row["key"])):
-        if works[row["artworkKey"]]["rightsStatus"] != "public_domain":
-            row.pop("thumbnailUrl", None)
-        elif row.get("thumbnailUrl"):
-            thumbnails.setdefault(mapping[row["key"]], row["thumbnailUrl"])
-    for key, thumbnail in thumbnails.items():
-        merged[key]["thumbnailUrl"] = thumbnail
+    admit_thumbnails(merged, mapping, {key: row["rightsStatus"] for key, row in works.items()})
     return list(works.values()), sorted(
         merged.values(), key=lambda row: ("mergedIntoKey" in row, priority(row["key"]))
     )
@@ -389,20 +398,18 @@ def run_delta(
         for row in artworks
         if row["key"] not in base_works
     ]
-    merged_objects = [dict(row) for row in owner_corrections]
-    for row in sorted(objects, key=lambda row: priority(row["key"])):
-        row = dict(row)
+    additions = {row["key"]: dict(row) for row in objects}
+    for key, row in additions.items():
         row.pop("aliasOf", None)
-        # An imported artwork keeps its row, so its rights are the ones a thumbnail answers to.
-        key = row["artworkKey"]
-        if (base_works[key] if key in base_works else {"rightsStatus": rights[key]})[
-            "rightsStatus"
-        ] != "public_domain":
-            row.pop("thumbnailUrl", None)
-        if mapping[row["key"]] != row["key"]:
-            row["mergedIntoKey"] = mapping[row["key"]]
-        merged_objects.append(row)
-    merged_objects.sort(key=lambda row: ("mergedIntoKey" in row, priority(row["key"])))
+        if mapping[key] != key:
+            row["mergedIntoKey"] = mapping[key]
+    # An imported artwork keeps its row, so its rights are the ones a thumbnail answers to.
+    imported_rights = {key: row["rightsStatus"] for key, row in base_works.items()}
+    admit_thumbnails(additions, mapping, rights | imported_rights)
+    merged_objects = sorted(
+        [*owner_corrections, *additions.values()],
+        key=lambda row: ("mergedIntoKey" in row, priority(row["key"])),
+    )
 
     merged_placements = {}
     for row in sorted(

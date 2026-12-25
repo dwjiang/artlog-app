@@ -101,12 +101,15 @@ def is_transient(error: BaseException) -> bool:
 
 
 def is_size_rejection(error: BaseException) -> bool:
-    return any(
-        message in str(error).lower()
-        for message in (
+    if isinstance(error, UploadError):
+        return error.status == 413
+    message = str(error).lower()
+    # The Convex client puts the HTTP status first; other digits can be a host name or request ID.
+    return message.startswith("413 ") or any(
+        rejection in message
+        for rejection in (
             "request body too large",
             "request entity too large",
-            "413",
             "arguments too large",
             "argument size",
             "too many bytes written",

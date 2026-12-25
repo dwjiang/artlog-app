@@ -42,8 +42,9 @@ Preflight counts must remain unchanged until writes begin. Ordered commits
 advance resumable offsets; file reservation/completion batches contain at most
 100 rows. Matching archives are reused after validating hashes.
 
-A successful run requires matching counts, zero thumbnail-rights violations,
-deterministic source/stage readback, and a ready Pinecone sync queue.
+A successful run requires empty `missingRows`, zero thumbnail-rights violations,
+deterministic source/stage readback, and a ready Pinecone sync queue. App activity
+during the import may leave `countsMatch` false.
 `--verify-fraction 1` verifies every imported row; the default 2% sample does not.
 Sampled verification cannot establish camera accuracy or device attestation.
 Use authenticated recognition checks for known references, missing geometry,

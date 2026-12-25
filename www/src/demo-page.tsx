@@ -7,6 +7,7 @@ import { API } from "./api.ts";
 import { PaintingPicker } from "./painting-picker.tsx";
 import { usePhoneNarration } from "./phone-narration.ts";
 import { PhotoUpload } from "./photo-upload.tsx";
+import { responseError } from "./response-error.ts";
 import { stopSession } from "./stop-session.ts";
 
 const APP_STORE_URL = "https://apps.apple.com/app/id6815466893";
@@ -62,9 +63,8 @@ export function DemoPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
       });
-      const body = (await res.json()) as Session & { message?: string };
-      if (!res.ok) throw new Error(body.message ?? "The demo phone could not start.");
-      setPhase({ kind: "live", session: body });
+      if (!res.ok) throw await responseError(res, "The demo phone could not start.");
+      setPhase({ kind: "live", session: (await res.json()) as Session });
     } catch (error) {
       setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
