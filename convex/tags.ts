@@ -49,7 +49,7 @@ export const search = query({
     if (!start) return [];
     const stats = await ctx.db
       .query("tagStats")
-      .withIndex("by_tag", (q) => q.gte("tag", start).lt("tag", `${start}￿`))
+      .withIndex("by_tag", (q) => q.gte("tag", start).lt("tag", `${start}\u{10FFFF}`))
       .take(PREFIX_SCAN);
     return stats
       .map((row) => ({ tag: row.tag, count: row.publicCount }))
