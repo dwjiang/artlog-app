@@ -4,6 +4,7 @@ import type { SavedWork } from "@/db/schema";
 import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
 
 import { AddSavedWorks } from "./add-saved-works";
+import * as thumbnail from "./artwork-thumbnail";
 
 const mockQuery = jest.fn();
 jest.mock("convex/react", () => ({ useConvex: () => ({ query: mockQuery }) }));
@@ -88,4 +89,12 @@ it("drops a lookup that finishes after the journal identity changed, and lets Ad
   expect(mockEnqueue).not.toHaveBeenCalled();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
+it("draws no work again when the player around it re-renders", async () => {
+  const thumbnails = jest.spyOn(thumbnail, "ArtworkThumbnail");
+  await render(<AddSavedWorks />);
+  expect(thumbnails).toHaveBeenCalledTimes(2);
+  await screen.rerender(<AddSavedWorks />);
+  expect(thumbnails).toHaveBeenCalledTimes(2);
 });

@@ -1,6 +1,6 @@
 import { useConvex } from "convex/react";
 import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -21,7 +21,8 @@ import { ArtworkThumbnail } from "./artwork-thumbnail";
 const NARRATION_LOOKUP_TIMEOUT_MS = 15_000;
 type AddRequest = { status: "idle" } | { status: "pending"; localId: string } | { status: "error"; message: string };
 
-export function AddSavedWorks() {
+// The player around this list re-renders with every playback position, and a render here draws every saved work.
+export const AddSavedWorks = memo(function AddSavedWorks() {
   const owner = useLocalOwner();
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
   const works = data.filter((work) => work.owner === owner && !work.deletedAt);
@@ -126,4 +127,4 @@ export function AddSavedWorks() {
       })}
     </ScrollView>
   );
-}
+});
