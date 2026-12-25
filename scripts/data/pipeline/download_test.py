@@ -480,6 +480,49 @@ def test_temporary_failures_leave_the_shard_incomplete_and_retry_on_resume(tmp_p
     assert ShardState(tmp_path / "downloads", 0).complete
 
 
+def after_the_met(server: Server, monkeypatch):
+    """Holds every Commons request until the Met's queue has ended and its client is closed."""
+    met_ended = threading.Event()
+    close = PoliteClient.close
+
+    def close_and_signal(client):
+        close(client)
+        met_ended.set()
+
+    def handler(request):
+        if request.url.host != "images.metmuseum.org":
+            assert met_ended.wait(5)
+        return server(request)
+
+    monkeypatch.setattr(PoliteClient, "close", close_and_signal)
+    return handler
+
+
+def test_a_refused_image_does_not_stop_the_other_sources(tmp_path, monkeypatch):
+    server = Server()
+    tasks = tasks_for(server, 6)
+    server.deny.add(media_path(tasks[1]))
+
+    with pytest.raises(download_module.DownloadIncomplete, match="met: 1 retryable downloads"):
+        run(after_the_met(server, monkeypatch), tasks, tmp_path)
+
+    state = ShardState(tmp_path / "downloads", 0)
+    assert not state.complete
+    assert state.data["sources"]["wikidata"]["complete"] is True
+    on_disk = {path.name for path in (tmp_path / "images" / "shard-0").glob("*.jpg")}
+    assert on_disk == {image_filename(task.key) for task in tasks if task != tasks[1]}
+
+
+def test_a_blocked_source_is_reported_over_another_sources_refused_image(tmp_path, monkeypatch):
+    server = Server()
+    tasks = tasks_for(server, 50)
+    server.deny.add(media_path(tasks[1]))
+    server.deny.update(media_path(task) for task in tasks if task.source == "wikidata")
+
+    with pytest.raises(SourceBlocked, match="wikidata: 20 consecutive HTTP 403"):
+        run(after_the_met(server, monkeypatch), tasks, tmp_path)
+
+
 @pytest.mark.parametrize("phase", ["api", "media"])
 def test_commons_disconnects_recover_without_interrupting_the_shard(tmp_path, phase):
     server = Server()

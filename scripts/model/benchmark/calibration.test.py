@@ -111,7 +111,7 @@ def test_permanent_client_errors_are_not_retried(network, status):
     assert calls == [0]
 
 
-def test_prepare_uses_shared_calibration_images_and_rejects_changed_cached_bytes(
+def test_prepare_uses_shared_calibration_images_and_replaces_changed_cached_bytes(
     tmp_path, monkeypatch
 ):
     artifacts = tmp_path / "artifacts"
@@ -144,3 +144,6 @@ def test_prepare_uses_shared_calibration_images_and_rejects_changed_cached_bytes
     calibration.image_path(urls[1]).write_bytes(b"changed cached bytes")
     with pytest.raises(ValueError, match="Image hash mismatch"):
         calibration.prepare(512)
+    calibration.prepare(512)
+    assert downloader.get.call_count == 3
+    assert calibration.image_path(urls[1]).read_bytes() == data

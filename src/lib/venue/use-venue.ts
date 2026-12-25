@@ -40,7 +40,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { getPoiSearch } from "../../../modules/poi-search/src";
 import { refreshVenueTableInBackground } from "./refresh";
-import { CHOOSE_RADIUS_M, pickVenue, type VenueRow } from "./resolve";
+import { CHOOSE_RADIUS_M, pickVenue, type VenueResolution, type VenueRow } from "./resolve";
 import {
   applyVenueMetadata,
   filterExcludedPlaces,
@@ -51,10 +51,12 @@ import {
 } from "./venue-db";
 import {
   endedToday,
+  FIX_RENEW_AGE_MS,
   initialVenueState,
   isVisitToday,
   needsFix,
   planSaveVisit,
+  renewalDue,
   venueContext,
   venueReducer,
   visitReady,
@@ -110,6 +112,11 @@ export type VenueController = {
    * where the phone is for a tap on My location.
    */
   resolve: () => Promise<Located>;
+  /**
+   * Renews the fix now and before it turns stale until the returned function is called, so a scan need not wait for one.
+   * Never asks for access and says nothing when it fails: the next scan then locates the phone itself.
+   */
+  keepLocated: () => () => void;
   /** The context a scan carries: a fresh resolution when it is quick, else the last known one, with the open visit when the phone is at its museum. */
   resolveForScan: (capturedAt: number) => Promise<VenueContext>;
   /**
@@ -275,6 +282,9 @@ export function createVenueController(): VenueController {
   let state: VenueState = initialVenueState;
   const listeners = new Set<() => void>();
   let inFlight: { located: Promise<Located>; forScan: boolean } | undefined;
+  let renewalTriedAt = 0;
+  /** A renewal found another museum and nothing has settled it since, so the next scan or tap locates the phone itself. */
+  let doubted = () => false;
   let localUpdate = Promise.resolve();
   let confirmationId = 0;
   let selectionRevision = 0;
@@ -328,6 +338,15 @@ export function createVenueController(): VenueController {
     );
     return next;
   }
+
+  function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  const stale = () => needsFix(state, Date.now()) || doubted();
 
   function dispatch(event: VenueEvent): void {
     const next = venueReducer(state, event);
@@ -584,6 +603,15 @@ export function createVenueController(): VenueController {
     return updateLocally(() => restoreVisit(ownership));
   }
 
+  async function locatePhone(): Promise<Fix> {
+    const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    return { lat: coords.latitude, lng: coords.longitude, at: Date.now() };
+  }
+
+  async function museumsAt(fix: Fix): Promise<VenueResolution> {
+    return pickVenue(await nearest(await openVenueDb(), fix, CHOOSE_RADIUS_M));
+  }
+
   // A scan is the only resolve that may raise the system location prompt: launch and foreground resolves keep whatever
   // the person chose on the welcome's Access page or in the museum sheet.
   async function runResolve(forScan: boolean): Promise<Located> {
@@ -593,12 +621,12 @@ export function createVenueController(): VenueController {
       reportError(error, "venue.visit.expire");
       console.warn("Could not close the visit from an earlier day", error);
     });
-    const recentFix = (): Located => (state.fix && !needsFix(state, Date.now()) ? { fix: state.fix } : undefined);
+    const recentFix = (): Located => (state.fix && !stale() ? { fix: state.fix } : undefined);
     // Scans keep a manual museum without waiting for GPS; other resolves can refresh Explore's location too.
     if (forScan && state.venue?.manual && isVisitToday(state.venue.manual, Date.now())) {
       return recentFix();
     }
-    if (!needsFix(state, Date.now())) return recentFix();
+    if (!stale()) return recentFix();
     const revision = selectionRevision;
     const wanted = () => revision === selectionRevision;
     dispatch({ type: "locating" });
@@ -615,17 +643,11 @@ export function createVenueController(): VenueController {
         return { failure: "denied" };
       }
       stage = "position";
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
+      const position = await locatePhone();
       if (!wanted()) return recentFix();
-      fix = {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-        at: Date.now(),
-      };
+      fix = position;
       stage = "lookup";
-      const resolution = pickVenue(await nearest(await openVenueDb(), fix, CHOOSE_RADIUS_M));
+      const resolution = await museumsAt(fix);
       if (!wanted()) return recentFix();
       if (__DEV__) {
         console.debug(
@@ -676,13 +698,66 @@ export function createVenueController(): VenueController {
     return startResolve(false);
   }
 
+  async function renewFix(): Promise<void> {
+    const last = state.fix;
+    const revision = selectionRevision;
+    // A museum confirmed or turned down since, a scan's own fix and a phone gone into a pocket have the last word.
+    const wanted = () => revision === selectionRevision && state.venue !== undefined && state.fix === last;
+    try {
+      const permission = await Location.getForegroundPermissionsAsync();
+      if (!permission.granted || !wanted()) return;
+      const fix = await locatePhone();
+      const event: VenueEvent = { type: "resolved", fix, resolution: await museumsAt(fix) };
+      const next = venueReducer(state, event);
+      // One reading can be streets off, so it may only confirm the museum. One that finds none is ignored.
+      if (!wanted() || next.status !== "resolved") return;
+      if (next.venue?.venueId !== state.venue?.venueId) {
+        doubted = wanted;
+        return;
+      }
+      // A request still under way has nothing left to answer, so it is superseded and the next scan must not join it.
+      selectionRevision++;
+      inFlight = undefined;
+      dispatch(event);
+      addBreadcrumb("venue.renewed");
+    } catch {
+      addBreadcrumb("venue.renewal_failed");
+    }
+  }
+
+  function keepLocated(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function check(): void {
+      const now = Date.now();
+      if (renewalDue(state, now) && now - renewalTriedAt >= FIX_RENEW_AGE_MS) {
+        renewalTriedAt = now;
+        void renewFix();
+      }
+      // A renewal that brings nothing is not tried again for as long as a good one would have lasted.
+      const age = now - Math.max(state.fix?.at ?? now, renewalTriedAt);
+      timer = setTimeout(check, age < FIX_RENEW_AGE_MS ? FIX_RENEW_AGE_MS - age : FIX_RENEW_AGE_MS);
+    }
+    check();
+    return () => clearTimeout(timer);
+  }
+
   async function resolveForScan(capturedAt: number): Promise<VenueContext> {
     const ownership = captureOwner();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<void>((settle) => {
       timer = setTimeout(settle, SCAN_FIX_TIMEOUT_MS);
     });
-    await Promise.race([startResolve(true), timeout]).finally(() => clearTimeout(timer));
+    let unsubscribe: (() => void) | undefined;
+    // Whichever fix lands first will do: this scan's own, or that of a renewal with a head start.
+    const landed = new Promise<void>((settle) => {
+      unsubscribe = subscribe(() => {
+        if (!stale()) settle();
+      });
+    });
+    await Promise.race([startResolve(true), landed, timeout]).finally(() => {
+      clearTimeout(timer);
+      unsubscribe?.();
+    });
     await updateLocally(() => refreshOpenVisit(ownership));
     if (!ownership.isCurrent()) throw new Error("Journal owner changed");
     return prepareCaptureVisit(venueContext(state), capturedAt);
@@ -777,16 +852,12 @@ export function createVenueController(): VenueController {
   }
 
   return {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe,
     getState: () => state,
     getContext: () => venueContext(state),
     hydrate,
     resolve,
+    keepLocated,
     resolveForScan,
     confirm,
     dismiss,
@@ -852,6 +923,7 @@ export type VenueView = {
   fix?: Fix;
   failure?: VenueFailure;
   resolve: VenueController["resolve"];
+  keepLocated: VenueController["keepLocated"];
   confirm: VenueController["confirm"];
   dismiss: VenueController["dismiss"];
   declinePrompt: VenueController["declinePrompt"];
@@ -875,6 +947,7 @@ export function useVenue(controller: VenueController = venueController): VenueVi
     fix: snapshot.fix,
     failure: snapshot.error,
     resolve: controller.resolve,
+    keepLocated: controller.keepLocated,
     confirm: controller.confirm,
     dismiss: controller.dismiss,
     declinePrompt: controller.declinePrompt,

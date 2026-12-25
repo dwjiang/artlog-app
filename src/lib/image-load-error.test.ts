@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 
-import { reportImageLoadError } from "./image-load-error";
+import { isImageConnectionError, reportImageLoadError } from "./image-load-error";
 
 let clock = Date.now();
 
@@ -95,4 +95,27 @@ it.each([
   const [, options] = jest.mocked(Sentry.captureException).mock.calls[0];
   expect(options).toMatchObject({ contexts: { operation: { failure_kind: failureKind } } });
   expect(JSON.stringify(options)).not.toMatch(/private|secret|signature|Downloaded|delegate|initialized/);
+});
+
+it.each([
+  "The network connection was lost.",
+  "The request timed out.",
+  "Die Netzwerkverbindung wurde unterbrochen.",
+  "ネットワーク接続が切れました。",
+])("takes %s for a failed connection", (description) => {
+  expect(isImageConnectionError(description)).toBe(true);
+});
+
+it.each([
+  undefined,
+  "",
+  "Download marked as failed because of invalid response status code 404",
+  "Download marked as failed because of invalid response status code 503",
+  "Downloaded image decode failed",
+  "Downloaded image has 0 pixels",
+  "Image data is nil",
+  "Session delegate is nil and invalid",
+  "Task can't be initialized",
+])("does not take %s for a failed connection", (description) => {
+  expect(isImageConnectionError(description)).toBe(false);
 });

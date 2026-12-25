@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 
-import { type Limrun, type Ios } from "@limrun/api";
+import { NotFoundError, type Limrun, type Ios } from "@limrun/api";
 
 import { JUDGES_DEMO_FILES, JUDGES_DEMO_FOLDER, type DemoNarration } from "../../shared/capture/judges-demo.ts";
 import { cachedNarrationPath } from "./narration.ts";
@@ -174,7 +174,11 @@ export function createDemoSessions(
 
   // Only demo phones can be reached from the page.
   async function demoInstance(id: string): Promise<IosInstance> {
-    const instance = await instances.get(id).catch(() => null);
+    const instance = await instances.get(id).catch((error: unknown) => {
+      // Any other failure says nothing about the phone, and the page retries it.
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    });
     if (instance?.metadata.labels?.managed_by !== DEMO_LABEL) {
       throw new DemoError(404, "not_found", "Session not found.");
     }

@@ -82,7 +82,13 @@ def sparql(query: str, *, user_agent: str) -> list[dict]:
                         if delay is not None:
                             _next_request = time.monotonic() + delay
                     response.raise_for_status()
-                    return response.json()["results"]["bindings"]
+                    try:
+                        return response.json()["results"]["bindings"]
+                    except ValueError as error:
+                        # Results are streamed, so a query that runs out of time can end in cut-off JSON.
+                        raise httpx.ReadTimeout(
+                            "Wikidata sent an incomplete response", request=response.request
+                        ) from error
                 finally:
                     _next_request = max(_next_request, time.monotonic() + 1)
     raise AssertionError("Retrying exhausted without a result or exception")

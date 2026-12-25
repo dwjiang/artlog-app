@@ -6,6 +6,7 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from itertools import zip_longest
@@ -307,6 +308,45 @@ def verify_sample(corpus: Corpus, writer: ConvexWriter, fraction: float) -> dict
     return report
 
 
+def count_stored(
+    corpus: Corpus, writer: ConvexWriter, stage: str, start: int = 0
+) -> Iterator[tuple[int, int]]:
+    """Yields each batch's size and how many of its rows the deployment holds, in row order."""
+    rows = corpus.rows[stage]
+    with ThreadPoolExecutor(max_workers=PREFLIGHT_WORKERS) as pool:
+        for window in range(start, len(rows), 500 * PREFLIGHT_WORKERS):
+            batches = [
+                rows[offset : offset + 500]
+                for offset in range(window, min(window + 500 * PREFLIGHT_WORKERS, len(rows)), 500)
+            ]
+            futures = [
+                pool.submit(
+                    writer.query,
+                    "ingest:countExisting",
+                    {"table": stage, "rows": [corpus.identity(stage, row) for row in batch]},
+                )
+                for batch in batches
+            ]
+            for batch, future in zip(batches, futures, strict=True):
+                stored = future.result()
+                if (
+                    not isinstance(stored, (int, float))
+                    or not math.isfinite(stored)
+                    or stored != int(stored)
+                    or not 0 <= stored <= len(batch)
+                ):
+                    raise RuntimeError(f"Deployment returned an invalid count of stored {stage}")
+                yield len(batch), int(stored)
+
+
+def missing_rows(corpus: Corpus, writer: ConvexWriter) -> dict[str, int]:
+    missing = {
+        stage: sum(size - stored for size, stored in count_stored(corpus, writer, stage))
+        for stage in STAGES[:-1]
+    }
+    return {stage: count for stage, count in missing.items() if count}
+
+
 def run(
     corpus: Corpus,
     writer: ConvexWriter,
@@ -363,53 +403,23 @@ def run(
                     batch
                 ):
                     raise ValueError(f"Imported {table} these additions point at are missing")
-        with ThreadPoolExecutor(max_workers=PREFLIGHT_WORKERS) as pool:
-            for stage in STAGES[:-1]:
-                rows = corpus.rows[stage]
-                progress = state["preflight"].setdefault(stage, {"offset": 0, "existing": 0})
-                while progress["offset"] < len(rows):
-                    start = progress["offset"]
-                    batches = [
-                        rows[offset : offset + 500]
-                        for offset in range(
-                            start, min(start + 500 * PREFLIGHT_WORKERS, len(rows)), 500
-                        )
-                    ]
-                    futures = [
-                        pool.submit(
-                            writer.query,
-                            "ingest:countExisting",
-                            {
-                                "table": stage,
-                                "rows": [corpus.identity(stage, row) for row in batch],
-                            },
-                        )
-                        for batch in batches
-                    ]
-                    for batch, future in zip(batches, futures, strict=True):
-                        existing = future.result()
-                        if (
-                            not isinstance(existing, (int, float))
-                            or not math.isfinite(existing)
-                            or existing != int(existing)
-                            or not 0 <= existing <= len(batch)
-                        ):
-                            raise RuntimeError("Preflight returned an invalid overlap count")
-                        progress["existing"] += int(existing)
-                        progress["offset"] += len(batch)
-                        write_json(checkpoint, state)
-                    log.info(
-                        "Preflight %s: %d/%d checked, %d existing",
-                        stage,
-                        progress["offset"],
-                        len(rows),
-                        progress["existing"],
-                    )
-                if progress["existing"] > state["baseline"][stage]:
-                    raise RuntimeError("Preflight overlap exceeds baseline count")
-                state["expected"][stage] = (
-                    state["baseline"][stage] + len(rows) - progress["existing"]
+        for stage in STAGES[:-1]:
+            total = len(corpus.rows[stage])
+            progress = state["preflight"].setdefault(stage, {"offset": 0, "existing": 0})
+            for checked, existing in count_stored(corpus, writer, stage, progress["offset"]):
+                progress["existing"] += existing
+                progress["offset"] += checked
+                write_json(checkpoint, state)
+                log.info(
+                    "Preflight %s: %d/%d checked, %d existing",
+                    stage,
+                    progress["offset"],
+                    total,
+                    progress["existing"],
                 )
+            if progress["existing"] > state["baseline"][stage]:
+                raise RuntimeError("Preflight overlap exceeds baseline count")
+            state["expected"][stage] = state["baseline"][stage] + total - progress["existing"]
         if writer.query("ingest:counts") != state["baseline"]:
             raise ValueError(
                 "Preflight baseline changed; review the deployment and use a new checkpoint"
@@ -481,11 +491,22 @@ def run(
         if verification["matches"]:
             state["verification"] = verification
             write_json(checkpoint, state)
+    counts_match = actual == state["expected"]
+    missing = {}
+    if not counts_match:
+        # People using the app change these totals too, so only an absent imported row is a failure.
+        log.warning(
+            "Totals are %s, expected %s; checking that every imported row is stored",
+            actual,
+            state["expected"],
+        )
+        missing = missing_rows(corpus, writer)
     report = {
         "deployment": deployment_url,
         "expected": state["expected"],
         "actual": actual,
-        "countsMatch": actual == state["expected"],
+        "countsMatch": counts_match,
+        "missingRows": missing,
         "thumbnailAudit": verification["thumbnailAudit"],
         "readback": verification,
         "inputCounts": {s: len(corpus.rows[s]) for s in STAGES},
@@ -499,7 +520,7 @@ def run(
             "rowsPerSecond": progress["offset"] / progress["seconds"] if progress["seconds"] else 0,
         }
     write_json(checkpoint.with_suffix(".report.json"), report)
-    if not report["countsMatch"] or not verification["matches"]:
+    if missing or not verification["matches"]:
         raise RuntimeError(f"Import audit failed; see {checkpoint.with_suffix('.report.json')}")
     return report
 

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import Database from "better-sqlite3";
 
+import { convexCliEnv } from "../convex-cli-env.mts";
 import { pushReleaseTag, readIpaVersion } from "./artifacts.mts";
 import {
   backendPaths,
@@ -49,20 +50,15 @@ function capture(command: string, args: string[], env: NodeJS.ProcessEnv = proce
 }
 
 // The development deploy key in .env.local or the shell would override `--prod`.
-function productionCliEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name, value]) =>
-        !["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT", "CONVEX_DEPLOYMENT_TOKEN"].includes(name)
-        // A sourced .env.local exports the deploy key's tail as an empty variable the CLI rejects.
-        && !(name.startsWith("ey") && value === ""),
-    ),
-  );
-}
+const developmentTarget = /^CONVEX_(?:DEPLOY_KEY|DEPLOYMENT|DEPLOYMENT_TOKEN)$/;
 
 function runProduction(envFile: string, name: string, args: unknown): unknown {
   return JSON.parse(
-    capture("npx", ["convex", "run", name, JSON.stringify(args), "--prod", "--env-file", envFile], productionCliEnv()),
+    capture(
+      "npx",
+      ["convex", "run", name, JSON.stringify(args), "--prod", "--env-file", envFile],
+      convexCliEnv(developmentTarget),
+    ),
   );
 }
 

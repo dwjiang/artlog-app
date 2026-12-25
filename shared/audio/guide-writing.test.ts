@@ -208,10 +208,47 @@ describe("checking a draft", () => {
   });
 });
 
-it("never lets the listener hear about the research", () => {
-  const [first, ...rest] = guideBodyFixture;
-  const leak = { ...first, sentence: "There's nothing in the research that describes what the painting shows." };
-  expect(checkedDraft([leak, ...rest], [leak, ...rest], researchFixture)).toBeNull();
+describe("wording about the research", () => {
+  const draftWith = (sentence: string) => {
+    const [first, ...rest] = guideBodyFixture;
+    const sentences = [{ ...first, sentence }, ...rest];
+    return checkedDraft(sentences, sentences, researchFixture);
+  };
+
+  it.each([
+    "There's nothing in the research that describes what the painting shows.",
+    "The notes don't say who planted the lilies, or when the pond was dug.",
+    "The notes on this painting do not name the gardener who looked after the pond.",
+    "According to the sources, the pond was dug before the lilies were planted.",
+    "The source describes a pond with lilies that open in the morning light.",
+    "Nobody is named in the facts, so the gardener by the pond stays a stranger.",
+    "These sources disagree about the year the lilies were planted in the pond.",
+    "The pond was dug before the lilies, as the supplied facts make clear.",
+    "We know from the notes that he planted the lilies himself, one spring after another.",
+    "From the sources, it's clear that he planted the lilies before he painted them.",
+    "The sources give no date for the pond, only the name of the man who dug it.",
+    "The notes leave out who planted the lilies, and who looked after them later.",
+    "The notes identify the gardener by the pond as his friend from the village.",
+    "The sources said that the pond was dug by the painter and his gardener.",
+    "The sources are not clear about who planted the lilies beside the bridge.",
+    "The facts only cover the second version, the one with the bridge on the left.",
+    "When you read the notes, you find out that he planted the lilies himself.",
+    "The gardener plays the flute by the pond, but the notes stop before the song ends.",
+  ])("never lets the listener hear: %s", (leak) => {
+    expect(draftWith(leak)).toBeNull();
+  });
+
+  it.each([
+    "The candle on the table is the source of all the light you can see in the room.",
+    "The source of the light doesn't appear in the picture, only its glow on the water.",
+    "The spring under the rocks is the source of the stream that feeds the pond.",
+    "The river god leans on his jar, because he guarded the sources of the Nile.",
+    "The woman beside the pond reads the notes from the sheet of music in her lap.",
+    "The singer looks up while her friend plays the notes on a small wooden flute.",
+    "You can almost read the notes of the song in the open book beside the pond.",
+  ])("keeps a draft that talks about the picture: %s", (sentence) => {
+    expect(draftWith(sentence)).not.toBeNull();
+  });
 });
 
 describe("choosing between drafts", () => {

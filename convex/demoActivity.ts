@@ -31,6 +31,7 @@ import { flaggedUserTexts } from "./lib/moderation";
 import { PICKS_PER_MUSEUM } from "./lib/museumPicks";
 import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
+import { loadCurrentPlacement } from "./lib/placements";
 import { limitKey, type RateLimitName } from "./lib/rateLimits";
 import { publicationItems, publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
 import { selectCompanions } from "./lib/visitCompanions";
@@ -300,16 +301,9 @@ async function onViewArtwork(ctx: QueryCtx, venue: Doc<"museums">, objectId: Id<
   // A post accepts only works the venue owns, so loans on view there are left out.
   if (!object || !isUsableObject(object) || object.ownerId !== venue._id) return null;
   const artwork = await ctx.db.get("artworks", object.artworkId);
-  const placement = (
-    await ctx.db
-      .query("placements")
-      .withIndex("by_objectId", (q) => q.eq("objectId", object._id))
-      .take(20)
-  ).find(
-    (row) =>
-      row.venueId === venue._id && row.closedAt === undefined && row.onView && row.identityStatus === "established",
-  );
-  if (!artwork || artwork.retiredAt !== undefined || !placement) return null;
+  if (!artwork || artwork.retiredAt !== undefined) return null;
+  const placement = await loadCurrentPlacement(ctx, object._id, Date.now());
+  if (placement?.venueId !== venue._id || !placement.onView || placement.identityStatus !== "established") return null;
   const details = await readObjectDetails(ctx, object);
   return {
     objectKey: object.key,

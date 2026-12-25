@@ -50,6 +50,7 @@ function view(status: VenueView["status"], venue?: VenueView["venue"], current?:
     dismiss: jest.fn(),
     declinePrompt: jest.fn(),
     promptChooser: jest.fn(),
+    keepLocated: jest.fn(),
     end: jest.fn(),
     discard: jest.fn(),
     startVisit: jest.fn(),

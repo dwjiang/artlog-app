@@ -8,6 +8,7 @@ import { widgetsDirectory } from "expo-widgets";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { loadLocalImage } from "@/lib/files/local-image";
 import { captureFileUri } from "@/lib/files/photos";
+import { readTextSync } from "@/lib/files/read-text";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 
 import { artlogWidget } from "./artlog-widget";
@@ -122,7 +123,7 @@ let record: PublishedRecord | undefined;
 export function readPublishedWidget(): PublishedWidget | undefined {
   if (!record) {
     try {
-      const saved: PublishedRecord = JSON.parse(recordFile().textSync());
+      const saved: PublishedRecord = JSON.parse(readTextSync(recordFile()));
       if (holdsOnlyCopiesOf(saved.widget)) record = saved;
     } catch {
       /* Without a readable record, the widget is published in full. */
@@ -134,7 +135,7 @@ export function readPublishedWidget(): PublishedWidget | undefined {
 /** Empty when they cannot be read, so they are drawn again. */
 export function readWidgetEntries(): WidgetPresentation[] {
   try {
-    return JSON.parse(manifestFile().textSync()).entries;
+    return JSON.parse(readTextSync(manifestFile())).entries;
   } catch {
     return [];
   }
@@ -155,7 +156,7 @@ function writeWidgetManifest(entries: WidgetPresentation[]) {
   const contents = JSON.stringify({ interval: widgetRotationSeconds, entries });
   let unchanged = false;
   try {
-    unchanged = manifest.exists && manifest.textSync() === contents;
+    unchanged = manifest.exists && readTextSync(manifest) === contents;
   } catch {
     // An unreadable manifest still needs to be replaced.
   }

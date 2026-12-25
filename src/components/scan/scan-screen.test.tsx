@@ -280,6 +280,7 @@ beforeEach(() => {
     dismiss: jest.fn(),
     declinePrompt: jest.fn(),
     promptChooser: jest.fn(),
+    keepLocated: jest.fn(),
     end: jest.fn(),
     discard: jest.fn(),
     startVisit: jest.fn(),
@@ -341,6 +342,33 @@ it("prompts for late nearby options only while the camera is active and has no c
   mockVenueView = { ...mockVenueView, options: [mockVenueView.venue!] };
   await view.rerender(<ScanScreen />);
   expect(mockVenueView.promptChooser).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the museum current only while the camera can scan in front", async () => {
+  const stop = jest.fn();
+  const keepLocated = jest.fn(() => stop);
+  mockVenueView.keepLocated = keepLocated;
+  const view = await render(<ScanScreen />);
+  expect(keepLocated).toHaveBeenCalledTimes(1);
+  // A scan in progress may be waiting for it.
+  mockState = { phase: "processing", occupied: true, source: "camera" };
+  await view.rerender(<ScanScreen />);
+  expect(stop).not.toHaveBeenCalled();
+  mockFocused = false;
+  await view.rerender(<ScanScreen />);
+  expect(stop).toHaveBeenCalledTimes(1);
+  mockFocused = true;
+  await view.rerender(<ScanScreen />);
+  expect(keepLocated).toHaveBeenCalledTimes(2);
+  await act(() => appStateListener("inactive"));
+  expect(stop).toHaveBeenCalledTimes(2);
+  mockParams = { visitId: "chosen-visit" };
+  await act(() => appStateListener("active"));
+  expect(keepLocated).toHaveBeenCalledTimes(2);
+  mockParams = {};
+  mockGranted = false;
+  await view.rerender(<ScanScreen />);
+  expect(keepLocated).toHaveBeenCalledTimes(2);
 });
 
 it("asks for camera access only after tapping Continue on the active screen", async () => {
