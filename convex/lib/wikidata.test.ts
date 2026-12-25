@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { jsonResponse, wikidataEntities, wikidataEntitiesResponse, wikidataSearchWaterLilies } from "./labelFixtures";
+import { wikidataEntities, wikidataEntitiesResponse, wikidataSearchWaterLilies } from "./labelFixtures";
 import { reportBackendError } from "./observability";
 import {
   collections,
@@ -24,22 +24,17 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
 
 const entity = (id: string) => wikidataEntities[id] as WikidataEntity;
 
 describe("Wikidata client", () => {
   it("requests bounded language labels and sitelinks and reads the selected Wikipedia language", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ entities: { Q1: { id: "Q1" } } }));
+    fetchMock.mockResolvedValueOnce(Response.json({ entities: { Q1: { id: "Q1" } } }));
     await getEntity("Q1", "labels|aliases|sitelinks", ["en", "fr"]);
     const query = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
     expect(query.get("languages")).toBe("en|fr|mul");
     expect(query.get("sitefilter")).toBe("enwiki|frwiki");
-    fetchMock.mockResolvedValueOnce(jsonResponse({ query: { pages: [{ extract: "Un tableau." }] } }));
+    fetchMock.mockResolvedValueOnce(Response.json({ query: { pages: [{ extract: "Un tableau." }] } }));
     expect(await wikipediaArticle("Le Port", "fr")).toBe("Un tableau.");
     expect(new URL(String(fetchMock.mock.calls[1][0])).host).toBe("fr.wikipedia.org");
     await expect(wikipediaArticle("Le Port", "fr.evil.example/")).rejects.toMatchObject({
@@ -52,7 +47,7 @@ describe("Wikidata client", () => {
     { error: { code: "ratelimited", info: "Rate limit exceeded" } },
     { errors: [{ code: "ratelimited", text: "Rate limit exceeded" }] },
   ])("surfaces HTTP 200 API errors for searches and entity lookups", async (response) => {
-    fetchMock.mockImplementation(async () => jsonResponse(response));
+    fetchMock.mockImplementation(async () => Response.json(response));
     await expect(searchEntities("Claude Monet")).rejects.toMatchObject({
       data: { code: "wikidata_error" },
     });
@@ -62,9 +57,8 @@ describe("Wikidata client", () => {
   });
 
   it("searches items in English with an identified User-Agent", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(wikidataSearchWaterLilies));
-    const hits = await searchEntities("Water Lilies");
-    expect(hits.map((hit) => hit.id)).toEqual(["Q1189907", "Q7973309", "Q93512"]);
+    fetchMock.mockResolvedValueOnce(Response.json(wikidataSearchWaterLilies));
+    expect(await searchEntities("Water Lilies")).toEqual(["Q1189907", "Q7973309", "Q93512"]);
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.origin + url.pathname).toBe("https://www.wikidata.org/w/api.php");
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -84,9 +78,9 @@ describe("Wikidata client", () => {
 
   it("finds the one item carrying a museum identifier", async () => {
     fetchMock
-      .mockResolvedValueOnce(jsonResponse({ query: { search: [{ title: "Q18713076" }] } }))
-      .mockResolvedValueOnce(jsonResponse({ query: { search: [{ title: "Q1" }, { title: "Q2" }] } }))
-      .mockResolvedValueOnce(jsonResponse({ query: { search: [] } }));
+      .mockResolvedValueOnce(Response.json({ query: { search: [{ title: "Q18713076" }] } }))
+      .mockResolvedValueOnce(Response.json({ query: { search: [{ title: "Q1" }, { title: "Q2" }] } }))
+      .mockResolvedValueOnce(Response.json({ query: { search: [] } }));
     expect(await findEntityByStatement("P4610", "28560")).toBe("Q18713076");
     expect(await findEntityByStatement("P3634", "1")).toBeNull();
     expect(await findEntityByStatement("P3634", "2")).toBeNull();
@@ -98,11 +92,11 @@ describe("Wikidata client", () => {
   it("reads an English Wikipedia article as plain text, empty when it does not exist", async () => {
     fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({
+        Response.json({
           query: { pages: [{ title: "The Bohemian (Bouguereau)", extract: " The Bohemian is an oil painting.\n" }] },
         }),
       )
-      .mockResolvedValueOnce(jsonResponse({ query: { pages: [{ title: "Missing", missing: true }] } }));
+      .mockResolvedValueOnce(Response.json({ query: { pages: [{ title: "Missing", missing: true }] } }));
     expect(await wikipediaArticle("The Bohemian (Bouguereau)")).toBe("The Bohemian is an oil painting.");
     expect(await wikipediaArticle("Missing")).toBe("");
     const url = new URL(String(fetchMock.mock.calls[0][0]));
@@ -118,7 +112,7 @@ describe("Wikidata client", () => {
     };
     fetchMock.mockImplementation(async (input) => {
       const languages = new URL(String(input)).searchParams.get("languages")!.split("|");
-      return jsonResponse({
+      return Response.json({
         entities: Object.fromEntries(
           Object.entries(labels).map(([id, names]) => [
             id,
@@ -142,7 +136,7 @@ describe("Wikidata client", () => {
   it("batches entity lookups into one call and drops missing entities", async () => {
     fetchMock.mockImplementation(async (input) => {
       const ids = new URL(String(input)).searchParams.get("ids")!.split("|");
-      return jsonResponse(wikidataEntitiesResponse(ids));
+      return Response.json(wikidataEntitiesResponse(ids));
     });
     const entities = await getEntities(["Q296", "Q296", "Q999999"]);
     expect(Object.keys(entities)).toEqual(["Q296"]);
@@ -232,13 +226,13 @@ describe("Wikidata client", () => {
     fetchMock.mockImplementation(async (input) => {
       const requested = new URL(String(input)).searchParams.get("ids")!.split("|");
       expect(requested.length).toBeLessThanOrEqual(50);
-      return jsonResponse({
+      return Response.json({
         entities: Object.fromEntries(requested.map((id) => [id, { id }])),
       });
     });
     expect(Object.keys(await getEntities([...ids, ids[0]]))).toEqual(ids);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    fetchMock.mockResolvedValueOnce(jsonResponse({ entities: { Q1000: { id: "Q1000" } } }));
+    fetchMock.mockResolvedValueOnce(Response.json({ entities: { Q1000: { id: "Q1000" } } }));
     fetchMock.mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
     await expect(getEntities(ids)).rejects.toMatchObject({
       data: { code: "wikidata_error" },
@@ -267,7 +261,7 @@ describe("Wikidata client", () => {
             }),
           );
         }
-        if (failure === "api_error") return jsonResponse({ error: { code: "ratelimited", info: "private_error" } });
+        if (failure === "api_error") return Response.json({ error: { code: "ratelimited", info: "private_error" } });
         if (failure === "untyped_size") throw new Error("Response too large");
         if (failure === "timeout") {
           return new Promise<Response>((_, reject) => {

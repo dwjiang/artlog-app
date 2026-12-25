@@ -62,7 +62,6 @@ jest.mock("@/lib/venue/venue-db", () => ({
 // A save at the museum starts its visit; the controller is out of scope here, so the visit row is written directly.
 const mockVisitForSave = jest.fn();
 jest.mock("@/lib/venue/use-venue", () => ({
-  useVenue: () => ({ status: "resolved" }),
   visitByDefault: () => true,
   visitForSave: (...args: unknown[]) => mockVisitForSave(...args),
   linkVisitForSave: async (...args: unknown[]) => ({ visit: await mockVisitForSave(...args), outcome: "started" }),

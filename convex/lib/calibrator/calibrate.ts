@@ -1,5 +1,5 @@
 import type { MatchOutcome } from "../validators";
-import { type CandidateSignals, FEATURE_NAMES, featureIndex, featurize } from "./features";
+import { type CandidateSignals, featureIndex, featurize } from "./features";
 import { type CalibratorConfig, DEFAULT_CALIBRATOR } from "./weights";
 
 export type ScoredCandidate<T> = {
@@ -30,11 +30,6 @@ export function scoreCandidates<T>(
   items: { candidate: T; signals: CandidateSignals }[],
   config: CalibratorConfig = DEFAULT_CALIBRATOR,
 ): ScoredCandidate<T>[] {
-  if (config.weights.length !== FEATURE_NAMES.length) {
-    throw new RangeError(
-      `calibrator ${config.version} has ${config.weights.length} weights for ${FEATURE_NAMES.length} features`,
-    );
-  }
   const scored = items.map(({ candidate, signals }) => {
     const features = featurize(signals);
     let logit = config.bias;

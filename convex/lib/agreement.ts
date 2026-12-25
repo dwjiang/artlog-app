@@ -29,7 +29,7 @@ export function workKey(fields: AgreementContribution["fields"]): string {
   return `${normalizeText(fields.title.value)}\n${normalizeText(fields.artist.value)}`;
 }
 
-// One label at one venue; entries of different model versions share the group and are told apart by compatibleAnchor.
+// One label at one venue; entries of different model versions share the group and are told apart by groupAnchor.
 export function contributionGroup(row: Pick<Doc<"contributions">, "venueId" | "fields">): string {
   return JSON.stringify([row.venueId, workKey(row.fields)]);
 }

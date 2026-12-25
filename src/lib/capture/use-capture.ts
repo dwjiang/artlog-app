@@ -162,18 +162,16 @@ export function useCapture({
 
   async function capture(
     getInput: () => Promise<CaptureInput | null>,
-    attempt = controller.begin("camera"),
-    resolveContext?: (input: CaptureInput) => Promise<VenueContext>,
+    attempt: CaptureAttempt,
+    resolveContext: (input: CaptureInput) => Promise<VenueContext>,
     onCancel?: () => void,
   ) {
-    if (!attempt) return;
     const owner = captureOwner();
     const current = () => mounted.current && attempt.valid && owner.isOwnerCurrent();
     releasePresentation();
     pendingResult.current = undefined;
     setTimings(undefined);
     let cameraPhotoUri: string | undefined;
-    let source: CaptureInput["source"] | undefined;
     let failureMessage = attempt.source === "library" ? "Couldn’t use that photo." : "Couldn’t capture the painting.";
     try {
       // A chosen visit is checked before the photo is taken, so a missing one costs no shutter press.
@@ -194,7 +192,6 @@ export function useCapture({
       }
       const input = await getInput();
       if (input?.source === "camera") cameraPhotoUri = input.photoUri;
-      source = input?.source;
       if (!current()) return;
       if (!input) {
         (onCancel ?? reset)();
@@ -217,7 +214,7 @@ export function useCapture({
         return photo;
       });
       const result = await runCapture(
-        { ...input, context: chosen ? Promise.resolve(chosen) : resolveContext?.(input) },
+        { ...input, context: chosen ? Promise.resolve(chosen) : resolveContext(input) },
         {
           ...defaultStages,
           onPrepared: async (painting) => {
@@ -288,7 +285,7 @@ export function useCapture({
         reportError(error, "capture.process", {
           data: {
             step: failureDetails(error)?.step ?? "setup",
-            source: source ?? attempt.source,
+            source: attempt.source,
             steady: attempt.steady,
             online: online.current,
           },
@@ -396,7 +393,6 @@ export function useCapture({
   return {
     controller,
     state,
-    capture,
     captureManually,
     captureAutomatically,
     importPhoto,

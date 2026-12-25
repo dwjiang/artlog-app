@@ -17,9 +17,6 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn() },
   Link: ({ children }: { children: unknown }) => children,
 }));
-jest.mock("@/components/collection/saved-work-image", () => ({
-  SavedWorkImage: () => null,
-}));
 const visit = {
   localId: "v",
   venueId: "m",

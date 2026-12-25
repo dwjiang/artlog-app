@@ -1,10 +1,8 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.unstubAllEnvs());
 
 it("checks recognition before sign-in even when no build minimum is set", async () => {
   vi.stubEnv("SUPPORTED_MODEL_VERSIONS", undefined);

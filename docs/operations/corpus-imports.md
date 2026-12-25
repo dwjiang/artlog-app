@@ -71,5 +71,4 @@ the job and verification finish.
 After importing, replace titles that are item IDs, then rebuild museum picks and
 refresh search fields, artist covers, and popular tags as described in
 [production operations](production.md#derived-catalog-data).
-Regenerate the venue asset from the selected deployment and refresh affected
-[museum packages](museum-downloads.md).
+Regenerate the venue asset from the selected deployment.

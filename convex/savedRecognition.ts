@@ -5,16 +5,17 @@ import { action, internalQuery } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { decodeQuery, matchArtwork } from "./identify";
 import { requireDeviceFromAction } from "./lib/auth";
-import { retainFile } from "./lib/fileStorage";
+import { fileStorage, retainFile } from "./lib/fileStorage";
+import { writeStamps } from "./lib/journal";
 import { recordArtworkScore } from "./lib/leaderboard";
 import { isSupported, validateVector } from "./lib/modelVersion";
 import { withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced, loadOrb, storeOrb } from "./lib/orbStorage";
-import { requireJournalOwner, requireOwnedSave, nextChangeVersion } from "./lib/ownership";
+import { loadOrb, storeOrb } from "./lib/orbStorage";
+import { requireJournalOwner, requireOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { findSavedRecognition } from "./lib/savedRecognition";
 import { embedding, embeddingArchive } from "./lib/validators";
-import { readVector, retainVectorArchive, vectorHash, withVectorArchives } from "./lib/vectorStore";
+import { readVector, retainVectorArchive, vectorHash, withVectorArchive } from "./lib/vectorStore";
 import { displayCandidate, joinCandidate } from "./scans";
 import schema from "./schema";
 
@@ -54,16 +55,6 @@ export const attach = internalMutation({
       await retainFile(ctx, payload.orbStorageId);
       await ctx.db.insert("savedRecognition", { ...payload, saveId: save._id, attempt: 0, candidateIds: [] });
     }
-    await deleteOrbIfUnreferenced(ctx, payload.orbStorageId);
-    return null;
-  },
-});
-
-export const discard = internalMutation({
-  args: { storageId: v.id("files") },
-  returns: v.null(),
-  handler: async (ctx, { storageId }) => {
-    await deleteOrbIfUnreferenced(ctx, storageId);
     return null;
   },
 });
@@ -92,7 +83,7 @@ export const upload = action({
       const orb = await storeOrb(ctx, args.descriptors, args.keypoints);
       try {
         const contentHash = await vectorHash(args.vector);
-        await withVectorArchives(ctx, [{ vector: args.vector }], ([archiveId]) =>
+        await withVectorArchive(ctx, args.vector, (archiveId) =>
           ctx.runMutation(internal.savedRecognition.attach, {
             ...saved,
             sourceLocalId: args.sourceLocalId,
@@ -104,7 +95,7 @@ export const upload = action({
           }),
         );
       } finally {
-        await ctx.runMutation(internal.savedRecognition.discard, { storageId: orb.storageId });
+        await fileStorage.delete(ctx, orb.storageId);
       }
       return null;
     }),
@@ -159,7 +150,7 @@ export const identify = action({
       await limitDevice(ctx, "identify", device._id);
       const { data, venueId } = await ctx.runMutation(internal.savedRecognition.begin, args);
       const orb = await loadOrb(ctx, data.orbStorageId, data.keypointCount);
-      const { decision, best } = await matchArtwork(ctx, {
+      const { decision, best, runnerUps } = await matchArtwork(ctx, {
         vector: await readVector(ctx, data),
         modelVersion: data.modelVersion,
         venueId,
@@ -169,15 +160,7 @@ export const identify = action({
         ...args,
         attempt: data.attempt,
         outcome: decision.outcome,
-        matches: [
-          ...(best ? [best] : []),
-          ...decision.runnerUps.map(({ candidate, probability }) => ({
-            objectId: candidate.object._id,
-            artworkId: candidate.artwork._id,
-            identityStatus: candidate.object.identityStatus,
-            probability,
-          })),
-        ],
+        matches: [...(best ? [best] : []), ...runnerUps],
       });
     }),
 });
@@ -208,9 +191,7 @@ export const accept = mutation({
         objectId,
         artworkId,
         snapshot: { title, artist, date, medium, institution },
-        updatedAt: Math.max(Date.now(), save.updatedAt + 1),
-        updatedBy: device._id,
-        changeVersion: await nextChangeVersion(ctx, owner),
+        ...(await writeStamps(ctx, owner, device._id, save)),
       });
       const updated = (await ctx.db.get("collections", save._id))!;
       // Artwork scoring assumes a live save keeps its artwork, so score the change as a removal plus a new save.

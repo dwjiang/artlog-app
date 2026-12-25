@@ -1,9 +1,6 @@
-import { convexTest } from "convex-test";
 import { expect, it } from "vitest";
 
-import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import schema from "../schema";
 import { harness, type Harness } from "../test.helpers";
 import { findCorpusMatches, titleScore } from "./corpusMatch";
 import { seedArtworkWithObject, seedMuseum } from "./testFactories";
@@ -108,25 +105,4 @@ it("derives search text on every artwork write", async () => {
   expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.searchText).toBe(
     "cafe terrace at night vincent van gogh",
   );
-});
-
-it("backfills search fields on imported rows, which skip the trigger", async () => {
-  // A bare harness writes without the database triggers, as corpus imports do.
-  const t = convexTest(schema, import.meta.glob("../**/*.*s"));
-  const artworkId = await t.run((ctx) =>
-    ctx.db.insert("artworks", {
-      identityStatus: "established",
-      key: "wikidata:Q1219263",
-      title: "The Sleeping Gypsy",
-      artist: "Henri Rousseau",
-      rightsStatus: "public_domain",
-      multiplicity: "unique",
-      enrichGeneration: 0,
-    }),
-  );
-  await t.mutation(internal.artworks.backfillSearchFields, { cursor: null });
-  expect(await t.run((ctx) => ctx.db.get("artworks", artworkId))).toMatchObject({
-    searchText: "the sleeping gypsy henri rousseau",
-    artistKey: "henri rousseau",
-  });
 });

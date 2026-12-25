@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { harness, type Harness } from "./test.helpers";
+import { harness, type Harness, removeSave } from "./test.helpers";
 
 const denied = (request: Promise<unknown>, code = "not_found") =>
   expect(request).rejects.toMatchObject({ data: { code } });
@@ -23,10 +23,6 @@ it("rejects anonymous reads and mutations across private journal and social stat
   const { scope } = owner;
   const { localId } = saves[0];
   const requests = [
-    () => t.query(api.visits.detail, { scope, localId: visit.localId }),
-    () => t.query(api.visits.history, { scope }),
-    () => t.query(api.visits.savedWorks, { scope, localId: visit.localId }),
-    () => t.query(api.collections.listMine, { scope }),
     () => t.query(api.photoVisibility.forArtwork, { scope, savedLocalId: localId }),
     () => t.query(api.sharedVisits.getState, { visitLocalId: visit.localId }),
     () => t.query(api.sharedVisits.listShared, {}),
@@ -44,7 +40,6 @@ it("rejects anonymous reads and mutations across private journal and social stat
     () => t.query(api.leaderboards.preference, {}),
     () => t.mutation(api.notifications.markSeen, { through: 0 }),
     () => t.mutation(api.leaderboards.setPreference, { visibility: "off" }),
-    () => t.mutation(api.collections.remove, { scope, localId }),
     () => t.mutation(api.artworkAlbums.sync, { scope, since: 0, photos: [], encounters: [] }),
     () => t.mutation(api.artworkAlbums.merge, { scope, sourceLocalId: localId, targetLocalId: crypto.randomUUID() }),
     () => t.mutation(api.sync.syncJournal, { scope, since: 0, visits: [], saves: [] }),
@@ -64,17 +59,13 @@ it("never treats another owner's scope or local IDs as authority to read or atta
   const { visit, saves, selection } = await socialVisit(t, owner, 1);
   const { localId } = saves[0];
   const { scope } = other;
-  await denied(other.as.query(api.visits.detail, { scope: owner.scope, localId: visit.localId }), "sync_scope_changed");
-  await denied(other.as.query(api.collections.listMine, { scope: owner.scope }), "sync_scope_changed");
   await denied(
     other.as.mutation(api.sync.syncJournal, { scope: owner.scope, since: 0, visits: [], saves: [] }),
     "sync_scope_changed",
   );
   await denied(other.as.mutation(api.journalClaims.resume, { scope: owner.scope }), "sync_scope_changed");
-  await denied(other.as.query(api.visits.detail, { scope, localId: visit.localId }));
-  await denied(other.as.query(api.visits.savedWorks, { scope, localId: visit.localId }));
   await denied(other.as.query(api.sharedVisits.getState, { visitLocalId: visit.localId }));
-  await denied(other.as.mutation(api.collections.remove, { scope, localId }));
+  await denied(removeSave(t, other, localId));
   await denied(
     other.as.mutation(api.collections.saveToCollection, {
       scope,
@@ -95,8 +86,6 @@ it("never treats another owner's scope or local IDs as authority to read or atta
   );
   await denied(other.as.action(api.sharedVisits.publish, selection));
   expect(await other.as.query(api.photoVisibility.forArtwork, { scope, savedLocalId: localId })).toEqual([]);
-  expect((await other.as.query(api.visits.history, { scope })).page).toEqual([]);
-  expect((await other.as.query(api.collections.listMine, { scope })).page).toEqual([]);
   const sync = await other.as.mutation(api.sync.syncJournal, { scope, since: 0, visits: [], saves: [] });
   expect(sync.visits).toEqual([]);
   expect(sync.saves).toEqual([]);
@@ -191,7 +180,7 @@ it("hides deleted saves and accounts even when callers retain former public item
   const { saves, selection } = await socialVisit(t, owner, 1);
   const postId = (await owner.as.action(api.sharedVisits.publish, selection)).postId!;
   const { itemId } = (await t.query(api.sharedVisits.get, { postId })).artworks.page[0];
-  await owner.as.mutation(api.collections.remove, { scope: owner.scope, localId: saves[0].localId });
+  await removeSave(t, owner, saves[0].localId);
   await denied(t.query(api.sharedVisits.getArtwork, { postId, itemId }));
   expect((await t.query(api.sharedVisits.get, { postId })).artworks.page).toEqual([]);
   await t.run((ctx) => ctx.db.delete("accounts", owner.accountId));

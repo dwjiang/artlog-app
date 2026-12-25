@@ -1,6 +1,8 @@
 import { ConvexError } from "convex/values";
 
 import { normalizePassage } from "../../shared/audio/guide";
+import { normalizeText } from "../../shared/catalog/text";
+import { compareText } from "../../shared/compare-text";
 import researchPolicy from "../../shared/sources/research-policy.json";
 import type { Doc } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
@@ -15,12 +17,13 @@ import {
   accessionPattern,
   beforeRelatedWorks,
   HEADING_MARKER,
+  mentions,
   namesWork,
   plainMarkdown,
   splitAudioGuide,
   type WorkLabel,
 } from "./textMatch";
-import { fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
+import { bareHost, fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 import {
   acceptedClaims,
   commonsFileHtml,
@@ -99,10 +102,6 @@ export type SourceInput = {
 
 export type GatheredSources = { sources: SourceDoc[]; failures: number };
 
-function bareHost(url: string): string {
-  return new URL(url).hostname.replace(/^www\./, "");
-}
-
 export async function wikidataSummary(entity: WikidataEntity): Promise<string> {
   const itemIds = SUMMARY_PROPERTIES.filter(({ kind }) => kind === "item").flatMap(({ property }) =>
     itemValues(entity, property),
@@ -158,12 +157,12 @@ export async function subjectArticle(title: string, signal?: AbortSignal): Promi
 
 function sourceIdentity(value: string): string {
   const url = new URL(value);
-  if (bareHost(value) === "artic.edu") {
+  if (bareHost(url) === "artic.edu") {
     // Chicago's numeric collection URLs and title-suffixed URLs identify the same object.
     const objectId = url.pathname.match(/^\/artworks\/(\d+)(?:\/[^/]+)?\/?$/)?.[1];
     if (objectId) return `artic.edu/artworks/${objectId}`;
   }
-  if (bareHost(value) === "metmuseum.org") {
+  if (bareHost(url) === "metmuseum.org") {
     const objectId =
       url.pathname.match(/^\/(?:[a-z]{2}\/)?art\/collection\/search\/(\d+)\/?$/)?.[1]
       ?? (url.pathname === "/exhibitions/view" ? url.searchParams.get("oid") : null);
@@ -173,10 +172,7 @@ function sourceIdentity(value: string): string {
   }
   const query = [...url.searchParams.entries()]
     .filter(([key]) => !key.startsWith("utm_") && !["lang", "fbclid", "gclid"].includes(key))
-    .sort((a, b) => {
-      const [left, right] = [a.join(","), b.join(",")];
-      return left < right ? -1 : left > right ? 1 : 0;
-    });
+    .sort((a, b) => compareText(a.join(","), b.join(",")));
   const suffix = new URLSearchParams(query).toString();
   let path = url.pathname;
   try {
@@ -184,7 +180,7 @@ function sourceIdentity(value: string): string {
   } catch {
     // Legacy museum links carry non-UTF-8 escapes; the raw path still identifies the page.
   }
-  return `${bareHost(value)}${path.replaceAll(" ", "_").replace(/\/$/, "")}${suffix ? `?${suffix}` : ""}`;
+  return `${bareHost(url)}${path.replaceAll(" ", "_").replace(/\/$/, "")}${suffix ? `?${suffix}` : ""}`;
 }
 
 const EDITORIAL_PATH = /\/(?:essays?|perspectives|exhibitions|press|press-releases|stories|articles?|blogs?|read)\//;
@@ -196,9 +192,9 @@ const EDITORIAL_PATH = /\/(?:essays?|perspectives|exhibitions|press|press-releas
 // or sketch for the work only contains it.
 function aboutWork(pageUrl: string, pageTitle: string, titles: string[], artist: string): boolean {
   if (EDITORIAL_PATH.test(new URL(pageUrl).pathname)) return true;
-  const name = identityText(artist);
+  const name = normalizeText(artist);
   const core = (value: string) => {
-    let text = identityText(value).replace(/^cats? \d+(?: \d+)? /, "");
+    let text = normalizeText(value).replace(/^cats? \d+(?: \d+)? /, "");
     if (name) text = text.replace(new RegExp(`^${name}(?: s)? | by ${name}$`), "");
     return text.replace(/ \d{4}(?: \d{2,4})?$/, "");
   };
@@ -216,15 +212,6 @@ function linksToArtwork(text: string, pageUrl: string, anchors: Set<string>): bo
   });
 }
 
-function identityText(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replaceAll(/\p{M}/gu, "")
-    .toLowerCase()
-    .replaceAll(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-}
-
 // An accession is scoped to its museum. Require all three identifiers near one another so a
 // collection index cannot combine a title from one work with an accession from another.
 function identifiesOwnerWork(
@@ -234,27 +221,25 @@ function identifiesOwnerWork(
   titles: string[],
   hosts: string[],
 ): boolean {
-  if (!input.accession || hosts.length === 0 || !hostAllowed(new URL(url), hosts)) {
+  if (!input.accession?.trim() || hosts.length === 0 || !hostAllowed(new URL(url), hosts)) {
     return false;
   }
   const accession = accessionPattern(input.accession);
-  const artist = identityText(input.artwork.artist);
-  if (!input.accession.trim() || !artist) return false;
-  return text.split(/\n\s*\n/).some((paragraph) => {
-    if (paragraph.length > 1000) return false;
-    const normalized = ` ${identityText(paragraph)} `;
-    return (
-      accession.test(paragraph)
-      && normalized.includes(` ${artist} `)
-      && titles.some((title) => identityText(title) && normalized.includes(` ${identityText(title)} `))
+  return text
+    .split(/\n\s*\n/)
+    .some(
+      (paragraph) =>
+        paragraph.length <= 1000
+        && accession.test(paragraph)
+        && mentions(paragraph, input.artwork.artist)
+        && titles.some((title) => mentions(paragraph, title)),
     );
-  });
 }
 
 function thinResearch(sources: SourceDoc[]): boolean {
   return (
     trimSources([...sources].sort((a, b) => b.score - a.score))
-      .filter((source) => bareHost(source.url) !== "wikidata.org")
+      .filter((source) => bareHost(new URL(source.url)) !== "wikidata.org")
       .reduce((total, source) => total + source.text.length, 0) < researchPolicy.minimumTextChars
   );
 }
@@ -334,13 +319,17 @@ export function trimSources(sources: SourceDoc[]): SourceDoc[] {
   return trimmed;
 }
 
-// The owner's collection page, Chicago's API text, Wikidata, linked Wikipedia articles, and
-// score-filtered search results. Fetch errors are counted so the caller can retry later instead of caching an empty sheet.
+// Fetch errors are counted so the caller can retry later instead of caching an empty sheet.
 export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise<GatheredSources> {
   const sources: (SourceDoc & Page)[] = [];
   const references: ArtworkReference[] = [];
   let commonsFile: string | undefined;
   let failures = 0;
+  async function countFailure(error: unknown, operation: string, source: string) {
+    failures++;
+    await reportBackendError(error, operation);
+    console.warn(`${source} unavailable for the fact sheet`, error);
+  }
   const ownerHosts = input.owner ? venueHosts(input.owner) : [];
   const work = { ...input.artwork, accession: input.accession };
   const titles = new Set([input.artwork.title]);
@@ -372,9 +361,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     try {
       wikidataId = (await findEntityByStatement(ownerObject.property, ownerObject.id)) ?? undefined;
     } catch (error) {
-      failures++;
-      await reportBackendError(error, "docent.wikidata");
-      console.warn("Wikidata unavailable for the fact sheet", error);
+      await countFailure(error, "docent.wikidata", "Wikidata");
     }
   }
   const wikidataPage = wikidataId ? sourceIdentity(`https://www.wikidata.org/wiki/${wikidataId}`) : undefined;
@@ -414,9 +401,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
         });
       }
     } catch (error) {
-      failures++;
-      await reportBackendError(error, "docent.wikidata");
-      console.warn("Wikidata unavailable for the fact sheet", error);
+      await countFailure(error, "docent.wikidata", "Wikidata");
     }
   }
   const readArticles = new Set<string>();
@@ -430,9 +415,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
         sources.push({ url, label: "Wikipedia", score: sourceScore(url) ?? 0, text: text.slice(0, MAX_SOURCE_CHARS) });
       }
     } catch (error) {
-      failures++;
-      await reportBackendError(error, "docent.wikipedia");
-      console.warn("Wikipedia unavailable for the fact sheet", error);
+      await countFailure(error, "docent.wikipedia", "Wikipedia");
     }
   }
   const englishArticle = articles.find((article) => article.language === "en");
@@ -451,9 +434,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
         });
       }
     } catch (error) {
-      failures++;
-      await reportBackendError(error, "docent.artic");
-      console.warn("Art Institute API unavailable for the fact sheet", error);
+      await countFailure(error, "docent.artic", "Art Institute API");
     }
   }
   const webIdentity = input.webUrl && sourceIdentity(input.webUrl);
@@ -468,7 +449,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     const identity = sourceIdentity(url);
     const existing = sources.find((source) => sourceIdentity(source.url) === identity);
     if (!existing) {
-      sources.push({ url, label: bareHost(url), score, ...page });
+      sources.push({ url, label: bareHost(new URL(url)), score, ...page });
     } else if (page.text.length > existing.text.length) {
       Object.assign(existing, page);
     }
@@ -548,7 +529,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     if (input.webUrl && thinResearch(sources)) await readWebPage(input.webUrl);
     // A failed/capped first call is not retried. Each successful search pass has its own credit reservation.
     if (searched && thinResearch(sources)) {
-      const alternate = [...titles].find((title) => identityText(title) !== identityText(input.artwork.title));
+      const alternate = [...titles].find((title) => normalizeText(title) !== normalizeText(input.artwork.title));
       const term = input.accession ?? alternate;
       await searchSources(
         term
@@ -572,8 +553,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
     try {
       references.push(...commonsReferences(await commonsFileHtml(commonsFile), referenceUrl));
     } catch (error) {
-      failures++;
-      await reportBackendError(error, "docent.commonsReferences");
+      await countFailure(error, "docent.commonsReferences", "Commons");
     }
   }
   // Drop sites that never count as evidence before the page cap, so they cannot take a usable citation's place.
@@ -595,7 +575,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       if (!reference || page.text.length < MIN_PAGE_CHARS) continue;
       sources.push({
         ...reference,
-        label: bareHost(result.url),
+        label: bareHost(new URL(result.url)),
         // A page below the admission threshold keeps the citation's score; a scored page never rises above its own.
         score: Math.min(wikidataScore(), sourceScore(result.url, ownerHosts) ?? wikidataScore()),
         ...page,

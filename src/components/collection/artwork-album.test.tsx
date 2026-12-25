@@ -41,10 +41,7 @@ jest.mock("@/lib/files/photos", () => ({
 }));
 jest.mock("@/db/repos/artwork-album", () => ({
   selectArtworkPhotos: () => "photos",
-  selectArtworkEncounters: () => "encounters",
-  unlinkArtworkVisit: jest.fn(),
 }));
-jest.mock("@/db/repos/visits", () => ({ listVisits: () => "visits" }));
 jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: string) => ({
     data: query === "photos" ? mockPhotos : [],

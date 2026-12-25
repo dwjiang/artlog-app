@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { fileStorage } from "./fileStorage";
@@ -16,12 +16,6 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (url) => (String(url).includes("storage.invalid") ? response : new Response("{}")));
   vi.stubGlobal("fetch", fetcher);
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 async function download() {
   const ctx = {
@@ -55,12 +49,8 @@ it("reports bounded provider diagnostics through files.get without exposing them
 it.each([
   "",
   "<Error><Code>UnknownPrivateCode</Code></Error>",
-  "<Error><Code>InternalError</Code>",
-  "<Error><Code>InternalError</Code><Code>AccessDenied</Code></Error>",
-  "<Error><Code>InternalError</Code><Message>&broken;</Message></Error>",
-  "<Error><Code>InternalError</Code><Message>\uffff</Message></Error>",
   "<Error><Code>InternalError</Code><Message>" + "x".repeat(4096) + "</Message></Error>",
-])("omits invalid or oversized XML metadata", async (body) => {
+])("omits unknown error codes and oversized XML", async (body) => {
   response = new Response(body, { status: 500, headers: { "cf-ray": "private-value" } });
   await expect(download()).rejects.toMatchObject({ reason: "http_500" });
   expect(event().contexts?.storage).toBeUndefined();

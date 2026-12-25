@@ -13,11 +13,12 @@ import { fileStorage, retainFile } from "./lib/fileStorage";
 import { inOrder } from "./lib/inOrder";
 import { isDiscoverable } from "./lib/museumDiscovery";
 import { chunk, preview, type museumPackage } from "./lib/museumDownloadValidators";
-import { readObjectDetails, readObjectOrb } from "./lib/objectDetails";
+import { readObjectDetails } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
-import { loadOrb, orbHash } from "./lib/orbStorage";
+import { loadOrb } from "./lib/orbStorage";
 import { loadCurrentPlacement } from "./lib/placements";
-import { eligibleObject, eligibleVector } from "./lib/recognitionEligibility";
+import { eligibleObject } from "./lib/recognitionEligibility";
+import { sha256Hex } from "./lib/sha256";
 import { orbReference, toFactChip } from "./lib/validators";
 import { readVector } from "./lib/vectorStore";
 import { isVenueOptedOut } from "./lib/venueOptOut";
@@ -128,9 +129,6 @@ export const build = internalMutation({
       .withIndex("by_venue", (q) => q.eq("venueId", venueId))
       .unique();
     // A new generation also recovers builds interrupted by a failed scheduled action.
-    for (const part of existing?.building?.chunks ?? []) {
-      await fileStorage.delete(ctx, part.storageId);
-    }
     const building = {
       version: crypto.randomUUID(),
       modelVersion: model.modelVersion,
@@ -185,23 +183,20 @@ export const readPage = internalQuery({
         continue;
       }
       const artwork = await ctx.db.get("artworks", object.artworkId);
-      const descriptor = await readObjectOrb(ctx, object);
+      const details = await readObjectDetails(ctx, object);
+      const descriptor = details?.orb;
       if (!artwork || artwork.retiredAt || !descriptor) continue;
-      const vectors = [];
-      for (const vector of await ctx.db
+      // Visitor photos never enter a public package.
+      const vectors = await ctx.db
         .query("vectors")
         .withIndex("by_objectId_modelVersion_source", (q) =>
-          q.eq("objectId", object._id).eq("modelVersion", model.modelVersion),
+          q.eq("objectId", object._id).eq("modelVersion", model.modelVersion).eq("source", "corpus"),
         )
-        .take(32)) {
-        if (vector.source !== "user_scan" && vector.source !== "user" && (await eligibleVector(ctx, vector))) {
-          vectors.push(vector);
-        }
-      }
+        .take(32);
       if (vectors.length > 0) {
         page.push({
           object,
-          details: await readObjectDetails(ctx, object),
+          details,
           artwork,
           content: await readArtworkContent(ctx, artwork),
           descriptor,
@@ -289,7 +284,7 @@ export const buildPage = internalAction({
         part = {
           storageId,
           size: bytes.byteLength,
-          sha256: await orbHash(bytes),
+          sha256: await sha256Hex(bytes),
         };
       }
       await ctx.runMutation(internal.museumDownloads.commitPage, {
@@ -347,9 +342,6 @@ export const commitPage = internalMutation({
     };
     if (args.isDone) {
       await ctx.db.patch("museumDownloads", args.id, { published: pack, building: undefined });
-      for (const old of row.published?.chunks ?? []) {
-        await fileStorage.delete(ctx, old.storageId);
-      }
     } else {
       await ctx.db.patch("museumDownloads", args.id, {
         building: { ...pack, cursor: args.cursor },

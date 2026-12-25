@@ -34,7 +34,6 @@ export function decodeEntities(value: string): string {
   return decodeHTMLStrict(value).replaceAll("\u00A0", " ");
 }
 
-/** An HTML tag's attributes by lowercase name, with entities decoded. */
 export function tagAttributes(tag: string): Map<string, string> {
   const attrs = new Map<string, string>();
   for (const attr of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
@@ -52,6 +51,12 @@ export function metaTags(html: string): Map<string, string> {
     if (key && content && !tags.has(key)) tags.set(key, content);
   }
   return tags;
+}
+
+export function documentTitle(html: string): string {
+  return decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
 }
 
 function jsonLdNodes(html: string): Record<string, unknown>[] {
@@ -175,7 +180,7 @@ function readable(nodes: HtmlNode[], lines: string[], markHeadings: boolean): vo
     }
     const block = BLOCKS.has(node.tagName);
     if (block) lines.push("");
-    readable(node.tagName === "template" ? [] : node.childNodes, lines, markHeadings);
+    readable(node.childNodes, lines, markHeadings);
     if (block) lines.push("");
   }
 }
@@ -190,7 +195,6 @@ function find(nodes: HtmlNode[], tags: readonly string[]): DefaultTreeAdapterTyp
   return undefined;
 }
 
-// Readable page text for the fact-sheet model: the main content region without site chrome.
 export function pageText(html: string, maxChars = 6000, markHeadings = false): string {
   const document = parse(html);
   const region = find(document.childNodes, ["main", "article"]) ?? find(document.childNodes, ["body"]);
@@ -224,9 +228,6 @@ function findAccession(body: string): string | undefined {
 
 export function extractPage(html: string): ExtractedPage {
   const meta = metaTags(html);
-  const pageTitle = decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "")
-    .replaceAll(/\s+/g, " ")
-    .trim();
   const imageUrls: string[] = [];
   const fields: PageFields = {};
   const node = jsonLdNodes(html).find(isArtworkNode);
@@ -245,7 +246,7 @@ export function extractPage(html: string): ExtractedPage {
   }
   const body = visibleText(html);
   fields.artist ??= meta.get("author");
-  fields.title ??= artworkPageTitle(meta.get("og:title") ?? pageTitle, fields.artist) || undefined;
+  fields.title ??= artworkPageTitle(meta.get("og:title") ?? documentTitle(html), fields.artist) || undefined;
   fields.accession ??= findAccession(body);
   if (imageUrls.length === 0) {
     const value = meta.get("og:image:secure_url") ?? meta.get("og:image") ?? meta.get("twitter:image");

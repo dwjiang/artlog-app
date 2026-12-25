@@ -20,7 +20,6 @@ const flow: LabelFlowDisplay = {
 const handlers = { onChange: jest.fn() };
 
 beforeEach(() => jest.clearAllMocks());
-afterEach(() => jest.restoreAllMocks());
 
 it("shows plausibility warnings and freezes everything when not editable", async () => {
   await render(

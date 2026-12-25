@@ -4,7 +4,16 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { Profiler } from "react";
-import { AccessibilityInfo, Alert, DeviceEventEmitter, Text } from "react-native";
+import {
+  AccessibilityInfo,
+  Alert,
+  DeviceEventEmitter,
+  ScrollView,
+  Text,
+  View,
+  type HostInstance,
+  type ViewInstance,
+} from "react-native";
 
 import * as visits from "@/db/repos/visits";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -117,6 +126,25 @@ jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
   showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
 }));
+let mockNetwork: { isConnected?: boolean } = {};
+const mockNetworkListeners = new Set<() => void>();
+jest.mock("expo-network", () => {
+  const { useSyncExternalStore } = jest.requireActual("react");
+  const subscribe = (listener: () => void) => {
+    mockNetworkListeners.add(listener);
+    return () => mockNetworkListeners.delete(listener);
+  };
+  return {
+    ...jest.requireActual("expo-network"),
+    useNetworkState: () => useSyncExternalStore(subscribe, () => mockNetwork),
+  };
+});
+const changeNetwork = (isConnected: boolean) =>
+  act(() => {
+    mockNetwork = { isConnected };
+    for (const listener of mockNetworkListeners) listener();
+  });
+let mockToken: string | null = null;
 const mockLoad = jest.fn();
 const mockFlush = jest.fn();
 jest.mock("@/lib/account/collection-sync", () => ({
@@ -154,7 +182,7 @@ const changeInJournal = (change: Partial<VisitSummary>) =>
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () => ({
     controller: { load: mockLoad, getSnapshot: () => ({ acknowledged: mockPublication }) },
-    token: null,
+    token: mockToken,
     acknowledged: mockPublication,
     busy: mockSharingBusy,
     error: mockSharingError,
@@ -189,11 +217,14 @@ jest.mock("@/lib/journal/visit-seen", () => ({
   markVisitSeen: (...args: unknown[]) => mockMarkSeen(...args),
 }));
 
-afterEach(() => {
+afterEach(async () => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+  await act(() => DeviceEventEmitter.emit("keyboardDidHide"));
 });
 beforeEach(() => {
+  mockNetwork = {};
+  mockToken = null;
   mockSharingBusy = false;
   mockSharingError = undefined;
   mockProfileRequired = false;
@@ -343,6 +374,33 @@ it("edits notes directly on the visit without navigating away or a save bar", as
   );
   expect(screen.getByText("Latest private note")).toBeOnTheScreen();
   expect(mockEnd).not.toHaveBeenCalled();
+});
+
+it("scrolls the warning about an unsaved note above the keyboard while the person types", async () => {
+  // Native layout puts the notes 420 pt down the content, 160 pt tall; the keyboard's top is at 600.
+  const nativeScroll = {} as HostInstance;
+  let height = 160;
+  jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
+  const scrollTo = jest.spyOn(ScrollView.prototype, "scrollTo").mockImplementation(() => {});
+  jest.spyOn(View.prototype as ViewInstance, "measureLayout").mockImplementation((relativeTo, onSuccess) => {
+    if (relativeTo === nativeScroll) onSuccess(16, 420, 370, height);
+  });
+  jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("disk full"));
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
+  const field = screen.getByLabelText("Notes");
+  await fireEvent(field, "focus");
+  const keyboard = { screenX: 0, screenY: 600, width: 402, height: 274 };
+  await act(() => DeviceEventEmitter.emit("keyboardDidShow", { endCoordinates: keyboard }));
+  await fireEvent.changeText(field, "The evening light");
+  const warning = await screen.findByText("Your note could not be saved. Try again.");
+  height = 240;
+  scrollTo.mockClear();
+  await fireEvent(warning, "layout", { nativeEvent: { layout: { x: 16, y: 420, width: 370, height } } });
+  expect(scrollTo).toHaveBeenCalledWith({ y: 420 + height + 12 - 600, animated: true });
 });
 
 it("saves the latest note when navigating to an artwork before autosave runs", async () => {
@@ -604,6 +662,20 @@ it("offers a retry when a public visit’s shared version could not be checked",
   expect(speak).toHaveBeenCalledWith("Couldn’t check the shared version.", { priority: "low" });
   expect(screen.queryByText(/Your draft is kept/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  expect(mockLoad).toHaveBeenCalledTimes(1);
+});
+
+it("checks the shared version again once the phone is back online", async () => {
+  mockVisit.owner = "account:test-account";
+  switchOwner(mockVisit.owner, "test-scope");
+  mockToken = "token";
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await changeNetwork(false);
+  mockLoad.mockClear();
+  await changeNetwork(true);
   expect(mockLoad).toHaveBeenCalledTimes(1);
 });
 

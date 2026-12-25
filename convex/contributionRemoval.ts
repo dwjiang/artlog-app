@@ -9,7 +9,6 @@ import { verifiedAccession } from "./lib/agreement";
 import { revokeContributionMedia } from "./lib/displayMedia";
 import { fileStorage, revokeFileDownload } from "./lib/fileStorage";
 import { readObjectOrb, patchObjectDetails } from "./lib/objectDetails";
-import { deleteOrbIfUnreferenced } from "./lib/orbStorage";
 import { eligibleContribution } from "./lib/recognitionEligibility";
 import { applyReference, bumpGroupRevision, earlier } from "./lib/tentativeEntries";
 import { deleteVector } from "./lib/vectorStore";
@@ -57,7 +56,7 @@ export async function removeContribution(
     await revokeFileDownload(ctx, row.cropStorageId);
     await fileStorage.delete(ctx, row.cropStorageId);
   }
-  if (row.orbStorageId) await deleteOrbIfUnreferenced(ctx, row.orbStorageId);
+  if (row.orbStorageId) await fileStorage.delete(ctx, row.orbStorageId);
   await bumpGroupRevision(ctx, row);
   if (object?.identityStatus === "tentative" && !object.reverted) {
     await queueEntryRebuild(ctx, object._id);

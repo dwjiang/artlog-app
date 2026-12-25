@@ -8,8 +8,6 @@ import type { api } from "../../../convex/_generated/api";
 export type SharedVisit = FunctionReturnType<typeof api.sharedVisits.get>;
 export type SharedArtwork = FunctionReturnType<typeof api.sharedVisits.getArtwork>;
 export type PublicProfile = Infer<typeof publicProfile>;
-/** A profile as its page shows it, with the handles in its bio that open a profile. */
-export type ProfilePage = NonNullable<FunctionReturnType<typeof api.profiles.getPublic>>;
 export type Mention = SharedVisit["mentions"][number];
 export type MentionPlace = FunctionArgs<typeof api.mentions.suggest>["place"];
 /** A listed profile carrying the viewer's relationship, which is absent on the viewer's own row and for guests. */

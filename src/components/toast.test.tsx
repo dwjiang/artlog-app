@@ -5,8 +5,9 @@ import { AccessibilityInfo, StyleSheet } from "react-native";
 import { BottomTabInset, Spacing } from "@/constants/theme";
 import type { ListeningController } from "@/lib/audio/listening-controller";
 import { ListeningContext } from "@/lib/audio/use-listening";
-import { dismissToast, showErrorToast, showToast } from "@/lib/ui/toast";
+import { dismissToast, showErrorToast, showToast, useLiftToasts } from "@/lib/ui/toast";
 
+import { dockedPlayerHeight } from "./audio/docked-player";
 import { MINI_PLAYER_HEIGHT } from "./audio/mini-player";
 import { ToastLayer, toastLayerBottom } from "./toast";
 import { ToastPill } from "./toast-pill";
@@ -110,4 +111,21 @@ it.each([
   expect(layerBottom("Added to your Metropolitan Museum of Art visit.")).toBe(
     bar + MINI_PLAYER_HEIGHT + Spacing.two + Spacing.content,
   );
+});
+
+it("clears a pushed screen's own bar where it stands on the docked mini player", async () => {
+  mockSegments = ["journal"];
+  function BottomBar() {
+    useLiftToasts(120, true);
+    return null;
+  }
+  await render(
+    <>
+      <BottomBar />
+      <ToastLayer />
+    </>,
+    { wrapper: listening(true) },
+  );
+  await act(() => showToast("Couldn’t discard the visit."));
+  expect(layerBottom("Couldn’t discard the visit.")).toBe(120 + dockedPlayerHeight(0) + Spacing.two);
 });

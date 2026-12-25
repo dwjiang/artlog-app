@@ -9,7 +9,6 @@ import {
   queueFeedPhoto,
   wakeFeedPhotoWorker,
 } from "./lib/feedPhotos";
-import { fileStorage, retainFile } from "./lib/fileStorage";
 
 const BATCH_SIZE = 25;
 const BACKFILL_PAGE_SIZE = 200;
@@ -46,15 +45,7 @@ export const attach = internalMutation({
   handler: async (ctx, { photoId, storageId, feedStorageId }) => {
     const photo = await ctx.db.get("artworkPhotos", photoId);
     // A photo deleted or given a copy meanwhile keeps what it has; the caller discards this copy.
-    if (
-      !photo
-      || !needsFeedPhoto(photo)
-      || photo.storageId !== storageId
-      || !(await fileStorage.getMetadata(ctx, feedStorageId))
-    ) {
-      return false;
-    }
-    await retainFile(ctx, feedStorageId);
+    if (!photo || !needsFeedPhoto(photo) || photo.storageId !== storageId) return false;
     await ctx.db.patch("artworkPhotos", photoId, { feedStorageId });
     return true;
   },

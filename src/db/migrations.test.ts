@@ -51,7 +51,7 @@ function through(version: number): MigrationBundle {
 function upgrade(config = bundle) {
   // Expo and better-sqlite3 share SQLiteSyncDialect; run the app's bundled migrator against real SQLite.
   if (config === bundle) {
-    return migrateDatabase(mockDb as unknown as Parameters<typeof migrateDatabase>[0], "upgrade-installation");
+    return migrateDatabase(mockDb as unknown as Parameters<typeof migrateDatabase>[0]);
   }
   return migrate(mockDb as unknown as Parameters<typeof migrate>[0], config);
 }
@@ -300,29 +300,6 @@ it("preserves a cloud-only original before dropping its old storage column", asy
   expect(JSON.parse(deferred.value)).toMatchObject({ localId: "cloud-only", path: null, storageId: "cloud-original" });
 });
 
-it("repairs the historical photo-timestamp schema before reading the upgraded collection", async () => {
-  let sqlite = openDatabase();
-  await upgrade(through(0));
-  sqlite.exec("ALTER TABLE savedWorks DROP COLUMN photoUpdatedAt");
-  seedCollection(sqlite, 0);
-
-  await upgrade();
-
-  expect(mockDb.select().from(schema.savedWorks).all()).toHaveLength(10);
-  expect(
-    mockDb
-      .select()
-      .from(schema.savedWorks)
-      .all()
-      .every((row) => row.photoUpdatedAt === 0),
-  ).toBe(true);
-  const firstLaunch = snapshot(sqlite);
-  sqlite.close();
-  sqlite = openDatabase();
-  await upgrade();
-  expect(snapshot(sqlite)).toEqual(firstLaunch);
-});
-
 it("recovers legacy albums on installations whose original migrations are already recorded", async () => {
   const sqlite = openDatabase();
   await upgrade(through(8));
@@ -543,12 +520,10 @@ it.each([0, 8])(
   },
 );
 
-it("names each startup step and counts applied migrations, so a failed launch shows which migration broke", async () => {
+it("counts applied migrations, so a failed launch shows which migration broke", async () => {
   openDatabase();
   const database = mockDb as unknown as Parameters<typeof migrateDatabase>[0];
   expect(appliedMigrationCount(database)).toBeNull();
-  const steps: string[] = [];
-  await migrateDatabase(database, "upgrade-installation", (step) => steps.push(step));
-  expect(steps).toEqual(["legacy_restore", "migrate", "photo_timestamp"]);
+  await migrateDatabase(database);
   expect(appliedMigrationCount(database)).toBe(bundledMigrationCount);
 });

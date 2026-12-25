@@ -130,7 +130,6 @@ export const commit = internalMutation({
   },
 });
 
-/** Withdraws the recognition view a scan lent its linked work. */
 export async function dropLinkedView(ctx: MutationCtx, scanId: Id<"scans">): Promise<void> {
   const scanVectors = await ctx.db
     .query("vectors")

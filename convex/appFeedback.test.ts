@@ -46,18 +46,14 @@ describe("appFeedback.submit", () => {
 
   it("keeps the message but drops its owner when the account is deleted", async () => {
     vi.useFakeTimers();
-    try {
-      const t = harness();
-      const user = await seedAccountUser(t);
-      await user.as.mutation(api.appFeedback.submit, feedback);
-      await user.as.mutation(api.accounts.deleteAccount, {});
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      const [stored] = await t.query(internal.review.listFeedback, {});
-      expect(stored.message).toBe("The map froze after I picked a museum.");
-      expect(stored.owner).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
+    const t = harness();
+    const user = await seedAccountUser(t);
+    await user.as.mutation(api.appFeedback.submit, feedback);
+    await user.as.mutation(api.accounts.deleteAccount, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const [stored] = await t.query(internal.review.listFeedback, {});
+    expect(stored.message).toBe("The map froze after I picked a museum.");
+    expect(stored.owner).toBeUndefined();
   });
 
   it.each([

@@ -93,7 +93,6 @@ describe("verifyAssertion", () => {
       expectedRpIdHash: new Uint8Array(32),
       previousCounter: 0,
     });
-    expect(result.ok).toBe(false);
-    expect(result.reason).toContain("CBOR");
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("CBOR") });
   });
 });

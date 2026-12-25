@@ -3,7 +3,6 @@ import { randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { getNetworkStateAsync } from "expo-network";
 
 import { db } from "@/db/client";
 import { getPendingScan } from "@/db/repos/pending-scans";
@@ -17,9 +16,6 @@ import { filePath } from "@/lib/file-uri";
 import { captureFileUri, copyArtworkPhoto, scanPreviewPath } from "@/lib/files/photos";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
-import { recognizeOfflineCapture } from "@/lib/museum-downloads/recognize-capture";
-import { isOffline } from "@/lib/network-state";
-import { reportError } from "@/lib/observability";
 import { withTimeout } from "@/lib/with-timeout";
 import model from "@/shared/model/model-version.json";
 
@@ -188,30 +184,7 @@ export async function saveEditedScanCrop(
     throw error;
   }
   await removeUnreferencedPhotos([capture.photoPath, capture.cropPath, scanPreviewPath(capture.cropPath)]);
-  void recognizeUnsendableCrop(
-    {
-      ...features,
-      owner,
-      localId: nextId,
-      modelVersion: model.modelVersion,
-      venueId: capture.venueId ?? undefined,
-    },
-    current.scope,
-  ).catch((error: unknown) =>
-    reportError(error, "capture.recognize_offline", { level: "warning", data: { edited: true } }),
-  );
   return nextId;
-}
-
-// Like runCapture, a local match only stands in for a scan the queue cannot send; the editor flushes the queue on return.
-async function recognizeUnsendableCrop(
-  payload: Parameters<typeof recognizeOfflineCapture>[0],
-  scope: string | undefined,
-) {
-  if (scope && !isOffline(await getNetworkStateAsync())) {
-    return;
-  }
-  await recognizeOfflineCapture(payload);
 }
 
 /**

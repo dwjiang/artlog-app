@@ -12,9 +12,6 @@ export type TavilySearchRequest = {
   /** Without these the search covers the open web. */
   includeDomains?: string[];
   excludeDomains?: string[];
-  topic?: "general" | "news";
-  timeRange?: "day" | "week" | "month" | "year";
-  includeAnswer?: "basic" | "advanced";
   includeRawContent?: boolean;
   maxResults?: number;
 };
@@ -25,34 +22,15 @@ export type TavilyResult = {
   content: string;
   rawContent?: string;
   score: number;
-  publishedDate?: string;
-  images: string[];
 };
 
-export type TavilySearchResponse = {
-  answer?: string;
-  images: string[];
-  results: TavilyResult[];
-  credits?: number;
-  requestId?: string;
-};
-
-function imageUrls(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    if (typeof entry === "string") return [entry];
-    const url = entry && typeof entry === "object" ? (entry as { url?: unknown }).url : undefined;
-    return typeof url === "string" ? [url] : [];
-  });
-}
+export type TavilySearchResponse = { results: TavilyResult[]; credits?: number };
 
 export function parseSearchResponse(json: unknown): TavilySearchResponse {
   const record = (json ?? {}) as Record<string, unknown>;
   const results = Array.isArray(record.results) ? record.results : [];
   const usage = record.usage as { credits?: unknown } | undefined;
   return {
-    answer: typeof record.answer === "string" ? record.answer : undefined,
-    images: imageUrls(record.images),
     results: results.flatMap((entry: unknown) => {
       if (!entry || typeof entry !== "object") return [];
       const row = entry as Record<string, unknown>;
@@ -64,13 +42,10 @@ export function parseSearchResponse(json: unknown): TavilySearchResponse {
           content: typeof row.content === "string" ? row.content : "",
           rawContent: typeof row.raw_content === "string" ? row.raw_content : undefined,
           score: typeof row.score === "number" ? row.score : 0,
-          publishedDate: typeof row.published_date === "string" ? row.published_date : undefined,
-          images: imageUrls(row.images),
         },
       ];
     }),
     credits: typeof usage?.credits === "number" ? usage.credits : undefined,
-    requestId: typeof record.request_id === "string" ? record.request_id : undefined,
   };
 }
 
@@ -81,15 +56,13 @@ export async function search(request: TavilySearchRequest): Promise<TavilySearch
     query: request.query,
     search_depth: "basic",
     auto_parameters: false,
-    topic: request.topic ?? "general",
+    topic: "general",
     ...(request.includeDomains ? { include_domains: request.includeDomains, include_domains_mode: "filter" } : {}),
     ...(request.excludeDomains ? { exclude_domains: request.excludeDomains } : {}),
     include_images: false,
     max_results: request.maxResults ?? 5,
     include_usage: true,
     ...(request.includeRawContent ? { include_raw_content: "markdown" } : {}),
-    ...(request.timeRange ? { time_range: request.timeRange } : {}),
-    ...(request.includeAnswer ? { include_answer: request.includeAnswer } : {}),
   };
   return parseSearchResponse(await requestJson(ENDPOINT, body, request.includeRawContent ? 20_000 : TIMEOUT_MS));
 }
@@ -145,7 +118,6 @@ export function extractCredits(pages: number, depth: ExtractDepth): number {
 }
 
 export async function extract(urls: string[], depth: ExtractDepth = "advanced"): Promise<TavilyExtractResponse> {
-  if (urls.length === 0 || urls.length > MAX_EXTRACT_URLS) throw new ConvexError({ code: "invalid_reference_count" });
   const value = (await requestJson(
     "https://api.tavily.com/extract",
     {

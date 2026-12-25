@@ -18,8 +18,8 @@ public extension TextRecognition {
   /**
    * Create a new instance of `TextRecognition`.
    */
-  init(width: Double, height: Double, lines: [TextLine]) {
-    self.init(width, height, { () -> bridge.std__vector_TextLine_ in
+  init(lines: [TextLine]) {
+    self.init({ () -> bridge.std__vector_TextLine_ in
       var __vector = bridge.create_std__vector_TextLine_(lines.count)
       for __item in lines {
         __vector.push_back(__item)
@@ -28,16 +28,6 @@ public extension TextRecognition {
     }())
   }
 
-  @inline(__always)
-  var width: Double {
-    return self.__width
-  }
-  
-  @inline(__always)
-  var height: Double {
-    return self.__height
-  }
-  
   @inline(__always)
   var lines: [TextLine] {
     return self.__lines.map({ __item in __item })

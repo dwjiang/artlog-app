@@ -29,11 +29,7 @@ export function LoadingRing({
       {...props}
       style={[{ alignItems: "center", justifyContent: "center" }, style]}
     >
-      <View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={{ width: diameter, height: diameter }}
-      >
+      <View accessibilityElementsHidden style={{ width: diameter, height: diameter }}>
         <View
           style={{
             position: "absolute",

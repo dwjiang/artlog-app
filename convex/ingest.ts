@@ -10,14 +10,14 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { fileStorage, retainFile } from "./lib/fileStorage";
+import { fileStorage } from "./lib/fileStorage";
 import { moveMuseumRegion } from "./lib/museumRegion";
 import { registerMuseumObject } from "./lib/museumWorkIdentity";
 import { patchContributionState } from "./lib/objectContributionState";
 import { newObjectCounters } from "./lib/objectCounters";
 import { patchObjectDetails, readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced, loadOrb, ORB_CONTENT_TYPE } from "./lib/orbStorage";
+import { loadOrb, ORB_CONTENT_TYPE } from "./lib/orbStorage";
 import { findPlacement } from "./lib/placements";
 import { recognitionPartition } from "./lib/recognitionEligibility";
 import { multiplicity, objectSource, placementSource, rightsStatus, seedSource } from "./lib/validators";
@@ -159,6 +159,15 @@ async function requireByKey<T extends KeyedTable>(ctx: QueryCtx, table: T, key: 
   const doc = await findByKey(ctx, table, key);
   if (doc === null) throw new ConvexError({ code: "unknown_key", table, key });
   return doc;
+}
+
+function findVector(ctx: QueryCtx, modelVersion: string, source: Doc<"vectors">["source"], viewKey: string) {
+  return ctx.db
+    .query("vectors")
+    .withIndex("by_modelVersion_source_viewKey", (q) =>
+      q.eq("modelVersion", modelVersion).eq("source", source).eq("viewKey", viewKey),
+    )
+    .unique();
 }
 
 export async function bumpCounter(ctx: MutationCtx, table: keyof Counters, inserted: number) {
@@ -381,16 +390,7 @@ export const existingVectors = internalQuery({
   returns: v.array(v.union(schema.doc("vectors"), v.null())),
   handler: async (ctx, { rows }) => {
     checkBatch(rows);
-    return Promise.all(
-      rows.map((row) =>
-        ctx.db
-          .query("vectors")
-          .withIndex("by_modelVersion_source_viewKey", (q) =>
-            q.eq("modelVersion", row.modelVersion).eq("source", "corpus").eq("viewKey", row.viewKey),
-          )
-          .unique(),
-      ),
-    );
+    return Promise.all(rows.map((row) => findVector(ctx, row.modelVersion, "corpus", row.viewKey)));
   },
 });
 
@@ -398,15 +398,7 @@ export const upsertVectors = internalAction({
   args: { rows: v.array(vectorRow) },
   returns: vectorIds,
   handler: (ctx, { rows }): Promise<Infer<typeof vectorIds>> =>
-    withErrorReporting("ingest.upsertVectors", async () => {
-      checkBatch(rows);
-      const ids: Record<string, Id<"vectors">> = {};
-      for (let start = 0; start < rows.length; start += 100) {
-        const result = await ctx.runMutation(internal.ingest.commitVectors, { rows: rows.slice(start, start + 100) });
-        Object.assign(ids, result.ids);
-      }
-      return { ids };
-    }),
+    withErrorReporting("ingest.upsertVectors", () => ctx.runMutation(internal.ingest.commitVectors, { rows })),
 });
 
 export const commitVectors = internalMutation({
@@ -427,12 +419,7 @@ export const commitVectors = internalMutation({
         contentHash: row.contentHash,
         archiveId: row.archiveId,
       };
-      const existing = await ctx.db
-        .query("vectors")
-        .withIndex("by_modelVersion_source_viewKey", (q) =>
-          q.eq("modelVersion", row.modelVersion).eq("source", row.source).eq("viewKey", row.viewKey),
-        )
-        .unique();
+      const existing = await findVector(ctx, row.modelVersion, row.source, row.viewKey);
       const naturalKey = `${row.modelVersion}|${row.source}|${row.viewKey}`;
       if (existing) {
         await replaceArchivedVector(ctx, existing, doc);
@@ -471,15 +458,7 @@ export const existingDescriptors = internalQuery({
         if (!row || !(await fileStorage.getMetadata(ctx, row.storageId))) {
           return null;
         }
-        const { storageId, sha256, keypointCount, inputSize, extractedFrom } = row;
-        return {
-          objectKey,
-          storageId,
-          sha256,
-          keypointCount,
-          inputSize,
-          extractedFrom,
-        };
+        return { ...pickFields(row, descriptorReference.fields), objectKey };
       }),
     );
   },
@@ -491,7 +470,6 @@ export const commitDescriptors = internalMutation({
   handler: async (ctx, { rows }) => {
     checkBatch(rows);
     const ids: Record<string, Id<"objects">> = {};
-    const replaced: Id<"files">[] = [];
     let inserted = 0;
     for (const { objectKey, ...reference } of rows) {
       const file = await fileStorage.getMetadata(ctx, reference.storageId);
@@ -511,18 +489,9 @@ export const commitDescriptors = internalMutation({
         });
       }
       const object = await requireByKey(ctx, "objects", objectKey);
-      const existing = await readObjectOrb(ctx, object);
-      await retainFile(ctx, reference.storageId);
+      if (!(await readObjectOrb(ctx, object))) inserted += 1;
       await patchObjectDetails(ctx, object, { orb: reference });
       ids[objectKey] = object._id;
-      if (existing) {
-        if (existing.storageId !== reference.storageId) replaced.push(existing.storageId);
-      } else {
-        inserted += 1;
-      }
-    }
-    for (const storageId of replaced) {
-      await deleteOrbIfUnreferenced(ctx, storageId);
     }
     await bumpCounter(ctx, "descriptors", inserted);
     return { ids };
@@ -533,20 +502,7 @@ export const upsertDescriptors = internalAction({
   args: { rows: v.array(descriptorReference) },
   returns: descriptorIds,
   handler: (ctx, { rows }): Promise<Infer<typeof descriptorIds>> =>
-    withErrorReporting("ingest.upsertDescriptors", async () => {
-      checkBatch(rows);
-      if (new Set(rows.map((row) => row.objectKey)).size !== rows.length) {
-        throw new ConvexError({ code: "duplicate_descriptor_keys" });
-      }
-      const ids: Record<string, Id<"objects">> = {};
-      for (let start = 0; start < rows.length; start += 100) {
-        const result = await ctx.runMutation(internal.ingest.commitDescriptors, {
-          rows: rows.slice(start, start + 100),
-        });
-        Object.assign(ids, result.ids);
-      }
-      return { ids };
-    }),
+    withErrorReporting("ingest.upsertDescriptors", () => ctx.runMutation(internal.ingest.commitDescriptors, { rows })),
 });
 
 export const setObjectPenalty = internalMutation({
@@ -578,47 +534,23 @@ export const counts = internalQuery({
   },
 });
 
+const exportedVenue = museumRow.omit("seedSource").extend({
+  _id: v.id("museums"),
+  excludedFromDiscovery: v.optional(v.boolean()),
+  mergedInto: v.optional(v.id("museums")),
+});
+
 export const exportVenues = internalQuery({
   args: { cursor: v.optional(v.string()) },
   returns: v.object({
-    page: v.array(
-      v.object({
-        _id: v.id("museums"),
-        key: v.string(),
-        wikidataId: v.optional(v.string()),
-        name: v.string(),
-        lat: v.number(),
-        lng: v.number(),
-        website: v.optional(v.string()),
-        city: v.optional(v.string()),
-        cityKey: v.optional(v.string()),
-        country: v.optional(v.string()),
-        region: v.string(),
-        excludedFromDiscovery: v.optional(v.boolean()),
-        mergedInto: v.optional(v.id("museums")),
-      }),
-    ),
+    page: v.array(exportedVenue),
     continueCursor: v.string(),
     isDone: v.boolean(),
   }),
   handler: async (ctx, { cursor }) => {
     const result = await ctx.db.query("museums").paginate({ numItems: EXPORT_PAGE_SIZE, cursor: cursor ?? null });
     return {
-      page: result.page.map((m) => ({
-        _id: m._id,
-        key: m.key,
-        wikidataId: m.wikidataId,
-        name: m.name,
-        lat: m.lat,
-        lng: m.lng,
-        website: m.website,
-        region: m.region,
-        city: m.city,
-        cityKey: m.cityKey,
-        country: m.country,
-        excludedFromDiscovery: m.excludedFromDiscovery,
-        mergedInto: m.mergedInto,
-      })),
+      page: result.page.map((museum) => pickFields(museum, exportedVenue.fields)),
       continueCursor: result.continueCursor,
       isDone: result.isDone,
     };
@@ -626,39 +558,19 @@ export const exportVenues = internalQuery({
 });
 
 export const auditThumbnails = internalQuery({
-  args: { cursor: v.optional(v.string()), objectKeys: v.optional(v.array(v.string())) },
-  returns: v.object({
-    checked: v.number(),
-    violations: v.number(),
-    continueCursor: v.string(),
-    isDone: v.boolean(),
-  }),
-  handler: async (ctx, { cursor, objectKeys }) => {
-    if (objectKeys) checkBatch(objectKeys);
-    const page = objectKeys
-      ? {
-          page: await Promise.all(objectKeys.map((key) => requireByKey(ctx, "objects", key))),
-          isDone: true,
-          continueCursor: "",
-        }
-      : await ctx.db
-          .query("objects")
-          .withIndex("by_key")
-          .paginate({ cursor: cursor ?? null, numItems: 500 });
+  args: { objectKeys: v.array(v.string()) },
+  returns: v.object({ checked: v.number(), violations: v.number() }),
+  handler: async (ctx, { objectKeys }) => {
+    checkBatch(objectKeys);
     let violations = 0;
-    for (const object of page.page) {
+    for (const object of await Promise.all(objectKeys.map((key) => requireByKey(ctx, "objects", key)))) {
       const details = await readObjectDetails(ctx, object);
       if (details?.thumbnailUrl !== undefined) {
         const artwork = await ctx.db.get("artworks", object.artworkId);
         if (artwork?.rightsStatus !== "public_domain") violations += 1;
       }
     }
-    return {
-      checked: page.page.length,
-      violations,
-      continueCursor: page.continueCursor,
-      isDone: page.isDone,
-    };
+    return { checked: objectKeys.length, violations };
   },
 });
 
@@ -671,15 +583,7 @@ export const countExisting = internalQuery({
       v.literal("vectors"),
       v.literal("descriptors"),
     ),
-    rows: v.array(
-      v.object({
-        key: v.string(),
-        venueKey: v.optional(v.string()),
-        modelVersion: v.optional(v.string()),
-        source: v.optional(v.string()),
-        viewKey: v.optional(v.string()),
-      }),
-    ),
+    rows: v.array(importIdentity),
   },
   returns: v.number(),
   handler: async (ctx, { table, rows }) => {
@@ -694,19 +598,7 @@ export const countExisting = internalQuery({
         if (!row.modelVersion || !row.source || !row.viewKey) {
           throw new ConvexError({ code: "bad_vector_identity" });
         }
-        if (
-          await ctx.db
-            .query("vectors")
-            .withIndex("by_modelVersion_source_viewKey", (q) =>
-              q
-                .eq("modelVersion", row.modelVersion!)
-                .eq("source", row.source as Doc<"vectors">["source"])
-                .eq("viewKey", row.viewKey),
-            )
-            .unique()
-        ) {
-          count += 1;
-        }
+        if (await findVector(ctx, row.modelVersion, row.source as Doc<"vectors">["source"], row.viewKey)) count += 1;
         continue;
       }
       const object = await findByKey(ctx, "objects", row.key);
@@ -767,12 +659,7 @@ export const readSampleRows = internalQuery({
         if (!row.modelVersion || row.source !== "corpus" || !row.viewKey) {
           throw new ConvexError({ code: "bad_vector_identity" });
         }
-        const vector = await ctx.db
-          .query("vectors")
-          .withIndex("by_modelVersion_source_viewKey", (q) =>
-            q.eq("modelVersion", row.modelVersion!).eq("source", "corpus").eq("viewKey", row.viewKey),
-          )
-          .unique();
+        const vector = await findVector(ctx, row.modelVersion, row.source, row.viewKey);
         const object = vector ? await ctx.db.get("objects", vector.objectId) : null;
         result.push(
           vector && object
@@ -830,21 +717,10 @@ export const readSampleRows = internalQuery({
   },
 });
 
-const vectorSampleRow = v.object({
-  objectKey: v.string(),
-  modelVersion: v.string(),
-  source: v.literal("corpus"),
-  viewKey: v.string(),
-  vector: v.array(v.float64()),
-});
-const descriptorSampleRow = v.object({
-  objectKey: v.string(),
-  descriptors: v.bytes(),
-  keypoints: v.bytes(),
-  keypointCount: v.number(),
-  inputSize: v.number(),
-  extractedFrom: v.string(),
-});
+const vectorSampleRow = vectorRow.omit("archiveId", "contentHash").extend({ vector: v.array(v.float64()) });
+const descriptorSampleRow = descriptorReference
+  .omit("storageId", "sha256")
+  .extend({ descriptors: v.bytes(), keypoints: v.bytes() });
 const readback = v.array(
   v.union(v.null(), artworkRow, objectRow, placementRow, vectorSampleRow, descriptorSampleRow, penaltyRow),
 );
