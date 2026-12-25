@@ -104,6 +104,7 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
     } else {
       throw new LabelFlowError("nothing_read");
     }
+    if (flow.moderation === "flagged") throw new LabelFlowError("label_flagged");
     const fields = toLabelInput(flow.fields);
     if (Object.keys(fields).length === 0) {
       throw new LabelFlowError("nothing_read");
