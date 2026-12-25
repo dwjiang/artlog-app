@@ -1,5 +1,6 @@
 import { ConvexError } from "convex/values";
 
+import { compareText } from "@/shared/compare-text";
 import { pagination } from "@/shared/journal/contracts";
 import { LIMITS, normalizeSearch } from "@/shared/journal/limits";
 
@@ -41,5 +42,3 @@ export function pageRows<T>(rows: T[], key: (row: T) => string, scope: string, o
     cursor: isDone ? null : JSON.stringify({ scope, after: key(page[page.length - 1]) }),
   };
 }
-
-export const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
