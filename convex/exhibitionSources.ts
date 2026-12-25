@@ -1,19 +1,16 @@
-import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { internal } from "./_generated/api";
-import { internalAction, internalQuery } from "./_generated/server";
+import { internalAction } from "./_generated/server";
 import { syncRefresh } from "./exhibitionRefresh";
 import { internalMutation } from "./functions";
 import { exhibitionSource, exhibitionSourceBatchResult } from "./lib/exhibitionSourceValidators";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
-import schema from "./schema";
 
 const batchArgs = { records: v.array(exhibitionSource) };
 const MAX_BATCH_SIZE = 100;
-const MAX_PAGE_SIZE = 250;
 
 function invalidMetadata(): never {
   throw new ConvexError({ code: "invalid_venue", reason: "exhibition_source_metadata" });
@@ -124,64 +121,4 @@ export const upsertBatch = internalAction({
     withErrorReporting("exhibitionSources.upsertBatch", () =>
       ctx.runMutation(internal.exhibitionSources.commitBatch, args),
     ),
-});
-
-export const list = internalQuery({
-  args: { paginationOpts: paginationOptsValidator },
-  returns: v.object({
-    page: v.array(schema.doc("exhibitionSources")),
-    isDone: v.boolean(),
-    continueCursor: v.string(),
-  }),
-  handler: async (ctx, { paginationOpts }) => {
-    const { page, isDone, continueCursor } = await ctx.db
-      .query("exhibitionSources")
-      .withIndex("by_museumId")
-      .paginate({ cursor: paginationOpts.cursor, numItems: Math.min(paginationOpts.numItems, MAX_PAGE_SIZE) });
-    return { page, isDone, continueCursor };
-  },
-});
-
-export const exportMuseumPage = internalQuery({
-  args: { paginationOpts: paginationOptsValidator },
-  returns: v.object({
-    page: v.array(
-      v.object({
-        museumId: v.id("museums"),
-        key: v.string(),
-        name: v.string(),
-        website: v.union(v.string(), v.null()),
-        country: v.union(v.string(), v.null()),
-        city: v.union(v.string(), v.null()),
-        region: v.string(),
-        optOut: v.boolean(),
-      }),
-    ),
-    isDone: v.boolean(),
-    continueCursor: v.string(),
-  }),
-  handler: async (ctx, { paginationOpts }) => {
-    const {
-      page: museums,
-      isDone,
-      continueCursor,
-    } = await ctx.db
-      .query("museums")
-      .withIndex("by_key")
-      .paginate({ cursor: paginationOpts.cursor, numItems: Math.min(paginationOpts.numItems, MAX_PAGE_SIZE) });
-    const page = [];
-    for (const museum of museums) {
-      page.push({
-        museumId: museum._id,
-        key: museum.key,
-        name: museum.name,
-        website: museum.website ?? null,
-        country: museum.country ?? null,
-        city: museum.city ?? null,
-        region: museum.region,
-        optOut: await isVenueOptedOut(ctx, museum),
-      });
-    }
-    return { page, isDone, continueCursor };
-  },
 });

@@ -123,6 +123,5 @@ const styles = StyleSheet.create({
     ...GroupedPanel,
     color: Gallery.ink,
     fontSize: 16,
-    textAlignVertical: "top",
   },
 });

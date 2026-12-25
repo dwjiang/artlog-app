@@ -1,6 +1,5 @@
 import { NativeTabs } from "expo-router/native-tabs";
 import { useEffect, useState } from "react";
-import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { MiniPlayer } from "@/components/audio/mini-player";
@@ -22,7 +21,6 @@ export default function TabsLayout() {
   const hidden = hiders > 0;
   const accessoryConfigured = !hidden && listening;
   useEffect(() => {
-    if (Platform.OS !== "ios") return;
     // A committed React configuration, not an observation of the native transition.
     addBreadcrumb("navigation.native_tabs.configuration", {
       tab_bar_hidden: hidden,

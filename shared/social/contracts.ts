@@ -408,20 +408,6 @@ export function validateSelection(input: Infer<typeof sharedSelection>): void {
     throw new ConvexError({ code: "invalid_post" });
   }
 }
-export function validateRelationship(input: {
-  firstProfileId: string;
-  secondProfileId: string;
-  requesterId: string;
-  revision: number;
-}): void {
-  if (
-    input.firstProfileId >= input.secondProfileId
-    || ![input.firstProfileId, input.secondProfileId].includes(input.requesterId)
-    || !isRevision(input.revision)
-  ) {
-    throw new ConvexError({ code: "invalid_relationship" });
-  }
-}
 export function validateWallItems(
   items: {
     placementId: string;

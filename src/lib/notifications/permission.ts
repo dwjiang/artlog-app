@@ -10,18 +10,16 @@ const listeners = new Set<() => void>();
 let known: NotificationPermission | undefined;
 let foreground: NativeEventSubscription | undefined;
 
-export function permissionState({ ios, granted, canAskAgain }: Notifications.NotificationPermissionsStatus) {
+function permissionState({ ios }: Notifications.NotificationPermissionsStatus) {
   switch (ios?.status) {
     case Notifications.IosAuthorizationStatus.AUTHORIZED:
     case Notifications.IosAuthorizationStatus.PROVISIONAL:
     case Notifications.IosAuthorizationStatus.EPHEMERAL:
       return "granted";
-    case Notifications.IosAuthorizationStatus.NOT_DETERMINED:
-      return "undetermined";
     case Notifications.IosAuthorizationStatus.DENIED:
       return "denied";
     default:
-      return granted ? "granted" : canAskAgain ? "undetermined" : "denied";
+      return "undetermined";
   }
 }
 

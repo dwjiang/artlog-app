@@ -307,19 +307,11 @@ export const revertDevice = internalMutation({
 });
 
 export const cleanupDevicePage = internalMutation({
-  // A pass without a revision continues the current chain.
-  args: { jobId: v.id("deviceRemovals"), revision: v.optional(v.number()) },
+  args: { jobId: v.id("deviceRemovals"), revision: v.number() },
   returns: v.null(),
   handler: async (ctx, { jobId, revision }) => {
     const job = await ctx.db.get("deviceRemovals", jobId);
-    if (
-      !job
-      || job.phase === "complete"
-      || job.phase === "stalled"
-      || (revision !== undefined && revision !== job.resumeRevision)
-    ) {
-      return null;
-    }
+    if (!job || job.phase === "complete" || job.phase === "stalled" || revision !== job.resumeRevision) return null;
     const device = await ctx.db.get("devices", job.deviceId);
     if (!device?.banned) throw new ConvexError({ code: "device_not_banned" });
     const { deviceId } = job;
@@ -647,8 +639,6 @@ const rightsTarget = v.union(
 );
 type RightsTarget = Infer<typeof rightsTarget>;
 type RightsStep = NonNullable<Doc<"optOuts">["progress"]>["step"];
-// A step without a revision belongs to the request's first chain.
-const revisionArg = v.optional(v.number());
 // Longer than an action's 10-minute limit, so a page of objects still being reverted is never re-driven.
 const RIGHTS_STALL_MS = 15 * 60_000;
 const MAX_RIGHTS_REDRIVES = 3;
@@ -660,15 +650,11 @@ async function loadRightsRequest(ctx: MutationCtx, target: RightsTarget) {
 }
 
 // The revision a step may advance the request with, or null once the request is applied or a resume retired the step.
-async function rightsRevision(
-  ctx: MutationCtx,
-  target: RightsTarget,
-  revision: number | undefined,
-): Promise<number | null> {
+async function rightsRevision(ctx: MutationCtx, target: RightsTarget, revision: number): Promise<number | null> {
   const request = await loadRightsRequest(ctx, target);
   if (!request || request.appliedAt !== undefined) return null;
   const current = request.progress?.revision ?? 0;
-  return (revision ?? 0) === current ? current : null;
+  return revision === current ? current : null;
 }
 
 // Every cascade step goes through here: record the step about to run, or mark the request applied.
@@ -754,9 +740,9 @@ export const watchRightsObjects = internalMutation({
 
 // Ends a page of reverted objects: continues at `cursor`, or marks the request applied when no page is left.
 export const completeRightsRequest = internalMutation({
-  args: { target: rightsTarget, cursor: v.optional(cursorArg), revision: revisionArg },
+  args: { target: rightsTarget, cursor: cursorArg, revision: v.number() },
   returns: v.null(),
-  handler: async (ctx, { target, cursor = null, revision }) => {
+  handler: async (ctx, { target, cursor, revision }) => {
     const current = await rightsRevision(ctx, target, revision);
     if (current === null) return null;
     await advanceRights(ctx, target, current, cursor === null ? null : { step: "objects", cursor });
@@ -801,7 +787,7 @@ export const revertRightsObjects = internalAction({
     proposalIds: v.array(v.id("placementProposals")),
     target: rightsTarget,
     cursor: cursorArg,
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   // Actions are not retried; a failure leaves the request at this page until watchRightsObjects re-runs it.
@@ -841,7 +827,7 @@ export const revertVenueFeedback = internalMutation({
     venueId: v.id("museums"),
     optOutId: v.id("optOuts"),
     cursor: cursorArg,
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
@@ -873,7 +859,7 @@ export const revertVenueLinkedViews = internalMutation({
     venueId: v.id("museums"),
     optOutId: v.id("optOuts"),
     cursor: cursorArg,
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
@@ -900,7 +886,7 @@ export const revertVenueObjects = internalMutation({
     venueId: v.id("museums"),
     optOutId: v.id("optOuts"),
     cursor: v.union(v.string(), v.null()),
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
@@ -982,7 +968,7 @@ export const revertArtworkObjects = internalMutation({
     artworkId: v.id("artworks"),
     takedownId: v.id("takedowns"),
     cursor: v.union(v.string(), v.null()),
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, { artworkId, takedownId, cursor, revision }) => {

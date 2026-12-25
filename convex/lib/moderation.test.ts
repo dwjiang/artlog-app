@@ -20,11 +20,7 @@ afterEach(() => {
 describe("text moderation", () => {
   it("asks the moderation model with the fields as data and returns its verdict", async () => {
     fetchMock.mockResolvedValueOnce(completion({ flagged: true }));
-    await expect(checkText(["Title", null, "Gift of Someone"])).resolves.toEqual({
-      flagged: true,
-      method: "model",
-      calls: 1,
-    });
+    await expect(checkText(["Title", null, "Gift of Someone"])).resolves.toEqual({ flagged: true, calls: 1 });
     expect(fetchMock.mock.calls[0][0]).toBe("https://ai-gateway.vercel.sh/v1/chat/completions");
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.model).toBe("deepseek/deepseek-v4.1-flash-1214");
@@ -39,33 +35,17 @@ describe("text moderation", () => {
     fetchMock.mockImplementation(async () => new Response("down", { status: 500 }));
     const pending = checkText(["Water Lilies", "Claude Monet"]);
     await vi.advanceTimersByTimeAsync(1000);
-    await expect(pending).resolves.toEqual({
-      flagged: false,
-      method: "blocklist",
-      calls: 2,
-    });
+    await expect(pending).resolves.toEqual({ flagged: false, calls: 2 });
     const flagged = checkText(["Call me at 415-555-0123"]);
     await vi.advanceTimersByTimeAsync(1000);
-    await expect(flagged).resolves.toEqual({
-      flagged: true,
-      method: "blocklist",
-      calls: 2,
-    });
+    await expect(flagged).resolves.toEqual({ flagged: true, calls: 2 });
     vi.useRealTimers();
   });
 
   it("uses the blocklist alone when no model is configured and skips empty input", async () => {
     vi.stubEnv("MODERATION_MODEL", "");
-    await expect(checkText(["donor@example.org"])).resolves.toEqual({
-      flagged: true,
-      method: "blocklist",
-      calls: 0,
-    });
-    await expect(checkText([" ", null, undefined])).resolves.toEqual({
-      flagged: false,
-      method: "blocklist",
-      calls: 0,
-    });
+    await expect(checkText(["donor@example.org"])).resolves.toEqual({ flagged: true, calls: 0 });
+    await expect(checkText([" ", null, undefined])).resolves.toEqual({ flagged: false, calls: 0 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

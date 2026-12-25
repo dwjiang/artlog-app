@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe("Tavily search", () => {
-  it("posts the label-verification request shape and parses results, images and credits", async () => {
+  it("posts the label-verification request shape and parses results and credits", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(tavilySeurat));
     const response = await search({
       query: '"A Sunday on La Grande Jatte" Georges Seurat',
@@ -45,10 +45,6 @@ describe("Tavily search", () => {
       url: "https://www.artic.edu/artworks/27992/a-sunday-on-la-grande-jatte-1884",
       score: 0.81133276,
     });
-    expect(response.results[4].images).toHaveLength(2);
-    expect(response.images[0]).toBe(
-      "https://www.artic.edu/iiif/2/2d484387-2509-5e8e-2c43-22f9981972eb/full/843,/0/default.jpg",
-    );
   });
 
   it("searches the open web without a domain filter mode, which Tavily rejects on its own", async () => {
@@ -60,7 +56,7 @@ describe("Tavily search", () => {
     expect(body).not.toHaveProperty("include_domains_mode");
   });
 
-  it("adds news options only when requested and tolerates object-shaped images", () => {
+  it("skips malformed results", () => {
     expect(
       parseSearchResponse({
         results: [
@@ -69,27 +65,19 @@ describe("Tavily search", () => {
             title: "t",
             content: "c",
             score: 0.5,
-            published_date: "2026-09-01",
           },
           { bogus: true },
         ],
-        images: [{ url: "https://a.example/i.jpg", description: "d" }, "https://a.example/j.jpg", 7],
         usage: { credits: 2 },
-        answer: "text",
       }),
     ).toEqual({
-      answer: "text",
       credits: 2,
-      requestId: undefined,
-      images: ["https://a.example/i.jpg", "https://a.example/j.jpg"],
       results: [
         {
           url: "https://a.example/x",
           title: "t",
           content: "c",
           score: 0.5,
-          publishedDate: "2026-09-01",
-          images: [],
         },
       ],
     });

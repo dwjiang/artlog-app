@@ -52,15 +52,6 @@ jest.mock("expo-router", () => ({
   useNavigation: () => ({ isFocused: () => mockFocused }),
   Stack: {
     Screen: () => null,
-    SearchBar: ({ placeholder, onChangeText }: { placeholder: string; onChangeText: (event: unknown) => void }) => {
-      const { TextInput } = jest.requireActual("react-native");
-      return (
-        <TextInput
-          accessibilityLabel={placeholder}
-          onChangeText={(text: string) => onChangeText({ nativeEvent: { text } })}
-        />
-      );
-    },
   },
 }));
 beforeEach(() => {

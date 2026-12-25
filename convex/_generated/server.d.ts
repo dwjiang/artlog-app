@@ -47,7 +47,6 @@ type Env = {
   readonly FLAG_DEMO_ACTIVITY: string | undefined;
   readonly FLAG_EXHIBITION_REFRESH: string | undefined;
   readonly FLAG_LABEL_FLOW: string | undefined;
-  readonly FLAG_RIGHT_NOW: string | undefined;
   readonly GOOGLE_WEB_CLIENT_ID: string | undefined;
   readonly LABEL_MODEL: string | undefined;
   readonly MODERATION_BLOCKLIST: string | undefined;

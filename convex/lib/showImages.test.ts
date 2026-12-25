@@ -36,15 +36,7 @@ function lookUp(site: Record<string, Reply>, museum: Partial<MuseumShows> & Pick
     const headers = new Headers({ "content-type": type, ...(location ? { location } : {}) });
     return new Response(typeof body === "string" ? body : new Uint8Array(body), { status, headers });
   };
-  let clock = 0;
-  const { follow } = politeClient({
-    userAgent: "artlog-bot/test",
-    fetchImpl,
-    sleep: async (ms) => {
-      clock += ms;
-    },
-    now: () => clock,
-  });
+  const { follow } = politeClient({ userAgent: "artlog-bot/test", fetchImpl, reserveHost: async () => 0 });
   const images = findShowImages(follow, { website: HOME, listingUrls: [LISTING], checked: [], ...museum });
   return { images, requests };
 }
@@ -315,9 +307,9 @@ describe("show pictures", () => {
       const { follow } = politeClient({
         userAgent: "artlog-bot/test",
         maxCrawlDelayS: 10,
-        now: () => clock,
-        sleep: async (ms) => {
-          clock += ms;
+        reserveHost: async (_host, gapMs) => {
+          clock += gapMs;
+          return 0;
         },
         fetchImpl: async (url) => {
           const { pathname } = new URL(url);
@@ -350,7 +342,11 @@ describe("show pictures", () => {
   });
 
   it("leaves shows it reaches after the deadline for a later lookup", async () => {
-    const { follow } = politeClient({ userAgent: "artlog-bot/test", fetchImpl: async () => new Response("") });
+    const { follow } = politeClient({
+      userAgent: "artlog-bot/test",
+      fetchImpl: async () => new Response(""),
+      reserveHost: async () => 0,
+    });
     const museum = { website: HOME, listingUrls: [], checked: [], due: [TIDES, PAPER] };
 
     expect(await findShowImages(follow, museum, Date.now() - 1)).toEqual(["unavailable", "unavailable"]);

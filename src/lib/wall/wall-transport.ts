@@ -23,11 +23,3 @@ export function createWallTransport(url: string, fetcher: typeof globalThis.fetc
   };
 }
 export type WallTransport = ReturnType<typeof createWallTransport>;
-
-export function createPublicWallReader(url: string) {
-  const client = new ConvexHttpClient(url);
-  return {
-    getWall: (args: FunctionArgs<typeof api.walls.getPublic>) => client.query(api.walls.getPublic, args),
-    getArtwork: (args: FunctionArgs<typeof api.walls.getArtwork>) => client.query(api.walls.getArtwork, args),
-  };
-}

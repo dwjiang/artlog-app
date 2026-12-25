@@ -102,9 +102,6 @@ export async function revokeAsset(ctx: MutationCtx, asset: Doc<"mediaAssets">) {
     revokedAt: asset.revokedAt ?? Date.now(),
     storageId: undefined,
   });
-  if (asset.storageId && (await fileStorage.getMetadata(ctx, asset.storageId))) {
-    await fileStorage.delete(ctx, asset.storageId);
-  }
 }
 export async function revokeSaveMedia(ctx: MutationCtx, saveId: Id<"collections">) {
   const assets = await ctx.db

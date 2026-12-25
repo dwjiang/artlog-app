@@ -36,7 +36,7 @@ const embedder = {
   embed: jest.fn(async (uri: string) => new Float32Array([uri.includes("phone") ? 0.1234567 : 0.7654321])),
 };
 const features = { descriptors: new ArrayBuffer(32), keypoints: new ArrayBuffer(16) };
-const orb = { extract: jest.fn(async (_uri: string) => ({ ...features, count: 1 })) };
+const orb = { extract: jest.fn(async (_uri: string) => features) };
 const stages = { embedder, orb };
 const alternate = (vector: number[]) => ({ ...features, vector, square: expect.any(Array) });
 
@@ -96,11 +96,11 @@ describe("while the server ranks", () => {
   }
   beforeEach(() => {
     running = most = 0;
-    orb.extract.mockImplementation((uri) => work({ descriptors: own(uri), keypoints: features.keypoints, count: 1 }));
+    orb.extract.mockImplementation((uri) => work({ descriptors: own(uri), keypoints: features.keypoints }));
     embedder.embed.mockImplementation((uri) => work(new Float32Array([uri.length])));
   });
   afterEach(() => {
-    orb.extract.mockImplementation(async () => ({ ...features, count: 1 }));
+    orb.extract.mockImplementation(async () => features);
     embedder.embed.mockImplementation(async (uri) => new Float32Array([uri.includes("phone") ? 0.1234567 : 0.7654321]));
   });
 

@@ -13,7 +13,7 @@ import { readObjectDetails, patchObjectDetails, type ObjectDetailsFields } from 
 import { storeOrb } from "./orbStorage";
 import { evidenceDeviceIds, loadProposalEvidence } from "./proposalEvidence";
 import { groupAnchor, publishContribution } from "./tentativeEntries";
-import { insertVector, packVector, readVector, vectorHash } from "./vectorStore";
+import { insertArchivedVector, packVector, readVector, vectorHash } from "./vectorStore";
 import { searchRecordId } from "./vectorSyncQueue";
 
 type TestCtx = MutationCtx & Pick<ActionCtx, "storage">;
@@ -27,10 +27,20 @@ export function testVector(similarity = 1): number[] {
 
 export async function seedVector(
   ctx: MutationCtx,
-  input: Omit<Parameters<typeof insertVector>[1], "archiveId"> & { archiveId?: Id<"files"> },
+  {
+    vector,
+    archiveId,
+    ...fields
+  }: Omit<Doc<"vectors">, "_id" | "_creationTime" | "contentHash" | "archiveId"> & {
+    vector: number[];
+    archiveId?: Id<"files">;
+  },
 ) {
-  const archiveId = input.archiveId ?? (await fileStorage.store(ctx, packVector(input.vector)));
-  return insertVector(ctx, { ...input, archiveId });
+  return insertArchivedVector(ctx, {
+    ...fields,
+    archiveId: archiveId ?? (await fileStorage.store(ctx, packVector(vector))),
+    contentHash: await vectorHash(vector),
+  });
 }
 
 export async function seedPublishedContribution(

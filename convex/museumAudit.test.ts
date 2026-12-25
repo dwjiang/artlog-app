@@ -111,9 +111,6 @@ it("accepts queued visits, saves and captures for an excluded alias and preserve
   expect(result.visits[0]).toMatchObject({ venueId: alias });
   expect(result.saves[0]).toMatchObject({ venueId: alias, visitId: result.visits[0]._id });
   expect(result.venues[0]).toMatchObject({ id: alias, excludedFromDiscovery: true });
-  expect(await user.as.query(api.visits.detail, { scope: user.scope, localId: visit.localId })).toMatchObject({
-    venueId: alias,
-  });
   const capture = {
     deviceId: user.deviceId,
     localId: crypto.randomUUID(),

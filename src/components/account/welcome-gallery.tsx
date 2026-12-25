@@ -180,11 +180,7 @@ export function WelcomeGallery({ active }: { active: boolean }) {
       style={{ flexGrow: 1, paddingTop: top + (compact ? Spacing.four : 44), paddingLeft: left, paddingRight: right }}
     >
       <Enter motion="rise" delay={0} style={styles.hero}>
-        <Text
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[styles.wordmark, compact && styles.compactWordmark]}
-        >
+        <Text accessibilityElementsHidden style={[styles.wordmark, compact && styles.compactWordmark]}>
           Artlog
         </Text>
         <RoomHeadline
@@ -352,7 +348,6 @@ function StoryChip({
         <Text
           style={[styles.chipTitle, anchor ? { maxWidth: 130, flexShrink: 1 } : { textAlign: "center" }]}
           accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
         >
           {title}
         </Text>

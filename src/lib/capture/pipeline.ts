@@ -60,7 +60,6 @@ export async function runCapture(
     if (crops.candidates.length === 0) {
       return {
         kind: "retake",
-        reason: "boundary",
         timings,
         message: "Fit the whole painting in view, including all four corners, and hold steady.",
       };
@@ -82,7 +81,6 @@ export async function runCapture(
     if (!triage.ok) {
       return {
         kind: "retake",
-        reason: triage.reason,
         message: triage.message,
         timings,
       };
@@ -155,12 +153,6 @@ export async function runCapture(
         if (!isNetworkError(error)) throw error;
         addBreadcrumb("capture.queued", { reason: "offline" });
       }
-    }
-    // The result screen opens on the queued row and live-queries the local match, so a package scan never delays the shutter.
-    if (current.isOwnerCurrent() && deps.recognizeOffline) {
-      void deps
-        .recognizeOffline(payload)
-        .catch((error: unknown) => reportError(error, "capture.recognize_offline", { level: "warning" }));
     }
     return { kind: "queued", localId: payload.localId, timings };
   } catch (error) {

@@ -8,7 +8,6 @@ import { httpAction, internalQuery, type MutationCtx, type QueryCtx } from "./_g
 import { internalMutation } from "./functions";
 import { ownedAlbumPhoto } from "./lib/albumMedia";
 import { requireDeviceFromAction } from "./lib/auth";
-import { deleteUnreferencedPhoto } from "./lib/collectionPhotos";
 import { queueFeedPhoto } from "./lib/feedPhotos";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { reportBackendError, reportMissingStoredFile } from "./lib/observability";
@@ -70,7 +69,7 @@ export const attach = internalMutation({
     const { save, photo } = await target(ctx, scope, localId, kind, photoId);
     const existing = photo ? photo.storageId : save.cropStorageId;
     if (photo && existing) {
-      if (existing !== storageId) await deleteUnreferencedPhoto(ctx, storageId);
+      if (existing !== storageId) await fileStorage.delete(ctx, storageId);
       return { storageId: existing, photoUpdatedAt: 0 };
     }
     const changeVersion = await nextChangeVersion(ctx, save.owner);
@@ -89,9 +88,6 @@ export const attach = internalMutation({
         photoUpdatedAt,
         changeVersion,
       });
-    }
-    if (existing && existing !== storageId) {
-      await deleteUnreferencedPhoto(ctx, existing);
     }
     return { storageId, photoUpdatedAt };
   },
@@ -190,7 +186,7 @@ export const discard = internalMutation({
   args: { storageId: v.id("files") },
   returns: v.null(),
   handler: async (ctx, { storageId }) => {
-    await deleteUnreferencedPhoto(ctx, storageId);
+    await fileStorage.delete(ctx, storageId);
     return null;
   },
 });

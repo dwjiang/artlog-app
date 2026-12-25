@@ -5,13 +5,14 @@ import { convexTest, type TestConvex } from "convex-test";
 import { v } from "convex/values";
 import { vi } from "vitest";
 
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction } from "./_generated/server";
+import { internalAction, internalQuery } from "./_generated/server";
 import { databaseTriggers } from "./lib/databaseTriggers";
 import schema from "./schema";
 
-const modules = import.meta.glob("./**/*.*s");
+// The glob leaves out the file that calls it.
+const modules = { ...import.meta.glob("./**/*.*s"), "./test.helpers.ts": async () => ({ vectorPage }) };
 
 export type Harness = TestConvex<typeof schema>;
 
@@ -41,6 +42,16 @@ export function harness(
   return t;
 }
 
+/** Pages through the stored vectors for the search that stands in for Pinecone. */
+export const vectorPage = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ rows: v.array(schema.doc("vectors")), cursor: v.union(v.string(), v.null()) }),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("vectors").withIndex("by_creation_time").paginate({ cursor, numItems: 100 });
+    return { rows: page.page, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
 // Convex Auth encodes the subject as `${userId}|${sessionId}`; getAuthUserId splits on the bar.
 export async function signIn(t: Harness): Promise<SignedIn> {
   const userId = await t.run((ctx) => ctx.db.insert("users", { isAnonymous: true }));
@@ -51,6 +62,18 @@ export async function signIn(t: Harness): Promise<SignedIn> {
     }),
   );
   return { userId, as: t.withIdentity({ subject: `${userId}|${sessionId}` }) };
+}
+
+/** Deletes a save as the app does, by syncing its stored row back with a tombstone. */
+export async function removeSave(t: Harness, user: Pick<SignedIn, "as"> & { scope: string }, localId: string) {
+  const saves = await t.run((ctx) => ctx.db.query("collections").collect());
+  const { visitLocalId, venueId, savedAt, snapshot } = saves.find((save) => save.localId === localId)!;
+  await user.as.mutation(api.sync.syncJournal, {
+    scope: user.scope,
+    since: 0,
+    visits: [],
+    saves: [{ localId, visitLocalId, venueId, savedAt, snapshot, deletedAt: Date.now() }],
+  });
 }
 
 // Runs the promotion pass a runner-up resolution queues for its work and venue. Needs fake timers.

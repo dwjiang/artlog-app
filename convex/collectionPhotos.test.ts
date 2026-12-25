@@ -1,9 +1,11 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
 import { seedDevice } from "./lib/testFactories";
-import { harness } from "./test.helpers";
+import { harness, removeSave } from "./test.helpers";
+
+afterEach(() => vi.useRealTimers());
 
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 2, 0xff, 0xd9]);
 async function fixture() {
@@ -78,7 +80,7 @@ it("keeps only the latest crop under concurrent uploads and validates content an
       ctx.db
         .query("files")
         .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
+        .then((files) => files.filter((file) => file.refCount > 0)),
     ),
   ).toHaveLength(1);
   await outsider.as.mutation(api.collections.saveToCollection, {
@@ -108,23 +110,15 @@ it("advances sync for late photos without changing note edit stamps, and survive
   expect((await sibling.as.fetch(await path(sibling))).status).toBe(200);
 });
 
-it("deletion revokes every account device and cleans bytes immediately", async () => {
+it("deletion revokes every account device immediately, then cleans the stored bytes", async () => {
+  vi.useFakeTimers();
   const { t, owner, sibling, work, scope, path, upload } = await fixture();
   await upload();
-  await owner.as.mutation(api.collections.remove, {
-    scope: await scope(),
-    localId: work.localId,
-  });
+  await removeSave(t, { as: owner.as, scope: await scope() }, work.localId);
   expect((await upload()).status).toBe(404);
   expect((await sibling.as.fetch(await path(sibling))).status).toBe(404);
-  expect(
-    await t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    ),
-  ).toEqual([]);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.query("files").collect())).toEqual([]);
 });
 
 it("replaces a crop for every account device, advances photo sync, and removes obsolete private bytes", async () => {

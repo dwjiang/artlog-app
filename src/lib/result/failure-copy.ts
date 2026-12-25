@@ -1,13 +1,6 @@
 import { isNetworkError } from "@/lib/network-error";
 
-const CAPTURE_CODES = new Set([
-  "bad_features",
-  "bad_vector",
-  "bad_dimension",
-  "bad_descriptors",
-  "bad_candidates",
-  "bad_crop",
-]);
+const CAPTURE_CODES = new Set(["bad_features", "bad_vector", "bad_candidates", "bad_crop"]);
 const SESSION_CODES = new Set(["unauthenticated", "device_not_registered", "device_not_attested"]);
 
 export const FAILED_TITLE = "Identification failed.";
@@ -21,7 +14,7 @@ export function failureCopy(error?: string | null): string {
   if (SESSION_CODES.has(error)) {
     return "This phone isn’t set up to identify yet. Try again in a moment.";
   }
-  if (error === "rate_limited" || error === "ratelimited") {
+  if (error === "rate_limited") {
     return "Too many scans right now. Try again in a minute.";
   }
   if (error === "device_banned") return "This phone can’t identify paintings.";

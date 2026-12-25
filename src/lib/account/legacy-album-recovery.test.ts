@@ -85,7 +85,7 @@ async function upgrade() {
       VALUES (?, ?, 'Painting', 'Artist', 100, 'crop-file', 200)`)
       .run(journalOwner, workId);
   }
-  await migrateDatabase(mockDb as unknown as Parameters<typeof migrateDatabase>[0], "installation");
+  await migrateDatabase(mockDb as unknown as Parameters<typeof migrateDatabase>[0]);
 }
 
 it.each([undefined, 300])(

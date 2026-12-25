@@ -11,7 +11,6 @@ import { validateVector } from "./modelVersion";
 import type { EmbeddingArchive } from "./validators";
 import { queueVectorSync, searchRecordId } from "./vectorSyncQueue";
 
-type VectorInput = Omit<Doc<"vectors">, "_id" | "_creationTime" | "contentHash"> & { vector: number[] };
 export const VECTOR_CONTENT_TYPE = "application/vnd.artlog.embedding";
 // Longer than a Convex action's lifetime so readers of an earlier snapshot can finish.
 export const VECTOR_ARCHIVE_GRACE_MS = 31 * 60_000;
@@ -68,12 +67,6 @@ export async function expireVectorArchiveIfUnreferenced(ctx: MutationCtx, archiv
   if (file?.refCount === 0) await ctx.db.patch("files", file._id, { expiresAt: Date.now() + VECTOR_ARCHIVE_GRACE_MS });
 }
 
-export async function insertVector(ctx: MutationCtx, input: VectorInput): Promise<Id<"vectors">> {
-  const { vector, ...identity } = input;
-  const contentHash = await vectorHash(vector);
-  return insertArchivedVector(ctx, { ...identity, contentHash });
-}
-
 export async function insertArchivedVector(
   ctx: MutationCtx,
   fields: Omit<Doc<"vectors">, "_id" | "_creationTime">,
@@ -82,12 +75,6 @@ export async function insertArchivedVector(
   const id = await ctx.db.insert("vectors", fields);
   await queueVectorSync(ctx, { ...fields, _id: id });
   return id;
-}
-
-export async function replaceVector(ctx: MutationCtx, row: Doc<"vectors">, input: VectorInput): Promise<void> {
-  const { vector, ...identity } = input;
-  const contentHash = await vectorHash(vector);
-  return replaceArchivedVector(ctx, row, { ...identity, contentHash });
 }
 
 export async function replaceArchivedVector(

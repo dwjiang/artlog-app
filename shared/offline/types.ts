@@ -1,23 +1,6 @@
-import type { Doc, Id } from "../../convex/_generated/dataModel";
+import type { Doc } from "../../convex/_generated/dataModel";
 import type { DocentSentence, FactChip } from "../../convex/lib/validators";
 import type { ScanDisplay } from "../../convex/scans";
-
-export type MuseumSummary = {
-  id: Id<"museums">;
-  key: string;
-  name: string;
-  city?: string;
-  lat: number;
-  lng: number;
-  version: string;
-  modelVersion: string;
-  size: number;
-  count: number;
-  previews: { title: string; url: string }[];
-};
-export type MuseumManifest = MuseumSummary & {
-  chunks: { url: string; size: number; sha256: string }[];
-};
 
 /**
  * One downloadable reference. Packages carry only what recognition and the result card read, so
@@ -42,7 +25,7 @@ export type MuseumEntry = {
     keypoints: ArrayBuffer;
   };
 };
-/** What ranking reads. Everything else in a downloaded entry stays encoded until the entry makes the shortlist. */
+/** What ranking reads. */
 export type RankedEntry = {
   vectors: number[][];
   candidate: Pick<MuseumEntry["candidate"], "similarity" | "cropScores"> & {

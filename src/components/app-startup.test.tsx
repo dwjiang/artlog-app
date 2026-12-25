@@ -6,7 +6,7 @@ import { Text } from "react-native";
 import RootLayout, { unstable_settings } from "@/app/_layout";
 import { embedder } from "@/lib/embed/embedder";
 
-const mockWarmUp = jest.fn().mockResolvedValue({ loadMs: 4000, predictMs: 60, alreadyLoaded: false });
+const mockWarmUp = jest.fn().mockResolvedValue({ loadMs: 4000, predictMs: 60 });
 const mockEmbed = jest.fn();
 
 jest.mock("@/lib/audio/listening-provider", () => ({
@@ -47,9 +47,6 @@ jest.mock("../../modules/coreml-embed/src", () => ({
   }),
 }));
 jest.mock("@/lib/queue/use-queue", () => ({ QueueFlusher: () => null }));
-jest.mock("@/lib/museum-downloads/use-museum-downloads", () => ({
-  MuseumDownloadLifecycle: () => null,
-}));
 jest.mock("@/lib/venue/use-venue", () => ({ VenueResolver: () => null }));
 jest.mock("@/lib/widgets/visit-activity-sync", () => ({ VisitActivitySync: () => null }));
 jest.mock("@/lib/notifications/visit-reminder-sync", () => ({ VisitReminderSync: () => null }));

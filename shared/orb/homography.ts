@@ -14,7 +14,6 @@ export type RansacResult = {
   H: Float64Array | null;
   inlierMask: Uint8Array;
   inlierCount: number;
-  iterations: number;
 };
 
 const PIVOT_EPSILON = 1e-12;
@@ -198,7 +197,7 @@ export function ransacHomography(
   const seed = opts.seed ?? 1;
   const n = matches.length;
   const inlierMask = new Uint8Array(n);
-  if (n < 4) return { H: null, inlierMask, inlierCount: 0, iterations: 0 };
+  if (n < 4) return { H: null, inlierMask, inlierCount: 0 };
 
   const sx = new Float64Array(n);
   const sy = new Float64Array(n);
@@ -251,14 +250,14 @@ export function ransacHomography(
     }
   }
   if (bestH === null || bestCount < 4) {
-    return { H: null, inlierMask, inlierCount: 0, iterations };
+    return { H: null, inlierMask, inlierCount: 0 };
   }
 
   countInliers(bestH, sx, sy, dx, dy, threshold2, inlierMask);
   const refit = solveHomography(maskedPoints(sx, sy, inlierMask), maskedPoints(dx, dy, inlierMask));
   const H = refit ?? bestH;
   const inlierCount = countInliers(H, sx, sy, dx, dy, threshold2, inlierMask);
-  return { H, inlierMask, inlierCount, iterations };
+  return { H, inlierMask, inlierCount };
 }
 
 function drawDistinct(rand: () => number, n: number, out: Int32Array): void {

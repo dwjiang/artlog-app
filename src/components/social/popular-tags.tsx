@@ -53,11 +53,7 @@ export function PopularTags({ tags, onOpen }: { tags: PopularTag[]; onOpen: (tag
           onPress={() => onOpen(tag.tag)}
         >
           {tag.cover && (
-            <View
-              style={StyleSheet.absoluteFill}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
+            <View style={StyleSheet.absoluteFill} accessibilityElementsHidden>
               <DisplayMedia media={tag.cover} label={`#${tag.tag}`} width={tileWidth} height={tileHeight} fit="cover" />
             </View>
           )}

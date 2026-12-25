@@ -224,9 +224,6 @@ const styles = StyleSheet.create({
     marginTop: Spacing.compact,
   },
   symbol: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
     // Avatar blue, not fill, so the circle still shows on grouped (gray) pages.
     backgroundColor: Gallery.avatar,
     alignItems: "center",

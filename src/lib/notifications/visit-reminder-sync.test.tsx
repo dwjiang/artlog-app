@@ -3,7 +3,8 @@ import * as Notifications from "expo-notifications";
 import * as SQLite from "expo-sqlite";
 
 import { db } from "@/db/client";
-import { addArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
+import { linkArtworkVisit } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { artworkEncounters, artworkPhotos, savedWorks, settings, visits } from "@/db/schema";
 import type { CurrentVisit } from "@/lib/venue/venue-reducer";
 

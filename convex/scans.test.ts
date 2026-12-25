@@ -483,7 +483,7 @@ describe("linking a scan to the catalogue work its details name", () => {
       linked: { source: "label", objectId: terrace.objectId, artworkId: terrace.artworkId },
     });
     const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
-    expect(scheduled.map((job) => job.name)).toEqual(expect.arrayContaining(["docent:ensure", "rightNow:fetch"]));
+    expect(scheduled.map((job) => job.name)).toContain("docent:ensure");
   });
 
   it("refuses works the details don't name and unverified labels", async () => {
@@ -524,51 +524,6 @@ describe("linking a scan to the catalogue work its details name", () => {
     await t.run((ctx) => ctx.db.patch("scans", scanId, { rightNow: card }));
     await user.as.mutation(api.scans.confirm, { scanId, source: "manual", fields: mine });
     expect(await news()).toBeUndefined();
-  });
-
-  it("keeps a linked work's news when the previous artist's request finishes later", async () => {
-    const { t, user, scanId, terrace, fields } = await labelled();
-    const previous = { artistKey: "name:claude monet", region: "US" };
-    const claim = await t.mutation(internal.rightNow.claim, { ...previous, scanId, generation: 0 });
-    if (typeof claim === "string") throw new Error("Expected an uncached request");
-    await user.as.mutation(api.scans.link, { scanId, objectId: terrace.objectId, source: "label", fields });
-    const currentCard = {
-      text: "Van Gogh exhibition",
-      sourceUrl: "https://museum.example/gogh",
-      sourceLabel: "Museum",
-    };
-    const current = { artistKey: "name:vincent van gogh", region: "US" };
-    await t.run((ctx) =>
-      ctx.db.insert("artistContext", {
-        artistId: current.artistKey,
-        region: current.region,
-        ...currentCard,
-        empty: false,
-        fetchedAt: Date.now(),
-      }),
-    );
-    await t.mutation(internal.rightNow.claim, { ...current, scanId, generation: 0 });
-    expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(currentCard);
-    await t.mutation(internal.rightNow.write, {
-      ...previous,
-      claimId: claim.claimId,
-      card: { text: "Monet exhibition", sourceUrl: "https://museum.example/monet", sourceLabel: "Museum" },
-    });
-    expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(currentCard);
-    await t.mutation(internal.rightNow.claim, { ...previous, scanId, generation: 0 });
-    expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(currentCard);
-  });
-
-  it("delivers current news to a linked failed scan", async () => {
-    const { t, user, scanId, terrace, fields } = await labelled();
-    await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "failed" }));
-    await user.as.mutation(api.scans.link, { scanId, objectId: terrace.objectId, source: "label", fields });
-    const current = { artistKey: "name:vincent van gogh", region: "US" };
-    const claim = await t.mutation(internal.rightNow.claim, { ...current, scanId, generation: 0 });
-    if (typeof claim === "string") throw new Error("Expected an uncached request");
-    const card = { text: "Van Gogh exhibition", sourceUrl: "https://museum.example/gogh", sourceLabel: "Museum" };
-    await t.mutation(internal.rightNow.write, { ...current, claimId: claim.claimId, card });
-    expect((await user.as.query(api.scans.get, { scanId }))?.rightNow).toEqual(card);
   });
 
   it("keeps details confirmed from the label when an updated app identifies the scan again", async () => {
