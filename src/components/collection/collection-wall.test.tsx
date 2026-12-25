@@ -1457,6 +1457,23 @@ it("releases a cancelled artwork addition and lets the same owner retry in a new
   }
 });
 
+it("closes the artwork picker for a page opened over it, and leaves Add ready for the return", async () => {
+  const view = await openWall();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+  expect(screen.getByRole("header", { name: "Add Artworks" })).toBeOnTheScreen();
+
+  mockFocused = false;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  expect(screen.queryByRole("header", { name: "Add Artworks" })).toBeNull();
+
+  mockFocused = true;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  expect(screen.queryByRole("header", { name: "Add Artworks" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+  expect(screen.getByRole("header", { name: "Add Artworks" })).toBeOnTheScreen();
+});
+
 it("says when artworks could not be added, and adds them on the next try", async () => {
   await openWall();
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));

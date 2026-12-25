@@ -155,6 +155,9 @@ export function CollectionWallContent({
   const loadRequired = !wall.draft && !wall.profileRequired;
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
+  // The picker covers the whole window, so a page opened from a link closes it. It must not reopen by itself on the
+  // return: UIKit drops a modal presented over a sheet that is about to close, and Add would then do nothing.
+  if (picker && !(shown && focused)) setPicker(undefined);
   const toolsHeight = wallpaperPreview ? trayHeight : paletteHeight && paletteBottom + paletteHeight;
   useLiftToasts(toolsHeight, editing && focused);
   const pull = usePullToRefresh({ enabled: wall.signedIn && !editing, onRefresh: () => wall.refresh() });
