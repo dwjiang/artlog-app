@@ -10,6 +10,8 @@ import type { BrowsedProfile, InCommon, SharedVisit } from "@/lib/social/types";
 import { ProfileScreen } from "./profile-screen";
 
 const mockPages = jest.fn();
+// Convex subscribes in effects, which React runs child first, so this keeps the order the reads leave the phone.
+const mockSent = jest.fn();
 const mockQueryRefresh = jest.fn();
 const mockVisitsRefresh = jest.fn();
 jest.mock("convex/react", () => ({
@@ -44,41 +46,50 @@ jest.mock("./friendship-controls", () => {
   const { Text } = jest.requireActual("react-native");
   return { FriendshipControls: () => <Text>Friendship controls</Text> };
 });
-jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({
-    key: "a",
-    status: "ready",
-    profileId: "owner",
-    offline: false,
-  }),
-}));
-jest.mock("@/lib/social/use-social-query", () => ({
-  useSocialQuery: (query: Parameters<typeof mockGetFunctionName>[0]) => ({
-    data:
-      mockGetFunctionName(query) === "profiles:getPublic"
-        ? mockProfile
-        : mockGetFunctionName(query) === "friendships:getState"
-          ? mockRelationship
-          : mockGetFunctionName(query) === "visitReactions:getSummary"
-            ? { likeCount: 0, commentCount: 0, liked: false }
-            : mockGetFunctionName(query) === "suggestions:inCommonWith"
-              ? mockInCommon
-              : mockGetFunctionName(query) === "profiles:friends"
-                ? mockFriends
-                : mockWall,
-    refresh: () => mockQueryRefresh(mockGetFunctionName(query)),
-  }),
-  useCursorPages: (...args: unknown[]) => {
-    mockPages(...args);
-    return {
-      items: mockVisits,
-      done: mockVisitsDone,
-      loading: mockVisitsLoading,
-      canLoadMore: !mockVisitsDone && !mockVisitsLoading,
-      refresh: mockVisitsRefresh,
-    };
-  },
-}));
+const mockReady = { key: "a", status: "ready", profileId: "owner" as string | undefined, offline: false };
+let mockSession = mockReady;
+jest.mock("@/lib/social/use-social-session", () => ({ useSocialSession: () => mockSession }));
+jest.mock("@/lib/social/use-social-query", () => {
+  const { useEffect } = jest.requireActual<typeof import("react")>("react");
+  const useSent = (query: Parameters<typeof mockGetFunctionName>[0], args: object | "skip") => {
+    const name = mockGetFunctionName(query);
+    const sent = JSON.stringify(args);
+    useEffect(() => {
+      mockSent(name, JSON.parse(sent));
+    }, [name, sent]);
+  };
+  return {
+    useSocialQuery: (query: Parameters<typeof mockGetFunctionName>[0], args: object | "skip") => {
+      useSent(query, args);
+      return {
+        data:
+          mockGetFunctionName(query) === "profiles:getPublic"
+            ? mockProfile
+            : mockGetFunctionName(query) === "friendships:getState"
+              ? mockRelationship
+              : mockGetFunctionName(query) === "visitReactions:getSummary"
+                ? { likeCount: 0, commentCount: 0, liked: false }
+                : mockGetFunctionName(query) === "suggestions:inCommonWith"
+                  ? mockInCommon
+                  : mockGetFunctionName(query) === "profiles:friends"
+                    ? mockFriends
+                    : mockWall,
+        refresh: () => mockQueryRefresh(mockGetFunctionName(query)),
+      };
+    },
+    useCursorPages: (...args: [Parameters<typeof mockGetFunctionName>[0], object | "skip"]) => {
+      useSent(args[0], args[1]);
+      mockPages(...args);
+      return {
+        items: mockVisits,
+        done: mockVisitsDone,
+        loading: mockVisitsLoading,
+        canLoadMore: !mockVisitsDone && !mockVisitsLoading,
+        refresh: mockVisitsRefresh,
+      };
+    },
+  };
+});
 const mockBlock = jest.fn();
 const mockUnblock = jest.fn();
 jest.mock("@/lib/social/use-block", () => ({
@@ -123,8 +134,11 @@ const filterChoices = () => {
         .map((choice) => choice.props.accessibilityLabel)
     : [];
 };
+/** The reads that left the phone, in order. */
+const sentReads = () => mockSent.mock.calls.filter(([, args]) => args !== "skip").map(([name]) => name);
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSession = mockReady;
   mockRelationship = { state: "none", blocked: false };
   mockProfile = mockPerson;
   mockWall = { color: "#45524B", items: [] };
@@ -220,6 +234,63 @@ it("draws the profile’s layout as ghosts until the profile arrives", async () 
   expect(scroll.props.scrollEnabled).toBe(true);
   expect(screen.getByText("No artworks on this wall yet.")).toBeOnTheScreen();
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it("asks for the wall, visits, and In common along with the profile, and shows them only once it arrives", async () => {
+  mockProfile = undefined;
+  mockVisits = [visit];
+  mockInCommon = { artworks: [], museums: [{ venueId: "museum" as never, name: "Museum of Modern Art" }] };
+  const view = await render(<ProfileScreen profileId="friend" />);
+  // The profile goes first, so nothing sent beside it can hold up the name.
+  expect(sentReads()[0]).toBe("profiles:getPublic");
+  expect(sentReads()).toHaveLength(6);
+  // In common sits above the wall, so it is asked for first rather than arriving later and pushing the wall down.
+  expect(sentReads().indexOf("suggestions:inCommonWith")).toBeLessThan(sentReads().indexOf("walls:getPublic"));
+  expect(sentReads()).toEqual(
+    expect.arrayContaining([
+      "friendships:getState",
+      "profiles:friends",
+      "sharedVisits:listByProfile",
+      "suggestions:inCommonWith",
+      "walls:getPublic",
+    ]),
+  );
+  for (const early of ["In common", "Museum of Modern Art", "No artworks on this wall yet."]) {
+    expect(screen.queryByText(early)).toBeNull();
+  }
+  expect(screen.getByRole("progressbar", { name: "Opening wall…" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
+  expect(screen.queryByText("Museum of Modern Art")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Wall" }));
+  mockSent.mockClear();
+  mockProfile = mockPerson;
+  await view.rerender(<ProfileScreen profileId="friend" />);
+  expect(screen.getByText("In common")).toBeOnTheScreen();
+  expect(screen.getByText("No artworks on this wall yet.")).toBeOnTheScreen();
+  expect(sentReads()).toEqual([]);
+});
+
+it("reads no wall, visits, or In common of someone you blocked", async () => {
+  mockRelationship = { state: "none", blocked: true, blockRevision: 3 };
+  await render(<ProfileScreen profileId="friend" />);
+  expect(sentReads()).toEqual(["profiles:getPublic", "friendships:getState", "profiles:friends"]);
+});
+
+it.each([
+  ["you’re a guest", { status: "signed-out", profileId: undefined }, "friend"],
+  ["your session is loading", { status: "loading", profileId: undefined }, "friend"],
+  ["the profile is yours", {}, "owner"],
+])("never asks what you have in common while %s", async (_, session, profileId) => {
+  mockSession = { ...mockReady, ...session };
+  await render(<ProfileScreen profileId={profileId} />);
+  expect(sentReads()).toEqual(expect.arrayContaining(["walls:getPublic", "sharedVisits:listByProfile"]));
+  expect(sentReads()).not.toContain("suggestions:inCommonWith");
+});
+
+it("reads nothing offline", async () => {
+  mockSession = { ...mockReady, status: "offline", offline: true };
+  await render(<ProfileScreen profileId="friend" />);
+  expect(sentReads()).toEqual([]);
 });
 
 it.each(["Wall", "Visits"])("keeps loaded profile content scrollable while %s loads", async (section) => {
