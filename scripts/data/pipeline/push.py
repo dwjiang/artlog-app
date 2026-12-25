@@ -15,6 +15,7 @@ from .convex_writer import UPLOAD_BATCH_ROWS, ConvexWriter, is_size_rejection
 from .features import Features, file_hash, read_jsonl
 from .model_version import EMBEDDING_DIM, MODEL_VERSION
 from .orb import DESCRIPTOR_BYTES, KEYPOINT_BYTES
+from .seed_venues import exported_venues
 from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
@@ -320,6 +321,11 @@ def run(
                 "Push checkpoint belongs to different inputs, deployment, or Pinecone index; use a new checkpoint"
             )
     else:
+        # Checked before the baseline is saved: seeding a museum changes the counts it records.
+        seeded = {venue["key"] for venue in exported_venues(writer)}
+        missing = [key for key in corpus.plan()["requiredVenueKeys"] if key not in seeded]
+        if missing:
+            raise ValueError(f"Seed the missing museums, then run again: {', '.join(missing)}")
         baseline = writer.query("ingest:counts")
         state = {
             "fingerprint": corpus.fingerprint,
