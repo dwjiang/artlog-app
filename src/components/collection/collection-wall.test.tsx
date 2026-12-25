@@ -655,6 +655,38 @@ it("keeps editor controls visible and locked during a save", async () => {
   expect(screen.getByRole("button", { name: "Carved Leaf" })).toBeEnabled();
 });
 
+it("holds Edit Wall but not All Artworks until a closed page’s save lands, then edits the wall it saved", async () => {
+  const save = Promise.withResolvers<OwnerWall>();
+  mockTransport.setLayout.mockReturnValueOnce(save.promise);
+  const closing = await renderHook(() => useCollectionWall([]));
+  await waitFor(() => expect(closing.result.current.loading).toBe(false));
+  await openWall();
+  await act(async () => {
+    closing.result.current.repository.setLayoutDraft({ color: "#6C2F2B", items: published.items });
+    void closing.result.current.repository.publishLayout();
+  });
+  await closing.unmount();
+  expect(screen.getByRole("button", { name: "Edit Wall" })).toBeDisabled();
+  expect(screen.getByLabelText("Saving wall changes…")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "All Artworks, 1 artwork" })).toBeEnabled();
+
+  const hung = { ...published.items[0], itemId: "item-b" as never, placementId: "save-b", saveLocalId: "save-b" };
+  await act(async () => save.resolve({ ...published, revision: 4, items: [...published.items, hung] }));
+  expect(screen.queryByLabelText("Saving wall changes…")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent(screen.getAllByRole("button", { name: "The Milkmaid" })[0], "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  });
+  await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(2));
+  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      revision: 4,
+      items: [expect.objectContaining({ placementId: "save-a" }), expect.objectContaining({ placementId: "save-b" })],
+    }),
+    expect.anything(),
+  );
+});
+
 it("cancels an in-flight save when its owner changes without retaining a stale wall or error", async () => {
   await openWall();
   let resolveSave!: (wall: OwnerWall) => void;
@@ -726,12 +758,28 @@ it("moves the artwork below aside when a new frame makes one taller, saving both
   expect(items[1].layout.y).toBeGreaterThan(below.layout.y);
 });
 
-it("shows the empty wall instead of a spinner while the account scope is still missing", async () => {
+it("offers to load the wall instead of a spinner or an empty wall while the account scope is still missing", async () => {
   switchOwner("account:a");
   await render(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
   expect(screen.queryByText("Opening your wall…")).toBeNull();
+  expect(screen.getByRole("header", { name: "Your wall hasn’t loaded yet." })).toBeOnTheScreen();
+  expect(screen.queryByText("Choose saved artworks for your public wall.")).toBeNull();
   expect(screen.getByRole("button", { name: "Load Wall" })).toBeOnTheScreen();
   expect(mockTransport.getMine).not.toHaveBeenCalled();
+});
+
+it("does not call the wall empty when its first read fails, and hangs the artworks after a retry", async () => {
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await render(<CollectionWall works={libraryWorks} />);
+  await fireEvent(await screen.findByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Your wall could not load. Check your connection and try again.");
+  expect(screen.queryByText("No artworks on your wall yet.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load wall" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("treats a missing profile on refresh as a state rather than an error", async () => {

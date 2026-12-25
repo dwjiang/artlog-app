@@ -21,13 +21,14 @@ import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { getVisit } from "@/db/repos/visits";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { removePhotoFile } from "@/lib/account/photo-transfer";
 import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
 import { extractCaptureMeta } from "@/lib/capture/exif";
 import {
+  changePhotoDraft,
   clearPhotoDraft,
   hasUnreviewedPhotos,
   keepPhoto,
+  onPhotoDraftChange,
   readPhotoDraft,
   readPhotoSession,
   settleInterruptedCheck,
@@ -38,6 +39,7 @@ import {
 import { captureVisitChoice } from "@/lib/capture/visit-choice";
 import { keepPhotos, shrinkLibraryPhoto } from "@/lib/files/kept-photos";
 import { captureFileUri, persistArtworkPhoto } from "@/lib/files/photos";
+import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { reportError } from "@/lib/observability";
 import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
@@ -107,6 +109,7 @@ function PhotoSession({
   }, [savedId, owner]);
   const input = readPhotoSession(owner, draftId).saveInput;
   const [photos, setPhotos] = useState(() => readPhotoDraft(owner, draftId));
+  useEffect(() => onPhotoDraftChange(owner, draftId, setPhotos), [owner, draftId]);
   const newArtwork = useSaveResult();
   const [kind, setKind] = useState<PhotoKind>("detail");
   const [selected, setSelected] = useState<string | undefined>(
@@ -143,7 +146,7 @@ function PhotoSession({
   }, [removed]);
   useEffect(
     () => () => {
-      if (removedRef.current) removePhotoFile(removedRef.current.path);
+      if (removedRef.current) void removeUnreferencedPhotos([removedRef.current.path]);
     },
     [],
   );
@@ -151,9 +154,11 @@ function PhotoSession({
   const output = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
   const currentPhoto = photos.find((photo) => photo.localId === selected);
   const addingLabel = photos.some((photo) => photo.review === "checking") ? "Checking added photos…" : "Adding photos…";
-  function update(next: DraftPhoto[]) {
-    writePhotoDraft(owner, draftId, next);
-    setPhotos(next);
+  function update(change: (stored: DraftPhoto[]) => DraftPhoto[]) {
+    changePhotoDraft(owner, draftId, change);
+  }
+  function updatePhoto(localId: string, change: (photo: DraftPhoto) => DraftPhoto) {
+    update((stored) => stored.map((photo) => (photo.localId === localId ? change(photo) : photo)));
   }
   async function acquire(source: "camera" | "library") {
     if (!begin(source)) return;
@@ -184,7 +189,6 @@ function PhotoSession({
           );
         }
       }
-      const next = [...photos];
       let checks = 0;
       for (const { uri, capturedAt } of sources) {
         if (!session.isOwnerCurrent()) return;
@@ -200,19 +204,18 @@ function PhotoSession({
           capturedAt,
           ...(kind === "full" ? { review: check ? "checking" : "uncertain" } : {}),
         };
-        const index = next.push(photo) - 1;
         // Persist each photo before asking the camera for another one.
-        update([...next]);
+        update((stored) => [...stored, photo]);
         if (check) {
           checks++;
           const target = savedId ? await getSavedWork(savedId, owner) : undefined;
           const result = await checkAlbumPhoto(photo, target?.objectId ?? objectId);
           if (!session.isOwnerCurrent()) return;
-          next[index] = { ...photo, ...result };
-          update([...next]);
+          // Keeping the photo or changing its type meanwhile settled the review.
+          updatePhoto(localId, (current) => (current.review ? { ...current, ...result } : current));
         }
       }
-      setSelected(next.find((photo) => photo.review)?.localId);
+      setSelected(readPhotoDraft(owner, draftId).find((photo) => photo.review)?.localId);
     } catch (error) {
       reportError(error, "capture.add_photo", { data: { source } });
       setError("Could not add this photo. Try again.");
@@ -272,7 +275,12 @@ function PhotoSession({
           selectedVisitId,
           owner,
         );
-        clearPhotoDraft(owner, draftId);
+        // An import started before this session may have added photos during the save.
+        const unsaved = readPhotoDraft(owner, draftId).filter(
+          (stored) => !photos.some((photo) => photo.localId === stored.localId),
+        );
+        if (unsaved.length > 0) writePhotoDraft(owner, draftId, unsaved);
+        else clearPhotoDraft(owner, draftId);
         void keepPhotos(photos);
         showToast(photos.length === 1 ? "Photo added." : `${photos.length} photos added.`);
         router.back();
@@ -345,7 +353,7 @@ function PhotoSession({
         owner,
       );
       void keepPhotos([photo]);
-      update(photos.filter((row) => row.localId !== photo.localId));
+      update((stored) => stored.filter((row) => row.localId !== photo.localId));
       setSelected(undefined);
     } catch (error) {
       reportError(error, "capture.save_separate_photo");
@@ -401,11 +409,7 @@ function PhotoSession({
         value={currentPhoto?.kind ?? kind}
         disabled={busy}
         onChange={(value) =>
-          currentPhoto
-            ? update(
-                photos.map((photo) => (photo.localId === currentPhoto.localId ? withPhotoKind(photo, value) : photo)),
-              )
-            : setKind(value)
+          currentPhoto ? updatePhoto(currentPhoto.localId, (photo) => withPhotoKind(photo, value)) : setKind(value)
         }
       />
       {currentPhoto ? (
@@ -479,9 +483,7 @@ function PhotoSession({
               <GalleryButton
                 label="Keep with this artwork"
                 disabled={busy}
-                onPress={() =>
-                  update(photos.map((photo) => (photo.localId === currentPhoto.localId ? keepPhoto(photo) : photo)))
-                }
+                onPress={() => updatePhoto(currentPhoto.localId, keepPhoto)}
               />
               <GalleryButton
                 label="Save as a separate artwork"
@@ -498,9 +500,7 @@ function PhotoSession({
             compact
             editable={!busy}
             value={currentPhoto.caption ?? ""}
-            onChangeText={(caption) =>
-              update(photos.map((photo) => (photo.localId === currentPhoto.localId ? { ...photo, caption } : photo)))
-            }
+            onChangeText={(caption) => updatePhoto(currentPhoto.localId, (photo) => ({ ...photo, caption }))}
           />
           <View style={[styles.row, fontScale >= 1.5 && styles.stacked]}>
             <GalleryButton label="Back to camera" disabled={busy} onPress={() => setSelected(undefined)} />
@@ -509,9 +509,9 @@ function PhotoSession({
               disabled={busy}
               destructive
               onPress={() => {
-                if (removed) removePhotoFile(removed.path);
+                if (removed) void removeUnreferencedPhotos([removed.path]);
                 setRemoved(currentPhoto);
-                update(photos.filter((photo) => photo.localId !== currentPhoto.localId));
+                update((stored) => stored.filter((photo) => photo.localId !== currentPhoto.localId));
                 setSelected(undefined);
               }}
             />
@@ -565,7 +565,7 @@ function PhotoSession({
           label="Photo removed · Undo"
           disabled={busy}
           onPress={() => {
-            update([...photos, removed]);
+            update((stored) => [...stored, removed]);
             setRemoved(undefined);
           }}
         />

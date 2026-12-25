@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { Alert, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, type AlertButton } from "react-native";
 
 import { getSetting, removeSetting } from "@/db/repos/settings";
 import { getLocalProfileName, setLocalProfileName } from "@/lib/account/local-profile";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
-import { chooseProfilePhoto, profilePhotoBytes } from "@/lib/social/profile-photo";
+import { chooseProfilePhoto, profilePhotoBytes, removeProfilePhotoDraft } from "@/lib/social/profile-photo";
 
 import { EditProfileForm, EditProfileScreen } from "./edit-profile-screen";
 
@@ -16,6 +16,7 @@ jest.mock("@/db/client", () => ({
 const mockBack = jest.fn();
 const mockAvailable = jest.fn();
 const mockMine = jest.fn();
+let mockAccountLoaded: boolean;
 jest.mock("convex/react", () => ({
   ...jest.requireActual("convex/react"),
   useConvexAuth: () => ({ isAuthenticated: true }),
@@ -35,13 +36,15 @@ jest.mock("expo-router", () => ({
 }));
 const mockTagSearch = jest.fn();
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token-a" }));
-jest.mock("expo-network", () => ({ useNetworkState: () => ({ isConnected: true }) }));
+let mockNetwork: { isConnected: boolean };
+jest.mock("expo-network", () => ({ useNetworkState: () => mockNetwork }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: (query: never, args: { username: string } | { prefix: string } | "skip") => {
     if (args === "skip") return { loading: false };
     switch (jest.requireActual("convex/server").getFunctionName(query)) {
       case "accounts:me":
+        if (!mockAccountLoaded) return { loading: true };
         return {
           data: {
             linked: true,
@@ -81,6 +84,8 @@ beforeEach(() => {
   mockSave.mockResolvedValue(profile);
   mockAvailable.mockReturnValue(true);
   mockMine.mockReturnValue(profile);
+  mockNetwork = { isConnected: true };
+  mockAccountLoaded = true;
   switchOwner("account:a", "scope-a");
 });
 
@@ -102,6 +107,100 @@ it("keeps a profile draft and its pending save when startup sync restores the sa
   expect(screen.getByLabelText("Bio")).toHaveTextContent("Art in the city.");
   await act(() => finish(profile));
   expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the typed bio and picked photo through a connection drop and saves them once it returns", async () => {
+  const photo = new ArrayBuffer(3);
+  jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///draft.jpg");
+  jest.mocked(profilePhotoBytes).mockResolvedValue(photo);
+  const view = await render(<EditProfileScreen />);
+  await fireEvent.changeText(screen.getByLabelText("Bio"), "Art in the city.");
+  await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Choose photo" }));
+  await fireEvent.press(pickerSave());
+
+  mockNetwork = { isConnected: false };
+  await view.rerender(<EditProfileScreen />);
+  expect(screen.getByLabelText("Bio")).toHaveTextContent("Art in the city.");
+  expect(screen.getByText("Connect to the internet to save your profile.")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  // The account and profile load again after a reconnect.
+  mockNetwork = { isConnected: true };
+  mockAccountLoaded = false;
+  await view.rerender(<EditProfileScreen />);
+  expect(screen.getByLabelText("Bio")).toHaveTextContent("Art in the city.");
+  mockAccountLoaded = true;
+  await view.rerender(<EditProfileScreen />);
+  expect(screen.queryByText("Connect to the internet to save your profile.")).toBeNull();
+  expect(removeProfilePhotoDraft).not.toHaveBeenCalledWith("file:///draft.jpg");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(mockSave).toHaveBeenCalledWith({ name: "Alex Morgan", bio: "Art in the city.", photo });
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("reports a save the connection dropped under and retries it even if the new username was already saved", async () => {
+  let fail!: (cause: Error) => void;
+  mockSave.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const view = await render(<EditProfileScreen />);
+  await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
+  await screen.findByText("Username available");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+  // The save settles only after a reconnect, so the person can leave in the meantime.
+  mockNetwork = { isConnected: false };
+  await view.rerender(<EditProfileScreen />);
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
+  alert.mockRestore();
+
+  mockNetwork = { isConnected: true };
+  mockMine.mockReturnValue({ ...profile, username: "alex_chen" });
+  mockAvailable.mockReturnValue(false);
+  await view.rerender(<EditProfileScreen />);
+  await act(() => fail(new Error("Connection lost while action was in flight")));
+  expect(screen.getByRole("alert")).toHaveTextContent("Your profile was not saved. Please try again.");
+  expect(screen.getByLabelText("Username")).toHaveDisplayValue("alex_chen");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(mockSave).toHaveBeenLastCalledWith({ name: "Alex Morgan", username: "alex_chen" });
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("sends an edit undone after a failed save, since that save may have reached the server", async () => {
+  mockSave.mockRejectedValueOnce(new Error("Connection lost while action was in flight"));
+  await render(<EditProfileForm profile={{ ...profile, bio: "Museum hopper" }} scope="account:a" />);
+  await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
+  await fireEvent.changeText(screen.getByLabelText("Bio"), "A love of art.");
+  await screen.findByText("Username available");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await fireEvent.changeText(screen.getByLabelText("Username"), profile.username);
+  await fireEvent.changeText(screen.getByLabelText("Bio"), "Museum hopper");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(mockSave).toHaveBeenLastCalledWith({
+    name: profile.name,
+    username: profile.username,
+    bio: "Museum hopper",
+  });
+});
+
+it("leaves an edit undone after a refused save alone, since nothing was stored and another phone may have changed it", async () => {
+  mockSave.mockRejectedValueOnce(new ConvexError({ code: "username_taken" }));
+  await render(<EditProfileForm profile={{ ...profile, bio: "Museum hopper" }} scope="account:a" />);
+  await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
+  await fireEvent.changeText(screen.getByLabelText("Bio"), "A love of art.");
+  await screen.findByText("Username available");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await fireEvent.changeText(screen.getByLabelText("Username"), profile.username);
+  await fireEvent.changeText(screen.getByLabelText("Bio"), "Museum hopper");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(mockSave).toHaveBeenLastCalledWith({ name: profile.name });
 });
 
 it("saves trimmed profile text while preserving an unchanged photo and username", async () => {
@@ -184,6 +283,109 @@ it("blocks an offensive or staff username without asking the server", async () =
   await fireEvent.changeText(screen.getByLabelText("Username"), "fuck_you");
   expect(screen.getByText("That username isn’t allowed. Try another.")).toBeOnTheScreen();
   expect(mockAvailable).not.toHaveBeenCalled();
+});
+
+describe("speaking a username's result", () => {
+  const spoken = () =>
+    jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.map(([message]) => message);
+  const type = async (username: string) => {
+    await fireEvent.changeText(screen.getByLabelText("Username"), username);
+  };
+  const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+  /** Long enough for the availability check to settle and its result to hold. */
+  const pause = async () => {
+    await wait(300);
+    await wait(600);
+  };
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions").mockClear();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("waits for a pause in typing and leaves out the check itself", async () => {
+    mockAvailable.mockImplementation((username) => username !== "monet");
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    for (const username of ["m", "mo", "mon", "mone", "monet"]) {
+      await type(username);
+      await wait(200);
+    }
+    expect(spoken()).toEqual([]);
+    await pause();
+    expect(screen.getByText("That username is taken. Try another.")).toBeOnTheScreen();
+    expect(spoken()).toEqual(["That username is taken. Try another."]);
+    await type("artlog_support");
+    await pause();
+    expect(spoken().at(-1)).toBe("That username isn’t allowed. Try another.");
+    await type("monet_fan");
+    await pause();
+    expect(spoken().slice(2)).toEqual(["Username available"]);
+  });
+
+  it("speaks the same result again for each new username, but the format rule only once", async () => {
+    mockAvailable.mockImplementation((username) => !username.startsWith("monet"));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    for (const username of ["m", "mo", "monet", "monet1", "", "monet1", "manet", "manet1"]) {
+      await type(username);
+      await pause();
+    }
+    expect(spoken()).toEqual([
+      "Use 3–30 lowercase letters, numbers or underscores.",
+      "That username is taken. Try another.",
+      "That username is taken. Try another.",
+      "That username is taken. Try another.",
+      "Username available",
+      "Username available",
+    ]);
+  });
+
+  it.each([
+    { save: "after hearing the result", heard: ["Username available"] },
+    { save: "before the result is spoken", heard: [] },
+  ])("does not follow a save that fails $save with that result", async ({ heard }) => {
+    let fail!: (cause: Error) => void;
+    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await type("monet");
+    await wait(300);
+    if (heard.length > 0) await wait(600);
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await pause();
+    await act(async () => fail(new Error("offline")));
+    await pause();
+    expect(screen.getByText("Your profile was not saved. Please try again.")).toBeOnTheScreen();
+    expect(spoken()).toEqual(heard);
+  });
+
+  it("speaks up when someone else takes the username during a save that then fails", async () => {
+    let fail!: (cause: Error) => void;
+    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await type("monet");
+    await pause();
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    mockAvailable.mockReturnValue(false);
+    await act(async () => fail(new ConvexError({ code: "username_taken" })));
+    await pause();
+    expect(spoken()).toEqual(["Username available", "That username is taken. Try another."]);
+  });
+
+  it("does not call a new username taken once this profile's own save claims it", async () => {
+    let finish!: (saved: typeof profile) => void;
+    mockSave.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const view = await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await type("monet_fan");
+    await pause();
+    expect(spoken()).toEqual(["Username available"]);
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    mockAvailable.mockReturnValue(false);
+    await view.rerender(<EditProfileForm profile={profile} scope="account:a" />);
+    await pause();
+    await act(async () => finish(profile));
+    await view.unmount();
+    await pause();
+    expect(spoken()).not.toContain("That username is taken. Try another.");
+  });
 });
 
 it("shows why the server refused an offensive name", async () => {

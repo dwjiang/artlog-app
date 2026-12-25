@@ -5,13 +5,8 @@ import { SavedWorkImage } from "@/components/collection/saved-work-image";
 import { SearchField } from "@/components/search-field";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
-import { normalizeSearch } from "@/shared/journal/limits";
 
 const STAGE_ASPECT = 1.04;
-
-export function matchesVisitSearch(work: { title: string; artist: string | null }, query: string) {
-  return normalizeSearch(`${work.title} ${work.artist ?? ""}`).includes(normalizeSearch(query));
-}
 
 export function VisitGallerySearch({ value, onChangeText }: { value: string; onChangeText: (value: string) => void }) {
   return (

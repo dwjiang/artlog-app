@@ -16,12 +16,14 @@ import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
+import { matchesSearch } from "@/lib/journal/query";
 import { useVisits } from "@/lib/journal/use-visits";
 import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
 import { reportError } from "@/lib/observability";
+import { useAnnouncement } from "@/lib/ui/announce";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playErrorHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -30,10 +32,11 @@ import { useVenue } from "@/lib/venue/use-venue";
 import { useVisitDetailDiagnostics } from "@/lib/visits/use-visit-detail-diagnostics";
 import { useVisitSharing } from "@/lib/visits/use-visit-sharing";
 import type { VisitVisibility } from "@/shared/journal/contracts";
+import { normalizeSearch } from "@/shared/journal/limits";
 
 import { VisitActionBar } from "./visit-action-bar";
 import { VisitDetailsFields } from "./visit-details-fields";
-import { matchesVisitSearch, VisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
+import { VisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
 import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
 
@@ -53,6 +56,8 @@ const CONFIRM_WIDER: Record<"friends" | "public", { title: string; message: stri
 
 // Two rows in portrait. An iPhone shows about one under the visit's details.
 const OPENING_TILES = 4;
+
+const SHARE_CHECK_FAILED = "Couldn’t check the shared version.";
 
 /** Save & end, discard or delete, and opening sharing or sign-in once the note saved; one runs at a time. */
 type VisitAction = "saving" | "discarding" | "opening";
@@ -142,7 +147,10 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   useEffect(() => {
     if (photos.error) reportError(photos.error, "visit.photos.load");
   }, [photos.error]);
-  const matches = useMemo(() => visit.works.filter((work) => matchesVisitSearch(work, search)), [visit.works, search]);
+  const matches = useMemo(() => {
+    const term = normalizeSearch(search);
+    return visit.works.filter((work) => matchesSearch([work.title, work.artist], term));
+  }, [visit.works, search]);
   // A long visit opens on the tiles that fit the screen, and the rest follow without holding the page up.
   const filtered = useDeferredValue(matches, matches.slice(0, OPENING_TILES));
   const generation = useOwnerGeneration();
@@ -162,6 +170,18 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     next: VisitVisibility;
     message: string;
   }>();
+  // The journal keeps retrying on its own, so a change that failed here can still sync while the warning is up.
+  const [lateSyncs, setLateSyncs] = useState(0);
+  if (visibilityError && visit.syncedAt !== null && visit.visibility === visibilityError.next) {
+    setVisibilityError(undefined);
+    setLateSyncs(lateSyncs + 1);
+  }
+  const recheckPost = useEffectEvent(() => {
+    if (signedIn && !sharing.profileRequired) void controller.load();
+  });
+  useEffect(() => {
+    if (lateSyncs > 0) recheckPost();
+  }, [lateSyncs]);
   const visibility = ending ? (heldVisibility ?? visit.visibility) : visit.visibility;
   const shared = visibility !== "private";
   const published = sharing.acknowledged?.status === "active";
@@ -169,6 +189,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   // The status check only decides what this screen offers for a shared visit; sharing itself reports its own errors.
   // A retry clears the error as it starts, so the pill steps aside and returns only if the retry fails too.
   const shareCheckFailed = shared && !sharing.profileRequired && !!sharing.error;
+  useAnnouncement(shareCheckFailed ? SHARE_CHECK_FAILED : undefined);
   // An unsynced row only means a pending change once a published version exists that the server still shows to a
   // different audience.
   const pendingChange =
@@ -506,10 +527,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
           </VisitPage>
           {shareCheckFailed && (
             <View collapsable={false} pointerEvents="box-none" style={[detail.toast, toastPadding]}>
-              <ToastPill
-                message="Couldn’t check the shared version."
-                actions={[retryAction(() => void controller.load())]}
-              />
+              <ToastPill message={SHARE_CHECK_FAILED} actions={[retryAction(() => void controller.load())]} />
             </View>
           )}
         </View>

@@ -1,4 +1,19 @@
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, or, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  not,
+  notInArray,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
 import { db } from "@/db/client";
@@ -21,7 +36,7 @@ import {
   photoUnrecoverable,
 } from "@/lib/files/photo-transfer-needed";
 import { readStoredFiles } from "@/lib/files/stored-files";
-import type { AlbumEncounter, AlbumPhoto } from "@/shared/collection/album";
+import type { AlbumEncounter, AlbumPhoto, RefusedAlbumRows } from "@/shared/collection/album";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLegacyAlbumRecovery } from "./legacy-album-recovery";
@@ -297,7 +312,7 @@ function visitOnServer(visitLocalId: SQLWrapper, owner: string) {
       .where(and(eq(visits.owner, owner), eq(visits.localId, visitLocalId), serverAccepted(visits))),
   );
 }
-export function pendingAlbum(owner: string) {
+export function pendingAlbum(owner: string, refused: RefusedAlbumRows = { photos: [], encounters: [] }) {
   return {
     photos: db
       .select()
@@ -308,6 +323,7 @@ export function pendingAlbum(owner: string) {
           isNull(artworkPhotos.syncedAt),
           savedOnServer(artworkPhotos.savedLocalId, owner),
           or(isNull(artworkPhotos.visitLocalId), visitOnServer(artworkPhotos.visitLocalId, owner)),
+          notInArray(artworkPhotos.localId, refused.photos),
         ),
       )
       .limit(25)
@@ -321,6 +337,12 @@ export function pendingAlbum(owner: string) {
           isNull(artworkEncounters.syncedAt),
           savedOnServer(artworkEncounters.savedLocalId, owner),
           visitOnServer(artworkEncounters.visitLocalId, owner),
+          ...refused.encounters.map((row) =>
+            or(
+              ne(artworkEncounters.savedLocalId, row.savedLocalId),
+              ne(artworkEncounters.visitLocalId, row.visitLocalId),
+            ),
+          ),
         ),
       )
       .limit(25)

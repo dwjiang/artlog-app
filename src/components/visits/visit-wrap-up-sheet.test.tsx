@@ -173,6 +173,21 @@ it("keeps a failed privacy change pending and retries even after the local visib
   expect(mockFlush).toHaveBeenCalledTimes(2);
 });
 
+it("drops the sync warning once the privacy change syncs by itself", async () => {
+  await seedVisit({ owner: "account:test", visibility: "public" });
+  mockFlush.mockRejectedValueOnce(new SyncUnavailableError());
+  const view = await render(<VisitWrapUpSheet />);
+  await fireEvent.press(screen.getByRole("button", { name: "Keep it private" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Visibility could not sync/);
+  mockVisits = [{ ...mockVisits[0], visibility: "private" }];
+  await view.rerender(<VisitWrapUpSheet />);
+  expect(screen.getByRole("alert")).toBeOnTheScreen();
+  mockVisits = [{ ...mockVisits[0], syncedAt: 2 }];
+  await view.rerender(<VisitWrapUpSheet />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(mockBack).not.toHaveBeenCalled();
+});
+
 it("allows a retry when privacy sync does not finish", async () => {
   jest.useFakeTimers();
   await seedVisit({ owner: "account:test", visibility: "public" });

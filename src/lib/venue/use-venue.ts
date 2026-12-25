@@ -370,7 +370,7 @@ export function createVenueController(): VenueController {
       }
       dispatch({ type: "visitEnded", localId: row.localId, at });
     } else {
-      const selected = state.venue;
+      const { venue: selected, picked } = state;
       dispatch({
         type: "visitStarted",
         visit: { ...currentVisit({ ...row, startedAt: row.startedAt }), manual: open.manual },
@@ -384,8 +384,8 @@ export function createVenueController(): VenueController {
           replaces: selected,
           day,
         });
-        await saveAnswers(ownership.owner, state);
       }
+      if (state.picked !== picked) await saveAnswers(ownership.owner, state);
     }
   }
 

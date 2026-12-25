@@ -14,10 +14,11 @@ import { SocialState } from "@/components/social/social-state";
 import { joinNames } from "@/components/social/went-with-line";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing, Typography } from "@/constants/theme";
+import { matchesPerson } from "@/lib/social/presentation";
 import type { PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
 import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
-import { LIMITS, normalizeSearch } from "@/shared/journal/limits";
+import { LIMITS } from "@/shared/journal/limits";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 
@@ -84,8 +85,7 @@ export function CompanionPicker({
   const friends = useFriends(session, session.profileId ?? undefined);
   const [search, setSearch] = useState("");
   const people = friends.data ?? [];
-  const query = normalizeSearch(search);
-  const rows = people.filter((person) => normalizeSearch(`${person.name} ${person.username}`).includes(query));
+  const rows = people.filter((person) => matchesPerson(person, search));
   const full = selected.length >= LIMITS.companions;
   const toggle = (id: ProfileId) =>
     onChange(selected.includes(id) ? selected.filter((picked) => picked !== id) : [...selected, id]);

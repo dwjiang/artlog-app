@@ -88,17 +88,9 @@ export async function persistCapture({
     try {
       previewUri = (await image.saveAsync({ format: SaveFormat.JPEG, compress: 1 })).uri;
     } catch (error) {
-      if (
-        !(error instanceof Error)
-        || !("code" in error)
-        || error.code !== "ERR_IMAGE_WRITE_FAILED"
-        || !/\b(?:volume is (?:full|out of space)|no space left on device)\b/i.test(error.message)
-      ) {
-        throw error;
-      }
-      reportError(new Error("Optional scan preview skipped: insufficient storage"), "capture.preview_storage", {
-        level: "warning",
-      });
+      // Only this optional file failed. The message is in the phone's language, so it cannot show that storage is full.
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ERR_IMAGE_WRITE_FAILED") throw error;
+      reportError(error, "capture.preview_storage", { level: "warning" });
     }
     photoPath = await moveInto(PHOTO_FOLDERS.capture, photoUri, localId);
     cropPath = await moveInto(PHOTO_FOLDERS.crop, cropUri, localId);

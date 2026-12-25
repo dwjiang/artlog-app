@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { Profiler } from "react";
-import { Alert, DeviceEventEmitter, Text } from "react-native";
+import { AccessibilityInfo, Alert, DeviceEventEmitter, Text } from "react-native";
 
 import * as visits from "@/db/repos/visits";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -127,13 +127,28 @@ let mockPublication: { status: string; audience: "private" | "friends" | "public
   null;
 const published = (audience: "private" | "friends" | "public") => ({ status: "active", audience, postId: "post" });
 const unposted = (audience: "private" | "friends" | "public") => ({ status: "private", audience, postId: null });
-jest.mock("@/lib/journal/use-visits", () => ({
-  useVisits: () => ({
-    owner: mockVisit.owner,
-    visits: [mockVisit],
-    loading: false,
-  }),
-}));
+/** The visit as the journal last changed it while the screen is open. */
+let mockChangedVisit: VisitSummary | undefined;
+const mockJournalListeners = new Set<() => void>();
+jest.mock("@/lib/journal/use-visits", () => {
+  const { useSyncExternalStore } = jest.requireActual("react");
+  const subscribe = (listener: () => void) => {
+    mockJournalListeners.add(listener);
+    return () => mockJournalListeners.delete(listener);
+  };
+  return {
+    useVisits: () => ({
+      owner: mockVisit.owner,
+      visits: [useSyncExternalStore(subscribe, () => mockChangedVisit) ?? mockVisit],
+      loading: false,
+    }),
+  };
+});
+const changeInJournal = (change: Partial<VisitSummary>) =>
+  act(() => {
+    mockChangedVisit = { ...(mockChangedVisit ?? mockVisit), ...change };
+    for (const listener of mockJournalListeners) listener();
+  });
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () => ({
     controller: { load: mockLoad, getSnapshot: () => ({ acknowledged: mockPublication }) },
@@ -195,6 +210,7 @@ beforeEach(() => {
   mockVisit.endedAt = 5;
   mockVisit.visibility = "public";
   mockVisit.syncedAt = null;
+  mockChangedVisit = undefined;
   mockEnd.mockReset().mockResolvedValue(undefined);
   mockDiscard.mockReset().mockResolvedValue(undefined);
   mockMove.mockReset().mockResolvedValue(undefined);
@@ -374,7 +390,7 @@ it("opens a long visit on its first artworks and draws the rest right after", as
   expect(screen.getAllByRole("link")).toHaveLength(10);
 });
 
-it("shows all ten artworks and restores them after searching by artist", async () => {
+it("shows all ten artworks and restores them after searching by artist and title", async () => {
   addNineArtworks();
   await renderRouter(
     { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
@@ -384,7 +400,7 @@ it("shows all ten artworks and restores them after searching by artist", async (
   expect(screen.getByText("10 artworks")).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(10);
   expect(screen.queryByRole("button", { name: "Search visit artworks" })).toBeNull();
-  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
+  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet lilies");
   expect(screen.getByRole("link", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(1);
   await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "unmatched");
@@ -554,6 +570,7 @@ it("does not claim a published visit is private while its privacy change is awai
 });
 
 it("offers a retry when a public visit’s shared version could not be checked", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   mockSharingError = "The request did not finish. Your draft is kept. Check your connection and try again.";
@@ -562,6 +579,7 @@ it("offers a retry when a public visit’s shared version could not be checked",
     { initialUrl: "/journal/visit" },
   );
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t check the shared version.");
+  expect(speak).toHaveBeenCalledWith("Couldn’t check the shared version.", { priority: "low" });
   expect(screen.queryByText(/Your draft is kept/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   expect(mockLoad).toHaveBeenCalledTimes(1);
@@ -615,6 +633,46 @@ it("warns when a privacy change cannot sync and retries without toggling again",
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls.map((call) => call[1])).toEqual([{ visibility: "private" }, { visibility: "private" }]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("drops the sync warning and rechecks the post once the change syncs by itself", async () => {
+  mockVisit.owner = "account:test-account";
+  switchOwner(mockVisit.owner);
+  mockPublication = published("public");
+  jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+  mockFlush.mockRejectedValueOnce(new Error("Offline"));
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await chooseVisibility("Private");
+  await changeInJournal({ visibility: "private" });
+  expect(screen.getByRole("alert")).toHaveTextContent(/Visibility could not sync\./);
+  expect(mockLoad).not.toHaveBeenCalled();
+  await changeInJournal({ syncedAt: 2 });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry visibility" })).toBeNull();
+  expect(screen.getByText("Posted")).toBeOnTheScreen();
+  expect(mockLoad).toHaveBeenCalledTimes(1);
+  mockPublication = published("private");
+  await changeInJournal({ reflection: "A later note", syncedAt: null });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Posted")).toBeOnTheScreen();
+});
+
+it("keeps the warning on a synced visit whose visibility change could not be saved", async () => {
+  mockVisit.owner = "account:test-account";
+  mockVisit.syncedAt = 1;
+  switchOwner(mockVisit.owner);
+  jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("disk full"));
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await chooseVisibility("Private");
+  expect(chip("Public")).toBeOnTheScreen();
+  expect(screen.getByRole("alert")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Retry visibility" })).toBeEnabled();
 });
 
 it("releases the visibility control if an offline sync never finishes", async () => {

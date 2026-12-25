@@ -1102,6 +1102,27 @@ it("offers a retry for a scan the server keeps identifying online, and follows t
   }
 });
 
+it("follows a retried scan only while its result is in front", async () => {
+  const localId = "retried-then-left";
+  await identifiedCapture(localId);
+  results.set("scans:get", failedScan);
+  let settle!: () => void;
+  jest.mocked(retryPendingScan).mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+  const view = await render(result(localId));
+  await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(retryPendingScan).toHaveBeenCalledWith(localId));
+  mockFocused = false;
+  await view.rerender(result(localId));
+  await act(async () => settle());
+  expect(mockReplace).not.toHaveBeenCalled();
+  mockFocused = true;
+  await view.rerender(result(localId));
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/result/[scanId]",
+    params: { scanId: `local-${localId}` },
+  });
+});
+
 async function editStalledScan() {
   results.set("scans:get", pendingScan);
   const view = await render(result());

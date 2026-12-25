@@ -80,12 +80,12 @@ it("keeps new-visit creation available even when the search has no matching visi
   expect(mockLink).not.toHaveBeenCalled();
 });
 
-it("searches artworks by artist, shows their photos, and returns in the linked visit context", async () => {
+it("searches artworks by artist and title, shows their photos, and returns in the linked visit context", async () => {
   mockParams = { visitId: "paris" };
   await render(<LinkArtworkScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search artworks"), "monet");
+  await fireEvent.changeText(screen.getByLabelText("Search artworks"), "monet garden");
   expect(screen.getByLabelText("Garden")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Link Night" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Select Night" })).toBeNull();
   await fireEvent.press(screen.getByRole("checkbox", { name: "Select Garden" }));
   expect(mockLink).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Link 1 artwork" }));

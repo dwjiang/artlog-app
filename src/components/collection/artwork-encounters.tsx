@@ -107,6 +107,11 @@ export function ArtworkEncounterList({
           onPress={() => router.push({ pathname: "/link-artwork", params: { savedId: work.localId } })}
         />
       </SectionHeading>
+      {encounters.length > 100 && (
+        <Text accessibilityRole="alert" style={styles.caption}>
+          {`An artwork holds 100 visits. Unlink ${encounters.length - 100} to sync the rest.`}
+        </Text>
+      )}
       {encounters.length > 0 && (
         <ListSection>
           {encounters.map(({ visit }, index) => (

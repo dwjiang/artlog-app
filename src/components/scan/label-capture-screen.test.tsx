@@ -291,6 +291,45 @@ it("disables capture until the camera starts and keeps both controls busy during
   expect(await screen.findByText("Confirm artwork details")).toBeOnTheScreen();
 });
 
+describe("speaking that a label is being read", () => {
+  const spoken = () =>
+    jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.map(([message]) => message);
+  beforeEach(() => jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions"));
+
+  it("starts at the shutter and is said once", async () => {
+    let finish!: (photo: { filePath: string }) => void;
+    mockPhoto.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const flow = deferFlow();
+    await start();
+    expect(spoken()).toEqual([]);
+    await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+    expect(spoken()).toEqual(["Reading the label"]);
+    await act(async () => finish({ filePath: "/tmp/label.jpg" }));
+    await flow.finish(verified);
+    expect(spoken()).toEqual(["Reading the label"]);
+  });
+
+  it("waits for an imported photo to be picked and stays silent when none is", async () => {
+    let dismiss!: (result: { canceled: boolean; assets: { uri: string }[] | null }) => void;
+    mockPicker.mockImplementation(() => new Promise((resolve) => (dismiss = resolve)));
+    deferFlow();
+    await start();
+    await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
+    await act(async () => dismiss({ canceled: true, assets: null }));
+    await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
+    expect(spoken()).toEqual([]);
+    await act(async () => dismiss({ canceled: false, assets: [{ uri: "file:///picked/label.jpg" }] }));
+    expect(spoken()).toEqual(["Reading the label"]);
+  });
+
+  it("names a QR code the camera found on its own", async () => {
+    deferFlow();
+    await start();
+    await act(async () => mockQr.onCode("https://museum.example/qr/1"));
+    expect(spoken()).toEqual([QR_FOUND]);
+  });
+});
+
 it("explains how to read the museum label before requesting camera access", async () => {
   mockCameraPermission = false;
   mockCanRequestCamera = true;
@@ -324,9 +363,13 @@ it("disables denied-camera imports while keeping an offline label on this phone"
 });
 
 it("shows a recoverable camera error over the preview and keeps Photos available", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   await start();
   await act(async () => mockCameraProps.onError(new Error("Camera session failed")));
   expect(screen.getByRole("alert")).toHaveTextContent("Could not start the camera. You can import a label photo.");
+  expect(speak.mock.calls).toEqual([
+    ["Could not start the camera. You can import a label photo.", { priority: "low" }],
+  ]);
   expect(reportError).toHaveBeenCalledWith(expect.any(Error), "camera.start", { data: { screen: "label" } });
   expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeEnabled();

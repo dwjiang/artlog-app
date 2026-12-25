@@ -14,7 +14,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { pageStatus } from "@/lib/social/cursor-pages";
-import { peopleSearch } from "@/lib/social/presentation";
+import { matchesPerson, peopleSearch } from "@/lib/social/presentation";
 import type { BrowsedProfile, PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
@@ -98,10 +98,7 @@ export function PeopleScreen() {
     person.relationship ? { data: person.relationship, refresh } : undefined;
   const rows =
     mode === "friends"
-      ? (friends.data ?? []).filter(
-          (person) =>
-            !text.trim() || `${person.name} ${person.username}`.toLowerCase().includes(text.trim().toLowerCase()),
-        )
+      ? (friends.data ?? []).filter((person) => matchesPerson(person, text))
       : mode === "explore-browse"
         ? newest
         : searching

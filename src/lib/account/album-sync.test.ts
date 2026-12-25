@@ -1,7 +1,8 @@
 import * as Sentry from "@sentry/react-native";
+import { ConvexError } from "convex/values";
 
 import { db } from "@/db/client";
-import { editArtworkPhoto, findArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { editArtworkPhoto, findArtworkPhoto, pendingAlbum, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { artworkPhotos, artworkEncounters, savedWorks, settings, visits } from "@/db/schema";
 
@@ -53,7 +54,7 @@ const photo = (localId: string, fields: Partial<typeof artworkPhotos.$inferInser
 });
 
 beforeEach(async () => {
-  for (const table of [artworkPhotos, artworkEncounters, savedWorks, settings]) {
+  for (const table of [artworkPhotos, artworkEncounters, savedWorks, settings, visits]) {
     db.delete(table).run();
   }
   jest.clearAllMocks();
@@ -73,6 +74,63 @@ beforeEach(async () => {
     savedAt: 1,
     syncedAt: 1,
   });
+});
+
+it("keeps syncing every other artwork while one is over its limit, and sends its refused rows again next time", async () => {
+  await insertSavedWork({ localId: "other", title: "Other", artist: "", savedAt: 1, syncedAt: 1 });
+  db.insert(visits)
+    .values({
+      owner,
+      localId: "visit",
+      venueId: "museum" as Id<"museums">,
+      venueName: "Museum",
+      visitedOn: "2026-09-01",
+      timeZone: "UTC",
+      syncedAt: 1,
+    })
+    .run();
+  // More refused photos than one batch carries.
+  const refused = Array.from({ length: 30 }, (_, index) =>
+    photo(`full-${index}`, { path: "full.jpg", syncedAt: null }),
+  );
+  db.insert(artworkPhotos)
+    .values([...refused, photo("other-photo", { savedLocalId: "other", path: "other.jpg", syncedAt: null })])
+    .run();
+  db.insert(artworkEncounters)
+    .values(["work", "other"].map((savedLocalId) => ({ owner, savedLocalId, visitLocalId: "visit" })))
+    .run();
+  mockMutation.mockImplementation(async (_sync, { photos, encounters }: ReturnType<typeof pendingAlbum>) => {
+    const full = {
+      photos: photos.filter((row) => row.savedLocalId === "work"),
+      encounters: encounters.filter((row) => row.savedLocalId === "work"),
+    };
+    if (full.photos.length + full.encounters.length > 0) {
+      throw new ConvexError({
+        code: "album_full",
+        photos: full.photos.map((row) => row.localId),
+        encounters: full.encounters.map(({ savedLocalId, visitLocalId }) => ({ savedLocalId, visitLocalId })),
+      });
+    }
+    const remote = { ...photo("other-phone", { storageId: "cloud" }), updatedAt: 1, changeVersion: 1 };
+    return { photos: [remote], encounters: [], saves: [], visits: [], checkpoint: 7, hasMore: false };
+  });
+
+  const onRows = jest.fn();
+  await expect(syncArtworkAlbums(context, "token", () => true, onRows)).rejects.toMatchObject({
+    data: { code: "album_full" },
+  });
+
+  expect(findArtworkPhoto("other-photo")).toMatchObject({ storageId: "uploaded" });
+  expect(mockUpload).toHaveBeenCalledTimes(1);
+  expect(onRows).toHaveBeenCalledTimes(1);
+  expect(db.select().from(settings).all()).toEqual([{ key: `albumSync:${owner}`, value: "7" }]);
+  expect(pendingAlbum(owner).encounters).toEqual([expect.objectContaining({ savedLocalId: "work" })]);
+
+  mockMutation.mockResolvedValue({ photos: [], encounters: [], saves: [], visits: [], checkpoint: 8, hasMore: false });
+  await syncArtworkAlbums(context, "token", () => true);
+
+  expect(pendingAlbum(owner)).toEqual({ photos: [], encounters: [] });
+  expect(mockUpload).toHaveBeenCalledTimes(31);
 });
 
 it("reaches healthy album photos beyond a full batch of failures on every retry", async () => {

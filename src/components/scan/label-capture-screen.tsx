@@ -34,6 +34,7 @@ import { discardPendingLabel, flushQueue, retryPendingLabel } from "@/lib/queue/
 import { FAILED_TITLE, failureCopy } from "@/lib/result/failure-copy";
 import { localScanStage } from "@/lib/result/local-scan-stage";
 import { useScan } from "@/lib/result/use-scan";
+import { announce } from "@/lib/ui/announce";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { matchingWebUrl } from "@/shared/label/web-page";
@@ -49,6 +50,7 @@ import { OverlayCaption } from "./overlay-caption";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
 import { useCameraSession } from "./use-camera-session";
 
+const READING_LABEL = "Reading the label";
 export const QR_FOUND = "Found a QR code";
 export const QUEUED_MESSAGE = "Saved — we’ll finish this when you’re back online";
 export const QUEUED_ONLINE_MESSAGE = "Saved — we’ll finish this label shortly";
@@ -242,7 +244,10 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     latestHandleLabel.current = handleLabel;
   });
   const onCode = useCallback((url: string) => {
-    void latestHandleLabel.current(async () => ({ qrUrl: url }));
+    void latestHandleLabel.current(async () => {
+      announce(QR_FOUND);
+      return { qrUrl: url };
+    });
   }, []);
   const qrOutput = useQrScanner(active && !busy, onCode);
   const outputs = useMemo(() => (qrOutput ? [photoOutput, qrOutput] : [photoOutput]), [photoOutput, qrOutput]);
@@ -252,6 +257,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     void handleLabel(async () => {
       // Inside the in-flight guard, so a double tap buzzes once, like the artwork shutter.
       playLightHaptic();
+      announce(READING_LABEL);
       const { filePath } = await photoOutput.capturePhotoToFile({}, {});
       return { photoUri: `file://${filePath}` };
     }, "Couldn’t take the photo. Try again.");
@@ -265,6 +271,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
         quality: 1,
       });
       if (result.canceled || !result.assets[0]) return null;
+      announce(READING_LABEL);
       return { photoUri: result.assets[0].uri };
     });
   }
@@ -318,7 +325,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
 
   if (phase.kind === "running") {
     return (
-      <StateCard title={phase.qr ? QR_FOUND : "Reading the label"} busy>
+      <StateCard title={phase.qr ? QR_FOUND : READING_LABEL} busy>
         <ProgressSteps stage={phase.stage} qr={phase.qr} />
       </StateCard>
     );
@@ -504,7 +511,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
         subject="label"
         onImport={importPhoto}
         importBusy={busy}
-        importBusyLabel="Reading the label"
+        importBusyLabel={READING_LABEL}
         loading={active && !cameraReady && !cameraError && !busy}
       >
         <Sentry.Mask style={StyleSheet.absoluteFill}>
@@ -547,19 +554,18 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
                 <OverlayCaption>{cameraError}</OverlayCaption>
               </View>
             ) : (
-              <View accessibilityLiveRegion="polite">
-                <OverlayCaption
-                  hint={
-                    busy
-                      ? undefined
-                      : offline
-                        ? "No signal. We’ll keep the label with your scan and finish when you’re back online."
-                        : "Tap the shutter to read the text. QR codes scan automatically."
-                  }
-                >
-                  {busy ? "Reading the label" : "Fill the frame with the museum label."}
-                </OverlayCaption>
-              </View>
+              <OverlayCaption
+                quiet
+                hint={
+                  busy
+                    ? undefined
+                    : offline
+                      ? "No signal. We’ll keep the label with your scan and finish when you’re back online."
+                      : "Tap the shutter to read the text. QR codes scan automatically."
+                }
+              >
+                {busy ? READING_LABEL : "Fill the frame with the museum label."}
+              </OverlayCaption>
             )}
             <CaptureControls importLabel="Import a label photo" importDisabled={busy || !active} onImport={importPhoto}>
               <ShutterButton

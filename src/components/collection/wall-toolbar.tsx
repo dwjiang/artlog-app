@@ -19,6 +19,7 @@ export function WallToolbar({
   onAllArtworks,
   disabled,
   refreshing,
+  saving = false,
 }: {
   works: SavedWork[];
   /** Leaving this out hides Edit Wall, for a wall that has not loaded. */
@@ -26,6 +27,8 @@ export function WallToolbar({
   onAllArtworks: () => void;
   disabled: boolean;
   refreshing: boolean;
+  /** Another screen is saving the wall, which holds Edit Wall but leaves All Artworks open. */
+  saving?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   const count = works.length;
@@ -35,7 +38,7 @@ export function WallToolbar({
   return (
     <View style={styles.row}>
       {onEdit && (
-        <GlassButton label="Edit Wall" disabled={disabled} onPress={onEdit}>
+        <GlassButton label="Edit Wall" disabled={disabled || saving} onPress={onEdit}>
           <Image source="sf:pencil" style={styles.icon} tintColor={Gallery.accent} accessible={false} />
           <Text maxFontSizeMultiplier={CompactBarMaxTextScale} style={styles.label}>
             Edit Wall
@@ -45,7 +48,9 @@ export function WallToolbar({
       <View style={styles.trailing}>
         {/* Reserved while idle, so the ring appears without moving All Artworks or wrapping the row. */}
         <View style={styles.spinner}>
-          {refreshing && <LoadingRing size={SPINNER_SIZE} accessibilityLabel="Refreshing wall" />}
+          {(refreshing || saving) && (
+            <LoadingRing size={SPINNER_SIZE} accessibilityLabel={saving ? "Saving wall changes…" : "Refreshing wall"} />
+          )}
         </View>
         <GlassButton
           label={`All Artworks, ${count} ${count === 1 ? "artwork" : "artworks"}`}

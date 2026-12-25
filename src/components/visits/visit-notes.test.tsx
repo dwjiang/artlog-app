@@ -274,10 +274,11 @@ it("saves the previous owner’s draft only to their journal when switching acco
   expect((await visits.getVisit(localId, "account:other"))?.reflection).toBe("Other owner note");
 });
 
-it("accepts synced notes when idle and keeps an unsaved local draft during a refresh", async () => {
+it("accepts synced notes until the open field is edited and keeps an unsaved local draft during a refresh", async () => {
   await render(<Notes />);
   await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
   const input = await screen.findByLabelText("Notes");
+  await fireEvent(input, "focus");
   await visits.patchVisit(localId, { reflection: "From another device" });
   await notifyVisitChange();
   expect(input).toHaveTextContent("From another device");
@@ -287,6 +288,23 @@ it("accepts synced notes when idle and keeps an unsaved local draft during a ref
   expect(input).toHaveTextContent("Local draft");
   await fireEvent(input, "blur");
   await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("Local draft"));
+});
+
+it("shows a note that arrives after Done and edits from it", async () => {
+  await render(<Notes />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Add a note" }));
+  await fireEvent(await screen.findByLabelText("Notes"), "focus");
+  await fireEvent.changeText(screen.getByLabelText("Notes"), "First text ");
+  // No blur: Done can remove the focused field before iOS delivers one.
+  await fireEvent.press(screen.getByRole("button", { name: "Save note" }));
+  await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("First text"));
+  await notifyVisitChange();
+  expect(screen.getByText("First text", { normalizer: (text) => text })).toBeOnTheScreen();
+  await visits.patchVisit(localId, { reflection: "Newer text" });
+  await notifyVisitChange();
+  expect(screen.getByText("Newer text")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
+  expect(screen.getByLabelText("Notes")).toHaveTextContent("Newer text");
 });
 
 it("keeps end-visit notes unsaved through pauses, blur, backgrounding and dismissal", async () => {
