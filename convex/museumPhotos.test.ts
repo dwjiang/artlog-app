@@ -2,7 +2,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { jsonResponse } from "./lib/labelFixtures";
 import { seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness, type SignedIn } from "./test.helpers";
 
@@ -49,7 +48,7 @@ function answer(url: URL): Response {
         return [id, { id, claims: { P18: claims }, sitelinks }];
       }),
     );
-    return jsonResponse({ entities });
+    return Response.json({ entities });
   }
   if (url.host === "commons.wikimedia.org") {
     const redirects = titles.flatMap((title) => {
@@ -70,10 +69,10 @@ function answer(url: URL): Response {
         imageinfo: [{ mime: file.mime ?? "image/jpeg", width: file.width ?? 4000, extmetadata: metadata }],
       };
     });
-    return jsonResponse({ query: { redirects, pages: pages.toReversed() } });
+    return Response.json({ query: { redirects, pages: pages.toReversed() } });
   }
   const pages = titles.map((title) => ({ title, pageimage: world.leadImages?.[title] }));
-  return jsonResponse({ query: { pages: pages.toReversed() } });
+  return Response.json({ query: { pages: pages.toReversed() } });
 }
 
 async function setUp(museum: Partial<Doc<"museums">> = { wikidataId: "Q239303" }) {

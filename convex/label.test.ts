@@ -7,7 +7,6 @@ import {
   completion,
   graphPage,
   jsonLdPage,
-  jsonResponse,
   labelReading,
   metaPage,
   plainPage,
@@ -66,9 +65,9 @@ function wikidata(searches: Record<string, unknown> = {}, status = 200) {
     if (status !== 200) return new Response("down", { status });
     const action = url.searchParams.get("action");
     if (action === "wbsearchentities") {
-      return jsonResponse(searches[url.searchParams.get("search") ?? ""] ?? { search: [] });
+      return Response.json(searches[url.searchParams.get("search") ?? ""] ?? { search: [] });
     }
-    return jsonResponse(wikidataEntitiesResponse((url.searchParams.get("ids") ?? "").split("|")));
+    return Response.json(wikidataEntitiesResponse((url.searchParams.get("ids") ?? "").split("|")));
   });
 }
 function tokenFactory(handler: (body: { model: string; messages: { content: unknown }[] }) => Response) {
@@ -78,7 +77,7 @@ function models() {
   tokenFactory((body) => completion(body.model === LABEL_MODEL ? labelReading : { flagged: false }));
 }
 function tavily(response: unknown) {
-  routes.push((url) => (url.href === TAVILY ? jsonResponse(response) : undefined));
+  routes.push((url) => (url.href === TAVILY ? Response.json(response) : undefined));
   page("https://www.metmuseum.org/art/collection/search/437137", jsonLdPage);
 }
 function page(href: string, html: string, init?: ResponseInit) {
@@ -146,7 +145,7 @@ describe("scan restarts during label requests", () => {
           ? new Response(jsonLdPage)
           : action === "readLabel"
             ? completion(labelReading)
-            : jsonResponse({ search: [] });
+            : Response.json({ search: [] });
       });
       models();
       wikidata();
@@ -480,7 +479,7 @@ describe("verifyLabel", () => {
       const response = structuredClone(wikidataEntitiesResponse((url.searchParams.get("ids") ?? "").split("|")));
       const painting = response.entities.Q7973309 as WikidataEntity | undefined;
       if (painting) painting.labels = { en: { value: candidateTitle } };
-      return jsonResponse(response);
+      return Response.json(response);
     });
     wikidata({
       [title]: { search: [{ id: "Q7973309" }] },
@@ -706,7 +705,7 @@ describe("verifyLabel", () => {
             artist.claims.P106 = [{ mainsnak: { datavalue: { value: { id: "Q5" } } } }];
           }
         }
-        return jsonResponse(response);
+        return Response.json(response);
       });
       wikidata({
         "Water Lilies": wikidataSearchWaterLilies,

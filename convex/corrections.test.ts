@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
-import { readArtworkContent } from "./lib/artworkContent";
 import { completion } from "./lib/labelFixtures";
-import { seedEmbedding, seedArtworkWithObject, seedDevice, testVector } from "./lib/testFactories";
+import { readArtwork, seedArtworkWithObject, seedDevice, seedScan } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
 
 const factSheet = [
@@ -42,13 +40,7 @@ async function fixture() {
     user,
     artworkId,
     visitorView: () => visitor.as.query(api.artworks.enrichment, { artworkId }),
-    artwork: () =>
-      t.run(async (ctx) => {
-        const artwork = await ctx.db.get("artworks", artworkId);
-        if (!artwork) return null;
-        const { _id, _creationTime, ...content } = (await readArtworkContent(ctx, artwork)) ?? {};
-        return { ...artwork, ...content };
-      }),
+    artwork: () => readArtwork(t, artworkId),
   };
 }
 
@@ -200,32 +192,15 @@ it.each([false, true])(
     const work = await t.run((ctx) =>
       seedArtworkWithObject(ctx, {
         artwork: { factSheetUpdatedAt: 1 },
-        artworkContent: {
-          factSheet: [
-            {
-              id: "f1",
-              text: "Monet painted this view of the pond in 1916.",
-              sourceUrl: "https://museum.example/1",
-              sourceLabel: "Museum",
-              sourceScore: 1,
-            },
-          ],
-        },
+        artworkContent: { factSheet: [factSheet[0]] },
       }),
     );
-    const scanId = await t.run(async (ctx) =>
-      ctx.db.insert("scans", {
+    const scanId = await t.run((ctx) =>
+      seedScan(ctx, {
         deviceId: user.deviceId,
-        localId: "race",
-        generation: 0,
-        modelVersion: model.modelVersion,
-        embeddingId: await seedEmbedding(ctx, { vector: testVector() }),
-        capturedAt: Date.now(),
-        updatedAt: Date.now(),
-        status: "identified",
         outcome: "confident",
         best: {
-          identityStatus: "established" as const,
+          identityStatus: "established",
           artworkId: work.artworkId,
           objectId: work.objectId,
           probability: 1,
@@ -236,13 +211,9 @@ it.each([false, true])(
     vi.stubEnv("FACT_SHEET_MODEL", "super");
     vi.stubEnv("DOCENT_MODEL", "lightning");
     let fetched!: () => void;
-    const started = new Promise<void>((resolve) => {
-      fetched = resolve;
-    });
+    const started = new Promise<void>((resolve) => (fetched = resolve));
     let finish!: () => void;
-    const responseGate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    const responseGate = new Promise<void>((resolve) => (finish = resolve));
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {

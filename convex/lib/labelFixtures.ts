@@ -299,16 +299,8 @@ export const metaPage = `<html><head>
 
 export const plainPage = "<html><head><title>Visit us</title></head><body><p>Opening hours</p></body></html>";
 
-export function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-    ...init,
-  });
-}
-
 export function completion(content: unknown, finishReason = "stop"): Response {
-  return jsonResponse({
+  return Response.json({
     choices: [
       {
         message: { content: JSON.stringify(content) },

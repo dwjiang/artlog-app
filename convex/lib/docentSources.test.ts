@@ -36,14 +36,18 @@ const input = {
   pageUrl,
 };
 
+const found = (url: string, content: string, title = "") => ({ url, title, content, score: 1 });
+
 beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  // The museum blocks its own page unless a test answers it.
+  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   vi.mocked(findEntityByStatement).mockResolvedValue(null);
   vi.mocked(getEntity).mockResolvedValue(null);
   vi.mocked(wikipediaArticle).mockResolvedValue("");
   vi.mocked(articDescription).mockResolvedValue("");
   vi.mocked(searchWithCredit).mockResolvedValue({
-    results: [{ url: pageUrl, title: "Painting", content: "Verified museum description", score: 1 }],
+    results: [found(pageUrl, "Verified museum description", "Painting")],
   });
 });
 
@@ -66,16 +70,13 @@ it.each(["http_202", "http_403", "http_429", "empty_page"])(
 );
 
 it("drops footnote markers from search text so a copied sentence still matches", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   vi.mocked(searchWithCredit).mockResolvedValue({
     results: [
-      {
-        url: pageUrl,
-        title: "Painting",
-        content:
-          "It was painted in 1916.[[1]](https://en.wikipedia.org/wiki/X#cite_note-1) It hangs in Paris.[2][citation needed]",
-        score: 1,
-      },
+      found(
+        pageUrl,
+        "It was painted in 1916.[[1]](https://en.wikipedia.org/wiki/X#cite_note-1) It hangs in Paris.[2][citation needed]",
+        "Painting",
+      ),
     ],
   });
   const { sources } = await gatherSources({} as ActionCtx, input);
@@ -90,19 +91,13 @@ it.each(["https://www.artic.edu/artworks/16568", "https://www.artic.edu/artworks
     const articleUrl = "https://www.artic.edu/articles/862/color-chemistry-and-creativity-in-monets-water-lilies";
     vi.mocked(searchWithCredit).mockResolvedValue({
       results: [
-        { url: matchingUrl, title: "Water Lilies", content: "Description of this painting.", score: 1 },
-        {
-          url: "https://www.artic.edu/artworks/16569/water-lilies",
-          title: "Water Lilies",
-          content: "A different painting with the same title.",
-          score: 1,
-        },
-        {
-          url: articleUrl,
-          title: "Conservation",
-          content: "Research about [this painting](/artworks/16568/water-lilies).",
-          score: 1,
-        },
+        found(matchingUrl, "Description of this painting.", "Water Lilies"),
+        found(
+          "https://www.artic.edu/artworks/16569/water-lilies",
+          "A different painting with the same title.",
+          "Water Lilies",
+        ),
+        found(articleUrl, "Research about [this painting](/artworks/16568/water-lilies).", "Conservation"),
       ],
     });
     const result = await gatherSources({} as ActionCtx, {
@@ -115,11 +110,8 @@ it.each(["https://www.artic.edu/artworks/16568", "https://www.artic.edu/artworks
   },
 );
 
-const found = (url: string, content: string) => ({ url, title: "", content, score: 1 });
-
 it("accepts pages titled for the work that cite it, but not studies, other works or artist pages", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  const titled = (url: string, title: string, content: string) => ({ ...found(url, content), title });
+  const titled = (url: string, title: string, content: string) => found(url, content, title);
   const caption = "Claude Monet. Water Lilies, 1906. The Art Institute of Chicago, 1933.1157.";
   const link = "[Water Lilies](/artworks/16568/water-lilies)";
   const catalogue = "https://www.artic.edu/digital-publications/48/monet/418/cat-44-water-lilies-1906";
@@ -161,7 +153,6 @@ it("accepts pages titled for the work that cite it, but not studies, other works
 });
 
 it("searches the verified owner's sites and accepts its artwork even outside the static domain list", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   const url = "https://collection.museum.example/work/1";
   vi.mocked(searchWithCredit).mockResolvedValue({
     results: [found(url, "Curatorial research. ".repeat(100))],
@@ -227,7 +218,6 @@ describe("a museum's own audio guide", () => {
   it.each([script, script.replace("brushwork", "BRUSHWORK").replace("the rush", "the   rush")])(
     "removes only long copies on a different page: %s",
     async (copy) => {
-      vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
       const essay = "https://www.metmuseum.org/essays/painting";
       vi.mocked(searchWithCredit).mockResolvedValue({
         results: [found(pageUrl, page(label.repeat(20))), found(essay, `[Painting](${pageUrl})\n${short}\n${copy}`)],
@@ -279,7 +269,6 @@ describe("a museum's own audio guide", () => {
       id: "Q1",
       claims: { P170: [{ references: [{ snaks: { P854: [{ datavalue: { value: url } }] } }] }] },
     });
-    vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
     vi.mocked(searchWithCredit).mockResolvedValue({ results: [found(pageUrl, page("Oil on canvas."))] });
     vi.mocked(extractWithCredit).mockResolvedValueOnce({
       results: [{ url, text: "Another work sold at auction. ".repeat(50) }],
@@ -292,27 +281,27 @@ describe("a museum's own audio guide", () => {
   });
 });
 
+const sfmomaHarbor = {
+  artwork: { title: "Harbor", artist: "Jane Painter" },
+  owner: { name: "SFMOMA", website: "https://www.sfmoma.org" },
+  pageUrl: "https://www.sfmoma.org/artwork/1987.1",
+  accession: "1987.1",
+};
+
 it("makes one accession fallback for thin research and accepts an owner essay without a hyperlink", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   const url = "https://www.sfmoma.org/essay/harbor";
   vi.mocked(searchWithCredit)
     .mockResolvedValueOnce({ results: [] })
     .mockResolvedValueOnce({
       results: [found(url, "Harbor by Jane Painter. Accession 1987.1. The blue paint was applied in broad strokes.")],
     });
-  const result = await gatherSources({} as ActionCtx, {
-    artwork: { title: "Harbor", artist: "Jane Painter" },
-    owner: { name: "SFMOMA", website: "https://www.sfmoma.org" },
-    pageUrl: "https://www.sfmoma.org/artwork/1987.1",
-    accession: "1987.1",
-  });
+  const result = await gatherSources({} as ActionCtx, sfmomaHarbor);
   expect(result.sources.map((source) => source.url)).toEqual([url]);
   expect(searchWithCredit).toHaveBeenCalledTimes(2);
   expect(vi.mocked(searchWithCredit).mock.calls[1][1].query).toContain('"1987.1"');
 });
 
 it("rejects same-title essays with a different accession, artist, or museum", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   vi.mocked(searchWithCredit).mockResolvedValue({
     results: [
       found("https://www.sfmoma.org/essay/other-number", "Harbor by Jane Painter. Accession 1987.10."),
@@ -322,12 +311,7 @@ it("rejects same-title essays with a different accession, artist, or museum", as
       found("https://www.metmuseum.org/essays/other-museum", "Harbor by Jane Painter. Accession 1987.1."),
     ],
   });
-  const result = await gatherSources({} as ActionCtx, {
-    artwork: { title: "Harbor", artist: "Jane Painter" },
-    owner: { name: "SFMOMA", website: "https://www.sfmoma.org" },
-    pageUrl: "https://www.sfmoma.org/artwork/1987.1",
-    accession: "1987.1",
-  });
+  const result = await gatherSources({} as ActionCtx, sfmomaHarbor);
   expect(result.sources).toEqual([]);
 });
 
@@ -507,10 +491,12 @@ it("matches a museum page by any title Wikidata accepts for the work, not only t
       ],
     },
   });
-  const page = (id: number, name: string) => ({
-    ...found(`https://www.nga.gov/artworks/${id}`, `Henri Matisse, ${name}, 1905. Accession number 1998.74.7.`),
-    title: `${name} | National Gallery of Art`,
-  });
+  const page = (id: number, name: string) =>
+    found(
+      `https://www.nga.gov/artworks/${id}`,
+      `Henri Matisse, ${name}, 1905. Accession number 1998.74.7.`,
+      `${name} | National Gallery of Art`,
+    );
   const accepted = [page(1, "Open Window, Collioure"), page(2, "Fenêtre ouverte, Collioure")];
   vi.mocked(searchWithCredit).mockResolvedValue({ results: [...accepted, page(3, "The Balcony")] });
   const result = await gatherSources({} as ActionCtx, {
@@ -605,10 +591,7 @@ it.each([
   vi.mocked(searchWithCredit).mockResolvedValue({
     results: [
       found(page, "This painting."),
-      {
-        ...found(new URL(otherPath, page).href, `Another painting. Related work: [Painting](${page}).`),
-        title: "Painting, 1907",
-      },
+      found(new URL(otherPath, page).href, `Another painting. Related work: [Painting](${page}).`, "Painting, 1907"),
     ],
   });
   const result = await gatherSources({} as ActionCtx, wikidataWork("Q1"));
@@ -622,7 +605,6 @@ const chicagoWork = {
 };
 
 it("finds the Wikidata item of a Chicago work by its object id and reads the museum's API text", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
   vi.mocked(findEntityByStatement).mockResolvedValue("Q18713076");
   vi.mocked(getEntity).mockResolvedValue({
     id: "Q18713076",
@@ -663,7 +645,6 @@ it("finds the Wikidata item of a Met work by its object id", async () => {
 
 it("keeps the sheet retryable when Chicago's API can't be read", async () => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  vi.mocked(findEntityByStatement).mockResolvedValue(null);
   const error = new ConvexError({ code: "artic_error", reason: "http_503" });
   vi.mocked(articDescription).mockRejectedValue(error);
   vi.mocked(searchWithCredit).mockResolvedValue({ results: [] });
@@ -763,7 +744,7 @@ it.each(["owner", "search"])(
     } else {
       vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
       vi.mocked(searchWithCredit).mockResolvedValue({
-        results: [{ url: pageUrl, title: "Painting", content: text, score: 1 }],
+        results: [found(pageUrl, text, "Painting")],
       });
     }
     const artwork = { ...input.artwork, wikidataId: "Q1" };

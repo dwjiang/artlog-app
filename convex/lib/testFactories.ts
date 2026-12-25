@@ -5,7 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
 import { insertEmbedding, requireEmbedding } from "../scanEmbeddings";
 import type { Harness, SignedIn } from "../test.helpers";
-import { patchArtworkContent, type ArtworkContentFields } from "./artworkContent";
+import { patchArtworkContent, readArtworkContent, type ArtworkContentFields } from "./artworkContent";
 import { fileStorage } from "./fileStorage";
 import { registerMuseumObject } from "./museumWorkIdentity";
 import { patchContributionState } from "./objectContributionState";
@@ -243,6 +243,16 @@ export async function seedArtworkWithObject(
   }
   const row = (await ctx.db.get("vectors", vectorId))!;
   return { artworkId, objectId, vectorId, recordId: searchRecordId(row) };
+}
+
+/** An artwork row merged with its research and prose. */
+export async function readArtwork(t: Harness, artworkId: Id<"artworks">) {
+  return t.run(async (ctx) => {
+    const artwork = await ctx.db.get("artworks", artworkId);
+    if (!artwork) return null;
+    const { _id, _creationTime, ...content } = (await readArtworkContent(ctx, artwork)) ?? {};
+    return { ...artwork, ...content };
+  });
 }
 
 /** The stored segments of one spoken guide; ninety seconds of speech stream as about 45 of them. */

@@ -8,7 +8,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { readArtworkContent } from "./lib/artworkContent";
 import { DEFAULT_CALIBRATOR } from "./lib/calibrator/weights";
-import { completion, jsonResponse } from "./lib/labelFixtures";
+import { completion } from "./lib/labelFixtures";
 import { patchObjectDetails } from "./lib/objectDetails";
 import { storeOrb } from "./lib/orbStorage";
 import { r2 } from "./lib/r2";
@@ -923,7 +923,7 @@ describe("enrichment after identification", () => {
         );
       }
       if (url === TAVILY) {
-        return jsonResponse({
+        return Response.json({
           results: [
             {
               url: SOURCE,

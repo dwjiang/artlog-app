@@ -1,7 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { articDescription } from "./artic";
-import { jsonResponse } from "./labelFixtures";
 
 const fetchMock = vi.fn<typeof fetch>();
 beforeEach(() => {
@@ -11,7 +10,7 @@ beforeEach(() => {
 
 it("reads the curatorial text as plain paragraphs that keep inline punctuation", async () => {
   fetchMock.mockResolvedValue(
-    jsonResponse({
+    Response.json({
       data: {
         description:
           "<p>This vibrant painting documents Van Gogh&#8217;s room in <em>Arles</em>, France.</p>\n<p>He made three versions.</p>",
@@ -29,7 +28,7 @@ it("reads the curatorial text as plain paragraphs that keep inline punctuation",
 
 it("returns nothing for an artwork without text or an unknown id", async () => {
   fetchMock
-    .mockResolvedValueOnce(jsonResponse({ data: { description: null, short_description: null } }))
+    .mockResolvedValueOnce(Response.json({ data: { description: null, short_description: null } }))
     .mockResolvedValueOnce(new Response("{}", { status: 404 }));
   expect(await articDescription("1")).toBe("");
   expect(await articDescription("2")).toBe("");

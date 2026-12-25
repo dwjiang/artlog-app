@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { completion, jsonResponse } from "./labelFixtures";
+import { completion } from "./labelFixtures";
 import { reportBackendError } from "./observability";
 import { chatJson, retryDelayMs } from "./tokenFactory";
 
@@ -105,7 +105,7 @@ describe("chatJson", () => {
   it("logs the provider's token counts without the content", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({
+      Response.json({
         choices: [{ message: { content: JSON.stringify({ ok: true }) }, finish_reason: "stop" }],
         usage: { prompt_tokens: 673, completion_tokens: 124, total_tokens: 797 },
       }),
@@ -150,13 +150,13 @@ describe("chatJson", () => {
   it.each([
     [
       "bad_json",
-      jsonResponse({
+      Response.json({
         choices: [{ message: { content: "{not json" }, finish_reason: "stop" }],
       }),
     ],
     ["schema", completion({ nope: 1 })],
     ["truncated", completion({ ok: true }, "length")],
-    ["bad_response", jsonResponse({ choices: [] })],
+    ["bad_response", Response.json({ choices: [] })],
     ["http_401", new Response("no", { status: 401 })],
   ])("rejects malformed output as %s without repairing it", async (reason, response) => {
     fetchMock.mockResolvedValueOnce(response);
@@ -195,7 +195,7 @@ describe("chatJson", () => {
 
 it("retains bounded diagnostics for truncation without request or response content", async () => {
   fetchMock.mockResolvedValueOnce(
-    jsonResponse({
+    Response.json({
       choices: [{ message: { content: "private output" }, finish_reason: "length" }],
       usage: { prompt_tokens: 123, completion_tokens: 64 },
     }),
@@ -218,7 +218,7 @@ it("retains bounded diagnostics for truncation without request or response conte
 });
 
 it.each([null, [], "private response"])("classifies non-object responses without exposing them", async (response) => {
-  fetchMock.mockResolvedValueOnce(jsonResponse(response));
+  fetchMock.mockResolvedValueOnce(Response.json(response));
   await expect(chatJson(request)).rejects.toMatchObject({
     data: {
       code: "model_error",
@@ -231,7 +231,7 @@ it.each([null, [], "private response"])("classifies non-object responses without
 it("retains only the final attempt's usage and counts both requests", async () => {
   vi.useFakeTimers();
   fetchMock.mockResolvedValueOnce(new Response("private upstream error", { status: 503 })).mockResolvedValueOnce(
-    jsonResponse({
+    Response.json({
       choices: [{ message: { content: "private output" }, finish_reason: "length" }],
       usage: { prompt_tokens: 50, completion_tokens: 64 },
     }),
@@ -252,7 +252,7 @@ it("carries truncation diagnostics through the backend Sentry envelope", async (
   vi.stubEnv("AI_GATEWAY_API_KEY", "test-key");
   fetchMock
     .mockResolvedValueOnce(
-      jsonResponse({
+      Response.json({
         choices: [{ message: { content: "private output" }, finish_reason: "length" }],
         usage: { prompt_tokens: 800, completion_tokens: 12000 },
       }),
@@ -287,7 +287,7 @@ it.each([
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   const parseOutput = vi.fn<typeof parse>(parse);
   fetchMock
-    .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content }, finish_reason: "length" }] }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content }, finish_reason: "length" }] }))
     .mockResolvedValueOnce(new Response("{}"));
   const failure = await chatJson({
     ...request,

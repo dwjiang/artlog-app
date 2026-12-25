@@ -7,7 +7,7 @@ import * as docent from "./docent";
 import { patchArtworkContent } from "./lib/artworkContent";
 import { fileStorage } from "./lib/fileStorage";
 import { FRAME_BYTES, speechChunk, speechEvent, speechMp3, speechResponse } from "./lib/hls.fixtures";
-import { completion as chat, jsonResponse } from "./lib/labelFixtures";
+import { completion as chat } from "./lib/labelFixtures";
 import { r2 } from "./lib/r2";
 import { readSpend, seedArtworkWithObject, seedDevice, seedSpeechSegments } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
@@ -123,7 +123,7 @@ async function setup({ researched = true } = {}) {
   const check = vi.fn<(request: ModelRequest) => Promise<Response>>(async (request) => verdicts(request));
   const say = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => speech());
   const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
-    if (url.includes("sentry.io")) return jsonResponse({});
+    if (url.includes("sentry.io")) return Response.json({});
     if (url !== AI_GATEWAY) return say(url, init);
     const request = modelRequest(init);
     return request.response_format.json_schema.name === "audioGuideCheck" ? check(request) : write(request);
@@ -181,7 +181,7 @@ function answerResearch(
   vi.stubEnv("DOCENT_MODEL", DEEPSEEK);
   const answer = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url, init) => {
-    if (url.includes("tavily")) return jsonResponse({ results, usage: { credits: 1 } });
+    if (url.includes("tavily")) return Response.json({ results, usage: { credits: 1 } });
     const task = modelTask(url, init);
     if (task === "guideSubject") return chat([]);
     if (task === "factSheet") {

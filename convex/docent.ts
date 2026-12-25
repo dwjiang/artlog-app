@@ -63,7 +63,6 @@ const FAILED_RESEARCH_RETRY_MS = 60 * 60 * 1000;
 // A search that found nothing usable is repeated at most this often, and only when the work is scanned again or
 // the enrichment job reaches it; opens and plays never repeat it, and "Try again" asks at once.
 const NO_SOURCES_RETRY_MS = 30 * 24 * 60 * 60 * 1000;
-// Each chatJson call is retried at most once; linked references add one review call.
 // Owner pages add several thousand input tokens, so the timeout allows for longer research inputs.
 const MODEL_TIMEOUT_MS = 20_000;
 // The scan card waits 60s from identification. Leave one full prose call plus time to save and display it.
@@ -237,16 +236,7 @@ export const saveResearch = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, { artworkId, generation, factSheet }) => {
     const artwork = await ctx.db.get("artworks", artworkId);
-    if (
-      !artwork
-      || artwork.retiredAt
-      || artwork.identityStatus !== "established"
-      || artwork.factSheetNeedsReview
-      || artwork.enrichGeneration !== generation
-      || factSheet.length === 0
-    ) {
-      return false;
-    }
+    if (!artwork || researchRun(artwork).state === "closed" || artwork.enrichGeneration !== generation) return false;
     await patchArtworkContent(ctx, artwork, { factSheet });
     await ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: Date.now() });
     return true;
@@ -268,13 +258,7 @@ export const writeEnrichment = internalMutation({
     if (!artwork) throw new ConvexError({ code: "artwork_not_found" });
     // The generation names the run: a newer claim or an invalidation advances it, while an expired claim
     // (`expireClaim`) only stops showing the run as writing, so a slow run's research still lands.
-    if (
-      artwork.identityStatus !== "established"
-      || artwork.factSheetNeedsReview
-      || artwork.enrichGeneration !== generation
-    ) {
-      return false;
-    }
+    if (researchRun(artwork).state === "closed" || artwork.enrichGeneration !== generation) return false;
     const now = Date.now();
     const needsReview = !!researchConflicts?.length;
     if (needsReview) await clearNarration(ctx, artworkId);
@@ -329,7 +313,6 @@ export const retry = mutation({
   },
 });
 
-/** Claims an artwork's research and schedules its run; false when the claim gate refuses. */
 export async function startResearch(
   ctx: MutationCtx,
   artworkId: Id<"artworks">,
@@ -360,10 +343,13 @@ export const invalidateDocent = internalMutation({
 
 type Models = { factSheet: string; docent: string };
 
-function configuredModels(): Models | null {
+async function configuredModels(operation: string): Promise<Models | null> {
   const factSheet = env.FACT_SHEET_MODEL;
   const docent = env.DOCENT_MODEL;
-  return factSheet && docent ? { factSheet, docent } : null;
+  if (factSheet && docent) return { factSheet, docent };
+  console.warn("FACT_SHEET_MODEL or DOCENT_MODEL is not configured; skipping docent generation");
+  await reportBackendError(new ConvexError({ code: "model_unconfigured" }), operation);
+  return null;
 }
 
 type DocentTarget = Pick<Doc<"artworks">, "title" | "artist" | "date" | "wikidataId" | "yearStart" | "yearEnd">;
@@ -395,7 +381,7 @@ async function reportUnwritten(
   operation: string,
   artworkId?: Id<"artworks">,
 ) {
-  if (reason === "no_sources" || reason === "no_prose") return;
+  if (settled(reason)) return;
   await reportBackendError(new ConvexError({ code: "research_failed", reason }), operation, { artworkId, diagnostics });
 }
 
@@ -660,12 +646,8 @@ export async function researchArtwork(
   let written = false;
   let noSources = false;
   try {
-    const models = configuredModels();
-    if (!models) {
-      console.warn("FACT_SHEET_MODEL or DOCENT_MODEL is not configured; skipping docent generation");
-      await reportBackendError(new ConvexError({ code: "model_unconfigured" }), "docent.ensure");
-      return;
-    }
+    const models = await configuredModels("docent.ensure");
+    if (!models) return;
     const context = await ctx.runQuery(internal.docent.load, { artworkId });
     if (!context || context.artwork.enrichGeneration !== generation || context.artwork.factSheetNeedsReview) {
       return;
@@ -705,8 +687,7 @@ export async function researchArtwork(
   }
 }
 
-// Scheduled after a confident identification (identify.ts), and with the claim already made by an open or retry;
-// the card never waits on it.
+// `generation` is passed when the caller already claimed the run; without it the run claims for itself.
 export const ensure = internalAction({
   args: { artworkId: v.id("artworks"), deviceId: v.id("devices"), generation: v.optional(v.number()) },
   returns: v.null(),
@@ -748,7 +729,7 @@ export async function startScanDocent(
     confirmed: { ...confirmed, docentClaimedAt: claimedAt, docentFailedAt: undefined },
   });
   const claim = { scanId: scan._id, generation: confirmed.generation, claimedAt };
-  await ctx.scheduler.runAfter(CLAIM_MS, internal.docent.expireScanClaim, claim);
+  await ctx.scheduler.runAfter(CLAIM_MS, internal.docent.failScan, { ...claim, unavailable: false });
   await ctx.scheduler.runAfter(0, internal.docent.ensureForScan, { ...claim, deviceId: scan.deviceId });
 }
 
@@ -813,29 +794,14 @@ async function claimedDetails(ctx: MutationCtx, { scanId, generation, claimedAt 
   return confirmed?.generation === generation && confirmed.docentClaimedAt === claimedAt ? confirmed : undefined;
 }
 
-export const expireScanClaim = internalMutation({
-  args: scanClaim.fields,
-  returns: v.null(),
-  handler: async (ctx, claim) => {
-    const confirmed = await claimedDetails(ctx, claim);
-    if (confirmed) {
-      await ctx.db.patch("scans", claim.scanId, {
-        confirmed: { ...confirmed, docentClaimedAt: undefined, docentFailedAt: Date.now() },
-      });
-    }
-    return null;
-  },
-});
-
 export const writeScan = internalMutation({
   args: {
     ...scanClaim.fields,
-    factSheet: v.optional(v.array(factSheetEntry)),
     docentEn: v.array(docentSentence),
     researchConflicts: v.optional(v.array(researchConflict)),
   },
   returns: v.boolean(),
-  handler: async (ctx, { factSheet, docentEn, researchConflicts, ...claim }) => {
+  handler: async (ctx, { docentEn, researchConflicts, ...claim }) => {
     const confirmed = await claimedDetails(ctx, claim);
     if (!confirmed) return false;
     // Conflicting references go to operators for an artwork; a private scan simply goes without prose.
@@ -843,7 +809,6 @@ export const writeScan = internalMutation({
     await ctx.db.patch("scans", claim.scanId, {
       confirmed: {
         ...confirmed,
-        ...(factSheet ? { factSheet } : {}),
         docent: conflicted ? undefined : docentEn,
         docentUnavailable: conflicted || undefined,
         docentClaimedAt: undefined,
@@ -894,12 +859,8 @@ export const ensureForScan = internalAction({
     let written = false;
     let unavailable = false;
     try {
-      const models = configuredModels();
-      if (!models) {
-        console.warn("FACT_SHEET_MODEL or DOCENT_MODEL is not configured; skipping docent generation");
-        await reportBackendError(new ConvexError({ code: "model_unconfigured" }), "docent.ensureForScan");
-        return null;
-      }
+      const models = await configuredModels("docent.ensureForScan");
+      if (!models) return null;
       await limitDevice(ctx, "docent", deviceId);
       const result = await generate(ctx, models, context.target, context, (factSheet) =>
         ctx.runMutation(internal.docent.saveScanResearch, { ...claim, factSheet }),

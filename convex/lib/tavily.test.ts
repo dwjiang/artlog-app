@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { jsonResponse, tavilySeurat } from "./labelFixtures";
+import { tavilySeurat } from "./labelFixtures";
 import { extract, parseSearchResponse, search } from "./tavily";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -12,7 +12,7 @@ beforeEach(() => {
 
 describe("Tavily search", () => {
   it("posts the label-verification request shape and parses results and credits", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(tavilySeurat));
+    fetchMock.mockResolvedValueOnce(Response.json(tavilySeurat));
     const response = await search({
       query: '"A Sunday on La Grande Jatte" Georges Seurat',
       includeDomains: ["artic.edu"],
@@ -44,7 +44,7 @@ describe("Tavily search", () => {
   });
 
   it("searches the open web without a domain filter mode, which Tavily rejects on its own", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ results: [] }));
+    fetchMock.mockResolvedValueOnce(Response.json({ results: [] }));
     await search({ query: "harbor", excludeDomains: ["pinterest.com"] });
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.exclude_domains).toEqual(["pinterest.com"]);
@@ -81,7 +81,7 @@ describe("Tavily search", () => {
 
   it("returns full research content from the same basic search, tolerating unavailable extraction", async () => {
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({
+      Response.json({
         results: [
           {
             url: "https://museum.example/one",
@@ -134,7 +134,7 @@ describe("Tavily search", () => {
 
 it("extracts only supplied references and accounts for partial HTTP-200 failures", async () => {
   fetchMock.mockResolvedValueOnce(
-    jsonResponse({
+    Response.json({
       results: [
         { url: "https://auction.example/1", raw_content: "Catalogue text" },
         { url: "https://unrequested.example/3", raw_content: "Ignored" },
