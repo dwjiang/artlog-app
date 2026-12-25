@@ -1,13 +1,13 @@
 export const MAX_POST_TAGS = 30;
 export const MAX_TAG_LENGTH = 50;
 
-const TAG_CHAR = /[\p{L}\p{M}\p{N}_]/u;
 const TAG_BODY = /^[\p{L}\p{M}\p{N}_]+$/u;
 const LETTER = /\p{L}/u;
 // A tag starts at the text's start or after a character that can't continue a word: never inside a word, after `/`
 // (a URL fragment), after `&` (an HTML entity like `&#39;`) or after another `#`.
 const TAG = /(^|[^\p{L}\p{M}\p{N}_/&#])#([\p{L}\p{M}\p{N}_]+)/gu;
-const startsTag = (before: string | undefined) => before === undefined || !/[\p{L}\p{M}\p{N}_/&#]/u.test(before);
+const TYPED_TAG = /(?:^|[^\p{L}\p{M}\p{N}_/&#])#([\p{L}\p{M}\p{N}_]*)$/u;
+const WORD_REST = /^[\p{L}\p{M}\p{N}_]+/u;
 
 export type TextSegment = { text: string; tag?: string };
 export type TagRange = { start: number; end: number };
@@ -49,13 +49,16 @@ export function extractHashtags(text: string): string[] {
 
 /** The tag word around `cursor` while it is being typed, from its `#` to the word's end, with the typed part as `query`. */
 export function activeHashtag(text: string, cursor: number): (TagRange & { query: string }) | null {
-  let start = cursor;
-  while (start > 0 && TAG_CHAR.test(text[start - 1])) start--;
-  const hash = start - 1;
-  if (text[hash] !== "#" || !startsTag(text[hash - 1])) return null;
-  let end = cursor;
-  while (end < text.length && TAG_CHAR.test(text[end])) end++;
-  return { start: hash, end, query: text.slice(start, cursor).normalize("NFC").toLowerCase() };
+  // Match strings, not text[index]: a letter past U+FFFF takes two indexes, and neither half counts as a letter.
+  const before = text.slice(0, cursor);
+  const typed = before.match(TYPED_TAG)?.[1];
+  if (typed === undefined) return null;
+  const rest = text.slice(cursor).match(WORD_REST)?.[0] ?? "";
+  return {
+    start: before.length - typed.length - 1,
+    end: before.length + rest.length,
+    query: typed.normalize("NFC").toLowerCase(),
+  };
 }
 
 /** Puts `word` in place of `range` and the cursor after its trailing space; null if it would exceed the field limit. */

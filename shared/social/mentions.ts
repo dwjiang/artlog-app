@@ -10,7 +10,7 @@ const HANDLE_CHAR = /[A-Za-z0-9_]/;
 // A mention starts at the text's start or after a character that can't continue a word, an email address, a URL path
 // or another tag, and the handle must end the word: `a@b.com`, `site.com/@x`, `#a@b` and `@café` stay text.
 const MENTION = /(^|[^\p{L}\p{M}\p{N}_/&#@.])@([A-Za-z0-9_]+)(?![\p{L}\p{M}\p{N}_])/gu;
-const startsMention = (before: string | undefined) => before === undefined || !/[\p{L}\p{M}\p{N}_/&#@.]/u.test(before);
+const startsMention = (before: string) => !/[\p{L}\p{M}\p{N}_/&#@.]$/u.test(before);
 
 export type MentionSegment = { text: string; mention?: string };
 
@@ -48,7 +48,7 @@ export function activeMention(text: string, cursor: number): (TagRange & { query
   let start = cursor;
   while (start > 0 && HANDLE_CHAR.test(text[start - 1])) start--;
   const at = start - 1;
-  if (text[at] !== "@" || !startsMention(text[at - 1])) return null;
+  if (text[at] !== "@" || !startsMention(text.slice(0, at))) return null;
   let end = cursor;
   while (end < text.length && HANDLE_CHAR.test(text[end])) end++;
   return { start: at, end, query: text.slice(start, cursor).toLowerCase() };

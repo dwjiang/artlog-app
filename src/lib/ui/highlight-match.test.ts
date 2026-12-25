@@ -21,6 +21,12 @@ it("keeps accents and combining marks with the letters they decorate", () => {
   expect(marked("Pérez", "pe")).toBe("[Pé]rez");
 });
 
+it("never splits a letter that takes two UTF-16 units", () => {
+  expect(marked("#𝓶𝓸𝓷𝓮𝓽", "𝓶")).toBe("#[𝓶]𝓸𝓷𝓮𝓽");
+  expect(marked("#𝓶𝓸𝓷𝓮𝓽", "monet")).toBe("#[𝓶𝓸𝓷𝓮𝓽]");
+  expect(marked("#𠮷野家", "𠮷")).toBe("#[𠮷]野家");
+});
+
 it("leaves text unmarked for an empty query or a word in the middle", () => {
   expect(highlightMatch("Monet", "  ")).toEqual([{ text: "Monet", match: false }]);
   expect(marked("Marmottan Monet", "net")).toBe("Marmottan Monet");
