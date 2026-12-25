@@ -235,7 +235,7 @@ it("refuses another device’s scan or visit, a missing object and a blank title
 it("rate-limits a burst of saves", async () => {
   vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   const { save } = await fixture();
-  for (let i = 0; i < 10; i++) await save({ localId: crypto.randomUUID() });
+  for (let i = 0; i < 60; i++) await save({ localId: crypto.randomUUID() });
   await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject({
     data: { code: "rate_limited", name: "sync" },
   });

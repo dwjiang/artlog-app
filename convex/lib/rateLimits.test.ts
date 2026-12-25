@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { harness } from "../test.helpers";
@@ -35,5 +35,19 @@ describe("rate limits", () => {
       await t.run((ctx) => limitKey(ctx, "rejectPerWork", "device3"));
     }
     await expect(t.run((ctx) => limitKey(ctx, "rejectPerWork", "device4"))).resolves.toBeNull();
+  });
+
+  it("lets a new phone pull a large journal at once, then holds it to 30 calls a minute", async () => {
+    const t = harness();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const calls = async (count: number) => {
+      for (let i = 0; i < count; i++) await t.run((ctx) => limitKey(ctx, "sync", "new-phone"));
+    };
+    await calls(60);
+    await expect(calls(1)).rejects.toMatchObject({ data: { name: "sync", retryAfter: 2000 } });
+    now.mockReturnValue(1_800_000_060_000);
+    await calls(30);
+    await expect(calls(1)).rejects.toMatchObject({ data: { name: "sync", retryAfter: 2000 } });
+    now.mockRestore();
   });
 });
