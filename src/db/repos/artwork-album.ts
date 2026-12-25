@@ -75,6 +75,12 @@ export function selectArtworkPhotos(savedLocalId: string, owner = getLocalOwner(
     )
     .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
 }
+/** The photo an artwork is first hung with. Walls are public, so a wall label shows only once its owner picks it. */
+export function firstWallPhotoId(savedLocalId: string, owner = getLocalOwner()) {
+  return selectArtworkPhotos(savedLocalId, owner)
+    .all()
+    .find((photo) => photo.kind !== "label")?.localId;
+}
 /** Photos captured during one visit; a photo saved without a visit or at another visit belongs to neither share. */
 export function selectVisitArtworkPhotos(savedLocalId: string, visitLocalId: string, owner = getLocalOwner()) {
   return db

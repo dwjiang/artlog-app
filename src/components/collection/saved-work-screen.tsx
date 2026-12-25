@@ -11,7 +11,7 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import { selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { firstWallPhotoId } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
@@ -100,8 +100,6 @@ function SavedArtwork({
   useWallFocusRefresh(wall);
   const { encounters, loading: loadingEncounters, error: encounterError } = useArtworkEncounters(work);
   const currentEncounter = encounters.find(({ visit }) => visit.localId === visitId);
-  const { data: photos } = useLiveQuery(selectArtworkPhotos(work.localId, work.owner), [work.localId, work.owner]);
-  const wallPhoto = photos.find((photo) => photo.kind !== "label") ?? photos[0];
   const hung = wall.draft?.items.find((item) => item.saveLocalId === work.localId);
   const wallFull = !hung && (wall.draft?.items.length ?? 0) >= LIMITS.wallItems;
   const canHang = canHangArtwork(work, wall.signedIn);
@@ -117,7 +115,7 @@ function SavedArtwork({
           {
             placementId: randomUUID(),
             saveLocalId: work.localId,
-            photoLocalId: wallPhoto?.localId,
+            photoLocalId: firstWallPhotoId(work.localId, work.owner),
             layout: nextWallLayout(wall.pieces, savedFrame(work)),
           },
         ]

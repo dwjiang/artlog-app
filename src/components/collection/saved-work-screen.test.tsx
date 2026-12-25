@@ -280,7 +280,7 @@ it("names a wall changed on another device and offers to discard the unsaved cha
   expect(setError).toHaveBeenLastCalledWith(undefined);
 });
 
-it("hangs an available album photo after the original photo was removed", async () => {
+it("hangs an available album photo after the original photo was removed, but never a wall label on its own", async () => {
   await insertSavedWork({
     localId: "replacement-work",
     title: "Study",
@@ -322,6 +322,16 @@ it("hangs an available album photo after the original photo was removed", async 
     }),
   );
   expect(publishLayout).toHaveBeenCalledTimes(1);
+
+  // The wall is public, so its catalog image shows until the owner picks the label.
+  await act(() => editArtworkPhoto("replacement-photo", { kind: "label" }));
+  await fireEvent.press(screen.getByRole("switch", { name: "On your wall" }));
+  expect(setLayoutDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      items: [expect.objectContaining({ saveLocalId: "replacement-work", photoLocalId: undefined })],
+    }),
+  );
+  expect(publishLayout).toHaveBeenCalledTimes(2);
 });
 
 it("lets a signed-out owner hang an artwork before it syncs", async () => {

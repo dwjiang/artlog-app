@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { Image, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,13 +14,12 @@ import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { useHideTabBar } from "@/components/tab-bar-visibility";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder } from "@/constants/theme";
-import { selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { firstWallPhotoId } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { isRemovalPending } from "@/lib/collection/pending-removals";
 import { failureDetails } from "@/lib/failure-step";
-import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
@@ -75,16 +74,6 @@ type CollectionWallProps = {
   shown?: boolean;
 };
 
-async function cropAspect({ cropPath }: SavedWork) {
-  if (!cropPath) return undefined;
-  try {
-    const { width, height } = await Image.getSize(captureFileUri(cropPath));
-    return width > 0 && height > 0 ? width / height : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function CollectionWall({ works, ...props }: CollectionWallProps) {
   const wall = useCollectionWall(works);
   const owner = useLocalOwner();
@@ -106,7 +95,7 @@ export function CollectionWallContent({
   shown = true,
 }: CollectionWallProps & { wall: ReturnType<typeof useCollectionWall> }) {
   // Taken off the wall, so the handlers calling it stay the same while a read changes the rest.
-  const { setError } = wall;
+  const { setError, measurePhoto } = wall;
   const router = useRouter();
   const owner = useLocalOwner();
   const insets = useSafeAreaInsets();
@@ -289,7 +278,7 @@ export function CollectionWallContent({
     const choices = available.filter(
       (work) => saveLocalIds.includes(work.localId) && canHangArtwork(work, wall.signedIn),
     );
-    const aspects = await Promise.all(choices.map(cropAspect));
+    const aspects = await Promise.all(choices.map(({ localId }) => measurePhoto(localId, firstWallPhotoId(localId))));
     if (!session.isCurrent()) return;
     const nextPieces = wall.pieces.filter((piece) => keepsPlacement(piece.saveLocalId ?? piece.localId));
     const items = draft.items.filter((item) => keepsPlacement(item.saveLocalId));
@@ -302,10 +291,7 @@ export function CollectionWallContent({
       const placementId = randomUUID();
       firstPlacement = firstPlacement ?? placementId;
       const layout = nextWallLayout(nextPieces, savedFrame(selection), width || undefined);
-      const photoLocalId = selectArtworkPhotos(localId)
-        .all()
-        .find((photo) => photo.kind !== "label")?.localId;
-      items.push({ placementId, saveLocalId: localId, photoLocalId, layout });
+      items.push({ placementId, saveLocalId: localId, photoLocalId: firstWallPhotoId(localId), layout });
       nextPieces.push({
         localId: placementId,
         saveLocalId: localId,

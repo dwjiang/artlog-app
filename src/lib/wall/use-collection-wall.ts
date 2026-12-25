@@ -139,7 +139,7 @@ export function useCollectionWall(works: readonly SavedWork[]) {
   useEffect(() => {
     if (albumPhotos.error) reportError(albumPhotos.error, "wall.photos.load");
   }, [albumPhotos.error]);
-  const albumPhoto = (saveLocalId: string, photoLocalId?: string) =>
+  const albumPhoto = (saveLocalId: string, photoLocalId?: string | null) =>
     photoLocalId
       ? albumPhotos.data.find(
           (row) => row.owner === owner && row.savedLocalId === saveLocalId && row.localId === photoLocalId,
@@ -147,12 +147,18 @@ export function useCollectionWall(works: readonly SavedWork[]) {
       : undefined;
   const wallPhotoPath = (saveLocalId: string, photoLocalId?: string) => {
     const work = works.find((row) => row.owner === owner && row.localId === saveLocalId);
-    const photo = albumPhoto(saveLocalId, photoLocalId);
-    if (work?.cropPath && (!photoLocalId || photoLocalId === work.cropPhotoLocalId)) return work.cropPath;
-    return photo?.path;
+    if (!photoLocalId) {
+      // With no photo picked the crop stands in, unless its photo is a wall label or was deleted: visitors see the
+      // catalog image instead.
+      const source = albumPhoto(saveLocalId, work?.cropPhotoLocalId);
+      const standsIn = !work?.cropPhotoLocalId || (source && source.kind !== "label");
+      return standsIn ? work?.cropPath : undefined;
+    }
+    if (work?.cropPath && photoLocalId === work.cropPhotoLocalId) return work.cropPath;
+    return albumPhoto(saveLocalId, photoLocalId)?.path;
   };
-  /** The proportions a photo would have on the wall, unknown until its file is on this iPhone. */
-  const measurePhoto = async (saveLocalId: string, photoLocalId: string) => {
+  /** The proportions the wall would draw with this photo picked, or none; unknown until the file is on this iPhone. */
+  const measurePhoto = async (saveLocalId: string, photoLocalId?: string) => {
     const path = wallPhotoPath(saveLocalId, photoLocalId);
     return path ? measureAspect(path) : undefined;
   };
