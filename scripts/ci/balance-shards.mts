@@ -1,26 +1,17 @@
-// Vitest splits shards by file count and Jest by a hash of the path, which can put most of the slow files in one.
-// `slowFiles` holds the seconds each slow file takes on a CI runner, and `otherSeconds` is the average of the rest.
-// A stale number only unbalances the shards; every file still runs in exactly one.
-export function balanceShards<File>(
-  slowFiles: Record<string, number>,
-  otherSeconds: number,
-  relativePath: (file: File) => string,
-) {
-  const seconds = (file: File) => slowFiles[relativePath(file)] ?? otherSeconds;
-  const comparePaths = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+import { createHash } from "node:crypto";
 
-  // Shards split the suite separately, so ties need an order they all agree on.
-  const slowestFirst = (files: File[]) =>
-    files.toSorted((a, b) => seconds(b) - seconds(a) || comparePaths(relativePath(a), relativePath(b)));
-
-  const shard = (files: File[], index: number, count: number) => {
-    const loads = Array.from({ length: count }, () => 0);
-    return slowestFirst(files).filter((file) => {
-      const lightest = loads.indexOf(Math.min(...loads));
-      loads[lightest] += seconds(file);
-      return lightest === index - 1;
-    });
-  };
-
-  return { slowestFirst, shard };
+// Decides which shard runs a test file. `slowFiles` holds the seconds each slow file takes on a CI runner; those are
+// spread by time, and the rest by a hash of their path. A stale time only unbalances the shards.
+//
+// A file's shard must not depend on which other files exist. GitHub reruns a failed shard against the latest `main`,
+// where a file added since could otherwise move the failing test to a shard that isn't rerun.
+export function balanceShards(slowFiles: Record<string, number>, count: number): (path: string) => number {
+  const loads = Array.from({ length: count }, () => 0);
+  const slowFileShards = new Map<string, number>();
+  for (const [path, seconds] of Object.entries(slowFiles).toSorted(([, a], [, b]) => b - a)) {
+    const lightest = loads.indexOf(Math.min(...loads));
+    loads[lightest] += seconds;
+    slowFileShards.set(path, lightest + 1);
+  }
+  return (path) => slowFileShards.get(path) ?? (createHash("sha1").update(path).digest().readUInt32BE() % count) + 1;
 }

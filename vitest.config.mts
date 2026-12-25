@@ -5,29 +5,40 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 import { balanceShards } from "./scripts/ci/balance-shards.mts";
 
-const shards = (root: string) =>
-  balanceShards<TestSpecification>(
-    {
-      "convex/narration.test.ts": 16,
-      "convex/ingest.test.ts": 11,
-      "convex/sharedVisits.test.ts": 10,
-      "convex/contributions.test.ts": 9,
-      "convex/visitCompanions.test.ts": 9,
-      "convex/feedPhotos.test.ts": 6,
-      "convex/revert.test.ts": 6,
-    },
-    0.5,
-    (file) => relative(root, file.moduleId),
-  );
+const slowFiles: Record<string, number> = {
+  "convex/narration.test.ts": 16,
+  "convex/ingest.test.ts": 11,
+  "convex/sharedVisits.test.ts": 10,
+  "convex/contributions.test.ts": 9,
+  "convex/visitCompanions.test.ts": 9,
+  "convex/feedPhotos.test.ts": 6,
+  "convex/revert.test.ts": 6,
+  "convex/artists.test.ts": 4,
+  "convex/demoActivity.test.ts": 4,
+  "convex/catalog.test.ts": 3,
+  "convex/exhibitionRefresh.test.ts": 3,
+  "convex/exhibitions.test.ts": 3,
+  "convex/identify.test.ts": 3,
+  "convex/leaderboards.test.ts": 3,
+  "convex/tags.test.ts": 3,
+  "convex/visitReactions.test.ts": 2,
+  "convex/wantToSee.test.ts": 2,
+};
 
 class SlowestFirstSequencer extends BaseSequencer {
+  private path(file: TestSpecification) {
+    return relative(this.ctx.config.root, file.moduleId);
+  }
+
   override async sort(files: TestSpecification[]) {
-    return shards(this.ctx.config.root).slowestFirst(files);
+    const seconds = (file: TestSpecification) => slowFiles[this.path(file)] ?? 0;
+    return files.toSorted((a, b) => seconds(b) - seconds(a));
   }
 
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard!;
-    return shards(this.ctx.config.root).shard(files, index, count);
+    const shardOf = balanceShards(slowFiles, count);
+    return files.filter((file) => shardOf(this.path(file)) === index);
   }
 }
 
