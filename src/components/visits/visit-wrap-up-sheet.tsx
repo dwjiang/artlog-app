@@ -17,6 +17,7 @@ import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
 import { clearWrapUp } from "@/lib/journal/wrap-up";
 import { reportError } from "@/lib/observability";
 import { showToast } from "@/lib/ui/toast";
+import type { VisitVisibility } from "@/shared/journal/contracts";
 import { calendarDate } from "@/shared/journal/limits";
 
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
@@ -40,7 +41,9 @@ export function VisitWrapUpSheet() {
   // The note waits for Share or Keep private, so Skip or a swipe asks before throwing a typed one away.
   const { noteEdited, onDraftChange } = useNoteEdited(visit?.reflection ?? null);
   const leave = useDiscardEditsGuard({ edited: noteEdited, busy: !!busy });
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<{ message: string; unsynced?: VisitVisibility }>();
+  // The journal keeps retrying on its own, so a change that failed here can still sync while the warning is up.
+  if (failure?.unsynced && visit?.visibility === failure.unsynced && visit.syncedAt !== null) setFailure(undefined);
   const [openedAt] = useState(Date.now);
 
   useEffect(() => {
@@ -94,8 +97,11 @@ export function VisitWrapUpSheet() {
       if (mounted.current && session.isOwnerCurrent()) {
         setFailure(
           savingVisibility && owner.startsWith("account:")
-            ? "Visibility could not sync. A published visit may keep its previous visibility. Try again."
-            : "Couldn’t save the visit. Try again.",
+            ? {
+                message: "Visibility could not sync. A published visit may keep its previous visibility. Try again.",
+                unsynced: "private",
+              }
+            : { message: "Couldn’t save the visit. Try again." },
         );
       }
     } finally {
@@ -155,7 +161,7 @@ export function VisitWrapUpSheet() {
       <VisitNotes ref={notes} visit={visit} autoSave={false} editable={!busy} onDraftChange={onDraftChange} />
       {failure && (
         <ThemedText themeColor="error" accessibilityRole="alert">
-          {failure}
+          {failure.message}
         </ThemedText>
       )}
       <ActionStack>

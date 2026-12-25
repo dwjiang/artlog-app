@@ -165,6 +165,18 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     next: VisitVisibility;
     message: string;
   }>();
+  // The journal keeps retrying on its own, so a change that failed here can still sync while the warning is up.
+  const [lateSyncs, setLateSyncs] = useState(0);
+  if (visibilityError && visit.syncedAt !== null && visit.visibility === visibilityError.next) {
+    setVisibilityError(undefined);
+    setLateSyncs(lateSyncs + 1);
+  }
+  const recheckPost = useEffectEvent(() => {
+    if (signedIn && !sharing.profileRequired) void controller.load();
+  });
+  useEffect(() => {
+    if (lateSyncs > 0) recheckPost();
+  }, [lateSyncs]);
   const visibility = ending ? (heldVisibility ?? visit.visibility) : visit.visibility;
   const shared = visibility !== "private";
   const published = sharing.acknowledged?.status === "active";
