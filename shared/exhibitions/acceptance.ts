@@ -134,6 +134,18 @@ const weekday = `(?:(?:${weekdays.join("|")})\\.?[,]?\\s+)?`;
 // A range ends at a word boundary, or right after an explicit year even when a time or another number follows.
 const rangeEnd = "(?:(?<=\\d{4})(?!\\d)|\\b(?![\\w/])(?!(?:,\\s*|\\s+)\\d))";
 
+// What stands before a year: its month with any day or days, or a numeric day and month.
+const beforeYear = new RegExp(
+  `(?:${wordBefore}${monthPattern}(?:\\s*(?:${dayPattern}${connector})?${dayPattern})?,?\\s+(?:de\\s+)?|\\d[./]\\s*\\d{1,2}[./]\\s*)$`,
+);
+const BEFORE_YEAR_CHARS = 40;
+// What follows a year written first, as in "2027年1月10日" and "2027-01-10".
+const afterYear = /^(?:年|-\d{2}-\d{2}\b)/;
+
+function withoutAccents(text: string): string {
+  return text.normalize("NFD").replaceAll(/[\u0300-\u036f]/g, "");
+}
+
 export function normalizeEvidence(text: string): string {
   return text
     .normalize("NFKC")
@@ -141,18 +153,21 @@ export function normalizeEvidence(text: string): string {
     .replaceAll(/[‘’]/g, "'")
     .replaceAll(/[“”]/g, '"')
     .replaceAll(/[‐‑‒–—−]/g, "-")
-    .replaceAll(/\b(\d{3})\s+(\d)\b/g, "$1$2")
     .replaceAll(/\s*-\s*/g, "-")
     .replaceAll(/\s+/g, " ")
-    .trim();
+    .trim()
+    .replaceAll(/\b(\d{3}) (\d)\b/g, (split: string, start: string, end: string, at: number, whole: string) => {
+      // Page markup can split a year; elsewhere the digits are a room or title number and the day after it.
+      const isYear =
+        beforeYear.test(withoutAccents(whole.slice(Math.max(0, at - BEFORE_YEAR_CHARS), at)))
+        || afterYear.test(whole.slice(at + split.length));
+      return isYear ? start + end : split;
+    });
 }
 
 /** The text dates are read from: normalized, without accents so "février" and "fevrier" read alike. */
 function dateText(text: string): string {
-  return normalizeEvidence(text)
-    .normalize("NFD")
-    .replaceAll(/[\u0300-\u036f]/g, "")
-    .replaceAll(/(?<=\d)([./])\s+(?=\d)/g, "$1");
+  return withoutAccents(normalizeEvidence(text)).replaceAll(/(?<=\d)([./])\s+(?=\d)/g, "$1");
 }
 
 function isCalendarDate(value: string): boolean {

@@ -416,6 +416,40 @@ await test("normalizes an HTML-split four-digit year in both captured quote bind
   );
 });
 
+await test("rejoins a year split by markup wherever a date prints it", () => {
+  for (const [dateText, startDate, endDate, country] of [
+    ["September 18, 202\n6 – January 3rd, 202\n7", "2026-09-18", "2027-01-03", "US"],
+    ["December 1–12, 202\n6", "2026-12-01", "2026-12-12", "US"],
+    ["du 5 février 202\n7 au 1er août 202\n7", "2027-02-05", "2027-08-01", "FR"],
+    ["del 5 de octubre de 202\n6 al 4 de enero de 202\n7", "2026-10-05", "2027-01-04", "ES"],
+    ["9 мая 202\n7 – 1 июня 202\n7", "2027-05-09", "2027-06-01", "RU"],
+    ["1. 10. 202\n6 – 3.1.202\n7", "2026-10-01", "2027-01-03", "DE"],
+    ["2026年12月1日〜202\n7年1月10日", "2026-12-01", "2027-01-10", "JP"],
+    ["2026-12-01 – 202\n7-01-10", "2026-12-01", "2027-01-10", "US"],
+  ] as const) {
+    const result = validate(
+      { startDate, endDate, dateText, dateEvidence: dateText },
+      { museum: { ...museum, country } },
+    );
+    assert.equal(result.accepted.length, 1, dateText);
+  }
+});
+
+await test("keeps a three-digit room or title number apart from the one-digit day after it", () => {
+  for (const [titleEvidence, dateText, startDate, endDate] of [
+    ["A View of the Bay\nGallery 101", "3 March 2027 – 5 May 2027", "2027-03-03", "2027-05-05"],
+    ["A View of the Bay\nRaum 101", "1.10.2026 – 3.1.2027", "2026-10-01", "2027-01-03"],
+    ["A View of the Bay\nSalle 101", "3 au 15 mars 2027", "2027-03-03", "2027-03-15"],
+    ["A View of the Bay 150", "5 October 2026 – 3 January 2027", "2026-10-05", "2027-01-03"],
+  ] as const) {
+    const result = validate(
+      { titleEvidence, startDate, endDate, dateText, dateEvidence: dateText },
+      { museum: { ...museum, country: "DE" } },
+    );
+    assert.equal(result.accepted.length, 1, `${titleEvidence} / ${dateText}`);
+  }
+});
+
 await test("subtracts de Saisset's explicit academic closure rather than bridging its gap", () => {
   const dateText = "September 22–December 11, 2026 (Closed November 21–30 for academic break)";
   for (const [startDate, endDate] of [
