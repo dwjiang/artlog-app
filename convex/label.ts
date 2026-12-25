@@ -59,7 +59,7 @@ import {
   type LabelFlowDisplay,
 } from "./lib/validators";
 import { allowedVenueUrl, fetchVenuePage, venueHosts } from "./lib/venueFetch";
-import { lifespan, type WikidataEntity } from "./lib/wikidata";
+import { lifespan } from "./lib/wikidata";
 import schema from "./schema";
 
 // The label read and the moderation check are each retried at most once (tokenFactory.chatJson).
@@ -283,6 +283,17 @@ export const readLabel = action({
     }),
 });
 
+// Wikidata only checks the reading, so an outage answers undefined instead of failing the action.
+async function tryWikidata<T>(lookup: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup();
+  } catch (error) {
+    await reportBackendError(error, "label.wikidata");
+    console.warn("Wikidata unavailable; skipping the plausibility checks", error);
+    return undefined;
+  }
+}
+
 // One search covers the museum's own page and everyone else's; a page on the museum's hosts is museum evidence.
 async function searchForLabel(
   ctx: ActionCtx,
@@ -422,44 +433,44 @@ export const verifyLabel = action({
         sourceUrl = accession.sourceUrl;
       }
 
-      let artist: WikidataEntity | null | undefined;
-      let countryMatch: boolean | undefined;
       // A title/artist pair cannot bind a Wikidata ID to the specific museum object, even if its names agree.
       const museumIdentity = museum("title") || museum("artist") || museum("accession");
       if (museumIdentity) {
         wikidataId = undefined;
         webUrl = undefined;
       }
-      if (input.artist) {
-        try {
-          const pair = input.title && !museumIdentity ? await findWikidataPainting(input.title, input.artist) : null;
-          if (pair) {
-            wikidataId = pair.paintingId;
-            for (const name of ["title", "artist"] as const) {
-              const field = fields[name];
-              if (field && !museum(name)) {
-                fields[name] = withEvidence(field, "wikidata");
-              }
-            }
+      const { title, artist } = input;
+      // A painting on Wikidata saves the search credit, so the search waits for this answer.
+      const pair =
+        title && artist && !museumIdentity ? await tryWikidata(() => findWikidataPainting(title, artist)) : null;
+      if (pair) {
+        wikidataId = pair.paintingId;
+        for (const name of ["title", "artist"] as const) {
+          const field = fields[name];
+          if (field && !museum(name)) {
+            fields[name] = withEvidence(field, "wikidata");
           }
-          artist = pair?.artist ?? (await findArtist(input.artist));
-          if (artist) countryMatch = await venueCountryMatch(artist, venue);
-        } catch (error) {
-          await reportBackendError(error, "label.wikidata");
-          console.warn("Wikidata unavailable; skipping the plausibility checks", error);
-          artist = undefined;
         }
       }
+      // The artist only feeds the warnings, so this runs during the search. After an outage it is not tried again.
+      const artistLookup =
+        artist && pair !== undefined
+          ? tryWikidata(async () => {
+              const entity = pair?.artist ?? (await findArtist(artist));
+              return { entity, countryMatch: entity ? await venueCountryMatch(entity, venue) : undefined };
+            })
+          : undefined;
 
       if (verified("title") && verified("artist")) {
         webUrl = undefined;
       } else if (input.title && input.artist && !webUrl) {
+        // Even when the search throws, the action must not end with the artist lookup still running.
         const found = await searchForLabel(ctx, hosts, {
           title: input.title,
           artist: input.artist,
           accession: input.accession,
           date: input.date,
-        });
+        }).finally(() => artistLookup);
         if (found.museum) {
           for (const name of ["title", "artist"] as const) {
             const field = fields[name];
@@ -473,17 +484,18 @@ export const verifyLabel = action({
         webUrl = museumIdentity ? undefined : found.webUrl;
       }
 
-      const warnings =
-        artist === undefined
-          ? []
-          : assessPlausibility({
-              // Many living artists have no Wikidata item; a page naming the work under this artist settles the name.
-              artistFound: artist !== null || webUrl !== undefined,
-              lifespan: artist ? lifespan(artist) : undefined,
-              date: input.date,
-              venueCountryMatch: countryMatch,
-            });
-      if (warnings.includes("artist_not_found") && fields.artist && !museum("artist") && !retained("artist")) {
+      const known = await artistLookup;
+      const warnings = known
+        ? assessPlausibility({
+            // Many living artists have no Wikidata item; the museum, or a page naming the work under this artist,
+            // settles the name.
+            artistFound: known.entity !== null || webUrl !== undefined || verified("artist"),
+            lifespan: known.entity ? lifespan(known.entity) : undefined,
+            date: input.date,
+            venueCountryMatch: known.countryMatch,
+          })
+        : [];
+      if (warnings.includes("artist_not_found") && fields.artist) {
         fields.artist = withEvidence(fields.artist, "weak");
       }
       if (warnings.includes("date_outside_lifespan") && fields.date && !museum("date")) {

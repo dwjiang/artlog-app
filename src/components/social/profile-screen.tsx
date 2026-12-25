@@ -220,7 +220,9 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
       <SafeAreaScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
-        contentInsetAdjustmentBehavior="automatic"
+        // UIKit drops automatic insets while scrolling is off, then leaves the page under the bar once it is back on.
+        // "always" keeps them for the ghosts, but would add side insets that the content already pads for.
+        contentInsetAdjustmentBehavior={person || left || right ? "automatic" : "always"}
         bounces={!room.empty || !!pull.refreshControl}
         scrollEnabled={!!person}
         refreshControl={pull.refreshControl}

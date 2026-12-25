@@ -6,6 +6,7 @@ import { internalAction, internalQuery, type ActionCtx, type MutationCtx, type Q
 import { internalMutation } from "./functions";
 import { bumpCounter } from "./ingest";
 import { cosine } from "./lib/cosine";
+import { inOrder } from "./lib/inOrder";
 import { reportBackendError } from "./lib/observability";
 import { isLiveObject, recognitionPartition } from "./lib/recognitionEligibility";
 import { insertArchivedVector, readVector } from "./lib/vectorStore";
@@ -466,14 +467,19 @@ export const checkNextView = internalAction({
           return null;
         }
         let damage: unknown;
-        for (const row of vectors) {
-          const vector = await readVector(ctx, row).catch((error: unknown) => {
+        const views = inOrder(vectors, async (row) => {
+          const recordId = searchRecordId(row);
+          try {
+            return { recordId, similarity: cosine(await readVector(ctx, row), candidate) };
+          } catch (error) {
             if (!isArchiveDamage(error)) throw error;
-            damage ??= error;
-            return null;
-          });
-          // A view that cannot be read cannot make the candidate a duplicate; the record id keeps the page aligned.
-          checked.push({ recordId: searchRecordId(row), similarity: vector ? cosine(vector, candidate) : 0 });
+            // A view that cannot be read cannot make the candidate a duplicate; the record id keeps the page aligned.
+            return { recordId, similarity: 0, error };
+          }
+        });
+        for await (const { error, ...view } of views) {
+          damage ??= error;
+          checked.push(view);
         }
         if (damage) await reportBackendError(damage, "promotion.damagedView");
       }

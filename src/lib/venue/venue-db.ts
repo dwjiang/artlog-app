@@ -203,10 +203,18 @@ export async function museumsNear(origin: Coordinate, radiusM: number): Promise<
   return nearest(await openVenueDb(), origin, radiusM);
 }
 
+export type RegionMuseum = VenueRow & {
+  /** The change version the table held when this was read; the rows are at least as new. */
+  tableVersion: number;
+  /** 1 for a row the journal wrote. Its sync answers carry no version, so a late one can be older than the table. */
+  fromJournal: 0 | 1;
+};
+
 /** Every discoverable museum in Explore's `region`, whether or not it lists shows. */
-export async function museumsInRegion(region: string): Promise<VenueRow[]> {
-  return (await openVenueDb()).getAllAsync<VenueRow>(
-    `SELECT ${VENUE_COLUMNS} FROM venues WHERE region = ? AND excludedFromDiscovery = 0`,
+export async function museumsInRegion(region: string): Promise<RegionMuseum[]> {
+  return (await openVenueDb()).getAllAsync<RegionMuseum>(
+    `SELECT ${VENUE_COLUMNS}, (SELECT changeVersion FROM meta) AS tableVersion, id IN (SELECT id FROM journalVenues) AS fromJournal
+    FROM venues WHERE region = ? AND excludedFromDiscovery = 0`,
     region,
   );
 }
@@ -222,8 +230,9 @@ export async function venueIdAt(origin: Coordinate): Promise<Id<"museums"> | und
 }
 
 export type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
-const metadataListeners = new Set<() => void>();
-export function onVenueMetadataChange(listener: () => void): () => void {
+const metadataListeners = new Set<(more: boolean) => void>();
+/** `more` says that further pages of the same table refresh are on their way. */
+export function onVenueMetadataChange(listener: (more: boolean) => void): () => void {
   metadataListeners.add(listener);
   return () => {
     metadataListeners.delete(listener);
@@ -251,20 +260,25 @@ async function writeVenue(
   venue: VenueMetadata | VenueRow,
   conflict: "REPLACE" | "IGNORE",
 ): Promise<void> {
+  // Marked first: if the app closes in between, a mark without its row is harmless, but the row alone would pass for one
+  // as new as the table.
+  await db.runAsync("INSERT OR IGNORE INTO journalVenues (id) VALUES (?)", venue.id);
   await db.runAsync(
     `INSERT OR ${conflict} INTO venues (${VENUE_COLUMNS}) VALUES ${VENUE_PLACEHOLDERS}`,
     ...venueValues(venue),
   );
-  await db.runAsync("INSERT OR IGNORE INTO journalVenues (id) VALUES (?)", venue.id);
 }
 export async function applyVenueMetadata(db: SQLiteDatabase, rows: VenueMetadata[]): Promise<void> {
   for (const venue of rows) await writeVenue(db, venue, "REPLACE");
-  if (rows.length > 0) for (const listener of metadataListeners) listener();
+  if (rows.length > 0) for (const listener of metadataListeners) listener(false);
 }
 export type VenueChanges = FunctionReturnType<typeof api.venueChanges.list>;
 export type VenueSnapshot = FunctionReturnType<typeof api.venueChanges.snapshot>;
 /** Rows are written before the checkpoint, so a page interrupted between the two is fetched and applied again. */
-export async function applyVenueChanges(db: SQLiteDatabase, { venues, checkpoint }: VenueChanges): Promise<void> {
+export async function applyVenueChanges(
+  db: SQLiteDatabase,
+  { venues, checkpoint, hasMore }: VenueChanges,
+): Promise<void> {
   if (venues.length > 0) {
     await db.runAsync(
       `INSERT OR REPLACE INTO venues (${VENUE_COLUMNS}) VALUES ${venues.map(() => VENUE_PLACEHOLDERS).join(", ")}`,
@@ -272,7 +286,8 @@ export async function applyVenueChanges(db: SQLiteDatabase, { venues, checkpoint
     );
   }
   await db.runAsync("UPDATE meta SET changeVersion = max(changeVersion, ?)", checkpoint);
-  if (venues.length > 0) for (const listener of metadataListeners) listener();
+  // The last page can be empty, and whoever waited for it still has the earlier ones to read.
+  if (venues.length > 0 || !hasMore) for (const listener of metadataListeners) listener(hasMore);
 }
 export async function venueMetadataForIds(ids: string[]): Promise<VenueRow[]> {
   if (ids.length === 0) return [];

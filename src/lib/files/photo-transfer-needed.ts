@@ -5,9 +5,23 @@ import { reportTransferFailure } from "@/lib/account/photo-transfer-failures";
 import { tagFailure } from "@/lib/failure-step";
 
 import { originalFile } from "./photo-original";
+import type { StoredFiles } from "./stored-files";
 
-export function photoSourceExists(path: string | null, kind: "album" | "crop"): boolean {
+const BATCH = 20;
+
+/** The next batch of a sweep. It stops once full, so files that are missing are not all looked for before each batch. */
+export function nextPhotoTransfers<T>(rows: T[], needed: (row: T) => boolean): T[] {
+  const batch: T[] = [];
+  for (const row of rows) {
+    if (needed(row)) batch.push(row);
+    if (batch.length === BATCH) break;
+  }
+  return batch;
+}
+
+export function photoSourceExists(path: string | null, kind: "album" | "crop", stored?: StoredFiles): boolean {
   if (!path) return false;
+  if (stored?.(path)) return true;
   const file = new File(Paths.document, path);
   return file.exists || (kind === "album" && originalFile(file.uri).exists);
 }
@@ -16,10 +30,15 @@ export function photoSourceExists(path: string | null, kind: "album" | "crop"): 
  * Whether a sweep can still move this photo. A photo kept only on this phone whose file is gone can never upload, so it
  * stays out of the sweeps instead of failing each one and holding the whole transfer queue in backoff.
  */
-export function photoTransferNeeded(path: string | null, storageId: string | null, kind: "crop" | "album"): boolean {
-  if (storageId) return !photoSourceExists(path, kind);
+export function photoTransferNeeded(
+  path: string | null,
+  storageId: string | null,
+  kind: "crop" | "album",
+  stored?: StoredFiles,
+): boolean {
+  if (storageId) return !photoSourceExists(path, kind, stored);
   if (!path) return false;
-  if (photoSourceExists(path, kind)) return true;
+  if (photoSourceExists(path, kind, stored)) return true;
   const missing = new Error("Photo file is missing");
   tagFailure(missing, { step: "read_source", source_exists: false });
   reportTransferFailure(missing, kind, "upload");

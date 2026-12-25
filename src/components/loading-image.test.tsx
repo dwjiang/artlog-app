@@ -1,11 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
 import { reportError } from "@/lib/observability";
 
 import { LoadingImage } from "./loading-image";
 
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
+jest.mock("@/lib/files/read-image-header", () => ({
+  readImageHeaderSize: () => ({ width: 1200, height: 1600 }),
+}));
 
 it("keeps the ghost until the image loads and starts a fresh ghost for a changed source", async () => {
   const props = {
@@ -61,4 +64,21 @@ it("draws the caller's fallback in place of the unavailable view when the image 
   expect(screen.getByText("Museum placeholder")).toBeOnTheScreen();
   expect(screen.queryByRole("image", { name: "Photo of the museum: image unavailable" })).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it.each([
+  ["fills its slot", undefined, 160],
+  ["fits inside its slot", "contain", 120],
+] as const)("decodes a thumbnail that %s at its drawn size", async (_, contentFit, long) => {
+  await render(
+    <LoadingImage
+      uri="file:///photo.jpg"
+      label="Artwork"
+      thumbnail
+      contentFit={contentFit}
+      style={{ width: 120, height: 120 }}
+    />,
+  );
+  const { enforceEarlyResizing, style } = screen.getByLabelText("Artwork").props;
+  expect({ enforceEarlyResizing, long: StyleSheet.flatten(style).width }).toEqual({ enforceEarlyResizing: true, long });
 });

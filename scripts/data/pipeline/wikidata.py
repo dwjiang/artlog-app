@@ -88,6 +88,11 @@ def sparql(query: str, *, user_agent: str) -> list[dict]:
     raise AssertionError("Retrying exhausted without a result or exception")
 
 
+def is_unknown_value(entry: Mapping[str, str]) -> bool:
+    """Wikidata's "unknown value" is a blank node, or an address that also stands in for its label."""
+    return entry.get("type") == "bnode" or "/.well-known/genid/" in entry["value"]
+
+
 def _qid(value: str) -> str:
     result = value.rsplit("/", 1)[-1]
     if not re.fullmatch(r"Q[1-9][0-9]*", result):
@@ -130,10 +135,7 @@ def parse_venues(bindings: list[dict], country_iso: str) -> list[VenueRow]:
             for key in ("admin", "metroAdmin")
             if key in value and re.fullmatch(r"Q[1-9][0-9]*", value[key].rsplit("/", 1)[-1])
         }
-        # Wikidata's "some value" nodes are claims of unknown values, not website URLs.
-        website = value["website"]
-        if binding["website"].get("type") == "bnode" or "/.well-known/genid/" in website:
-            website = None
+        website = None if is_unknown_value(binding["website"]) else value["website"]
         previous = venues.get(qid)
         if previous:
             admins.update(previous.admin_qids)

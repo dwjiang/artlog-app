@@ -25,10 +25,10 @@ function exhibition(overrides: Partial<Import> = {}): Import {
   };
 }
 
-async function fixture(overrides = {}) {
+async function fixture(overrides = {}, transactionLimits?: { documentsRead: number }) {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  const t = harness();
+  const t = harness({ transactionLimits });
   const museumId = await t.run((ctx) =>
     seedMuseum(ctx, {
       key: VENUE_KEY,
@@ -832,6 +832,70 @@ describe("Explore region catalog", () => {
     expect(await t.query(api.exhibitions.discoverableMuseumIds, { region: REGION, museumIds: ids })).toEqual([]);
   });
 
+  it("names the museums a phone's older table wrongly lists, as asking about each one would", async () => {
+    const t = harness();
+    const row = (key: string, region = REGION) =>
+      ({ key, name: key, lat: 41.9, lng: 12.5, region, seedSource: "wikidata" }) as const;
+    const keys = ["kept", "hidden", "merged", "moved", "arrived", "restored", "opted out", "flagged", "deleted"];
+    const { ids } = await t.mutation(internal.ingest.upsertMuseums, { rows: keys.map((key) => row(key)) });
+    const audit = (key: string, excludedFromDiscovery: boolean, duplicateOf?: string) =>
+      t.mutation(internal.museumAudit.commitBatch, { records: [{ key, excludedFromDiscovery, duplicateOf }] });
+    await t.mutation(internal.ingest.upsertMuseums, { rows: [row("arrived", "london")] });
+    await audit("restored", true);
+    const table = await t.query(api.venueChanges.list, { since: 0 });
+
+    await audit("hidden", true);
+    await audit("merged", true, "kept");
+    await audit("restored", false);
+    await t.mutation(internal.ingest.upsertMuseums, { rows: [row("moved", "london"), row("arrived")] });
+    await t.mutation(internal.revert.applyOptOut, { venueId: ids["opted out"], requester: "museum" });
+    const renamed = ["flagged", "deleted"].map((key) => ({ ...row(key), name: "Renamed" }));
+    await t.mutation(internal.ingest.upsertMuseums, { rows: renamed });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("museums", ids.flagged, { optOut: true });
+      await ctx.db.delete("museums", ids.deleted);
+    });
+
+    const unlisted = (region: string, since: number) => t.query(api.exhibitions.unlistedMuseumIds, { region, since });
+    const wrong = await unlisted(REGION, table.checkpoint);
+    const listed = table.venues.filter((venue) => venue.region === REGION && !venue.excludedFromDiscovery);
+    expect(listed.flatMap(({ id, key }) => (wrong!.includes(id) ? [] : [key]))).toEqual(["kept"]);
+    expect(
+      await t.query(api.exhibitions.discoverableMuseumIds, { region: REGION, museumIds: listed.map(({ id }) => id) }),
+    ).toEqual([ids.kept]);
+
+    // A table that has caught up still never learns of the opt-out.
+    const { checkpoint } = await t.query(api.venueChanges.list, { since: table.checkpoint });
+    expect(await unlisted(REGION, checkpoint)).toEqual([ids["opted out"]]);
+    expect(await unlisted("london", checkpoint)).toEqual([]);
+    expect(await unlisted(REGION, checkpoint + 1)).toBeNull();
+    await expect(unlisted("", 0)).rejects.toThrow("exhibition_metadata");
+  });
+
+  it("leaves a table too far behind, or more opt-outs than one read takes, to the phone's own check", async () => {
+    const { t, museumId } = await fixture({ region: REGION });
+    await t.run(async (ctx) => {
+      for (let changeVersion = 1; changeVersion <= 501; changeVersion++) {
+        await ctx.db.insert("venueChanges", { venueId: museumId, changeVersion });
+      }
+    });
+    const unlisted = (since: number) => t.query(api.exhibitions.unlistedMuseumIds, { region: REGION, since });
+    expect(await unlisted(0)).toBeNull();
+    expect(await unlisted(1)).toEqual([]);
+
+    const optOut = (count: number) =>
+      t.run(async (ctx) => {
+        const target = { kind: "venue", venueId: museumId } as const;
+        for (let i = 0; i < count; i++) {
+          await ctx.db.insert("optOuts", { target, requester: "museum", receivedAt: NOW });
+        }
+      });
+    await optOut(500);
+    expect(await unlisted(1)).toEqual([museumId]);
+    await optOut(1);
+    expect(await unlisted(1)).toBeNull();
+  });
+
   it("reads saved museums in the order asked, with their current shows, leaving out hidden ones", async () => {
     const { t, museumId } = await fixture({ region: REGION });
     const [london, hidden] = await t.run(async (ctx) => [
@@ -896,12 +960,15 @@ describe("exhibition search", () => {
     });
   });
 
-  it("skips yesterday's shows before choosing five matches and keeps shows closing today", async () => {
+  it("skips yesterday's and hidden museums' shows before choosing five matches and keeps shows closing today", async () => {
     const { t } = await fixture();
+    const hidden = { key: "hidden", website: "https://museum.example", lat: 37.785, lng: -122.401 };
+    await t.run((ctx) => seedMuseum(ctx, { ...hidden, excludedFromDiscovery: true }));
     await t.action(internal.exhibitions.upsertBatch, {
-      records: Array.from({ length: 10 }, (_, index) =>
-        lookedUp({ title: `Prints ${index + 1}`, viewingPeriods: [{ startDate: null, endDate: today }] }),
-      ),
+      records: Array.from({ length: 10 }, (_, index) => {
+        const show = lookedUp({ title: `Prints ${index + 1}`, viewingPeriods: [{ startDate: null, endDate: today }] });
+        return [{ ...show, venueKey: "hidden" }, show];
+      }).flat(),
     });
     const first = await t.query(api.exhibitions.search, { query: "prints", today });
     expect(first.exhibitions).toHaveLength(5);
@@ -919,6 +986,18 @@ describe("exhibition search", () => {
       remaining.exhibitions.every((show) => !first.exhibitions.some((old) => old.exhibitionId === show.exhibitionId)),
     ).toBe(true);
     expect((await t.query(api.exhibitions.search, { query: "prints", today: "2026-10-10" })).exhibitions).toEqual([]);
+  });
+
+  it.each([
+    { stop: "at the fifth show it lists", matches: 40, endDate: "2026-10-31", documentsRead: 20 },
+    { stop: "after a hundred matches when all have closed", matches: 120, endDate: "2026-10-08", documentsRead: 110 },
+  ])("stops reading $stop", async ({ matches, endDate, documentsRead }) => {
+    const { t } = await fixture({}, { documentsRead });
+    const records = Array.from({ length: matches }, (_, index) =>
+      lookedUp({ title: `Prints ${index + 1}`, viewingPeriods: [{ startDate: null, endDate }] }),
+    );
+    while (records.length > 0) await t.action(internal.exhibitions.upsertBatch, { records: records.splice(0, 4) });
+    expect(await titles(t, "prints")).toHaveLength(endDate < today ? 0 : 5);
   });
 
   it("rejects invalid device calendar dates", async () => {

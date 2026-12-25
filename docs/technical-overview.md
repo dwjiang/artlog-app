@@ -351,8 +351,11 @@ writing, selections, friendships and reports. Validators check UUIDs, dates, zon
 timestamps, revisions, dimensions and layout numbers. Mutations enforce capacity
 and revision checks transactionally through the shared access helpers.
 
-The initialization SQL is regenerated directly. Refresh the migration entry module
-when regenerating SQL so Metro invalidates the inline SQL transform cache.
+Committed SQLite migrations are immutable: installed apps skip the ones they have already
+applied, so an edited file changes only fresh installs. After changing the
+[local schema](../src/db/schema.ts), run `npx drizzle-kit generate --name <change>` and commit
+everything it writes in [`src/db/migrations/`](../src/db/migrations/). Metro caches the inlined
+SQL, so run `npx expo start --clear` after hand-editing a migration that is not committed yet.
 
 ## Development
 

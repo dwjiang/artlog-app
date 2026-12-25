@@ -104,11 +104,14 @@ prints the mean/minimum cosine, exiting non-zero below the 0.99 / 0.97 threshold
 The Mac harness checks model numerics on shared calibration inputs. Use the physical-iPhone
 benchmark to check device numerics, latency and memory.
 
-The on-device reference for the drift check comes from the app itself: Settings → dev tools →
-**Export calibration embeddings** (dev builds only) downloads `shared/model/calibration/urls.txt`,
-letterboxes each image with the production vision-rect module, embeds it, and shares
-`iphone-embeddings.json` (`{ url: number[] }`, normalized) plus `iphone-report.json`. Commit
-the embeddings as `scripts/data/calibration/iphone-embeddings.json` whenever the export changes.
+The on-device reference for the drift check comes from the physical-iPhone benchmark, which embeds
+the same black-padded pixels as the check. Whenever the export changes,
+[refresh the reference](benchmark/README.md#refresh-the-drift-check-reference).
+
+Settings → dev tools → **Export calibration embeddings** (dev builds only) runs the same images
+through the production vision-rect letterbox and shares the vectors. It exercises the app's own
+path on a phone. Do not commit its output as the drift-check reference: production pads with the
+image's mean color, so the check would measure preprocessing as well as model drift.
 
 The committed `iphone-embeddings.json` contains phone summary vectors passed through the
 exported fp16 projection. The Mac harness checks the projection's Neural Engine numerics;
