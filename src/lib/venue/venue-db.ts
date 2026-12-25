@@ -19,7 +19,6 @@ import {
   rankCandidates,
   type Coordinate,
   type VenueCandidate,
-  type VenueResolution,
   type VenueRow,
 } from "./resolve";
 
@@ -118,7 +117,6 @@ async function missingVenueColumn(db: SQLiteDatabase): Promise<string | undefine
   }
 }
 
-/** The writable venue table, installed from the app's bundled asset when that changes. */
 export function openVenueDb(): Promise<SQLiteDatabase> {
   opening ??= (async () => {
     const target = new File(Paths.document, "SQLite", VENUE_DB_NAME);
@@ -164,7 +162,7 @@ export async function readVenueTableMeta(db: SQLiteDatabase): Promise<VenueTable
   return meta;
 }
 
-/** Seeded venues within `radiusM`, nearest first (a bounding-box scan of the 42k-row table takes a few ms). */
+/** Seeded venues within `radiusM`, nearest first (a bounding-box scan of the whole table takes a few ms). */
 export async function nearest(db: SQLiteDatabase, origin: Coordinate, radiusM: number): Promise<VenueCandidate[]> {
   const box = boundingBox(origin, radiusM);
   const rows = await db.getAllAsync<VenueRow>(
@@ -229,13 +227,9 @@ export async function museumsInRegion(region: string): Promise<RegionMuseum[]> {
   );
 }
 
-export async function resolveVenueAt(origin: Coordinate): Promise<VenueResolution> {
-  return pickVenue(await nearest(await openVenueDb(), origin, CHOOSE_RADIUS_M));
-}
-
 /** The venue an imported photo was taken at, when its EXIF position is unambiguous. */
 export async function venueIdAt(origin: Coordinate): Promise<Id<"museums"> | undefined> {
-  const resolution = await resolveVenueAt(origin);
+  const resolution = pickVenue(await nearest(await openVenueDb(), origin, CHOOSE_RADIUS_M));
   return resolution.kind === "auto" ? resolution.venue.id : undefined;
 }
 
@@ -298,20 +292,12 @@ export async function venueMetadataForIds(ids: string[]): Promise<VenueRow[]> {
   if (ids.length === 0) return [];
   const db = await openVenueDb();
   const unique = [...new Set(ids)];
-  const rows: VenueRow[] = [];
-  for (let start = 0; start < unique.length; start += 50) {
-    const batch = unique.slice(start, start + 50);
-    rows.push(
-      ...(await db.getAllAsync<VenueRow>(
-        `SELECT ${VENUE_COLUMNS} FROM venues WHERE id IN (${batch.map(() => "?").join(",")})`,
-        ...batch,
-      )),
-    );
-  }
-  return rows;
+  return db.getAllAsync<VenueRow>(
+    `SELECT ${VENUE_COLUMNS} FROM venues WHERE id IN (${unique.map(() => "?").join(",")})`,
+    ...unique,
+  );
 }
 
-/** The display name of a venue from the local table; a saved work keeps it as text. */
 export async function venueNameById(id: Id<"museums">): Promise<string | undefined> {
   const row = await (await openVenueDb()).getFirstAsync<{ name: string }>("SELECT name FROM venues WHERE id = ?", id);
   return row?.name;

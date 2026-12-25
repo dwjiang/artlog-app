@@ -6,41 +6,27 @@ import { getPoiSearch } from "../../../modules/poi-search/src";
 import type { Coordinate, VenueRow } from "./resolve";
 import { searchVenues } from "./search-venues";
 import { filterExcludedPlaces, openVenueDb } from "./venue-db";
-import type { PoiOption } from "./venue-reducer";
+import { toPoiOption, type PoiOption } from "./venue-reducer";
 
 /** Apple Maps is asked only when our table has nothing for the name; a short query would match too much of the world. */
 export const PLACE_SEARCH_MIN = 3;
 
 export type VenueSearch = {
   rows: VenueRow[];
-  /** Apple Maps places, asked for only when the table has no match. */
   places: PoiOption[];
   failed?: "venues" | "places";
 };
 
-/** A search's answer for `query`: its matches, or which source failed (a failed search has no matches). */
 export type VenueSearchAnswer =
   | ({ status: "answered"; query: string } & Pick<VenueSearch, "rows" | "places">)
   | { status: "failed"; query: string; failed: NonNullable<VenueSearch["failed"]> };
 
-/** `pending` until the search for `query` answers; `previous` is the answer for an earlier query, if any. */
 export type VenueSearchState = VenueSearchAnswer | { status: "pending"; query: string; previous?: VenueSearchAnswer };
 
 async function searchPlaces(query: string, near?: Coordinate): Promise<PoiOption[]> {
   if (query.trim().length < PLACE_SEARCH_MIN) return [];
   const places = await getPoiSearch().searchByName(query, near?.lat, near?.lng);
-  return places.map((place) => ({
-    kind: "poi",
-    name: place.name,
-    lat: place.lat,
-    lng: place.lng,
-    category: place.category,
-    ...(place.distanceMeters === undefined ? {} : { distanceM: place.distanceMeters }),
-    city: place.city,
-    country: place.country,
-    ...(place.website ? { website: place.website } : {}),
-    manual: true,
-  }));
+  return places.map((place) => ({ ...toPoiOption(place), manual: true }));
 }
 
 /**

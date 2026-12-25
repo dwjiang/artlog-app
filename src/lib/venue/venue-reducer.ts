@@ -1,7 +1,9 @@
+import type { VenueContext } from "@/lib/capture/stages";
 import { nextLocalMidnight } from "@/lib/journal/visit-date";
 import { calendarDate } from "@/shared/journal/limits";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import type { PoiRecord } from "../../../modules/poi-search/src";
 import { type Coordinate, type VenueCandidate, type VenueResolution } from "./resolve";
 
 /** A fix younger than this is reused instead of asking Core Location again. */
@@ -16,6 +18,9 @@ export type SeededOption = {
   kind: "seeded";
   venueId: Id<"museums">;
   name: string;
+  /** For the start-visit map; missing when the museum comes from the open visit instead of the venue table. */
+  lat?: number;
+  lng?: number;
   distanceM?: number;
   website?: string;
   manual?: MuseumDay;
@@ -45,7 +50,7 @@ export type CurrentVisit = {
   venueName: string;
   startedAt: number;
   manual?: boolean;
-  /** The calendar day the visit started, in the museum's time zone; once that day is over the next launch closes it. */
+  /** The calendar day the visit started, in the museum's time zone; opening Artlog after that day closes it. */
   visitedOn: string;
   timeZone: string;
   remoteVisitId?: Id<"visits">;
@@ -77,7 +82,7 @@ export type VenueState = {
   picked?: VenuePick;
   /** When each declined option may be offered again, by option key: the phone's next midnight. */
   notHere: Record<string, number>;
-  /** The museum and day a visit was ended there; location alone starts no new visit at that museum until the next day. */
+  /** The museum and day a visit was ended there; until that day is over, saves there default to no visit. */
   ended?: { venueId: Id<"museums"> } & MuseumDay;
   error?: VenueFailure;
 };
@@ -85,7 +90,6 @@ export type VenueState = {
 export type VenueEvent =
   | {
       type: "hydrated";
-      at: number;
       visit?: CurrentVisit;
       ended?: VenueState["ended"];
       picked?: VenuePick;
@@ -120,23 +124,32 @@ export const initialVenueState: VenueState = {
   notHere: {},
 };
 
-export type VenueContext = {
-  venueId?: Id<"museums">;
-  visitLocalId?: string;
-  visitId?: Id<"visits">;
-};
-
 export function toSeededOption(candidate: VenueCandidate): SeededOption {
   return {
     kind: "seeded",
     venueId: candidate.id,
     name: candidate.name,
+    lat: candidate.lat,
+    lng: candidate.lng,
     distanceM: candidate.distanceM,
     ...(candidate.website ? { website: candidate.website } : {}),
   };
 }
 
-/** Whether `now` falls on this calendar day in its time zone. */
+export function toPoiOption(place: PoiRecord): PoiOption {
+  return {
+    kind: "poi",
+    name: place.name,
+    lat: place.lat,
+    lng: place.lng,
+    distanceM: place.distanceMeters,
+    category: place.category,
+    city: place.city,
+    country: place.country,
+    ...(place.website ? { website: place.website } : {}),
+  };
+}
+
 export function isVisitToday(visit: Pick<CurrentVisit, "visitedOn" | "timeZone">, now: number): boolean {
   return calendarDate(now, visit.timeZone) === visit.visitedOn;
 }
@@ -156,7 +169,7 @@ export function renewalDue(state: VenueState, now: number): boolean {
 }
 
 /**
- * What a save at a museum does with the one open visit, which only the person ends: `join` it (a capture at its museum
+ * What a save at a museum does with the one open visit, which no save ends: `join` it (a capture at its museum
  * from its day on), give a capture from an earlier day or from before the visit began a `past` visit spanning exactly
  * its saves, `start` today's visit when none is open, or wait for the open one to end first.
  */
@@ -187,7 +200,6 @@ export function visitReady(state: VenueState, now = Date.now()): VisitReady | un
   return state.status === "choose" && promptAllowed(state, state.options, now) ? { kind: "choose" } : undefined;
 }
 
-/** What a scan sends: the resolved venue, plus the visit only when it is at that venue. */
 export function venueContext(state: VenueState): VenueContext {
   if (!state.venue) return {};
   const visit = activeVisit(state);
@@ -213,11 +225,6 @@ export function venueReducer(state: VenueState, event: VenueEvent): VenueState {
       const answers = { hydrated: true, picked: event.picked, notHere: event.notHere ?? {} };
       if (!event.visit) {
         return { ...state, ...answers, visit: undefined, ended: event.ended };
-      }
-      // Before the first fix, only a visit from today stands in for the phone's museum; the controller closes older
-      // ones before hydrating, so this branch only covers a day change between the read and the dispatch.
-      if (!isVisitToday(event.visit, event.at)) {
-        return { ...state, ...answers, visit: event.visit, ended: undefined };
       }
       return {
         ...state,
@@ -376,7 +383,7 @@ export function venueReducer(state: VenueState, event: VenueEvent): VenueState {
   }
 }
 
-/** Location alone does not restart a visit the person ended by hand at that museum today. */
+/** Whether the person ended a visit at that museum today: Start visit hides there and saves default to no visit. */
 export function endedToday(state: VenueState, venueId: Id<"museums">, now: number): boolean {
   return state.ended?.venueId === venueId && isVisitToday(state.ended, now);
 }

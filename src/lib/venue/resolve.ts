@@ -5,7 +5,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 
 /** A single seeded row this close is the venue. */
 export const AUTO_RADIUS_M = 150;
-/** Rows within this distance compete for the "Looks like you're at…" sheet. */
+/** Rows within this distance compete for the museum sheet. */
 export const CHOOSE_RADIUS_M = 400;
 
 export type Coordinate = { lat: number; lng: number };
@@ -51,7 +51,6 @@ export function boundingBox({ lat, lng }: Coordinate, radiusM: number): Bounding
   };
 }
 
-/** Rows within `radiusM` of `origin`, nearest first. */
 export function rankCandidates(rows: VenueRow[], origin: Coordinate, radiusM: number): VenueCandidate[] {
   return rows
     .map((row) => ({ ...row, distanceM: haversineMeters(origin, row) }))
@@ -59,13 +58,8 @@ export function rankCandidates(rows: VenueRow[], origin: Coordinate, radiusM: nu
     .sort((a, b) => a.distanceM - b.distanceM);
 }
 
-/**
- * `auto` when one venue is within 150 m and no other seeded venue is within 400 m; `choose` when two
- * or more are within 400 m, or when the only one is 150 to 400 m away and needs a "still here?";
- * `none` when nothing seeded is within 400 m. `candidates` must be the rows within 400 m, nearest first.
- */
-export function pickVenue(candidates: VenueCandidate[]): VenueResolution {
-  const options = candidates.filter((row) => row.distanceM <= CHOOSE_RADIUS_M);
+/** `options` must be the rows within `CHOOSE_RADIUS_M`, nearest first. */
+export function pickVenue(options: VenueCandidate[]): VenueResolution {
   if (options.length >= 2) return { kind: "choose", options };
   const [nearest] = options;
   if (!nearest) return { kind: "none" };
@@ -76,7 +70,6 @@ export function pickVenue(candidates: VenueCandidate[]): VenueResolution {
 }
 
 export function formatDistance(distanceM: number, units: MeasurementUnits = "metric"): string {
-  if (!Number.isFinite(distanceM)) return "";
   if (units === "imperial") {
     if (distanceM < 1609.344) {
       return `${Math.max(10, Math.round(distanceM / 0.3048 / 10) * 10)} ft`;

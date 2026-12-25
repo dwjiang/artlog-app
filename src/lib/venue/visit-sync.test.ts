@@ -20,7 +20,14 @@ jest.mock("@/lib/account/collection-sync", () => ({
   flushJournal: () => mockFlush(),
 }));
 jest.mock("@/db/client");
-const venueId = "museum" as never;
+const localId = "7288f45f-956f-5e34-ba13-5a375a2f4d78";
+const visit = {
+  localId,
+  venueId: "museum" as never,
+  venueName: "Museum",
+  visitedOn: "1970-01-01",
+  timeZone: "UTC",
+};
 beforeEach(async () => {
   await db.delete(visits);
   initializeOwner("test-installation");
@@ -33,16 +40,13 @@ it("rejects missing visits before sending anything", async () => {
 });
 
 it("lets a scan go on without a visit that was discarded, before sending anything", async () => {
-  const localId = "7288f45f-956f-5e34-ba13-5a375a2f4d78";
-  await upsertVisit({ localId, venueId, venueName: "Museum", visitedOn: "1970-01-01", timeZone: "UTC" });
+  await upsertVisit(visit);
   discardVisit(localId);
   await expect(resolveScanVisit(localId)).resolves.toBeUndefined();
   expect(mockFlush).not.toHaveBeenCalled();
 });
 
 async function movedSyncedVisit() {
-  const localId = "7288f45f-956f-5e34-ba13-5a375a2f4d78";
-  const visit = { localId, venueId, venueName: "Museum", visitedOn: "1970-01-01", timeZone: "UTC" };
   await upsertVisit(visit);
   const acknowledgement = {
     localId,
@@ -53,11 +57,11 @@ async function movedSyncedVisit() {
   };
   await markVisitsSynced([acknowledgement]);
   await moveVisit(localId, { ...visit, venueId: "new-museum" as never, venueName: "New Museum" });
-  return { localId, acknowledgement: { ...acknowledgement, revision: 1, updatedAt: 4 } };
+  return { ...acknowledgement, revision: 1, updatedAt: 4 };
 }
 
 it("lets a scan continue without its visit when the discard arrives during sync", async () => {
-  const { localId, acknowledgement } = await movedSyncedVisit();
+  const acknowledgement = await movedSyncedVisit();
   mockFlush.mockImplementation(async () => {
     await markVisitsSynced([acknowledgement]);
     await upsertVisitsFromRemote([
@@ -83,7 +87,7 @@ it("lets a scan continue without its visit when the discard arrives during sync"
 });
 
 it("syncs a museum edit before returning an existing remote visit for a queued scan", async () => {
-  const { localId, acknowledgement } = await movedSyncedVisit();
+  const acknowledgement = await movedSyncedVisit();
   mockFlush.mockImplementation(async () => {
     await markVisitsSynced([acknowledgement]);
   });
@@ -95,37 +99,25 @@ it("syncs a museum edit before returning an existing remote visit for a queued s
 });
 
 it("keeps scans retryable if a visit edit is still pending after a sync attempt", async () => {
-  const { localId } = await movedSyncedVisit();
+  await movedSyncedVisit();
   mockFlush.mockResolvedValue(undefined);
   await expect(resolveScanVisit(localId)).rejects.toBeInstanceOf(SyncUnavailableError);
 });
 
 it("discards an in-flight result after an account switch", async () => {
-  await upsertVisit({
-    localId: "7288f45f-956f-5e34-ba13-5a375a2f4d78",
-    venueId,
-    venueName: "Museum",
-    visitedOn: "1970-01-01",
-    timeZone: "UTC",
-  });
+  await upsertVisit(visit);
   mockFlush.mockImplementation(async () => {
     switchOwner("account:other");
   });
-  await expect(resolveScanVisit("7288f45f-956f-5e34-ba13-5a375a2f4d78")).rejects.toThrow("owner changed");
+  await expect(resolveScanVisit(localId)).rejects.toThrow("owner changed");
 });
 
 it.each([new ConvexError({ code: "rate_limited" }), new SyncUnavailableError()])(
   "propagates the sync failure %s so the flusher does not count an attempt",
   async (failure) => {
-    await upsertVisit({
-      localId: "7288f45f-956f-5e34-ba13-5a375a2f4d78",
-      venueId,
-      venueName: "Museum",
-      visitedOn: "1970-01-01",
-      timeZone: "UTC",
-    });
+    await upsertVisit(visit);
     mockFlush.mockRejectedValue(failure);
-    const error = await resolveScanVisit("7288f45f-956f-5e34-ba13-5a375a2f4d78").catch((cause: unknown) => cause);
+    const error = await resolveScanVisit(localId).catch((cause: unknown) => cause);
     expect(error).toBe(failure);
     expect(isTransientError(error)).toBe(true);
   },

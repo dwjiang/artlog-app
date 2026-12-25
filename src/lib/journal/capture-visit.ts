@@ -1,6 +1,6 @@
 import { getVisit, patchVisit } from "@/db/repos/visits";
 import { captureOwner } from "@/lib/account/owner-store";
-import type { VenueContext } from "@/lib/venue/venue-reducer";
+import type { VenueContext } from "@/lib/capture/stages";
 import { calendarDate } from "@/shared/journal/limits";
 
 /** Checks the visit a scan is linked to and backdates it to the shutter; a venue-only context passes through. */

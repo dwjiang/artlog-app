@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { AppState, Linking, Platform, ScrollView } from "react-native";
+import { AppState, Linking, ScrollView } from "react-native";
 
 import { chooseCity } from "@/lib/explore/use-explore";
 import type { VenueRow } from "@/lib/venue/resolve";
@@ -118,7 +118,6 @@ afterEach(() => {
 });
 
 it("reveals the selected museum at the top of the panel on every pin tap", async () => {
-  jest.spyOn(Platform, "Version", "get").mockReturnValue("26.5");
   const scrollTo = jest.spyOn(ScrollView.prototype, "scrollTo");
   await render(<ExploreMapScreen />);
   expect(scrollTo).not.toHaveBeenCalled();

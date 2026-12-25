@@ -5,7 +5,6 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useReportError } from "@/hooks/use-report-error";
 import { onForeground } from "@/lib/foreground";
 import { createListeners } from "@/lib/listeners";
-import { isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { useDeviceStatus } from "@/lib/use-device-ready";
 
@@ -58,9 +57,7 @@ export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPho
   useEffect(() => {
     if (!unchecked || !venueId) return;
     const requestPhoto = () => {
-      void request({ venueId }).catch((cause) => {
-        if (!isNetworkError(cause)) reportError(cause, "venue.photo.request");
-      });
+      void request({ venueId }).catch((cause) => reportError(cause, "venue.photo.request"));
     };
     requestPhoto();
     return onForeground(requestPhoto);
