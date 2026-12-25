@@ -19,11 +19,11 @@ import { markVisitsSeen } from "@/lib/journal/visit-seen";
 import { validateVisit } from "@/shared/journal/contracts";
 
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
-import { tombstoneEncounters } from "./artwork-album";
+import { linkArtworkVisit, tombstoneEncounters } from "./artwork-album";
 import { changesRow } from "./changes-row";
 
 /** Sync state is owned by markVisitsSynced and upsertVisitsFromRemote; callers describe only the visit itself. */
-export type VisitDraft = Omit<NewVisit, "owner" | "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
+export type VisitDraft = Omit<NewVisit, "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
 export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), artworkLocalId?: string): Promise<void> {
   validateVisit(visitInput(visit));
   db.transaction((tx) => {
@@ -70,36 +70,7 @@ export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), ar
         })
         .run();
     }
-    if (artworkLocalId) {
-      const encounter = tx
-        .select()
-        .from(artworkEncounters)
-        .where(
-          and(
-            eq(artworkEncounters.owner, owner),
-            eq(artworkEncounters.savedLocalId, artworkLocalId),
-            eq(artworkEncounters.visitLocalId, visit.localId),
-          ),
-        )
-        .get();
-      if (!encounter || encounter.deletedAt !== null) {
-        tx.insert(artworkEncounters)
-          .values({
-            owner,
-            savedLocalId: artworkLocalId,
-            visitLocalId: visit.localId,
-          })
-          .onConflictDoUpdate({
-            target: [artworkEncounters.owner, artworkEncounters.savedLocalId, artworkEncounters.visitLocalId],
-            set: {
-              deletedAt: null,
-              syncedAt: null,
-              revision: sql`${artworkEncounters.revision} + 1`,
-            },
-          })
-          .run();
-      }
-    }
+    if (artworkLocalId) linkArtworkVisit(artworkLocalId, visit.localId, owner);
   });
   requestCollectionSync();
 }

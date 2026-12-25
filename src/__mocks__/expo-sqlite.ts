@@ -8,7 +8,6 @@ export function openDatabaseSync(databaseName: string) {
   return {
     databasePath: databaseName,
     prepareSync: unavailable,
-    getFirstSync: unavailable,
     execSync() {},
     runSync: unavailable,
   };

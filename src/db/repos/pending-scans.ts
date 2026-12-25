@@ -33,7 +33,6 @@ export async function enqueuePendingScan(row: NewPendingScan, owner = getLocalOw
     .run();
 }
 
-/** The row as a query for `useLiveQuery`; `getPendingScan` reads it once. */
 export function selectPendingScan(localId: string, owner: string) {
   return db
     .select()
@@ -60,18 +59,9 @@ export async function getCaptureForScan(
 }
 
 export function captureQuery(scanId: string, owner: string) {
-  return db
-    .select()
-    .from(pendingScans)
-    .where(
-      and(
-        eq(pendingScans.owner, owner),
-        scanId.startsWith("local-")
-          ? eq(pendingScans.localId, scanId.slice("local-".length))
-          : eq(pendingScans.scanId, scanId as Id<"scans">),
-      ),
-    )
-    .limit(1);
+  return scanId.startsWith("local-")
+    ? selectPendingScan(scanId.slice("local-".length), owner)
+    : selectCaptureForScan(scanId as Id<"scans">, owner);
 }
 
 export async function listPendingLabels(owner = getLocalOwner()): Promise<PendingScan[]> {

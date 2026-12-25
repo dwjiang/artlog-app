@@ -21,7 +21,6 @@ jest.mock("@/db/client", () => ({
   get db() {
     return mockDb;
   },
-  describeDatabase: jest.fn(),
 }));
 jest.mock("@/lib/installation-storage", () => ({
   getInstallationId: () => mockInstallationId,

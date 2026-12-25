@@ -46,7 +46,6 @@ export async function insertSavedWork(work: NewSavedWork, owner = getLocalOwner(
   );
 }
 
-/** The row as a query for `useLiveQuery`; `getSavedWork` reads it once. */
 export function selectSavedWork(localId: string, owner = getLocalOwner()) {
   return db
     .select()
@@ -70,7 +69,6 @@ export function listSavedWorks(owner = getLocalOwner()) {
     .orderBy(desc(savedWorks.savedAt), desc(savedWorks.localId));
 }
 
-/** Which of these saves the owner still has. */
 export function selectSavedWorkIds(localIds: string[], owner: string) {
   return db
     .select({ localId: savedWorks.localId })
@@ -85,7 +83,6 @@ export function listDeletedSaveIds(owner = getLocalOwner()) {
     .where(and(eq(savedWorks.owner, owner), isNotNull(savedWorks.deletedAt)));
 }
 
-/** Catalogue artworks the owner has kept, so suggestions can leave them out. */
 export function listSavedArtworkIds(owner: string) {
   return db
     .selectDistinct({ artworkId: savedWorks.artworkId })
@@ -130,24 +127,15 @@ function isNewer(row: Pick<Doc<"collections">, "updatedAt" | "updatedBy">, exist
 export async function markSynced(rows: SyncAcknowledgement[], owner = getLocalOwner()): Promise<void> {
   db.transaction((tx) => {
     for (const row of rows) {
-      const existing = tx
-        .select()
-        .from(savedWorks)
-        .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-        .get();
+      const target = and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId));
+      const existing = tx.select().from(savedWorks).where(target).get();
       if (!existing) continue;
       if (row.deletedAt !== undefined && existing.deletedAt === null) {
-        tx.update(savedWorks)
-          .set({ deletedAt: row.deletedAt })
-          .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-          .run();
+        tx.update(savedWorks).set({ deletedAt: row.deletedAt }).where(target).run();
         tombstoneEncounters(tx, owner, { savedLocalId: row.localId }, row.deletedAt);
       }
       if (existing.revision === row.revision && isNewer(row, existing)) {
-        tx.update(savedWorks)
-          .set({ syncedAt: row.updatedAt, syncedBy: row.updatedBy })
-          .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-          .run();
+        tx.update(savedWorks).set({ syncedAt: row.updatedAt, syncedBy: row.updatedBy }).where(target).run();
       }
     }
   });
@@ -177,11 +165,8 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
       // A delayed album page may predate a synced or pending visit move. The local parent owns its museum.
       const row = visit ? { ...remote, venueId: visit.venueId, venueName: visit.venueName } : remote;
       requireVisitMembership(owner, { ...row, visitId: undefined });
-      const existing = tx
-        .select()
-        .from(savedWorks)
-        .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-        .get();
+      const target = and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId));
+      const existing = tx.select().from(savedWorks).where(target).get();
       const newlyDeleted = existing?.deletedAt === null && row.deletedAt !== undefined;
       if (existing) {
         const pendingCrop = !!existing.cropPath && !existing.cropStorageId;
@@ -195,26 +180,20 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             ...(replaced ? { cropPath: null, cropCorners: null } : {}),
           };
           if (changesRow(existing, crop)) {
-            tx.update(savedWorks)
-              .set(crop)
-              .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-              .run();
+            tx.update(savedWorks).set(crop).where(target).run();
           }
         }
         // Tombstones must survive even when a local edit is pending. The server keeps a deleted save deleted, so a clean
         // row stays clean rather than pushing the tombstone back, and a pending edit's push is absorbed there.
         if (newlyDeleted) {
-          tx.update(savedWorks)
-            .set({ deletedAt: row.deletedAt })
-            .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-            .run();
+          tx.update(savedWorks).set({ deletedAt: row.deletedAt }).where(target).run();
           tombstoneEncounters(tx, owner, { savedLocalId: row.localId }, row.deletedAt!);
         }
         // A save's museum follows its visit on the server, even past an edit still pending here.
         if (existing.venueId !== (row.venueId ?? null) || existing.venueName !== (row.venueName ?? null)) {
           tx.update(savedWorks)
             .set({ venueId: row.venueId ?? null, venueName: row.venueName ?? null })
-            .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
+            .where(target)
             .run();
         }
         // An acknowledgement stamps syncedAt before the matching page brings the frame.
@@ -224,10 +203,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             : undefined;
         if (existing.syncedAt === null || !isNewer(row, existing)) {
           if (frameChange) {
-            tx.update(savedWorks)
-              .set(frameChange)
-              .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-              .run();
+            tx.update(savedWorks).set(frameChange).where(target).run();
           }
           continue;
         }
@@ -244,7 +220,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             syncedAt: row.updatedAt,
             syncedBy: row.updatedBy,
           })
-          .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
+          .where(target)
           .run();
       } else {
         tx.insert(savedWorks)

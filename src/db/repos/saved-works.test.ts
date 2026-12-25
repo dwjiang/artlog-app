@@ -25,14 +25,7 @@ beforeAll(async () => {
       institution: "Musée d'Orsay",
     }),
   );
-  await repo.insertSavedWork(
-    work("cotton", {
-      savedAt: 2,
-      title: "100% Cotton",
-      artist: "Anon",
-      institution: "de Young",
-    }),
-  );
+  await repo.insertSavedWork(work("cotton", { savedAt: 2 }));
   await repo.insertSavedWork(work("gone", { savedAt: 1, title: "Deleted", artist: "Monet" }));
   await repo.softDeleteSavedWork("gone", 10);
 });

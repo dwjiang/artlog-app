@@ -9,6 +9,7 @@ import { widgetSettingsKey } from "@/lib/widgets/widget-settings";
 
 import { visitSettingKeys } from "./current-visit";
 import { recognitionSyncKey } from "./saved-recognition";
+import { readSetting, writeSetting } from "./settings";
 
 export async function claimLocalJournal(source: string, accountOwner: string, claimId: string): Promise<void> {
   if (!source.startsWith("device:") || !accountOwner.startsWith("account:")) {
@@ -16,14 +17,9 @@ export async function claimLocalJournal(source: string, accountOwner: string, cl
   }
   db.transaction((tx) => {
     // The owner commits with the rows it names, so a relaunch never restores an owner whose journal has moved.
-    tx.insert(settings)
-      .values({ key: "activeJournalOwner", value: accountOwner })
-      .onConflictDoUpdate({ target: settings.key, set: { value: accountOwner } })
-      .run();
+    writeSetting("activeJournalOwner", accountOwner);
     const key = `journalClaim:${source}:${claimId}`;
-    if (tx.select().from(settings).where(eq(settings.key, key)).get()?.value === accountOwner) {
-      return;
-    }
+    if (readSetting(key) === accountOwner) return;
     for (const table of [visits, savedWorks, pendingScans]) {
       const collision =
         tx.get(sql`SELECT 1 FROM ${table} AS source JOIN ${table} AS target ON source.localId = target.localId
@@ -39,9 +35,7 @@ export async function claimLocalJournal(source: string, accountOwner: string, cl
         .all();
       for (const draft of drafts) {
         const target = `${draftKind}:${accountOwner}:${draft.key.slice(prefix.length)}`;
-        if (tx.select().from(settings).where(eq(settings.key, target)).get()) {
-          throw new Error("Journal ownership collision");
-        }
+        if (readSetting(target) !== undefined) throw new Error("Journal ownership collision");
         tx.update(settings).set({ key: target }).where(eq(settings.key, draft.key)).run();
       }
     }
@@ -69,68 +63,51 @@ export async function claimLocalJournal(source: string, accountOwner: string, cl
     const sourceVisit = visitSettingKeys(source);
     const accountVisit = visitSettingKeys(accountOwner);
     for (const preference of ["currentVisit", "endedVisit", "wrapUpVisit"]) {
-      const current = tx
-        .select()
-        .from(settings)
-        .where(eq(settings.key, `${preference}:${source}`))
-        .get();
-      if (!current) continue;
+      const sourceKey = `${preference}:${source}`;
+      const localId = readSetting(sourceKey);
+      if (localId === undefined) continue;
       if (
         tx
           .select()
           .from(visits)
-          .where(and(eq(visits.owner, accountOwner), eq(visits.localId, current.value)))
+          .where(and(eq(visits.owner, accountOwner), eq(visits.localId, localId)))
           .get()
       ) {
         const carried = tx.insert(settings).values({
           key: `${preference}:${accountOwner}`,
-          value: current.value,
+          value: localId,
         });
         if (preference === "wrapUpVisit") {
-          carried.onConflictDoUpdate({ target: settings.key, set: { value: current.value } }).run();
-        } else if (
-          preference === "currentVisit"
-          && tx.select().from(settings).where(eq(settings.key, accountVisit.current)).get()
-        ) {
+          carried.onConflictDoUpdate({ target: settings.key, set: { value: localId } }).run();
+        } else if (preference === "currentVisit" && readSetting(accountVisit.current) !== undefined) {
           // This phone still owes the displaced visit a review, even after another phone edits it.
           tx.insert(settings)
-            .values({ key: accountVisit.displacedPrefix + current.value, value: current.value })
+            .values({ key: accountVisit.displacedPrefix + localId, value: localId })
             .onConflictDoNothing()
             .run();
         } else {
           carried.onConflictDoNothing().run();
         }
       }
-      tx.delete(settings).where(eq(settings.key, current.key)).run();
+      tx.delete(settings).where(eq(settings.key, sourceKey)).run();
     }
     // A hand-picked open visit stays manual only if it became the account's open visit. The account's own flag can
     // outlive its visit, so this one replaces it.
-    const manual = tx.select().from(settings).where(eq(settings.key, sourceVisit.manual)).get();
-    if (manual) {
-      if (tx.select().from(settings).where(eq(settings.key, accountVisit.current)).get()?.value === manual.value) {
-        tx.insert(settings)
-          .values({ key: accountVisit.manual, value: manual.value })
-          .onConflictDoUpdate({ target: settings.key, set: { value: manual.value } })
-          .run();
-      }
-      tx.delete(settings).where(eq(settings.key, manual.key)).run();
+    const manual = readSetting(sourceVisit.manual);
+    if (manual !== undefined) {
+      if (readSetting(accountVisit.current) === manual) writeSetting(accountVisit.manual, manual);
+      tx.delete(settings).where(eq(settings.key, sourceVisit.manual)).run();
     }
     // Visits already opened stay seen and saves set aside as "Not a visit" stay hidden; each id list joins the account's.
     for (const listKey of [seenVisitsKey, notAVisitKey]) {
-      const list = tx
-        .select()
-        .from(settings)
-        .where(eq(settings.key, listKey(source)))
-        .get();
-      if (!list) continue;
+      const list = readSetting(listKey(source));
+      if (list === undefined) continue;
       const target = listKey(accountOwner);
-      const existing = tx.select().from(settings).where(eq(settings.key, target)).get()?.value;
-      const value = JSON.stringify([...new Set([...parseIdList(existing), ...parseIdList(list.value)])]);
-      tx.insert(settings)
-        .values({ key: target, value })
-        .onConflictDoUpdate({ target: settings.key, set: { value } })
+      const ids = new Set([...parseIdList(readSetting(target)), ...parseIdList(list)]);
+      writeSetting(target, JSON.stringify([...ids]));
+      tx.delete(settings)
+        .where(eq(settings.key, listKey(source)))
         .run();
-      tx.delete(settings).where(eq(settings.key, list.key)).run();
     }
     // The private wall, widget settings, visit view and museum answers on this device are newer than any the account left
     // here, so they replace those; the account publishes the wall once its own wall reads empty.
@@ -141,24 +118,13 @@ export async function claimLocalJournal(source: string, accountOwner: string, cl
       (owner: string) => `venuePick:${owner}`,
       (owner: string) => `notHere:${owner}`,
     ]) {
-      const chosen = tx
-        .select()
-        .from(settings)
+      const chosen = readSetting(preferenceKey(source));
+      if (chosen === undefined) continue;
+      writeSetting(preferenceKey(accountOwner), chosen);
+      tx.delete(settings)
         .where(eq(settings.key, preferenceKey(source)))
-        .get();
-      if (!chosen) continue;
-      tx.insert(settings)
-        .values({ key: preferenceKey(accountOwner), value: chosen.value })
-        .onConflictDoUpdate({ target: settings.key, set: { value: chosen.value } })
         .run();
-      tx.delete(settings).where(eq(settings.key, chosen.key)).run();
     }
-    tx.insert(settings)
-      .values({ key, value: accountOwner })
-      .onConflictDoUpdate({
-        target: settings.key,
-        set: { value: accountOwner },
-      })
-      .run();
+    writeSetting(key, accountOwner);
   });
 }
