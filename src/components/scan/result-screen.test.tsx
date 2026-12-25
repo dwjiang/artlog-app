@@ -17,6 +17,7 @@ import { clearLabelDraft } from "@/lib/label/draft";
 import { retryPendingScan } from "@/lib/queue/queue";
 import { resolveWithLabel } from "@/lib/result/feedback";
 import { getMatchPreview } from "@/lib/result/match-preview";
+import { handOffAnswer } from "@/lib/result/use-scan";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -1018,6 +1019,35 @@ it("saves an unsupported scan anyway with a typed title and keeps its scan id", 
       expect.objectContaining({ scanId: SCAN_ID, suggested: null }),
     ),
   );
+});
+
+it("opens on the answer the capture brought, with its photo, and follows the live scan from then on", async () => {
+  results.delete("scans:get");
+  handOffAnswer(confidentScan);
+  const view = await render(result());
+  expect(await screen.findByText("Water Lilies")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Your photo of this painting")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save to collection" })).toBeEnabled();
+  await publish(missScan);
+  expect(await screen.findByText("Unidentified artwork")).toBeOnTheScreen();
+  expect(screen.queryByText("Water Lilies")).toBeNull();
+  // Opened again from history, it waits for the live scan instead of the first answer.
+  await view.unmount();
+  results.delete("scans:get");
+  await render(result());
+  expect(await screen.findByLabelText("Identifying…")).toBeOnTheScreen();
+  expect(screen.queryByText("Water Lilies")).toBeNull();
+});
+
+it("keeps what was typed on the capture's answer when the same match arrives live", async () => {
+  results.delete("scans:get");
+  handOffAnswer(softScan);
+  await render(result());
+  await screen.findByText("Maybe");
+  await openDetails();
+  await fireEvent.changeText(screen.getByLabelText("Title"), "My title");
+  await publish({ ...softScan });
+  expect(screen.getByDisplayValue("My title")).toBeOnTheScreen();
 });
 
 it("starts a fresh card when the same screen receives another scan id", async () => {

@@ -18,6 +18,9 @@ beforeEach(() => {
 jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///${path}`,
 }));
+jest.mock("@/lib/files/read-image-header", () => ({
+  readImageHeaderSize: (uri: string) => (uri === "file:///kept.jpg" ? { width: 1920, height: 2560 } : undefined),
+}));
 
 it("shows an unavailable image instead of the download ghost after the crop download fails, until it succeeds", async () => {
   await render(
@@ -75,4 +78,12 @@ it("shows an offline status instead of endless animation without a connection", 
   );
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByText("Photo available when online")).toBeOnTheScreen();
+});
+
+it.each([
+  ["at its drawn size", "kept.jpg", true],
+  ["whole when the file's size can't be read", "scan.heic", undefined],
+] as const)("decodes a thumbnail %s", async (_, path, enforceEarlyResizing) => {
+  await render(<SavedWorkImage thumbnail path={path} title="Garden" style={{ width: 60, height: 60 }} />);
+  expect(screen.getByLabelText("Your photo of Garden").props.enforceEarlyResizing).toBe(enforceEarlyResizing);
 });

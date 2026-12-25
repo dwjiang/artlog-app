@@ -250,6 +250,25 @@ describe("upserting museums and artworks", () => {
     expect(await t.run((ctx) => ctx.db.query("artworks").collect())).toHaveLength(1);
   });
 
+  it("keeps a repaired title when the package still names the work by its item ID", async () => {
+    const t = harness();
+    const unlabeled = { ...wheatField, key: "wikidata:Q100055151", wikidataId: "Q100055151", title: "Q100055151" };
+    const { ids } = await t.mutation(internal.ingest.upsertArtworks, { rows: [unlabeled] });
+    const artworkId = ids[unlabeled.key];
+    const read = () => t.run((ctx) => ctx.db.get("artworks", artworkId));
+    expect(await read()).toMatchObject({ title: "Q100055151" });
+    await t.mutation(internal.titleBackfill.applyTitles, {
+      changes: [{ artworkId, unlabeled: "Q100055151", title: "Retrato" }],
+    });
+
+    await t.mutation(internal.ingest.upsertArtworks, { rows: [{ ...unlabeled, date: "1890" }] });
+
+    const artwork = await read();
+    expect(artwork).toMatchObject({ title: "Retrato", date: "1890" });
+    expect(artwork?.searchText).toContain("retrato");
+    expect(artwork?.searchText).not.toContain("q100055151");
+  });
+
   it("rejects batches over the row limit", async () => {
     const t = harness();
     const rows = Array.from({ length: MAX_BATCH_ROWS + 1 }, (_, i) => ({

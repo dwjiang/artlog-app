@@ -21,7 +21,7 @@ export function SendFeedbackScreen() {
     async (text: string) => {
       await send({
         message: text,
-        appVersion: `${Constants.nativeAppVersion ?? Constants.expoConfig?.version ?? "Unknown"} (${Constants.nativeBuildVersion ?? "dev"})`,
+        appVersion: `${Constants.expoConfig?.version ?? "Unknown"} (${Constants.platform?.ios?.buildNumber ?? "dev"})`,
         osVersion: `iOS ${Platform.Version}`,
       });
       showToast("Feedback sent. Thank you.");

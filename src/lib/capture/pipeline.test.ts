@@ -57,7 +57,7 @@ function dependencies() {
       embed: jest.fn(async () => new Float32Array([0.1234567, -0.9876543])),
     },
     orb: {
-      extract: jest.fn(async () => ({
+      extract: jest.fn(async (_uri: string) => ({
         descriptors: new ArrayBuffer(32),
         keypoints: new ArrayBuffer(16),
         count: 1,
@@ -140,6 +140,17 @@ it("returns a retake for glare before extracting features", async () => {
   expect(deps.orb.extract).not.toHaveBeenCalled();
   expect(deps.identify).not.toHaveBeenCalled();
   expect(deps.store.enqueue).not.toHaveBeenCalled();
+  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
+});
+
+it.each([
+  ["its features fail", (deps: ReturnType<typeof dependencies>) => deps.orb.extract],
+  ["storing it fails", (deps: ReturnType<typeof dependencies>) => deps.store.enqueue],
+])("deletes the crop of a scan still on screen when %s", async (_case, stage) => {
+  const deps = dependencies();
+  stage(deps).mockRejectedValue(new Error("Disk full"));
+  await expect(runCapture(input, { ...deps, isCurrent: () => true }, options)).rejects.toThrow("Disk full");
+  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
 });
 
 const visitContext: VenueContext = {
@@ -514,7 +525,7 @@ describe("a painting inside a larger boundary, such as a phone screen", () => {
     );
     expect(deps.triage.check).toHaveBeenCalledWith(inner.cropUri);
     expect(onPrepared).toHaveBeenCalledWith(inner);
-    expect(deps.orb.extract).toHaveBeenCalledWith(inner.cropUri);
+    expect(deps.orb.extract.mock.calls).toEqual([[painting.cropUri], [inner.cropUri]]);
     expect(deps.identify).toHaveBeenCalledWith(
       expect.objectContaining({
         cropUri: inner.cropUri,

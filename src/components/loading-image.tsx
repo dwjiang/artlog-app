@@ -3,34 +3,32 @@ import { useState, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { Gallery, Motion } from "@/constants/theme";
+import type { PixelSize } from "@/lib/files/image-header";
 import { reportImageLoadError } from "@/lib/image-load-error";
+import { drawnPhotoProps } from "@/lib/ui/drawn-photo";
+import { knownImageSize } from "@/lib/ui/image-sizes";
 
 import { ImageSkeleton } from "./loading-skeleton";
 
-type Props = Pick<ImageProps, "contentFit" | "contentPosition" | "onLoad" | "onDisplay" | "onError"> & {
+type Props = Pick<ImageProps, "contentPosition" | "onLoad" | "onDisplay" | "onError"> & {
   uri: string;
   label: string;
-  style: StyleProp<ViewStyle>;
   /** Drawn in place of the default unavailable view when the image fails. */
   fallback?: ReactNode;
-};
+} & (
+    | { thumbnail?: false; contentFit?: ImageProps["contentFit"]; style: StyleProp<ViewStyle> }
+    /** Decodes a photo on this iPhone at the size of a slot that keeps its size, not at the file's. */
+    | { thumbnail: true; contentFit?: "cover" | "contain"; style: PixelSize }
+  );
 
 export function LoadingImage(props: Props) {
   return <ImageContent key={props.uri} {...props} />;
 }
 
-function ImageContent({
-  uri,
-  label,
-  style,
-  contentFit = "cover",
-  contentPosition,
-  onLoad,
-  onDisplay,
-  onError,
-  fallback,
-}: Props) {
+function ImageContent(props: Props) {
+  const { uri, label, style, contentFit = "cover", contentPosition, onLoad, onDisplay, onError, fallback } = props;
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const photo = props.thumbnail ? knownImageSize(uri) : undefined;
   return (
     <View style={[{ overflow: "hidden" }, style]}>
       {state === "failed" ? (
@@ -60,6 +58,7 @@ function ImageContent({
           contentPosition={contentPosition}
           transition={{ duration: Motion.state, effect: "cross-dissolve" }}
           style={StyleSheet.absoluteFill}
+          {...(props.thumbnail && photo && drawnPhotoProps(photo, props.style, props.contentFit ?? "cover"))}
           onLoad={(event) => {
             setState("ready");
             onLoad?.(event);

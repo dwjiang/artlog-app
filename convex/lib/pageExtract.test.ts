@@ -42,6 +42,14 @@ describe("page extraction", () => {
 
   it("decodes named, decimal and hex entities and leaves unknown ones alone", () => {
     expect(decodeEntities("Caf&eacute; &amp; &#8220;Bar&#x201D; &ndash; &bogus;")).toBe("Café & “Bar” – &bogus;");
+    expect(decodeEntities("/art?id=1&copy=2&amp;reg=3")).toBe("/art?id=1&copy=2&reg=3");
+  });
+
+  it("keeps the spelling of names and titles whose meta tags use capital, accented or Windows-1252 entities", () => {
+    const page = extractPage(
+      '<meta name="author" content="&Eacute;douard Manet"><meta property="og:title" content="The&nbsp;Painter&#146;s Garden in Espa&ntilde;a">',
+    );
+    expect(page.fields).toEqual({ title: "The Painter’s Garden in España", artist: "Édouard Manet" });
   });
 
   it("reads a page's main text as written: inline tags joined, blocks on their own lines, footnotes dropped", () => {

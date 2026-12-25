@@ -430,19 +430,44 @@ export const playlist = httpAction(async (ctx, request) =>
   }),
 );
 
-// Explicit invalidation: `npx convex run narration:clear` after a prompt or delivery change worth
-// re-rendering. Research, metadata, model and voice changes re-render on their own at play time.
-export const clear = internalMutation({
-  args: {},
+// Guides and files together: a guide spoken in the last hour still holds a file per segment.
+const CLEAR_BATCH = 100;
+
+export const clearBatch = internalMutation({
+  args: { before: v.number() },
   returns: v.number(),
-  handler: async (ctx) => {
+  handler: async (ctx, { before }) => {
     let cleared = 0;
-    for await (const entry of ctx.db.query("narrationAudio")) {
+    let removed = 0;
+    for await (const entry of ctx.db
+      .query("narrationAudio")
+      .withIndex("by_creation_time", (q) => q.lte("_creationTime", before))) {
       await clearNarration(ctx, entry.artworkId);
       cleared++;
+      removed += 1 + narrationFiles(entry).length;
+      if (removed >= CLEAR_BATCH) break;
     }
     return cleared;
   },
+});
+
+// Explicit invalidation: `npx convex run narration:clear` after a prompt or delivery change worth
+// re-rendering. Research, metadata, model and voice changes re-render on their own at play time.
+export const clear = internalAction({
+  args: {},
+  returns: v.number(),
+  handler: (ctx) =>
+    withErrorReporting("narration.clear", async () => {
+      // A guide written while older ones are being cleared is already new.
+      const before = Date.now();
+      let total = 0;
+      let cleared: number;
+      do {
+        cleared = await ctx.runMutation(internal.narration.clearBatch, { before });
+        total += cleared;
+      } while (cleared > 0);
+      return total;
+    }),
 });
 
 const GUIDE_DRAFTS = 6;

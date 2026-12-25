@@ -42,6 +42,13 @@ export type MuseumEntry = {
     keypoints: ArrayBuffer;
   };
 };
+/** What ranking reads. Everything else in a downloaded entry stays encoded until the entry makes the shortlist. */
+export type RankedEntry = {
+  vectors: number[][];
+  candidate: Pick<MuseumEntry["candidate"], "similarity" | "cropScores"> & {
+    object: Pick<MuseumEntry["candidate"]["object"], "_id">;
+  };
+};
 export type OfflineResult = Pick<
   ScanDisplay,
   "outcome" | "best" | "runnerUps" | "docent" | "factSheet" | "calibratorVersion"

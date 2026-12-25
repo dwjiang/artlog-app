@@ -24,6 +24,7 @@ import {
 import { listedInDiscovery } from "./lib/museumDiscovery";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
+import { latestChangeVersion } from "./venueChanges";
 
 const batchArgs = { records: v.array(exhibitionImport) };
 const venueArgs = { venueKeys: v.array(v.string()) };
@@ -37,6 +38,8 @@ const MAX_REGION_EXHIBITIONS = 2000;
 // Saved museums load in batches with their current shows, so a batch stays well within one query's reads.
 const MAX_MUSEUM_BATCH = 20;
 const MAX_MUSEUM_EXHIBITIONS = 100;
+// Each change costs two reads, so catching up never reads much more than asking about a country's museums one by one.
+const MAX_LISTING_CHANGES = 500;
 // Closed shows stay in the search index, so a search reads past them to find current ones.
 const SEARCH_SCAN = 100;
 const SEARCH_RESULTS = 5;
@@ -415,6 +418,41 @@ export const discoverableMuseumIds = query({
   },
 });
 
+/**
+ * The museums a phone must leave out of `region` although its table, current to change `since`, lists them: any hidden,
+ * moved or removed since, and any opted out there, which the table never learns. Null for a table too far behind to
+ * tell in one read, or ahead of this log; the phone then asks about each museum with `discoverableMuseumIds`.
+ */
+export const unlistedMuseumIds = query({
+  args: { region: v.string(), since: v.number() },
+  returns: v.union(v.array(v.id("museums")), v.null()),
+  handler: async (ctx, { region, since }) => {
+    if (!region || region.length > 100 || !Number.isSafeInteger(since)) invalidMetadata();
+    const changes = await ctx.db
+      .query("venueChanges")
+      .withIndex("by_changeVersion", (q) => q.gt("changeVersion", since))
+      .take(MAX_LISTING_CHANGES + 1);
+    const optOuts = await ctx.db.query("optOuts").take(MAX_LISTING_CHANGES + 1);
+    if (changes.length > MAX_LISTING_CHANGES || optOuts.length > MAX_LISTING_CHANGES) return null;
+    // Reading the log's end depends on every later change, so a table that is behind, and may stay so, never does.
+    if (changes.length === 0 && since > (await latestChangeVersion(ctx))) return null;
+    const changed = await Promise.all(
+      changes.map(async ({ venueId }) => {
+        const museum = await ctx.db.get("museums", venueId);
+        const listed = museum?.region === region && listedInDiscovery(museum) && !museum.optOut;
+        return listed ? [] : [venueId];
+      }),
+    );
+    const optedOut = await Promise.all(
+      optOuts.map(async ({ target: { venueId } }) => {
+        const museum = await ctx.db.get("museums", venueId);
+        return museum?.region === region ? [venueId] : [];
+      }),
+    );
+    return [...new Set([...changed, ...optedOut].flat())];
+  },
+});
+
 export const byIds = query({
   args: { exhibitionIds: v.array(v.id("exhibitions")), asOf: v.number() },
   returns: exploreRegionCatalog,
@@ -462,17 +500,22 @@ export const search = query({
     if (!isCalendarDate(args.today)) invalidMetadata();
     const text = catalogSearchText(args.query);
     if (!text) return { museums: [], exhibitions: [] };
-    const matches = await ctx.db
+    let open: Doc<"exhibitions">[] = [];
+    let scanned = 0;
+    // Each match is a read of its own, so this stops at the last one shown.
+    for await (const row of ctx.db
       .query("exhibitions")
-      .withSearchIndex("search_text", (q) => q.search("searchText", text))
-      .take(SEARCH_SCAN);
-    const found = await buildCatalog(
-      ctx,
-      matches.filter((row) => row.viewingPeriods.some((period) => period.endDate >= args.today) && pictureSettled(row)),
-    );
-    const exhibitions = found.exhibitions.slice(0, SEARCH_RESULTS);
-    const shown = new Set(exhibitions.map((row) => row.museumId));
-    return { museums: found.museums.filter((museum) => shown.has(museum.museumId)), exhibitions };
+      .withSearchIndex("search_text", (q) => q.search("searchText", text))) {
+      if (row.viewingPeriods.some((period) => period.endDate >= args.today) && pictureSettled(row)) open.push(row);
+      if (open.length === SEARCH_RESULTS) {
+        const found = await buildCatalog(ctx, open);
+        if (found.exhibitions.length === SEARCH_RESULTS) return found;
+        const visible = new Set(found.museums.map((museum) => museum.museumId));
+        open = open.filter((show) => visible.has(show.museumId));
+      }
+      if (++scanned === SEARCH_SCAN) break;
+    }
+    return buildCatalog(ctx, open);
   },
 });
 

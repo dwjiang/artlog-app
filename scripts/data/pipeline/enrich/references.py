@@ -114,7 +114,8 @@ UNNAMED = re.compile(
 )
 # JavaScript's \b and \d are ASCII-only, so "1889年" holds a year; its \s is Unicode, as here.
 YEARS = re.compile(
-    r"(?<![A-Za-z0-9_])(1[0-9]{3}|20[0-9]{2})(?:\s*[–—-]\s*([0-9]{2,4})(?![A-Za-z0-9_]))?"
+    r"(?<![A-Za-z0-9_])(1[0-9]{3}|20[0-9]{2})(['’]?s(?![A-Za-z0-9_]))?"
+    r"(?:\s*[–—-]\s*([0-9]{2,4})(['’]?s)?(?![A-Za-z0-9_]))?"
 )
 CENTURY = re.compile(
     r"(?<![A-Za-z0-9_])([0-9]{1,2})(?:st|nd|rd|th) century(?![A-Za-z0-9_])", re.IGNORECASE
@@ -150,16 +151,25 @@ def _life_dates(name):
     return re.sub(r"\([^)]*\d{4}[^)]*\)", " ", name)
 
 
-# The years a quoted date covers: "Dated 1840", "ca. 1700–1710", "1665–67", "18th century".
+# "1840s" lasts through 1849. "1800s" usually names the whole century, so it lasts through 1899,
+# unless a year quoted with it shows that it means the decade: "1890s–1900s" lasts through 1909.
+def _expand_plural_year(year, quoted_years):
+    if year % 10:
+        return year
+    return year + (9 if any(quoted % 100 for quoted in quoted_years) else 99)
+
+
+# The years a quoted date covers: "Dated 1840", "ca. 1700–1710", "1665–67", "the 1840s", "18th century".
 def _year_range(text):
-    years = []
-    for first, last in YEARS.findall(text):
-        years.append(int(first))
-        if last:
-            end = int(first[: len(first) - len(last)] + last)
-            if len(last) < len(first) and end < int(first):
-                end += 10 ** len(last)
-            years.append(end)
+    years, plurals = [], []
+    for first, plural, last, last_plural in YEARS.findall(text):
+        end = int(first[: len(first) - len(last)] + last)
+        if len(last) < len(first) and end < int(first):
+            end += 10 ** len(last)
+        years.extend((int(first), end))
+        if last_plural if last else plural:
+            plurals.append(end)
+    years.extend([_expand_plural_year(year, years) for year in plurals])
     for century in CENTURY.findall(text):
         years.extend(((int(century) - 1) * 100, (int(century) - 1) * 100 + 99))
     return (min(years), max(years)) if years else None

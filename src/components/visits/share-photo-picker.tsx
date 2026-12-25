@@ -118,6 +118,7 @@ export function SharePhotoPicker({
                   <LoadingImage
                     uri={captureFileUri(photo.path)}
                     label={`${KIND_LABELS[photo.kind]} photo`}
+                    thumbnail
                     style={{ width: size, height: size }}
                     contentFit="contain"
                   />

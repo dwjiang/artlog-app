@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import type { ListeningState } from "@/lib/audio/listening-controller";
 import type { ListeningTrack } from "@/lib/audio/narration";
+import { reportError } from "@/lib/observability";
 import { playLightHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -29,14 +30,19 @@ const mockOpenPlayer = jest.fn();
 let mockAudio: ListeningState;
 let mockEnrichment:
   | { narrationAvailable: boolean; narrationFacts?: typeof facts; narrationResearchUpdatedAt?: number }
+  | Error
   | undefined;
 let mockCachedDuration: number | undefined;
 
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("convex/react", () => ({
   useQueries: () => ({
-    enrichment: mockEnrichment && { ...mockEnrichment, narrationOpening: opening },
+    enrichment:
+      mockEnrichment instanceof Error
+        ? mockEnrichment
+        : mockEnrichment && { ...mockEnrichment, narrationOpening: opening },
   }),
 }));
 jest.mock("@/lib/audio/use-listening", () => ({
@@ -95,6 +101,14 @@ it("holds the listen row in place, disabled, until the guide's availability is k
   mockEnrichment = { narrationAvailable: false };
   await view.rerender(<ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" />);
   expect(screen.queryByRole("button", { name: "Play audio guide" })).toBeNull();
+});
+
+it("reports a failed availability check once and leaves the listen row out", async () => {
+  mockEnrichment = new Error("Server Error");
+  const view = await render(<ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" />);
+  await view.rerender(<ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" />);
+  expect(screen.queryByRole("button", { name: "Play audio guide" })).toBeNull();
+  expect(jest.mocked(reportError).mock.calls).toEqual([[mockEnrichment, "artwork.enrichment.load"]]);
 });
 
 it("omits the time instead of estimating when audio has not been cached", async () => {

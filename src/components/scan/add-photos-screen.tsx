@@ -42,6 +42,7 @@ import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { reportError } from "@/lib/observability";
 import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
+import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
 import { visitForSave } from "@/lib/venue/use-venue";
@@ -86,6 +87,7 @@ function PhotoSession({
 }) {
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
+  const width = useSafeAreaWidth();
   const [target, setTarget] = useState<Awaited<ReturnType<typeof getSavedWork>>>();
   useEffect(() => {
     let current = true;
@@ -410,7 +412,8 @@ function PhotoSession({
         <LoadingImage
           uri={captureFileUri(currentPhoto.path)}
           label="Selected artwork photo"
-          style={styles.preview}
+          thumbnail
+          style={{ width: width - 2 * PanelLayout.paddingHorizontal, height: 200 }}
           contentFit="contain"
         />
       ) : (
@@ -540,8 +543,8 @@ function PhotoSession({
                 <LoadingImage
                   uri={captureFileUri(photo.path)}
                   label={`${photo.kind} photo`}
+                  thumbnail
                   style={{ width: 58, height: 58 }}
-                  contentFit="cover"
                 />
                 <ThemedText type="small" style={styles.thumbLabel}>
                   {photo.kind}
@@ -605,7 +608,6 @@ const styles = StyleSheet.create({
   },
   filmstrip: { flexDirection: "row", alignItems: "center", gap: Spacing.two, flexWrap: "wrap" },
   hint: { color: Gallery.muted },
-  preview: { width: "100%", height: 200 },
   camera: {
     width: "100%",
     aspectRatio: 1,
