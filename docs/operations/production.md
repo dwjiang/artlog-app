@@ -140,6 +140,14 @@ functions that installed builds call keep their shapes throughout; see
 
 ## Derived catalog data
 
+A corpus package can title works by their Wikidata item ID, such as `Q100055151`.
+After importing one into a deployment, replace those titles, and let the job finish
+before rebuilding museum picks, which skip them:
+
+```sh
+npx convex run titleBackfill:run --prod --env-file .context/production-target.env
+```
+
 Home's museum picks depend on placements. Rebuild them after corpus imports or
 when initializing a deployment:
 

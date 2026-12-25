@@ -7,10 +7,8 @@ import { internalAction, internalQuery } from "./_generated/server";
 import { forgetUnwrittenResearch } from "./docent";
 import { internalMutation } from "./functions";
 import { reportBackendError } from "./lib/observability";
-import { bestClaims, getEntities, type WikidataEntity } from "./lib/wikidata";
+import { bestClaims, getEntities, ITEM_ID_TITLE, type WikidataEntity } from "./lib/wikidata";
 
-// Corpus imports titled works Wikidata gave no label for by their item ID.
-const UNLABELED = /^Q\d+$/;
 const WIKIDATA_ID = /^Q[1-9]\d*$/;
 const UNTITLED = "Untitled";
 const PUBLISHED_TITLE = "P1476";
@@ -80,7 +78,7 @@ export const unlabeledPage = internalQuery({
   handler: async (ctx, { cursor }) => {
     const page = await ctx.db.query("artworks").paginate({ cursor, numItems: PAGE_SIZE });
     const artworks = page.page.flatMap(({ _id, title, wikidataId }) =>
-      UNLABELED.test(title)
+      ITEM_ID_TITLE.test(title)
         ? [{ artworkId: _id, title, wikidataId: [wikidataId, title].find((id) => id && WIKIDATA_ID.test(id)) }]
         : [],
     );
@@ -99,7 +97,7 @@ export const applyTitles = internalMutation({
     const applied = [];
     for (const { artworkId, unlabeled, title } of changes) {
       const artwork = await ctx.db.get("artworks", artworkId);
-      if (!UNLABELED.test(unlabeled) || artwork?.title !== unlabeled) continue;
+      if (!ITEM_ID_TITLE.test(unlabeled) || artwork?.title !== unlabeled) continue;
       await forgetUnwrittenResearch(ctx, artwork);
       await ctx.db.patch("artworks", artworkId, { title });
       applied.push(artworkId);
