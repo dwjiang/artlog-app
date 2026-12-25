@@ -14,10 +14,10 @@ import type { MuseumEntry, MuseumSummary, RankedEntry } from "@/shared/offline/t
 
 import { api } from "../../../convex/_generated/api";
 import { MuseumDownloadsController, type DownloadDependencies } from "./controller";
-import { withoutPending, type LocalPackage, type MuseumDownload } from "./model";
+import { MUSEUM_PACKAGES_FOLDER, withoutPending, type LocalPackage, type MuseumDownload } from "./model";
 
 const SETTING = "museumDownloads";
-export const packageDirectory = (folder: string) => new Directory(Paths.document, "museum-downloads", folder);
+export const packageDirectory = (folder: string) => new Directory(Paths.document, MUSEUM_PACKAGES_FOLDER, folder);
 const partFile = (pack: LocalPackage, index: number) => new File(packageDirectory(pack.folder), `${index}.json`);
 /** Decodes only the vectors. ORB features fill most of a package, and only the entries that rank highest need theirs. */
 export async function readEntries(pack: LocalPackage, index: number): Promise<RankedEntry[]> {
