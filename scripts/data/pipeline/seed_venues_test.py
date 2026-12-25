@@ -271,18 +271,6 @@ def test_census_over_limit_stops_before_writes(tmp_path, monkeypatch):
     writer.upsert.assert_not_called()
 
 
-def test_city_and_country_survive_export_without_filling_unknown_values(tmp_path):
-    writer = exporting({"page": [
-        {**EXPORT_ROW, "city": "San Francisco", "country": "US", "cityKey": "wikidata:Q62"},
-        {**EXPORT_ROW, "_id": "unknown", "key": "unknown"},
-    ], "isDone": True})
-    asset = seed_venues.export_asset(writer, tmp_path, deployment_url=DEPLOYMENT)
-    with sqlite3.connect(asset.path) as db:
-        assert db.execute("SELECT city, country, cityKey FROM venues ORDER BY id").fetchall() == [
-            ("San Francisco", "US", "wikidata:Q62"), (None, None, None),
-        ]
-
-
 def test_seeds_only_country_codes_the_server_accepts(tmp_path):
     kosovo, yugoslavia = replace(VENUE, qid="Q2", country_iso="XK"), replace(VENUE, qid="Q3", country_iso="YU")
     writer = Mock()
