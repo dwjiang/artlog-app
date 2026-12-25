@@ -70,8 +70,9 @@ vector retrieval. See [R2 setup and delivery](storage.md).
 - **A scan sends no pixels.** The phone crops, embeds and extracts ORB descriptors itself and
   sends a 512-float vector, the descriptors and keypoints, the model version, the venue, the
   visit and the capture time (about 20 KB). None of it can be turned back into the photo.
-- **Seeded venue lookup runs on the phone.** After a one-shot While Using location fix, the
-  app finds nearby rows in its bundled venue table and sends the selected venue id to Convex.
+- **Seeded venue lookup runs on the phone.** After a one-shot While Using location fix, taken
+  again every two minutes while the camera is open at a museum found this way, the app finds
+  nearby rows in its bundled venue table and sends the selected venue id to Convex.
   If there is no nearby match, it sends a search area centered on the device's coordinates to
   Apple's [MapKit search service](https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/LocationAwarenessPG/EnablingSearch/EnablingSearch.html).
   Confirming a returned place sends that place's name, coordinates and optional website to

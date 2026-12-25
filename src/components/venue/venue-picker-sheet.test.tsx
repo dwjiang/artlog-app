@@ -108,6 +108,7 @@ beforeEach(async () => {
     dismiss: mockDismiss,
     declinePrompt: mockDeclinePrompt,
     promptChooser: jest.fn(),
+    keepLocated: jest.fn(),
     end: mockEnd,
     discard: jest.fn(),
     startVisit: mockStartVisit,
