@@ -1,6 +1,7 @@
 import * as AppIntegrity from "@expo/app-integrity";
 import { AppState } from "react-native";
 
+import { appStateLabel } from "./app-state";
 import { addBreadcrumb } from "./observability";
 
 export const APP_ATTEST_KEY_ID = "appAttestKeyId";
@@ -14,21 +15,12 @@ export type AppAttest = {
   generateAssertion(keyId: string, challenge: string): Promise<string>;
 };
 
-function appState(): string {
-  try {
-    const state = AppState.currentState;
-    return state === "active" || state === "inactive" || state === "background" ? state : "unknown";
-  } catch {
-    return "unknown";
-  }
-}
-
 async function observeNativeCall<T>(
   operation: "generate_key" | "attest_key" | "generate_assertion",
   call: () => Promise<T>,
 ): Promise<T> {
   const started = Date.now();
-  const stateBefore = appState();
+  const stateBefore = appStateLabel();
   let stateChanges = 0;
   let memoryWarning = false;
   let lifecycle: ReturnType<typeof AppState.addEventListener> | undefined;
@@ -54,7 +46,7 @@ async function observeNativeCall<T>(
         operation,
         elapsed_ms: Number.isFinite(elapsed) ? Math.min(Math.max(elapsed, 0), 300_000) : null,
         state_before: stateBefore,
-        state_after: appState(),
+        state_after: appStateLabel(),
         state_changes: stateChanges,
         memory_warning: memoryWarning,
         lifecycle_observed: lifecycle !== undefined,

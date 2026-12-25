@@ -23,6 +23,7 @@ import type { NewVisit, Visit } from "@/db/schema";
 import { flushJournal } from "@/lib/account/collection-sync";
 import { useIntroduction } from "@/lib/account/introduction";
 import { captureOwner, getLocalOwner, subscribeOwnerSwitch, useLocalOwner } from "@/lib/account/owner-store";
+import { appStateLabel } from "@/lib/app-state";
 import { signPayload } from "@/lib/attested-write";
 import type { VisitOutcome } from "@/lib/capture/completion";
 import { convex } from "@/lib/convex-client";
@@ -30,6 +31,7 @@ import { prepareCaptureVisit } from "@/lib/journal/capture-visit";
 import { museumDay } from "@/lib/journal/visit-date";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
 import { clearWrapUp, markWrapUp } from "@/lib/journal/wrap-up";
+import { createListeners } from "@/lib/listeners";
 import { SyncUnavailableError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
 import { addBreadcrumb, reportError } from "@/lib/observability";
@@ -276,14 +278,9 @@ export async function confirmPlace(
   };
 }
 
-function resolveAppState(): "active" | "inactive" | "background" | "unknown" {
-  const status = AppState.currentState;
-  return status === "active" || status === "inactive" || status === "background" ? status : "unknown";
-}
-
 export function createVenueController(): VenueController {
   let state: VenueState = initialVenueState;
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   let inFlight: { located: Promise<Located>; forScan: boolean } | undefined;
   let renewalTriedAt = 0;
   /** A renewal found another museum and nothing has settled it since, so the next scan or tap locates the phone itself. */
@@ -299,7 +296,7 @@ export function createVenueController(): VenueController {
     inFlight = undefined;
     // The ask count survives: VenueResolver opens the chooser on any change, so resetting it would read as an ask.
     state = { ...initialVenueState, prompt: state.prompt };
-    for (const listener of listeners) listener();
+    listeners.emit();
   });
   const pickedKey = (owner: string) => `venuePick:${owner}`;
   const notHereKey = (owner: string) => `notHere:${owner}`;
@@ -342,20 +339,13 @@ export function createVenueController(): VenueController {
     return next;
   }
 
-  function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }
-
   const stale = () => needsFix(state, Date.now()) || doubted();
 
   function dispatch(event: VenueEvent): void {
     const next = venueReducer(state, event);
     if (next === state) return;
     state = next;
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
 
   async function refreshOpenVisit(ownership: ReturnType<typeof captureOwner>): Promise<void> {
@@ -635,7 +625,7 @@ export function createVenueController(): VenueController {
     dispatch({ type: "locating" });
     let fix: Fix | undefined;
     let stage: "permission" | "position" | "lookup" = "permission";
-    const appStateAtStart = resolveAppState();
+    const appStateAtStart = appStateLabel();
     try {
       const permission = await (forScan
         ? Location.requestForegroundPermissionsAsync()
@@ -675,7 +665,7 @@ export function createVenueController(): VenueController {
           stage,
           for_scan: forScan,
           app_state_at_start: appStateAtStart,
-          app_state_at_failure: resolveAppState(),
+          app_state_at_failure: appStateLabel(),
         },
       });
       console.warn("Venue resolution failed", error);
@@ -753,7 +743,7 @@ export function createVenueController(): VenueController {
     let unsubscribe: (() => void) | undefined;
     // Whichever fix lands first will do: this scan's own, or that of a renewal with a head start.
     const landed = new Promise<void>((settle) => {
-      unsubscribe = subscribe(() => {
+      unsubscribe = listeners.subscribe(() => {
         if (!stale()) settle();
       });
     });
@@ -855,7 +845,7 @@ export function createVenueController(): VenueController {
   }
 
   return {
-    subscribe,
+    subscribe: listeners.subscribe,
     getState: () => state,
     getContext: () => venueContext(state),
     hydrate,

@@ -1,7 +1,8 @@
 import * as Location from "expo-location";
 import { useEffect, useRef } from "react";
-import { AppState, Linking } from "react-native";
+import { Linking } from "react-native";
 
+import { onForeground } from "@/lib/foreground";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { useVenue, type LocationFailure, type VenueView } from "@/lib/venue/use-venue";
@@ -33,12 +34,7 @@ async function followPhone(resolve: VenueView["resolve"]) {
 /** Foreground location permission, read again whenever Artlog becomes active, since people change it in Settings. */
 export function useLocationPermission() {
   const [permission, requestPermission, readPermission] = Location.useForegroundPermissions();
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") readPermission().catch(reportLocationError);
-    });
-    return () => subscription.remove();
-  }, [readPermission]);
+  useEffect(() => onForeground(() => void readPermission().catch(reportLocationError)), [readPermission]);
   return [permission, requestPermission] as const;
 }
 

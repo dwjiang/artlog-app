@@ -3,6 +3,7 @@ import { selectSavedWorkIds } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner, subscribeOwnerChange } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
+import { createListeners } from "@/lib/listeners";
 import { randomWallStyle } from "@/shared/wall/defaults";
 
 import type { WallDraft } from "./wall-layout";
@@ -48,15 +49,15 @@ export function createLocalWallRepository() {
   let state = empty();
   let generation = 0;
   let unsubscribe: (() => void) | undefined;
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   function update(patch: Partial<WallState<WallDraft>>) {
     state = { ...state, ...patch };
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   function clear() {
     generation++;
     state = empty();
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   function session() {
     const owner = captureOwner();
@@ -108,12 +109,7 @@ export function createLocalWallRepository() {
       unsubscribe ??= subscribeOwnerChange(clear);
     },
     getSnapshot: () => state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     refresh,
     setLayoutDraft: (draft: WallDraft) => {
       if (!state.acknowledged) throw new Error("Refresh your wall first");

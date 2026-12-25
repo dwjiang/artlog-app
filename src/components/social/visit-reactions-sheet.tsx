@@ -302,8 +302,8 @@ function Comments({
   };
   const copy = async (item: Comment) => {
     try {
-      if (await setStringAsync(item.body)) showToast("Comment copied.");
-      else showErrorToast("Couldn’t copy the comment.");
+      await setStringAsync(item.body);
+      showToast("Comment copied.");
     } catch (cause) {
       reportError(cause, "social.comment.copy", { level: "warning" });
       showErrorToast("Couldn’t copy the comment.");

@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { getSetting } from "@/db/repos/settings";
 import { isJudgesDemo } from "@/lib/judges-demo";
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 
 import { anonymousOwner, useLocalOwner } from "./owner-store";
@@ -15,14 +16,7 @@ type Introduction = "checking" | "due" | "open" | "justEnded" | "over";
 // Erasing local data starts a new installation with the welcome unseen; a sign-in during the welcome switches the
 // owner but must not end it early.
 let introduction: { installation: string; status: Introduction } | undefined;
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const listeners = createListeners();
 
 function currentIntroduction(): Introduction {
   // The judges' demo build skips the welcome and starts as a launch that has just finished it.
@@ -33,7 +27,7 @@ function currentIntroduction(): Introduction {
 function advance(installation: string, from: Introduction, to: Introduction): void {
   if (anonymousOwner() !== installation || currentIntroduction() !== from) return;
   introduction = { installation, status: to };
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 
 function loadIntroduction(): void {
@@ -54,7 +48,7 @@ function loadIntroduction(): void {
 function useIntroductionStatus(): Introduction {
   // Erasing local data changes the owner along with the installation, whose flag must then be read.
   const owner = useLocalOwner();
-  const status = useSyncExternalStore(subscribe, currentIntroduction, currentIntroduction);
+  const status = useSyncExternalStore(listeners.subscribe, currentIntroduction, currentIntroduction);
   useEffect(() => {
     if (status === "checking") loadIntroduction();
   }, [status, owner]);

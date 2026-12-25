@@ -6,20 +6,16 @@ import { cropCacheDirectory } from "@/lib/files/camera-temp";
 import { PHOTO_FOLDERS } from "@/lib/files/photo-folders";
 import { clearImageCaches } from "@/lib/image-cache";
 import { startNewInstallation } from "@/lib/installation-storage";
+import { createListeners } from "@/lib/listeners";
 
 import { initializeOwner } from "./owner-store";
 
 /** Museum packages that earlier builds downloaded. */
 const MUSEUM_PACKAGES_FOLDER = "museum-downloads";
 
-const listeners = new Set<(error: unknown) => void>();
+const listeners = createListeners<[error: unknown]>();
 
-export function onEraseFailure(listener: (error: unknown) => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const onEraseFailure = listeners.subscribe;
 
 // A rolled-back SQLite transaction also restores the previous journal owner's setting.
 function pendingEraseFile() {
@@ -66,8 +62,6 @@ export async function eraseLocalData(): Promise<void> {
   }
   if (failures.length === 0) return;
   const error = failures.length === 1 ? failures[0] : new AggregateError(failures, "Could not erase all local data");
-  if (failures.length > beforeRotation) {
-    for (const listener of listeners) listener(error);
-  }
+  if (failures.length > beforeRotation) listeners.emit(error);
   throw error;
 }

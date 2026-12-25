@@ -132,7 +132,7 @@ export async function findVisitOnDay(
     .get();
 }
 /** Started visits that have neither ended nor been discarded; a visit logged by hand without times is never open. */
-export async function listOpenVisits(owner = getLocalOwner()) {
+export async function listOpenVisits(owner: string) {
   const rows = await db
     .select()
     .from(visits)
@@ -216,7 +216,7 @@ export function discardVisit(localId: string, owner = getLocalOwner(), at = Date
   requestCollectionSync();
 }
 /** When the visit's latest artwork was saved, so a visit closed after its day ends where its saves stopped. */
-export async function latestVisitSaveAt(localId: string, owner = getLocalOwner()): Promise<number | undefined> {
+export async function latestVisitSaveAt(localId: string, owner: string): Promise<number | undefined> {
   const row = db
     .select({
       savedAt: sql<

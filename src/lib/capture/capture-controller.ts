@@ -1,3 +1,5 @@
+import { createListeners } from "@/lib/listeners";
+
 import type { RectDetection } from "../../../modules/vision-rect/src";
 import type { DeviceMotion } from "./device-motion";
 import {
@@ -71,29 +73,19 @@ export class CaptureController {
   /** Within a scan session, steady capture waits for movement after an attempt. */
   private steadyArmed = true;
   private state: CaptureState = { phase: "searching", occupied: false };
-  private listeners = new Set<() => void>();
+  private listeners = createListeners();
   private feedback: CaptureFeedback = null;
-  private feedbackListeners = new Set<() => void>();
+  private feedbackListeners = createListeners();
 
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe = this.listeners.subscribe;
   readonly getSnapshot = () => this.state;
   readonly getFeedback = () => this.feedback;
-  readonly subscribeFeedback = (listener: () => void) => {
-    this.feedbackListeners.add(listener);
-    return () => {
-      this.feedbackListeners.delete(listener);
-    };
-  };
+  readonly subscribeFeedback = this.feedbackListeners.subscribe;
 
   private showFeedback(feedback: CaptureFeedback) {
     if (this.feedback === feedback) return;
     this.feedback = feedback;
-    this.feedbackListeners.forEach((listener) => listener());
+    this.feedbackListeners.emit();
   }
 
   readonly resetDetection = () => {
@@ -107,7 +99,7 @@ export class CaptureController {
 
   private update(update: Partial<CaptureState>) {
     this.state = { ...this.state, ...update };
-    this.listeners.forEach((listener) => listener());
+    this.listeners.emit();
   }
 
   /** Moves the current attempt on only from `from`, so a late step of an attempt that already failed is ignored. */

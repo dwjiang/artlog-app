@@ -345,9 +345,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   }
   async function copyLink(id: string) {
     try {
-      const copied = await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
-      if (copied) showToast("Visit link copied.");
-      else showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
+      await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
+      showToast("Visit link copied.");
     } catch (cause) {
       reportError(cause, "visit.share.copy-link", { level: "warning" });
       showErrorToast("Couldn’t copy the link.", () => void copyLink(id));

@@ -1,4 +1,5 @@
 import { tagFailure } from "@/lib/failure-step";
+import { createListeners } from "@/lib/listeners";
 import { convexErrorCode } from "@/lib/network-error";
 
 import type { LayoutInput, OwnerWall, WallTransport } from "./wall-transport";
@@ -49,10 +50,10 @@ export function createWallRepository(deps: Dependencies) {
   let reading = 0;
   let layoutRevision: number | null = null;
   const requests = new Set<AbortController>();
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   function update(patch: Partial<State>) {
     state = { ...state, ...patch };
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   function clear() {
     generation++;
@@ -61,7 +62,7 @@ export function createWallRepository(deps: Dependencies) {
     requests.clear();
     layoutRevision = null;
     state = empty();
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   const self: Peer = {
     saving: () => state.pending,
@@ -200,12 +201,7 @@ export function createWallRepository(deps: Dependencies) {
       self.follow();
     },
     getSnapshot: () => state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     refresh,
     setLayoutDraft: (draft: LayoutDraft) => {
       if (!state.acknowledged) throw new Error("Refresh your wall first");

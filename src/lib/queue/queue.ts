@@ -1,5 +1,4 @@
-import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
-import { AppState } from "react-native";
+import { getNetworkStateAsync } from "expo-network";
 
 import * as pending from "@/db/repos/pending-scans";
 import { captureOwner, getLocalOwner } from "@/lib/account/owner-store";
@@ -11,11 +10,12 @@ import { convex } from "@/lib/convex-client";
 import { connectionDiagnostics } from "@/lib/convex-connection";
 import { embedder } from "@/lib/embed/embedder";
 import { captureFileUri, persistCapture, scanPreviewPath } from "@/lib/files/photos";
+import { onForegroundOrReconnect } from "@/lib/foreground";
 import { removeFile } from "@/lib/label/crop";
 import { isFinalLabelCode, LabelFlowError } from "@/lib/label/flow";
 import { runLabelFlowForScan } from "@/lib/label/label-deps";
 import { errorMessage, isTransientError } from "@/lib/network-error";
-import { hasInternetSignal, isOffline } from "@/lib/network-state";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
 import { resolveScanVisit } from "@/lib/venue/visit-sync";
@@ -188,16 +188,10 @@ export function startQueueFlusher(): () => void {
   void recovery.then(() => {
     if (active) return currentFlusher.start();
   });
-  const network = addNetworkStateListener((state) => {
-    if (hasInternetSignal(state)) void retryQueue();
-  });
-  const appState = AppState.addEventListener("change", (state) => {
-    if (state === "active") void retryQueue();
-  });
+  const stopRetrying = onForegroundOrReconnect(() => void retryQueue());
   return () => {
     active = false;
-    network.remove();
-    appState.remove();
+    stopRetrying();
     currentFlusher.stop();
     if (flusher === currentFlusher) flusher = undefined;
   };

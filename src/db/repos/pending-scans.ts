@@ -34,7 +34,7 @@ export async function enqueuePendingScan(row: NewPendingScan, owner = getLocalOw
 }
 
 /** The row as a query for `useLiveQuery`; `getPendingScan` reads it once. */
-export function selectPendingScan(localId: string, owner = getLocalOwner()) {
+export function selectPendingScan(localId: string, owner: string) {
   return db
     .select()
     .from(pendingScans)
@@ -45,7 +45,7 @@ export async function getPendingScan(localId: string, owner = getLocalOwner()): 
   return selectPendingScan(localId, owner).get();
 }
 
-export function selectCaptureForScan(scanId: Id<"scans">, owner = getLocalOwner()) {
+export function selectCaptureForScan(scanId: Id<"scans">, owner: string) {
   return db
     .select()
     .from(pendingScans)
@@ -59,7 +59,7 @@ export async function getCaptureForScan(
   return selectCaptureForScan(scanId, owner).get();
 }
 
-export function captureQuery(scanId: string, owner = getLocalOwner()) {
+export function captureQuery(scanId: string, owner: string) {
   return db
     .select()
     .from(pendingScans)

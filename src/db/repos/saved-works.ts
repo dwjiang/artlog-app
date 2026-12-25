@@ -71,7 +71,7 @@ export function listSavedWorks(owner = getLocalOwner()) {
 }
 
 /** Which of these saves the owner still has. */
-export function selectSavedWorkIds(localIds: string[], owner = getLocalOwner()) {
+export function selectSavedWorkIds(localIds: string[], owner: string) {
   return db
     .select({ localId: savedWorks.localId })
     .from(savedWorks)
@@ -86,7 +86,7 @@ export function listDeletedSaveIds(owner = getLocalOwner()) {
 }
 
 /** Catalogue artworks the owner has kept, so suggestions can leave them out. */
-export function listSavedArtworkIds(owner = getLocalOwner()) {
+export function listSavedArtworkIds(owner: string) {
   return db
     .selectDistinct({ artworkId: savedWorks.artworkId })
     .from(savedWorks)

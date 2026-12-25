@@ -1,6 +1,6 @@
-import { AppState } from "react-native";
 import { getAllCameraDevices, VisionCamera, type CameraViewProps } from "react-native-vision-camera";
 
+import { appStateLabel } from "@/lib/app-state";
 import { addBreadcrumb } from "@/lib/observability";
 
 export type CameraSessionEvent = "none" | "started" | "stopped";
@@ -18,9 +18,7 @@ export function recordCameraFailure(
       requested_position: ["front", "back", "external", "explicit"].includes(position) ? position : "other",
       requested_active: props.isActive === true,
       last_session_event: lastSessionEvent,
-      app_state: ["active", "inactive", "background"].includes(AppState.currentState ?? "unknown")
-        ? AppState.currentState
-        : "unknown",
+      app_state: appStateLabel(),
       permission: ["authorized", "denied", "not-determined", "restricted"].includes(permission)
         ? permission
         : "unknown",

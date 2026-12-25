@@ -3,6 +3,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useReportError } from "@/hooks/use-report-error";
+import { createListeners } from "@/lib/listeners";
 
 import { api } from "../../convex/_generated/api";
 
@@ -11,18 +12,12 @@ export type DeviceStatus = "pending" | "ready" | "failed";
 // The client keeps a failed result for as long as any screen subscribes, so a retry drops every subscription for one
 // commit and the next subscription asks the server again.
 let dropped = false;
-const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
+const listeners = createListeners();
 const readDropped = () => dropped;
 function setDropped(value: boolean) {
   if (dropped === value) return;
   dropped = value;
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 
 /**
@@ -31,7 +26,7 @@ function setDropped(value: boolean) {
  */
 export function useDeviceStatus(): { status: DeviceStatus; error?: Error; retry: () => void } {
   const { isAuthenticated } = useConvexAuth();
-  const resubscribing = useSyncExternalStore(subscribe, readDropped);
+  const resubscribing = useSyncExternalStore(listeners.subscribe, readDropped);
   const deviceQuery = useMemo(
     (): RequestForQueries => (isAuthenticated && !resubscribing ? { device: { query: api.devices.me, args: {} } } : {}),
     [isAuthenticated, resubscribing],

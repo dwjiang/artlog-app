@@ -5,6 +5,7 @@ import { ThemedText } from "@/components/themed-text";
 import { Colors, Spacing } from "@/constants/theme";
 import type { CaptureFeedback } from "@/lib/capture/capture-controller";
 import type { CaptureTimings } from "@/lib/capture/stages";
+import { createListeners } from "@/lib/listeners";
 import { useDevTimings } from "@/lib/settings/use-dev-timings";
 
 import type { RectDetection } from "../../../modules/vision-rect/src";
@@ -31,14 +32,9 @@ export function formatDetection(samples: DetectionSample[], feedback: CaptureFee
 export class DetectionLog {
   private samples: DetectionSample[] = [];
   private line?: string;
-  private listeners = new Set<() => void>();
+  private listeners = createListeners();
 
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe = this.listeners.subscribe;
   readonly getLine = () => this.line;
 
   record(detection: RectDetection, feedback: CaptureFeedback) {
@@ -49,7 +45,7 @@ export class DetectionLog {
       { at, found: detection.observations.length > 0, confidence: detection.observations[0]?.confidence ?? 0 },
     ];
     this.line = formatDetection(this.samples, feedback);
-    this.listeners.forEach((listener) => listener());
+    this.listeners.emit();
   }
 }
 

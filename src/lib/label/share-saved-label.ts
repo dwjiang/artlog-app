@@ -1,13 +1,13 @@
-import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
-import { AppState } from "react-native";
+import { getNetworkStateAsync } from "expo-network";
 
 import { findCapturePhoto } from "@/db/repos/artwork-album";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
 import { listSettings, removeSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner } from "@/lib/account/owner-store";
+import { onForegroundOrReconnect } from "@/lib/foreground";
 import { errorMessage, isTransientError } from "@/lib/network-error";
-import { hasInternetSignal, isOffline } from "@/lib/network-state";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 
 import {
@@ -126,16 +126,5 @@ async function isSaved(share: PendingShare, captureLocalId: string, owner: strin
 /** Flushes now, on reconnect and on foreground. */
 export function startPendingShareFlusher(): () => void {
   void flushPendingShares();
-  const network = addNetworkStateListener((state) => {
-    if (hasInternetSignal(state)) {
-      void flushPendingShares();
-    }
-  });
-  const appState = AppState.addEventListener("change", (state) => {
-    if (state === "active") void flushPendingShares();
-  });
-  return () => {
-    network.remove();
-    appState.remove();
-  };
+  return onForegroundOrReconnect(() => void flushPendingShares());
 }

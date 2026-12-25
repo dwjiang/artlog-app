@@ -104,7 +104,7 @@ export function findArtworkPhoto(localId: string, owner = getLocalOwner()) {
     .where(and(eq(artworkPhotos.owner, owner), eq(artworkPhotos.localId, localId)))
     .get();
 }
-export function findCapturePhoto(localId: string, owner = getLocalOwner()) {
+export function findCapturePhoto(localId: string, owner: string) {
   const capture = db
     .select({ savedPhotoLocalId: pendingScans.savedPhotoLocalId })
     .from(pendingScans)
@@ -669,7 +669,7 @@ export function clearDeletedAlbumPhotoPath(
   });
 }
 
-export function selectAllArtworkPhotos(owner = getLocalOwner()) {
+export function selectAllArtworkPhotos(owner: string) {
   return db
     .select()
     .from(artworkPhotos)

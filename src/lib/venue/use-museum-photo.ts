@@ -1,9 +1,10 @@
 import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AppState } from "react-native";
 
 import { useReportError } from "@/hooks/use-report-error";
+import { onForeground } from "@/lib/foreground";
+import { createListeners } from "@/lib/listeners";
 import { isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { useDeviceStatus } from "@/lib/use-device-ready";
@@ -20,19 +21,12 @@ export const photoCredit = (photo: MuseumPhoto) => [photo.author, photo.license]
 // Finished lookups by museum, kept for the app session: they almost never change, and a live query would be sent again
 // on every reconnect.
 const finished = new Map<string, MuseumPhotoResult>();
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const listeners = createListeners();
 
 function keep(venueId: string, result: MuseumPhotoResult) {
   if (finished.has(venueId)) return;
   finished.set(venueId, result);
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 
 /** Lets each test start as a fresh app launch does. */
@@ -47,7 +41,7 @@ export function forgetMuseumPhotos() {
  */
 export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPhoto; settled: boolean } {
   const { status } = useDeviceStatus();
-  const kept = useSyncExternalStore(subscribe, () => (venueId ? finished.get(venueId) : undefined));
+  const kept = useSyncExternalStore(listeners.subscribe, () => (venueId ? finished.get(venueId) : undefined));
   const queries = useMemo(
     (): RequestForQueries =>
       status === "ready" && venueId && !kept ? { photo: { query: api.museumPhotos.forVenue, args: { venueId } } } : {},
@@ -69,10 +63,7 @@ export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPho
       });
     };
     requestPhoto();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") requestPhoto();
-    });
-    return () => subscription.remove();
+    return onForeground(requestPhoto);
   }, [unchecked, venueId, request]);
   return {
     photo: loaded?.photo ?? undefined,

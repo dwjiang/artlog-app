@@ -4,6 +4,7 @@ import { upsertFromRemote } from "@/db/repos/saved-works";
 import { upsertVisitsFromRemote } from "@/db/repos/visits";
 import { requestCollectionSync } from "@/lib/account/sync-events";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
+import { createListeners } from "@/lib/listeners";
 import { convexErrorCode } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 import type { RequestContext } from "@/lib/wall/wall-transport";
@@ -84,16 +85,16 @@ export function createVisitSharingController({
   let active: { operation: "load" | "publish"; request: AbortController } | undefined;
   let unsubscribe: (() => void) | undefined;
   let disposed = false;
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   const emit = (patch: Partial<State>) => {
     state = { ...state, ...patch };
-    listeners.forEach((listener) => listener());
+    listeners.emit();
   };
   function reset() {
     active?.request.abort();
     active = undefined;
     state = empty();
-    listeners.forEach((listener) => listener());
+    listeners.emit();
   }
   async function run(
     operation: "load" | "publish",
@@ -231,12 +232,7 @@ export function createVisitSharingController({
     return staleNote;
   }
   return {
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     getSnapshot: () => state,
     connect() {
       disposed = false;

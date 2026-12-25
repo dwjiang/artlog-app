@@ -8,7 +8,7 @@ import { db } from "@/db/client";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { pendingScans, savedWorks } from "@/db/schema";
-import { captureOwner, getLocalOwner } from "@/lib/account/owner-store";
+import { captureOwner } from "@/lib/account/owner-store";
 import { removePhotoFile } from "@/lib/account/photo-transfer";
 import { embedder } from "@/lib/embed/embedder";
 import { tagFailure } from "@/lib/failure-step";
@@ -191,11 +191,7 @@ export async function saveEditedScanCrop(
  * Recuts a matched scan's displayed crop to the painting's own edges, which the verified match against its catalogue
  * image locates whatever the identified crop kept or cut. The model crop and its features stay as identified.
  */
-export async function snapScanCrop(
-  localId: string,
-  match: IdentifyResponse["best"],
-  owner = getLocalOwner(),
-): Promise<void> {
+export async function snapScanCrop(localId: string, match: IdentifyResponse["best"], owner: string): Promise<void> {
   if (!match?.thumbnailCorners || !match.thumbnailUrl) return;
   const current = captureOwner();
   const capture = await getPendingScan(localId, owner);

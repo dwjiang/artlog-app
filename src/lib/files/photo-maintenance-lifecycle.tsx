@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { AppState } from "react-native";
+
+import { onForeground } from "@/lib/foreground";
 
 import { maintainStoredPhotos } from "./photo-maintenance";
 
@@ -9,10 +10,7 @@ export function PhotoMaintenance() {
       void maintainStoredPhotos();
     };
     run();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") run();
-    });
-    return () => subscription.remove();
+    return onForeground(run);
   }, []);
   return null;
 }

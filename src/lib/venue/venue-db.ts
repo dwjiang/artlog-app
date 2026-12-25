@@ -4,6 +4,7 @@ import { File, Paths } from "expo-file-system";
 import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
 
 import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 import { bundledVenueAsset } from "@/lib/venue-asset";
 import { normalizeVenueName } from "@/shared/venue-name";
@@ -239,14 +240,9 @@ export async function venueIdAt(origin: Coordinate): Promise<Id<"museums"> | und
 }
 
 type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
-const metadataListeners = new Set<(more: boolean) => void>();
+const metadataListeners = createListeners<[more: boolean]>();
 /** `more` says that further pages of the same table refresh are on their way. */
-export function onVenueMetadataChange(listener: (more: boolean) => void): () => void {
-  metadataListeners.add(listener);
-  return () => {
-    metadataListeners.delete(listener);
-  };
-}
+export const onVenueMetadataChange = metadataListeners.subscribe;
 const VENUE_PLACEHOLDERS = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 function venueValues(venue: VenueMetadata | VenueRow) {
   return [
@@ -279,7 +275,7 @@ async function writeVenue(
 }
 export async function applyVenueMetadata(db: SQLiteDatabase, rows: VenueMetadata[]): Promise<void> {
   for (const venue of rows) await writeVenue(db, venue, "REPLACE");
-  if (rows.length > 0) for (const listener of metadataListeners) listener(false);
+  if (rows.length > 0) metadataListeners.emit(false);
 }
 export type VenueChanges = FunctionReturnType<typeof api.venueChanges.list>;
 export type VenueSnapshot = FunctionReturnType<typeof api.venueChanges.snapshot>;
@@ -296,7 +292,7 @@ export async function applyVenueChanges(
   }
   await db.runAsync("UPDATE meta SET changeVersion = max(changeVersion, ?)", checkpoint);
   // The last page can be empty, and whoever waited for it still has the earlier ones to read.
-  if (venues.length > 0 || !hasMore) for (const listener of metadataListeners) listener(hasMore);
+  if (venues.length > 0 || !hasMore) metadataListeners.emit(hasMore);
 }
 export async function venueMetadataForIds(ids: string[]): Promise<VenueRow[]> {
   if (ids.length === 0) return [];

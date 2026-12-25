@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { useCurrentMinute } from "@/hooks/use-current-minute";
 import { useLocalOwner } from "@/lib/account/owner-store";
+import { createListeners } from "@/lib/listeners";
 import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
@@ -38,18 +39,13 @@ import { MUSEUM_BATCH, useNeighborCatalog } from "./use-neighbor-catalog";
 // location can tell when the person chose again meanwhile.
 let chosenCity: string | undefined;
 let choices = 0;
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const listeners = createListeners();
 
 /** Browses `cityId`, or follows the phone's location again without one. */
 export function chooseCity(cityId: string | undefined) {
   chosenCity = cityId;
   choices += 1;
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 
 /**
@@ -117,7 +113,7 @@ function useHomeRegion(fix: Coordinate | undefined): string | null | undefined {
  */
 export function useExplore({ enabled = true } = {}): ExploreView<ExploreData> {
   const { today, asOf, timeZone, offline, fix, units, friendSaves } = useCatalogContext();
-  const chosen = useSyncExternalStore(subscribe, () => chosenCity);
+  const chosen = useSyncExternalStore(listeners.subscribe, () => chosenCity);
   const regions = useSocialQuery(api.exhibitions.regions, enabled ? { asOf } : "skip", "explore");
   const home = useHomeRegion(fix);
   const listed = useMemo(() => namedRegions(regions.data ?? []), [regions.data]);
