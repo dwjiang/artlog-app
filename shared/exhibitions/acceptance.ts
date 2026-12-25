@@ -402,13 +402,57 @@ function shiftDate(value: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function evidenceRanges(evidence: string, asOfYear: number, order: NumericOrder): DateRange[] {
+// A bare "closed", as in "Mondays closed" or "Monday: Closed", states no break.
+const closurePattern = /\b(?:closed|closure)\s*:?\s+(?:from\s+)?([^);]+)(?:[);]|$)/g;
+// On its own this is about the show; "Café temporarily closed" is not.
+const temporarilyClosed = /(?<![a-z] )temporarily closed\b/;
+// closurePattern skips "closed-november 21", so its dates stay with the clause before it.
+const closureClauseEnd = /[);]|\b(?:closed|closure)\b(?!-)/;
+const closingDay = `(?:${weekdays.join("|")}|thur)s?\\b\\.?`;
+const weeklyClosing = new RegExp(
+  `\\b(?:closed|closure)\\s*:?\\s+(?:on |every )?${closingDay}(?:(?:[\\s,&/-]|\\b(?:and|or|to|through)\\b)+${closingDay})*`,
+  "g",
+);
+const weeklyDay = "(?:mon|tues|wednes|thurs|fri|satur|sun)days";
+// "Closed Mondays and Tuesdays, September 12-…": the dates right after weekly closing days can be the show's own.
+const weeklyClosingBeforeDates = new RegExp(
+  `^closed:? (?:on )?${weeklyDay}(?:(?:,|,? and| &) ${weeklyDay})*[,.]? ${weekday}(?:\\d|${monthPattern})`,
+);
+const clockTime = /\b\d{1,2}(?:(?:[:.]\d{2})?(?:-\d{1,2}(?:[:.]\d{2})?)?\s*[ap]\.?m\b|:\d{2}\b)/g;
+const monthName = new RegExp(`${wordBefore}${monthPattern}`);
+
+// Any month, or any number that is not plainly an opening hour, may date a break.
+function mayStateDate(clause: string): boolean {
+  return monthName.test(clause) || /\d/.test(clause.replaceAll(clockTime, ""));
+}
+
+// Without weekly closing days, any "closed" that still has words after it announces a break in the show's run.
+function withoutWeeklyClosings(text: string, title: string): string {
+  return text.replaceAll(weeklyClosing, (words: string, at: number) => {
+    const following = text.slice(at + words.length);
+    const clause = following.split(closureClauseEnd, 1)[0]!;
+    if (!mayStateDate(clause)) return "";
+    const elsewhere = [text.slice(0, at), following.slice(clause.length).replaceAll(closurePattern, "")]
+      .join(" ")
+      .replaceAll(title, "");
+    const datedElsewhere = /\d[./-]\d|\d月/.test(elsewhere) || monthName.test(elsewhere);
+    return weeklyClosingBeforeDates.test(words + clause) && !datedElsewhere ? "" : words;
+  });
+}
+
+function evidenceRanges(evidence: string, title: string, asOfYear: number, order: NumericOrder): DateRange[] {
   const text = dateText(evidence);
-  const closures = [...text.matchAll(/\b(?:closed|closure)\s*:?\s+(?:from\s+)?([^);]+)(?:[);]|$)/g)];
-  if (closures.length === 0) return literalRanges(text, asOfYear, order);
+  const shownTitle = dateText(title);
+  // A title such as "Behind Closed Doors" announces no closure.
+  const outsideTitle = text.replaceAll(shownTitle, (shown) => shown.replaceAll(/\b(?:closed|closure)\b/g, ""));
+  const withClosures = withoutWeeklyClosings(outsideTitle, shownTitle);
+  const closures = [...withClosures.matchAll(closurePattern)];
+  if (closures.length === 0) {
+    return temporarilyClosed.test(withClosures) ? [] : literalRanges(text, asOfYear, order);
+  }
   if (closures.length !== 1) return [];
   const closure = closures[0]!;
-  const publishedRanges = literalRanges(text.replace(closure[0], ""), asOfYear, order);
+  const publishedRanges = literalRanges(withClosures.replace(closure[0], ""), asOfYear, order);
   if (publishedRanges.length !== 1 || publishedRanges[0]!.startDate === null) return [];
   const published = publishedRanges[0]!;
   const startYear = Number(published.startDate!.slice(0, 4));
@@ -510,7 +554,7 @@ export function validateExhibitions({
       continue;
     }
     const { intervals, ...base } = original;
-    const originalRanges = evidenceRanges(original.dateEvidence, asOfYear, order);
+    const originalRanges = evidenceRanges(original.dateEvidence, original.title, asOfYear, order);
     const completeIntervals =
       !intervals
       || (originalRanges.length === intervals.length
@@ -571,7 +615,7 @@ export function validateExhibitions({
         if (candidate.startDate !== null && candidate.startDate > candidate.endDate) reasons.push("reversed_dates");
         if (candidate.endDate < asOfDate) reasons.push("expired");
       }
-      const quotedRanges = evidenceRanges(candidate.dateEvidence, asOfYear, order);
+      const quotedRanges = evidenceRanges(candidate.dateEvidence, candidate.title, asOfYear, order);
       if (
         quotedRanges.length > 1
         && !quotedRanges.every((range) => range.closureSplit)

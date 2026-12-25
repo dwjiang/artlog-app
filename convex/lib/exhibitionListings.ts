@@ -145,7 +145,7 @@ export async function capturePages(pages: ListingPage[], checkedAt: number): Pro
 // Version extraction semantics as well as inputs, so parser changes can retry previously cached misses.
 export function listingHash(pages: CapturedPage[], links: PageLink[] = []): Promise<string> {
   const entries = pages.map((page) => `${page.url} ${page.sha256}`);
-  return sha256(JSON.stringify({ version: 2, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
+  return sha256(JSON.stringify({ version: 3, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
 }
 
 const candidateFields = {
