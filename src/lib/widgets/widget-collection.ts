@@ -11,12 +11,9 @@ export type WidgetArtwork = {
   museum?: string;
   visitedOn?: string;
 };
-export type PreparedWidgetArtwork = WidgetArtwork & {
-  uri: string;
-  aspect: number;
-  /** A photo that should be shown instead could not be read. */
-  fallback?: boolean;
-};
+/** A copy of a photo in the shared directory, the only place the widget can read. */
+export type WidgetPhoto = { uri: string; aspect: number };
+export type PreparedWidgetArtwork = WidgetArtwork & WidgetPhoto;
 
 export function widgetCollection(
   owner: string,
