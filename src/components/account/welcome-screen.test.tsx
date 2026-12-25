@@ -232,6 +232,27 @@ it("moves on without asking again when a permission is already answered", async 
   expect(await screen.findByLabelText("Step 2 of 5")).toBeOnTheScreen();
 });
 
+it("ignores a second tap on a button whose page is already sliding away", async () => {
+  mockCamera = { hasPermission: false, canRequestPermission: false };
+  await render(<WelcomeScreen />);
+  const tapTwice = async (name: string, next: string) => {
+    const button = screen.getByRole("button", { name });
+    await fireEvent.press(button);
+    expect(await screen.findByLabelText(next)).toBeOnTheScreen();
+    await fireEvent.press(button);
+    expect(screen.getByLabelText(next)).toBeOnTheScreen();
+  };
+  await tapTwice("Get started", "Step 1 of 5");
+  await tapTwice("Continue", "Step 2 of 5");
+  await tapTwice("Continue", "Step 3 of 5");
+  await tapTwice("Continue", "Step 4 of 5");
+  await tapTwice("Not Now", "Step 5 of 5");
+  expect(mockRequestPhotos).toHaveBeenCalledTimes(1);
+  expect(mockRequestLocation).toHaveBeenCalledTimes(1);
+  expect(await settings.getSetting("welcome-seen")).toBeUndefined();
+  expect(mockBack).not.toHaveBeenCalled();
+});
+
 it("prefills the saved name when onboarding is reopened, and clears it when emptied", async () => {
   await setLocalProfileName("Alex");
   await render(<WelcomeScreen />);
