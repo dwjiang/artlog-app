@@ -181,10 +181,14 @@ npx convex run review:decideReport '{"reportId":"<report ID>","operator":"<revie
 a comment, hides a wall item or post, or deactivates a profile; `dismiss` retains
 it. Inspect the report before choosing the action.
 
-Removing an artwork's generated description, transcript or audio holds the
+`review:listCorrections` lists the fact corrections waiting for a decision.
+`review:decideCorrection` takes a `correctionId` and a `decision`: `accept` holds
+the artwork for review, `dismiss` closes the correction without changing it.
+
+Removing an artwork's generated description, transcript or audio also holds the
 artwork for review. `review:listFactSheetHolds` lists every held artwork with its
 causes (`correction`, `conflicts`, `report`, `takedown`);
-`review:replaceFactSheet` lifts all of them except corrections still open.
+`review:replaceFactSheet` lifts all of them.
 
 ## Device bans
 

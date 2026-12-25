@@ -509,9 +509,7 @@ export default defineSchema({
     contact: v.optional(v.string()),
     deviceId: v.id("devices"),
     status: v.union(v.literal("open"), v.literal("resolved")),
-  })
-    .index("by_status", ["status"])
-    .index("by_artworkId_status", ["artworkId", "status"]),
+  }).index("by_status", ["status"]),
 
   appFeedback: defineTable({
     owner: v.optional(journalOwner),
