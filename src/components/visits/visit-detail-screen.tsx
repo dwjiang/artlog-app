@@ -488,7 +488,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                   );
                 })}
               </View>
-              {filtered.length === 0
+              {matches.length === 0
+                && filtered.length === 0
                 && (search.trim() ? (
                   <SearchEmptyState title="No artworks found." detail="Try an artist or artwork title." />
                 ) : (
