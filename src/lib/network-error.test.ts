@@ -51,7 +51,7 @@ it.each([
 });
 
 describe("on a phone in any language", () => {
-  // What iOS gave the app on simulators set to German, Japanese and English.
+  // iOS's own texts in German, Japanese and English.
   it.each([
     [
       "server not reachable",
