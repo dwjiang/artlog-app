@@ -57,7 +57,7 @@ function dependencies() {
       embed: jest.fn(async () => new Float32Array([0.1234567, -0.9876543])),
     },
     orb: {
-      extract: jest.fn(async () => ({
+      extract: jest.fn(async (_uri: string) => ({
         descriptors: new ArrayBuffer(32),
         keypoints: new ArrayBuffer(16),
         count: 1,
@@ -514,7 +514,7 @@ describe("a painting inside a larger boundary, such as a phone screen", () => {
     );
     expect(deps.triage.check).toHaveBeenCalledWith(inner.cropUri);
     expect(onPrepared).toHaveBeenCalledWith(inner);
-    expect(deps.orb.extract).toHaveBeenCalledWith(inner.cropUri);
+    expect(deps.orb.extract.mock.calls).toEqual([[painting.cropUri], [inner.cropUri]]);
     expect(deps.identify).toHaveBeenCalledWith(
       expect.objectContaining({
         cropUri: inner.cropUri,
