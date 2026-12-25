@@ -25,8 +25,8 @@ jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
 
-const open = async (initialUrl = "/") => {
-  const view = await renderRouter(
+const renderApp = (initialUrl = "/") =>
+  renderRouter(
     {
       _layout: () => <Stack />,
       index: () => <Text>Water Lilies</Text>,
@@ -37,8 +37,13 @@ const open = async (initialUrl = "/") => {
     },
     { initialUrl },
   );
+const openDetails = async () => {
   await act(() => router.push({ pathname: "/identify-artwork", params: { savedId: "lilies" } }));
   await screen.findByLabelText("Title");
+};
+const open = async (initialUrl?: string) => {
+  const view = await renderApp(initialUrl);
+  await openDetails();
   return view;
 };
 const alertButton = (text: string) =>
@@ -207,6 +212,22 @@ it.each([
   expect(view.getPathname()).toBe(pathname);
   await act(goBack);
   expect(view.getPathname()).toBe("/saved/lilies-earlier");
+});
+
+it("goes back from the combined artwork past the pages of the duplicate it replaced", async () => {
+  jest.mocked(mergeSavedWorks).mockResolvedValue({ kind: "merged" });
+  const view = await renderApp();
+  await act(() => router.push("/saved/lilies"));
+  await act(openMuseum);
+  await act(() => router.push("/saved/lilies"));
+  await openDetails();
+  await combineInto("Nymphéas · Claude Monet");
+  const passed = [view.getPathname()];
+  while (router.canGoBack()) {
+    await act(goBack);
+    passed.push(view.getPathname());
+  }
+  expect(passed).toEqual(["/saved/lilies-earlier", "/museum/met", "/"]);
 });
 
 it("stays on the artwork with an error when the merge fails", async () => {

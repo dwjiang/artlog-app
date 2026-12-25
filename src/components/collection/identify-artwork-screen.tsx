@@ -104,21 +104,26 @@ function Editor({ work }: { work: SavedWork }) {
       // The person may have moved on or covered this page meanwhile. Swap the duplicate's topmost page by its key,
       // because `router.replace` would swap whatever screen is in front.
       const { key, index, routes } = navigation.getState();
-      const page = routes
+      const pages = routes
         .slice(0, index + 1)
-        .findLast(
+        .filter(
           ({ name, params }) =>
             (name === "identify-artwork" || name === "saved/[savedId]")
             && (params as { savedId?: string } | undefined)?.savedId === work.localId,
         );
+      const page = pages.pop();
       if (page) {
-        leave(() =>
+        leave(() => {
           navigation.dispatch({
             ...StackActions.replace("saved/[savedId]", { savedId: target.localId }),
             source: page.key,
             target: key,
-          }),
-        );
+          });
+          // Back would reach the pages below it, which can only say that the duplicate is unavailable.
+          for (const below of pages) {
+            navigation.dispatch({ ...StackActions.pop(), source: below.key, target: key });
+          }
+        });
       }
     } else if (outcome.kind === "failed") {
       setError("Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.");
