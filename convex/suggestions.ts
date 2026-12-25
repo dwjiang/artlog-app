@@ -7,7 +7,7 @@ import { mutation } from "./functions";
 import { acceptedRelationships, otherSide, relationshipSnapshot } from "./lib/friendships";
 import { activeProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
-import { readablePublication, requirePublicWallItem } from "./lib/publicationAccess";
+import { publicWallItem, readablePublication } from "./lib/publicationAccess";
 import { activeWallItems, publicWallProjection } from "./lib/publicWall";
 import { limitKey } from "./lib/rateLimits";
 import { isReviewFriend } from "./lib/reviewFriend";
@@ -124,7 +124,7 @@ async function saversOfTheSame(ctx: QueryCtx, accountId: Id<"accounts">) {
             .query("wallItems")
             .withIndex("by_save_active", (q) => q.eq("saveId", save._id).eq("active", true))
             .first();
-          return item && (await publicItem(ctx, item)) ? [item] : [];
+          return item && (await publicWallItem(ctx, item._id)) ? [item] : [];
         }),
       );
     }),
@@ -181,16 +181,6 @@ async function likersOfPosts(ctx: QueryCtx, viewer: Doc<"profiles">) {
     }),
   );
   return found.flat();
-}
-
-async function publicItem(ctx: QueryCtx, item: Doc<"wallItems">) {
-  try {
-    await requirePublicWallItem(ctx, item._id);
-    return true;
-  } catch (error) {
-    if (error instanceof ConvexError && error.data.code === "not_found") return false;
-    throw error;
-  }
 }
 
 async function describe(ctx: QueryCtx, evidence: Evidence): Promise<Infer<typeof suggestionReason> | null> {

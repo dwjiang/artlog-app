@@ -82,6 +82,18 @@ export async function socialVisit(
     };
   });
 }
+/** Where the app reads and uploads an album photo's private bytes. */
+export const albumPhotoPath = (scope: string, photo: { localId: string; savedLocalId: string }) =>
+  `/collection-photo?scope=${encodeURIComponent(scope)}&localId=${photo.savedLocalId}&photoId=${photo.localId}&kind=photo`;
+export const uploadAlbumPhoto = (
+  user: Pick<SocialUser, "as" | "scope">,
+  photo: { localId: string; savedLocalId: string },
+) =>
+  user.as.fetch(albumPhotoPath(user.scope, photo), {
+    method: "POST",
+    body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+    headers: { "Content-Type": "image/jpeg" },
+  });
 /** The stored post, whatever its visibility; reading it fails when there is none. */
 export const publicationOf = (t: Harness, postId: string) =>
   t.run(async (ctx) => (await findPublication(ctx, postId))!);

@@ -43,7 +43,8 @@ export async function invalidateDeletedSave(ctx: MutationCtx, save: Doc<"collect
   }
   await revokeSaveMedia(ctx, save._id);
 }
-export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
+/** The wall item with its profile and save, or null when it is not public. */
+export async function publicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
   const item = await ctx.db.get("wallItems", itemId);
   const profile = item ? await activeProfile(ctx, item.profileId) : null;
   const save = item ? await ctx.db.get("collections", item.saveId) : null;
@@ -59,9 +60,14 @@ export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems"
     || save.deletedAt !== undefined
     || !sameOwner(save.owner, { kind: "account", accountId: profile.accountId })
   ) {
-    throw new ConvexError({ code: "not_found" });
+    return null;
   }
   return { item, profile, save };
+}
+export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
+  const access = await publicWallItem(ctx, itemId);
+  if (!access) throw new ConvexError({ code: "not_found" });
+  return access;
 }
 /** The post as stored, before any access check. */
 export function findPublication(ctx: ReadCtx, postId: string) {

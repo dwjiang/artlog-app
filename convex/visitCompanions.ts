@@ -1,6 +1,5 @@
 import { v } from "convex/values";
 
-import { isUuid } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
@@ -28,7 +27,6 @@ export const leave = mutation({
   returns: v.null(),
   handler: async (ctx, { postId }) => {
     const { profile } = await requireProfile(ctx);
-    if (!isUuid(postId)) return null;
     const publication = await findPublication(ctx, postId);
     if (!publication?.companionSelections?.some((person) => person.profileId === profile._id)) return null;
     await ctx.db.patch("sharedVisits", publication._id, {

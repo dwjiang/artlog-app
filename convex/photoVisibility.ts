@@ -4,7 +4,7 @@ import { LIMITS } from "../shared/journal/limits";
 import { query } from "./_generated/server";
 import { liveAlbumPhotos } from "./lib/albumMedia";
 import { findOwnedSave, requireJournalOwner, requireMembership } from "./lib/ownership";
-import { readablePublication, requirePublicWallItem } from "./lib/publicationAccess";
+import { publicWallItem, readablePublication } from "./lib/publicationAccess";
 
 export const forArtwork = query({
   args: { scope: v.string(), savedLocalId: v.string() },
@@ -29,15 +29,7 @@ export const forArtwork = query({
       .take(LIMITS.wallItems + 1);
     for (const item of placements) {
       const count = item.photoLocalId && counts.get(item.photoLocalId);
-      if (!count) continue;
-      try {
-        await requirePublicWallItem(ctx, item._id);
-        count.wallPlacements++;
-      } catch (error) {
-        if (!(error instanceof ConvexError) || error.data.code !== "not_found") {
-          throw error;
-        }
-      }
+      if (count && (await publicWallItem(ctx, item._id))) count.wallPlacements++;
     }
     const selections = await ctx.db
       .query("sharedVisitItems")

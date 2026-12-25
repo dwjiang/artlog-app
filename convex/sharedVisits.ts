@@ -1,7 +1,7 @@
 import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 
 import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
-import { isUuid, LIMITS, utf8Bytes } from "../shared/journal/limits";
+import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import {
   artworkDetail,
   isListedPublication,
@@ -222,7 +222,6 @@ export const get = query({
   returns: publicationView,
   handler: async (ctx, input) => {
     const profile = await optionalProfile(ctx);
-    if (!isUuid(input.postId)) throw new ConvexError({ code: "not_found" });
     const { publication, profile: author, visit } = await requireSharedVisit(ctx, input.postId, profile?._id);
     const items = await publicationItems(ctx, publication._id);
     return {

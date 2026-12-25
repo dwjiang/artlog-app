@@ -22,11 +22,6 @@ const args = {
   photoId: v.optional(v.string()),
 };
 
-async function requireCollection(ctx: QueryCtx | MutationCtx, scope: string, localId: string) {
-  const { owner } = await requireJournalOwner(ctx, scope);
-  return requireOwnedSave(ctx, owner, localId);
-}
-
 // A save carries only its crop; every full-frame photo is an album row addressed by photoId.
 async function target(
   ctx: QueryCtx | MutationCtx,
@@ -35,7 +30,8 @@ async function target(
   kind: CollectionPhotoKind,
   photoId?: string,
 ) {
-  const save = await requireCollection(ctx, scope, localId);
+  const { owner } = await requireJournalOwner(ctx, scope);
+  const save = await requireOwnedSave(ctx, owner, localId);
   if (kind === "crop") {
     if (photoId) await ownedAlbumPhoto(ctx, save, photoId);
     return { save, photo: undefined };

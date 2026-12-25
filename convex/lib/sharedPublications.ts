@@ -93,7 +93,6 @@ export function publicationForVisit(ctx: QueryCtx, profileId: Id<"profiles">, vi
     .unique();
 }
 export async function ownedVisit(ctx: QueryCtx, owner: JournalOwner, localId: string) {
-  if (!isUuid(localId)) throw new ConvexError({ code: "not_found" });
   const visit = await findOwnedVisit(ctx, owner, localId);
   if (!visit || visit.deletedAt !== undefined) throw new ConvexError({ code: "not_found" });
   return visit;

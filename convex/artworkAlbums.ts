@@ -138,11 +138,7 @@ export const sync = mutation({
       if (existing && existing.deletedAt === deletedAt) {
         continue;
       }
-      if (
-        deletedAt === undefined
-        && (!existing || existing.deletedAt !== undefined)
-        && (await liveEncounters(ctx, save._id)).length >= 100
-      ) {
+      if (deletedAt === undefined && (await liveEncounters(ctx, save._id)).length >= 100) {
         // Named as the phone sent it: a full merge survivor is not the save its row is filed under.
         refused.encounters.push({ savedLocalId: input.savedLocalId, visitLocalId: input.visitLocalId });
         continue;
@@ -246,41 +242,37 @@ export const merge = mutation({
     const targetEncounters = await liveEncounters(ctx, target._id);
     if (source.deletedAt === undefined) {
       if (
-        targetPhotos.length + sourcePhotos.filter((photo) => photo.deletedAt === undefined).length > 100
+        targetPhotos.length + sourcePhotos.length > 100
         || new Set([...sourceEncounters, ...targetEncounters].map((row) => row.visitId)).size > 100
       ) {
         throw new ConvexError({ code: "album_full" });
       }
       for (const photo of sourcePhotos) {
-        if (photo.deletedAt === undefined) {
-          await invalidateAlbumPhoto(ctx, photo);
-          await ctx.db.patch("artworkPhotos", photo._id, {
-            saveId: target._id,
-            savedLocalId: target.localId,
-            updatedAt: Date.now(),
-            changeVersion: await nextChangeVersion(ctx, owner),
-          });
-        }
+        await invalidateAlbumPhoto(ctx, photo);
+        await ctx.db.patch("artworkPhotos", photo._id, {
+          saveId: target._id,
+          savedLocalId: target.localId,
+          updatedAt: Date.now(),
+          changeVersion: await nextChangeVersion(ctx, owner),
+        });
       }
       for (const row of sourceEncounters) {
-        if (row.deletedAt === undefined) {
-          const prior = await ctx.db
-            .query("artworkEncounters")
-            .withIndex("by_save_visit", (q) => q.eq("saveId", target._id).eq("visitId", row.visitId))
-            .unique();
-          const fields = {
-            owner,
-            saveId: target._id,
-            savedLocalId: target.localId,
-            visitId: row.visitId,
-            visitLocalId: row.visitLocalId,
-            deletedAt: undefined,
-            updatedAt: Date.now(),
-            changeVersion: await nextChangeVersion(ctx, owner),
-          };
-          if (prior) await ctx.db.patch("artworkEncounters", prior._id, fields);
-          else await ctx.db.insert("artworkEncounters", fields);
-        }
+        const prior = await ctx.db
+          .query("artworkEncounters")
+          .withIndex("by_save_visit", (q) => q.eq("saveId", target._id).eq("visitId", row.visitId))
+          .unique();
+        const fields = {
+          owner,
+          saveId: target._id,
+          savedLocalId: target.localId,
+          visitId: row.visitId,
+          visitLocalId: row.visitLocalId,
+          deletedAt: undefined,
+          updatedAt: Date.now(),
+          changeVersion: await nextChangeVersion(ctx, owner),
+        };
+        if (prior) await ctx.db.patch("artworkEncounters", prior._id, fields);
+        else await ctx.db.insert("artworkEncounters", fields);
       }
       await ctx.db.patch("collections", target._id, {
         updatedAt: Date.now(),
@@ -292,7 +284,7 @@ export const merge = mutation({
     }
     return {
       saves: [(await ctx.db.get("collections", source._id))!, (await ctx.db.get("collections", target._id))!],
-      photos: [...(await liveAlbumPhotos(ctx, target._id)), ...(await liveAlbumPhotos(ctx, source._id))],
+      photos: await liveAlbumPhotos(ctx, target._id),
       encounters: [
         ...(await liveEncounters(ctx, target._id)),
         ...(await Promise.all(sourceEncounters.map((row) => ctx.db.get("artworkEncounters", row._id)))).filter(

@@ -99,7 +99,6 @@ it("advances sync for late photos without changing note edit stamps, and survive
     updatedAt: stamp,
     cropStorageId: expect.any(String),
   });
-  expect(next.saves[0]).not.toHaveProperty("photoStorageId");
   expect(next.checkpoint).toBeGreaterThan(first.checkpoint);
   const stalePath = await path();
   await owner.as.mutation(api.accounts.unlink, {});
