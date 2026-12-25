@@ -105,6 +105,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     if (visit.endedAt !== null) markVisitSeen(visit.localId, visit.owner);
   }, [visit.localId, visit.owner, visit.endedAt]);
   const [search, setSearch] = useState("");
+  const searchable = visit.works.length > 8;
+  // Without its field a search could no longer be seen or cleared, so it ends with the field.
+  if (!searchable && search) setSearch("");
   const { end, discard, move, visit: open } = useVenue();
   // The open visit saves only by ending it, whether opened from the visit band or reviewed for ending, and a
   // visibility change waits for that save.
@@ -474,7 +477,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                 </Text>
                 {count > 0 && <GalleryButton label="Link artwork" icon="plus" onPress={linkArtwork} />}
               </View>
-              {count > 8 && <VisitGallerySearch value={search} onChangeText={setSearch} />}
+              {searchable && <VisitGallerySearch value={search} onChangeText={setSearch} />}
               <View onLayout={(event) => setGalleryWidth(event.nativeEvent.layout.width)} style={detail.grid}>
                 {filtered.map((work) => {
                   const album = photos.data.filter(

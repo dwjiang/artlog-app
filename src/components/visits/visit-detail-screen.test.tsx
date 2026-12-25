@@ -415,6 +415,25 @@ it("shows all ten artworks and restores them after searching by artist and title
   expect(screen.getAllByRole("link")).toHaveLength(10);
 });
 
+it("shows every artwork again once unlinking leaves too few for the search field", async () => {
+  addNineArtworks();
+  const { works } = mockVisit;
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  await changeInJournal({ works: works.slice(1, 9) });
+  expect(screen.getByText("8 artworks")).toBeOnTheScreen();
+  expect(screen.queryByLabelText("Search visit artworks")).toBeNull();
+  expect(screen.queryByText("No artworks found.")).toBeNull();
+  expect(screen.getAllByRole("link")).toHaveLength(8);
+  await changeInJournal({ works: works.slice(1) });
+  expect(screen.getByLabelText("Search visit artworks")).toHaveProp("value", "");
+  expect(screen.getAllByRole("link")).toHaveLength(9);
+});
+
 it("offers one Link artwork entry: the section header, or the empty state without artworks", async () => {
   const navigation = await renderRouter(
     {
