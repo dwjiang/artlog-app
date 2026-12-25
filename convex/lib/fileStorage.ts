@@ -51,13 +51,13 @@ export async function revokeFileDownload(ctx: MutationCtx, id: Id<"files">) {
   if (file?.publicDownload) await ctx.db.patch("files", id, { publicDownload: false });
 }
 
-// Convex builds a scheduler per transaction. One sweep finds every file the transaction released.
+// Convex builds a scheduler per transaction. One start covers every file the transaction released.
 const sweepScheduled = new WeakSet<MutationCtx["scheduler"]>();
 
 export async function scheduleFileSweep(ctx: Pick<MutationCtx, "scheduler">): Promise<void> {
   if (sweepScheduled.has(ctx.scheduler)) return;
   sweepScheduled.add(ctx.scheduler);
-  await ctx.scheduler.runAfter(0, internal.files.sweep, {});
+  await ctx.scheduler.runAfter(0, internal.files.expire, {});
 }
 
 export async function queueFileDeletion(ctx: MutationCtx, id: Id<"files">) {

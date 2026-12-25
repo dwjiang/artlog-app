@@ -520,7 +520,13 @@ it("purges the deleted account’s journal, photos and sync state without extra 
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   expect(new Set(jobs.map((job) => job.name))).toEqual(
-    new Set(["accounts:purgeJournal", "accounts:purgeRetiredDevice", "accounts:advancePurge", "files:sweep"]),
+    new Set([
+      "accounts:purgeJournal",
+      "accounts:purgeRetiredDevice",
+      "accounts:advancePurge",
+      "files:expire",
+      "files:sweep",
+    ]),
   );
   expect(
     await t.run((ctx) =>

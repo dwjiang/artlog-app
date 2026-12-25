@@ -99,6 +99,9 @@ export default defineSchema({
     expiresAt: v.optional(v.number()),
     deleteAttempts: v.number(),
   }).index("by_expiresAt", ["expiresAt"]),
+  // At most one row: the file sweep's lease while a run is scheduled or under way. Only the sweep's own jobs read or
+  // write it, so nothing a person saves or deletes can conflict with a running sweep.
+  fileSweepWorker: defineTable({ lease: v.string(), leasedUntil: v.number() }),
 
   // Durable bot receipts: immutable requests survive edits, companion revocation and lost responses.
   demoActivityReceipts: defineTable({

@@ -5,19 +5,22 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { httpAction, internalAction, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { fileStorage, findFile, queueFileDeletion, reserveFile, scheduleFileSweep } from "./lib/fileStorage";
+import { fileStorage, findFile, queueFileDeletion, reserveFile } from "./lib/fileStorage";
 import { narrationCurrent, narrationEntry, narrationFiles } from "./lib/narrationCache";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { activeProfile } from "./lib/ownership";
 import { r2, UPLOAD_LIFETIME_SECONDS } from "./lib/r2";
 import { eligibleContribution } from "./lib/recognitionEligibility";
 import { isVenueOptedOut } from "./lib/venueOptOut";
+import { takeWorkerLease } from "./lib/workerLease";
 import schema from "./schema";
 
 // Verifying an import sends storage as many requests at once.
 export const SWEEP_BATCH = 32;
-// Longer than an action's maximum lifetime: a sweep that died cannot race the one that takes its files over.
-const SWEEP_CLAIM_MS = 60 * 60 * 1000;
+// A batch ends within the storage timeout, long before this. Should two sweeps ever overlap, they only repeat deletions.
+export const SWEEP_LEASE_MS = 2 * 60_000;
+// Far longer than a claim takes to commit.
+const SWEEP_LOOKAHEAD_MS = 10_000;
 
 export const reserve = internalMutation({
   args: { contentType: v.string(), size: v.number() },
@@ -54,43 +57,66 @@ export const discard = internalMutation({
   },
 });
 
+/** Starts the file sweep unless one is running. Every change that releases files schedules this, and so does a cron. */
 export const expire = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    await scheduleFileSweep(ctx);
+    const lease = await takeWorkerLease(ctx, "fileSweepWorker", SWEEP_LEASE_MS);
+    if (lease) await ctx.scheduler.runAfter(0, internal.files.sweep, { lease });
     return null;
   },
 });
 
-// A sweep deletes one batch at once and starts the next one when it is done, so the files that one change releases
-// hold a single scheduler slot. Each further change that comes while files are waiting starts a sweep of its own.
+/** Deletes one batch of files at once, then runs again until none are left. */
 export const sweep = internalAction({
-  args: {},
+  args: { lease: v.string() },
   returns: v.null(),
-  handler: (ctx) =>
+  handler: (ctx, { lease }) =>
     withErrorReporting("files.sweep", async () => {
-      const { ids, more } = await ctx.runMutation(internal.files.claimDeletions, {});
+      const ids = await ctx.runMutation(internal.files.claimDeletions, { lease }).catch(async (error: unknown) => {
+        // This run is over, yet changes leave their files to it for as long as its lease lasts.
+        await ctx.scheduler.runAfter(SWEEP_LEASE_MS, internal.files.expire, {});
+        throw error;
+      });
+      if (ids === null) return null;
       try {
         if (ids.length > 0) await removeFiles(ctx, ids);
       } finally {
-        if (more) await ctx.scheduler.runAfter(0, internal.files.sweep, {});
+        await ctx.scheduler.runAfter(0, internal.files.sweep, { lease });
       }
       return null;
     }),
 });
 
-// `expiresAt` is when a sweep may act on an unreferenced file: the end of its lease, of its upload window, of a
-// retry's wait, or of the claim of a sweep that never finished.
+/**
+ * Hands the sweep holding `lease` the next files to delete, or null once it should stop. `expiresAt` is when a sweep may
+ * act on an unreferenced file: the end of its lease, of its upload window, of a retry's wait, or of a sweep that died.
+ */
 export const claimDeletions = internalMutation({
-  args: {},
-  returns: v.object({ ids: v.array(v.id("files")), more: v.boolean() }),
-  handler: async (ctx) => {
+  args: { lease: v.string() },
+  returns: v.union(v.null(), v.array(v.id("files"))),
+  handler: async (ctx, { lease }) => {
+    const worker = await ctx.db.query("fileSweepWorker").first();
+    if (worker?.lease !== lease) return null;
     const now = Date.now();
-    const due = await ctx.db
-      .query("files")
-      .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
-      .take(SWEEP_BATCH);
+    const leasedUntil = now + SWEEP_LEASE_MS;
+    const dueBy = (time: number) =>
+      ctx.db.query("files").withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", time));
+    const due = await dueBy(now).take(SWEEP_BATCH);
+    if (due.length === 0) {
+      // A start that found this sweep running left its files to it. Reading ahead makes their release conflict with this
+      // transaction, or shows them here, so the sweep never stops in front of them.
+      const next = await dueBy(now + SWEEP_LOOKAHEAD_MS).first();
+      if (next) {
+        await ctx.db.patch("fileSweepWorker", worker._id, { leasedUntil });
+        await ctx.scheduler.runAt(next.expiresAt!, internal.files.sweep, { lease });
+      } else {
+        await ctx.db.delete("fileSweepWorker", worker._id);
+      }
+      return null;
+    }
+    await ctx.db.patch("fileSweepWorker", worker._id, { leasedUntil });
     const ids = [];
     for (const file of due) {
       if (file.refCount > 0) {
@@ -104,12 +130,12 @@ export const claimDeletions = internalMutation({
       await ctx.db.patch("files", file._id, {
         state: "deleting",
         publicDownload: false,
-        expiresAt: now + (delay || SWEEP_CLAIM_MS),
+        expiresAt: delay > 0 ? now + delay : leasedUntil,
       });
-      if (delay > 0) await ctx.scheduler.runAfter(delay, internal.files.sweep, {});
+      if (delay > 0) await ctx.scheduler.runAfter(delay, internal.files.expire, {});
       else ids.push(file._id);
     }
-    return { ids, more: due.length === SWEEP_BATCH };
+    return ids;
   },
 });
 
@@ -146,7 +172,7 @@ async function settle(ctx: MutationCtx, deleted: Id<"files">[], failed: Id<"file
     await ctx.db.patch("files", id, { deleteAttempts, expiresAt: Date.now() + delay });
     delays.add(delay);
   }
-  for (const delay of delays) await ctx.scheduler.runAfter(delay, internal.files.sweep, {});
+  for (const delay of delays) await ctx.scheduler.runAfter(delay, internal.files.expire, {});
 }
 
 export const settleDeletions = internalMutation({
