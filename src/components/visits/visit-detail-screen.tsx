@@ -1,4 +1,5 @@
 import { setStringAsync } from "expo-clipboard";
+import { useNetworkState } from "expo-network";
 import { router, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -22,6 +23,7 @@ import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { useAnnouncement } from "@/lib/ui/announce";
 import { gridColumns } from "@/lib/ui/grid-columns";
@@ -163,10 +165,12 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   );
   const signedIn = visit.owner.startsWith("account:");
   const { controller, token } = sharing;
+  const offline = isOffline(useNetworkState());
+  // Waiting for a connection also repeats a check that failed offline once the phone reconnects.
   useFocusEffect(
     useCallback(() => {
-      if (signedIn && token && generation) void controller.load();
-    }, [controller, signedIn, token, generation]),
+      if (signedIn && token && generation && !offline) void controller.load();
+    }, [controller, signedIn, token, generation, offline]),
   );
   const [changingVisibility, setChangingVisibility] = useState(false);
   const [visibilityError, setVisibilityError] = useState<{

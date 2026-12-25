@@ -117,6 +117,25 @@ jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
   showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
 }));
+let mockNetwork: { isConnected?: boolean } = {};
+const mockNetworkListeners = new Set<() => void>();
+jest.mock("expo-network", () => {
+  const { useSyncExternalStore } = jest.requireActual("react");
+  const subscribe = (listener: () => void) => {
+    mockNetworkListeners.add(listener);
+    return () => mockNetworkListeners.delete(listener);
+  };
+  return {
+    ...jest.requireActual("expo-network"),
+    useNetworkState: () => useSyncExternalStore(subscribe, () => mockNetwork),
+  };
+});
+const changeNetwork = (isConnected: boolean) =>
+  act(() => {
+    mockNetwork = { isConnected };
+    for (const listener of mockNetworkListeners) listener();
+  });
+let mockToken: string | null = null;
 const mockLoad = jest.fn();
 const mockFlush = jest.fn();
 jest.mock("@/lib/account/collection-sync", () => ({
@@ -154,7 +173,7 @@ const changeInJournal = (change: Partial<VisitSummary>) =>
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () => ({
     controller: { load: mockLoad, getSnapshot: () => ({ acknowledged: mockPublication }) },
-    token: null,
+    token: mockToken,
     acknowledged: mockPublication,
     busy: mockSharingBusy,
     error: mockSharingError,
@@ -194,6 +213,8 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 beforeEach(() => {
+  mockNetwork = {};
+  mockToken = null;
   mockSharingBusy = false;
   mockSharingError = undefined;
   mockProfileRequired = false;
@@ -604,6 +625,20 @@ it("offers a retry when a public visit’s shared version could not be checked",
   expect(speak).toHaveBeenCalledWith("Couldn’t check the shared version.", { priority: "low" });
   expect(screen.queryByText(/Your draft is kept/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  expect(mockLoad).toHaveBeenCalledTimes(1);
+});
+
+it("checks the shared version again once the phone is back online", async () => {
+  mockVisit.owner = "account:test-account";
+  switchOwner(mockVisit.owner, "test-scope");
+  mockToken = "token";
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await changeNetwork(false);
+  mockLoad.mockClear();
+  await changeNetwork(true);
   expect(mockLoad).toHaveBeenCalledTimes(1);
 });
 
