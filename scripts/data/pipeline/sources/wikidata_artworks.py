@@ -275,6 +275,7 @@ def fetch_artworks(
                     name,
                 )
                 return
+            from ..normalize import year
             from ..wikidata import _values
 
             try:
@@ -296,13 +297,9 @@ def fetch_artworks(
             by_item = defaultdict(list)
             for row in deaths:
                 if "death" in row:
-                    year = (
-                        int(row["death"]["value"].split("-", 1)[0])
-                        if not row["death"]["value"].startswith("-")
-                        else None
-                    )
-                    if year is not None:
-                        by_item[row["item"]["value"].rsplit("/", 1)[-1]].append(year)
+                    death = year(row["death"]["value"])
+                    if death is not None and death >= 0:
+                        by_item[row["item"]["value"].rsplit("/", 1)[-1]].append(death)
             for qid in pending:
                 years = by_item[qid]
                 decades[str(max(years) // 10 * 10) if years else "unknown"].append(qid)
