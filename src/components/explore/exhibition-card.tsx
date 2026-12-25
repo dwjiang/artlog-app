@@ -1,7 +1,7 @@
 import { StyleSheet, View } from "react-native";
 
 import { MotionPressable } from "@/components/motion-pressable";
-import { ThemedText as Text } from "@/components/themed-text";
+import { ThemedText as Text, useTextScale } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { exhibitionStatus, friendNames } from "@/lib/explore/exhibition-timing";
 import type { Exhibition, ExploreMuseum } from "@/lib/explore/types";
@@ -10,21 +10,27 @@ import { CardBookmark, cardText, CardTitle } from "./card-bookmark";
 import { ExhibitionStatusLine } from "./exhibition-status";
 import { ExploreImage } from "./explore-image";
 import { openExhibition } from "./explore-routes";
-import { FriendStack } from "./friend-stack";
+import { FRIEND_NAMES_LINE, FriendStack } from "./friend-stack";
 import { WantToSeeButton } from "./want-to-see-button";
 
 export const EXHIBITION_CARD_WIDTH = 216;
 
-/** A show in a sideways row: its artwork, title, museum, timing and the friends who want to see it. */
+/**
+ * A show in a sideways row: its artwork, title, museum, timing and the friends who want to see it. The row is as tall as
+ * its tallest drawn card, so when any of its shows has friends, `friendsRoom` keeps their room on every card.
+ */
 export function ExhibitionCard({
   exhibition,
   museum,
   today,
+  friendsRoom,
 }: {
   exhibition: Exhibition;
   museum: ExploreMuseum | undefined;
   today: string;
+  friendsRoom: boolean;
 }) {
+  const scale = useTextScale();
   const status = exhibitionStatus(exhibition, today);
   const friends = exhibition.friends.length > 0 ? `, ${friendNames(exhibition.friends)} want to see it` : "";
   return (
@@ -50,8 +56,8 @@ export function ExhibitionCard({
           )}
           <ExhibitionStatusLine status={status} />
         </View>
-        {exhibition.friends.length > 0 && (
-          <View style={styles.friends}>
+        {friendsRoom && (
+          <View style={[styles.friends, { minHeight: 2 * FRIEND_NAMES_LINE * scale }]}>
             <FriendStack friends={exhibition.friends} size={20} avatars={2} />
           </View>
         )}

@@ -21,7 +21,7 @@ let db: SQLiteDatabase;
 beforeEach(() => {
   sql = new Database(":memory:");
   sql.exec(
-    "CREATE TABLE venues (id TEXT, name TEXT, city TEXT, country TEXT, region TEXT, excludedFromDiscovery INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE venues (id TEXT PRIMARY KEY, name TEXT, city TEXT, country TEXT, region TEXT, excludedFromDiscovery INTEGER NOT NULL DEFAULT 0)",
   );
   const insert = sql.prepare("INSERT INTO venues (id, name, city, country, region) VALUES (?, ?, ?, ?, 'new-york')");
   insert.run("orsay", "Musée d’Orsay", "Paris", "FR");
@@ -63,6 +63,25 @@ it("hides excluded venues even when a search index predates their withdrawal", a
   expect(await searchVenues("musee", db)).toEqual([]);
 });
 
+function rename(id: string, name: string) {
+  sql.prepare("INSERT OR REPLACE INTO venues (id, name, region) VALUES (?, ?, 'new-york')").run(id, name);
+  venueMetadataChanged();
+}
+
+it("ranks museums by the names they have now, not by names they had earlier in the session", async () => {
+  rename("alpha", "Alpha Alpha Beta");
+  rename("beta", "Alpha Beta Beta");
+  rename("only-beta", "Beta");
+  const ranked = async () => (await searchVenues("alpha beta", db)).map((row) => row.id);
+  // The rarer word counts for more.
+  expect(await ranked()).toEqual(["alpha", "beta"]);
+  for (const name of ["Alpha One", "Alpha Two", "Alpha Three", "Gamma"]) {
+    rename("other-1", name);
+    await ranked();
+  }
+  expect(await ranked()).toEqual(["alpha", "beta"]);
+});
+
 // Like expo-sqlite: each call is a native round trip, and a read prepares its statement before stepping it.
 function nativeConnection(): SQLiteDatabase {
   const roundTrip = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -84,16 +103,36 @@ function nativeConnection(): SQLiteDatabase {
   } as unknown as SQLiteDatabase;
 }
 
-it("finishes a running search before a venue change rebuilds the index under it", async () => {
+it("indexes each museum once for searches that arrive together", async () => {
   const connection = nativeConnection();
-  expect((await searchVenues("musee", connection)).map((row) => row.id)).toEqual(["orsay"]);
-  const running = searchVenues("musee", connection);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  sql.prepare("UPDATE venues SET name = 'Musée d’Orsay Paris' WHERE id = 'orsay'").run();
-  venueMetadataChanged();
-  const next = searchVenues("orsay paris", connection);
-  expect((await running).map((row) => row.id)).toEqual(["orsay"]);
-  expect((await next).map((row) => row.id)).toEqual(["orsay"]);
+  const together = async (...queries: string[]) => {
+    const found = await Promise.all(queries.map((query) => searchVenues(query, connection)));
+    return found.map((rows) => rows.map((row) => row.id));
+  };
+  expect(await together("musee", "met")).toEqual([["orsay"], ["met"]]);
+  rename("literal", "Harbor Museum");
+  expect(await together("harbor", "musee", "100")).toEqual([["literal"], ["orsay"], []]);
+});
+
+it("finds a museum that changes at any moment of an index update", async () => {
+  const connection = nativeConnection();
+  for (let turns = 0; turns < 10; turns++) {
+    rename("met", `Met ${turns}`);
+    const running = searchVenues("musee", connection);
+    for (let i = 0; i < turns; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    rename("literal", `Harbor${turns}`);
+    expect((await running).map((row) => row.id)).toEqual(["orsay"]);
+    expect((await searchVenues(`harbor${turns}`, connection)).map((row) => row.id)).toEqual(["literal"]);
+  }
+});
+
+it("indexes only the museum that changed, not every museum again", async () => {
+  const writes = jest.spyOn(db, "runAsync");
+  await searchVenues("harbor", db);
+  rename("literal", "Harbor Museum");
+  expect((await searchVenues("harbor", db)).map((row) => row.id)).toEqual(["literal"]);
+  const indexed = await Promise.all(writes.mock.results.map((write) => write.value));
+  expect(indexed.map(({ changes }) => changes)).toEqual([43, 1]);
 });
 
 it("builds the index again for a search that was waiting on a build that failed", async () => {
@@ -103,4 +142,13 @@ it("builds the index again for a search that was waiting on a build that failed"
   const waiting = searchVenues("musee", db);
   await expect(failed).rejects.toThrow("disk I/O error");
   expect((await waiting).map((row) => row.id)).toEqual(["orsay"]);
+
+  const run = db.runAsync;
+  jest.spyOn(db, "runAsync").mockImplementationOnce(async (query: string, ...args: unknown[]) => {
+    await run(query, ...(args as never[]));
+    throw new Error("disk I/O error");
+  });
+  rename("literal", "Harbor Museum");
+  await expect(searchVenues("harbor", db)).rejects.toThrow("disk I/O error");
+  expect((await searchVenues("harbor", db)).map((row) => row.id)).toEqual(["literal"]);
 });

@@ -29,7 +29,7 @@ export function filterWorks<T extends Searchable>(works: T[], query: string): T[
 
 export function linkedVisitSearchTerms(
   owner: string,
-  encounters: Pick<ArtworkEncounter, "owner" | "savedLocalId" | "visitLocalId" | "deletedAt">[],
+  encounters: readonly Pick<ArtworkEncounter, "owner" | "savedLocalId" | "visitLocalId" | "deletedAt">[],
   visits: (Pick<Visit, "owner" | "localId" | "venueName"> & {
     venueId: string;
   })[],

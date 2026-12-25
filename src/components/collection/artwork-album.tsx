@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useEffect, useState, type ComponentRef, type ReactNode, type Ref } from "react";
@@ -16,6 +15,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { knownImageSize, rememberImageSize } from "@/lib/ui/image-sizes";

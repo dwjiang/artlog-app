@@ -1,6 +1,5 @@
 import { useConvex } from "convex/react";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -8,8 +7,9 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { useListening } from "@/lib/audio/use-listening";
+import { useListeningTracks } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
 import { playLightHaptic } from "@/lib/ui/haptics";
@@ -21,12 +21,13 @@ import { ArtworkThumbnail } from "./artwork-thumbnail";
 const NARRATION_LOOKUP_TIMEOUT_MS = 15_000;
 type AddRequest = { status: "idle" } | { status: "pending"; localId: string } | { status: "error"; message: string };
 
-export function AddSavedWorks() {
+// The player around this list re-renders with every playback position, and a render here draws every saved work.
+export const AddSavedWorks = memo(function AddSavedWorks() {
   const owner = useLocalOwner();
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
   const works = data.filter((work) => work.owner === owner && !work.deletedAt);
   const client = useConvex();
-  const audio = useListening();
+  const audio = useListeningTracks();
   const [request, setRequest] = useState<AddRequest>({ status: "idle" });
   const pending = request.status === "pending" ? request.localId : undefined;
   const add = async (work: SavedWork) => {
@@ -126,4 +127,4 @@ export function AddSavedWorks() {
       })}
     </ScrollView>
   );
-}
+});

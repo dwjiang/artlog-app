@@ -4,7 +4,8 @@ import { Text } from "react-native";
 import { openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
 
 import { ListeningController, type AudioHandle, type Playback } from "./listening-controller";
-import { ListeningContext, useHasListeningTrack } from "./use-listening";
+import type { ListeningTrack } from "./narration";
+import { ListeningContext, useHasListeningTrack, useListeningTracks } from "./use-listening";
 
 let emit: (patch?: Partial<Playback>) => void = () => {};
 const player: AudioHandle = {
@@ -36,7 +37,16 @@ function Dock() {
   return <Text>{listening ? "Player docked" : "No player"}</Text>;
 }
 
-it("re-renders layout around the player when a track loads or clears, not on every position update", async () => {
+function WorkList() {
+  const { current, queue } = useListeningTracks();
+  renders();
+  return <Text>{`Current: ${current?.work.title ?? "none"}. Queued: ${queue.length}.`}</Text>;
+}
+const track = (artworkId: string, title: string): ListeningTrack => ({
+  work: { artworkId: artworkId as never, title, artist: "Artist", facts: researchFixture, opening: openingFixture },
+});
+
+it("re-renders what surrounds the player when a track loads, queues or clears, not on every position update", async () => {
   const controller = new ListeningController({
     render: async () => ({ uri: "file:///audio.mp3", sentences: [], renderId: "render-1" }),
     cancel: jest.fn(),
@@ -46,18 +56,11 @@ it("re-renders layout around the player when a track loads or clears, not on eve
   await render(
     <ListeningContext value={controller}>
       <Dock />
+      <WorkList />
     </ListeningContext>,
   );
   await act(async () => {
-    await controller.play({
-      work: {
-        artworkId: "a" as never,
-        title: "A",
-        artist: "Artist",
-        facts: researchFixture,
-        opening: openingFixture,
-      },
-    });
+    await controller.play(track("a", "A"));
   });
   expect(screen.getByText("Player docked")).toBeOnTheScreen();
   const settled = renders.mock.calls.length;
@@ -70,7 +73,12 @@ it("re-renders layout around the player when a track loads or clears, not on eve
   expect(controller.snapshot().position).toBe(2);
   expect(renders).toHaveBeenCalledTimes(settled);
   await act(async () => {
+    controller.enqueue(track("b", "B"));
+  });
+  expect(screen.getByText("Current: A. Queued: 1.")).toBeOnTheScreen();
+  await act(async () => {
     controller.stop();
   });
   expect(screen.getByText("No player")).toBeOnTheScreen();
+  expect(screen.getByText("Current: none. Queued: 0.")).toBeOnTheScreen();
 });
