@@ -40,9 +40,7 @@ it("survives React effect replay, preserves drafts on token refresh, and clears 
   const view = await renderHook(useWallRepository, {
     wrapper: ({ children }) => <StrictMode>{children}</StrictMode>,
   });
-  await act(async () => {
-    await view.result.current.repository.refresh();
-  });
+  await act(() => view.result.current.repository.refresh());
   await act(() => {
     view.result.current.repository.setLayoutDraft({
       color: "#123456",
@@ -52,9 +50,7 @@ it("survives React effect replay, preserves drafts on token refresh, and clears 
   mockToken = "token-refreshed";
   await view.rerender({});
   expect(view.result.current.layoutDraft?.color).toBe("#123456");
-  await act(async () => {
-    await view.result.current.repository.refresh();
-  });
+  await act(() => view.result.current.repository.refresh());
   expect(mockGetMine.mock.calls.at(-1)?.[0].token).toBe("token-refreshed");
   await act(() => {
     switchOwner("account:b", "account:b:1");
@@ -82,9 +78,7 @@ it("hangs a piece's crop when its photo can never reach the server", async () =>
   mockGetMine.mockResolvedValue(wall);
   mockSetLayout.mockResolvedValue({ ...wall, revision: 2 });
   const view = await renderHook(useWallRepository);
-  await act(async () => {
-    await view.result.current.repository.refresh();
-  });
+  await act(() => view.result.current.repository.refresh());
   const layout = { x: 0, y: 0, width: 0.5, layer: 0, frame: "black" as const };
   await act(() => {
     view.result.current.repository.setLayoutDraft({
@@ -92,9 +86,7 @@ it("hangs a piece's crop when its photo can never reach the server", async () =>
       items: [{ placementId: "piece", saveLocalId: "work", photoLocalId: "file-gone", layout }],
     });
   });
-  await act(async () => {
-    await view.result.current.repository.publishLayout();
-  });
+  await act(() => view.result.current.repository.publishLayout());
   expect(mockSetLayout).toHaveBeenCalledWith(
     expect.objectContaining({
       items: [{ placementId: "piece", saveLocalId: "work", photoLocalId: undefined, layout }],

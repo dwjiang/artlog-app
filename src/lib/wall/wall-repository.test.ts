@@ -223,18 +223,6 @@ it.each([
   f.repository.dispose();
 });
 
-it("keeps layout drafts after a conflict", async () => {
-  const { repository, transport } = fixture();
-  await repository.refresh();
-  repository.setLayoutDraft(draft);
-  transport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
-  await expect(repository.publishLayout()).rejects.toMatchObject({
-    data: { code: "conflict" },
-  });
-  expect(repository.getSnapshot()).toMatchObject({ layoutDraft: draft });
-  repository.dispose();
-});
-
 it("keeps a conflicted draft editable and retryable when the latest wall cannot be read", async () => {
   const { repository, transport } = fixture();
   await repository.refresh();

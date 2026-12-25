@@ -1,5 +1,5 @@
 import { useAuthToken } from "@convex-dev/auth/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Image } from "react-native";
 
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
@@ -122,26 +122,8 @@ export function useCollectionWall(works: readonly SavedWork[]) {
     if (!layoutDraft) setError(undefined);
   }
 
-  // Memoized by hand: the hooks called below keep the React Compiler from doing it.
-  const draft = useMemo(
-    () =>
-      layoutDraft
-      ?? (acknowledged
-        ? {
-            color: acknowledged.color,
-            pattern: acknowledged.pattern,
-            items: acknowledged.items.map(({ placementId, photoLocalId, saveLocalId, layout }) => ({
-              placementId,
-              photoLocalId,
-              saveLocalId,
-              layout,
-            })),
-          }
-        : null),
-    [acknowledged, layoutDraft],
-  );
-
-  const frameOf = useArtworkFrames(owner, (state.layoutDraft ?? state.acknowledged)?.items);
+  const draft: WallDraft | null = layoutDraft ?? acknowledged;
+  const frameOf = useArtworkFrames(owner, draft?.items);
 
   const albumPhotos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
   useReportError(albumPhotos.error, "wall.photos.load");

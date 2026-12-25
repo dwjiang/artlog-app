@@ -1,13 +1,13 @@
-import { tagFailure } from "@/lib/failure-step";
+import { rethrowTagged } from "@/lib/failure-step";
 import { createListeners } from "@/lib/listeners";
 import { convexErrorCode } from "@/lib/network-error";
 
-import type { LayoutInput, OwnerWall, WallTransport } from "./wall-transport";
+import { copyWallDraft, type WallDraft } from "./wall-layout";
+import type { OwnerWall, WallTransport } from "./wall-transport";
 
-type LayoutDraft = Omit<LayoutInput, "scope" | "revision">;
 export type WallState<Wall> = {
   acknowledged: Wall | null;
-  layoutDraft: LayoutDraft | null;
+  layoutDraft: WallDraft | null;
   pending: boolean;
   /** Another screen's save of this wall is under way. */
   savingElsewhere?: boolean;
@@ -173,10 +173,7 @@ export function createWallRepository(deps: Dependencies) {
       // The stale wall stays acknowledged until the fresh one arrives, so a draft is never left without a wall to edit
       // or retry against; a retry after a failed refetch just conflicts and refetches again.
       if (convexErrorCode(error) === "conflict") {
-        const fresh = await deps.transport.getMine(current.context).catch((refreshError: unknown) => {
-          tagFailure(refreshError, { step: "conflict_refresh" });
-          throw refreshError;
-        });
+        const fresh = await deps.transport.getMine(current.context).catch(rethrowTagged({ step: "conflict_refresh" }));
         current.check();
         if (fresh.scope !== current.scope) {
           throw new Error("Wall account changed");
@@ -203,21 +200,10 @@ export function createWallRepository(deps: Dependencies) {
     getSnapshot: () => state,
     subscribe: listeners.subscribe,
     refresh,
-    setLayoutDraft: (draft: LayoutDraft) => {
+    setLayoutDraft: (draft: WallDraft) => {
       if (!state.acknowledged) throw new Error("Refresh your wall first");
       if (!state.layoutDraft) layoutRevision = state.acknowledged.revision;
-      update({
-        layoutDraft: {
-          color: draft.color,
-          pattern: draft.pattern,
-          items: draft.items.map((item) => ({
-            placementId: item.placementId,
-            saveLocalId: item.saveLocalId,
-            photoLocalId: item.photoLocalId,
-            layout: { ...item.layout },
-          })),
-        },
-      });
+      update({ layoutDraft: copyWallDraft(draft) });
     },
     publishLayout,
     discardDrafts: () => update({ layoutDraft: null }),

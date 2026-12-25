@@ -2,20 +2,20 @@ import { framePatches, type FrameSource } from "./frame-patches";
 
 const source = { width: 512, height: 512, top: 80, right: 80, bottom: 80, left: 80 };
 
-it.each([
-  [38, 28, 3],
-  [166, 220, 10],
-  [350, 110, 14],
-  [70, 320, 4],
-])("covers only the frame border at %s × %s without covering the artwork", (width, height, inset) => {
-  const patches = framePatches(source, width, height, inset);
+/** The frame's patches, checked to fill its border exactly and leave the artwork opening clear. */
+function borderPatches(frame: FrameSource, width: number, height: number, inset: number) {
+  const patches = framePatches(frame, width, height, inset);
   const area = patches.reduce((sum, { dest }) => sum + dest.width * dest.height, 0);
   expect(area).toBeCloseTo(width * height - (width - inset * 2) * (height - inset * 2));
   for (const { src, dest } of patches) {
     expect(src.x).toBeGreaterThanOrEqual(0);
     expect(src.y).toBeGreaterThanOrEqual(0);
-    expect(src.x + src.width).toBeLessThanOrEqual(source.width + 0.001);
-    expect(src.y + src.height).toBeLessThanOrEqual(source.height + 0.001);
+    expect(src.width).toBeGreaterThan(0);
+    expect(src.height).toBeGreaterThan(0);
+    expect(src.x + src.width).toBeLessThanOrEqual(frame.width + 0.001);
+    expect(src.y + src.height).toBeLessThanOrEqual(frame.height + 0.001);
+    expect(dest.x).toBeGreaterThanOrEqual(0);
+    expect(dest.y).toBeGreaterThanOrEqual(0);
     expect(dest.width).toBeGreaterThan(0);
     expect(dest.height).toBeGreaterThan(0);
     expect(dest.x + dest.width).toBeLessThanOrEqual(width + 0.001);
@@ -27,6 +27,16 @@ it.each([
         || dest.y >= height - inset - 0.001,
     ).toBe(true);
   }
+  return patches;
+}
+
+it.each([
+  [38, 28, 3],
+  [166, 220, 10],
+  [350, 110, 14],
+  [70, 320, 4],
+])("covers only the frame border at %s × %s without covering the artwork", (width, height, inset) => {
+  expect(borderPatches(source, width, height, inset)).not.toHaveLength(0);
 });
 
 it("keeps ornament proportions as a frame becomes wider or taller", () => {
@@ -91,32 +101,13 @@ it.each([
   [38, 28, 5],
   [166, 49, 24],
 ])("keeps one centered crest per rail and a clear artwork opening at %s × %s", (width, height, inset) => {
-  const patches = framePatches(carved, width, height, inset);
-  expect(patches.reduce((area, { dest }) => area + dest.width * dest.height, 0)).toBeCloseTo(
-    width * height - (width - 2 * inset) * (height - 2 * inset),
-  );
+  const patches = borderPatches(carved, width, height, inset);
   const horizontal = patches.filter(({ src }) => src.x === 206 && src.width === 100);
   const vertical = patches.filter(({ src }) => src.y === 206 && src.height === 100);
   expect(horizontal).toHaveLength(2);
   expect(vertical).toHaveLength(2);
   for (const { dest } of horizontal) expect(dest.x + dest.width / 2).toBeCloseTo(width / 2);
   for (const { dest } of vertical) expect(dest.y + dest.height / 2).toBeCloseTo(height / 2);
-  for (const { src, dest } of patches) {
-    expect(src.width).toBeGreaterThan(0);
-    expect(src.height).toBeGreaterThan(0);
-    expect(dest.width).toBeGreaterThan(0);
-    expect(dest.height).toBeGreaterThan(0);
-    expect(dest.x).toBeGreaterThanOrEqual(0);
-    expect(dest.y).toBeGreaterThanOrEqual(0);
-    expect(dest.x + dest.width).toBeLessThanOrEqual(width + 0.001);
-    expect(dest.y + dest.height).toBeLessThanOrEqual(height + 0.001);
-    expect(
-      dest.x + dest.width <= inset + 0.001
-        || dest.y + dest.height <= inset + 0.001
-        || dest.x >= width - inset - 0.001
-        || dest.y >= height - inset - 0.001,
-    ).toBe(true);
-  }
 });
 
 it("preserves crest and corner-leaf proportions while stretching the plain spaces between them", () => {
