@@ -19,7 +19,7 @@ from .convex_writer import ConvexWriter
 from .model_version import REPO_ROOT
 from .regions import Region, load_regions, region_for
 from .sources.fetch import write_json
-from .wikidata import MAX_VENUES, IncompleteCountry, VenueRow, iter_museums, resolve_cities
+from .wikidata import MAX_VENUES, IncompleteCountry, VenueRow, country_museums, resolve_cities
 
 log = logging.getLogger(__name__)
 MAX_ASSET_BYTES = 10_000_000
@@ -44,7 +44,7 @@ def seed_countries(
     checkpoint: Checkpoint,
     *,
     user_agent: str,
-    fetch_venues: Callable = iter_museums,
+    fetch_venues: Callable = country_museums,
 ) -> int:
     # Shared Q-IDs use the first selected country, so another selection can overwrite them.
     selection = json.dumps(list(countries))
@@ -73,13 +73,8 @@ def seed_countries(
                 }
             )
             try:
-                venues = list(
-                    fetch_venues(
-                        {iso: qids},
-                        user_agent=user_agent,
-                        metro_admin_qids=metro_ids,
-                        known_qids=seen,
-                    )
+                venues = fetch_venues(
+                    iso, qids, user_agent=user_agent, metro_admin_qids=metro_ids, known_qids=seen
                 )
                 cities = resolve_cities([venue.qid for venue in venues], user_agent=user_agent)
             except (IncompleteCountry, httpx.HTTPError) as error:

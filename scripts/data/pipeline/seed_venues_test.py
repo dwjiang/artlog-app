@@ -52,7 +52,7 @@ def no_city_lookups(monkeypatch):
 
 
 def test_resume_does_not_repeat_completed_writes_or_downloads(tmp_path):
-    writer, fetch = Mock(), Mock(return_value=iter([VENUE]))
+    writer, fetch = Mock(), Mock(return_value=[VENUE])
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
     args = (writer, {"US": ["Q30"]}, load_regions(), checkpoint)
     assert seed_venues.seed_countries(*args, user_agent="test", fetch_venues=fetch) == 1
@@ -78,7 +78,7 @@ def test_resume_does_not_repeat_completed_writes_or_downloads(tmp_path):
 
 
 def test_failed_country_write_replays_cached_rows_without_marking_done(tmp_path):
-    writer, fetch = Mock(), Mock(return_value=iter([VENUE]))
+    writer, fetch = Mock(), Mock(return_value=[VENUE])
     writer.upsert.side_effect = [RuntimeError("network"), {}]
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
     args = (writer, {"US": ["Q30"]}, load_regions(), checkpoint)
@@ -154,8 +154,8 @@ def test_full_census_restores_country_assignment_after_partial_refresh(
     writer.query.side_effect = exporting_live(stored)
     monkeypatch.setattr(seed_venues, "ConvexWriter", lambda _settings: writer)
     fetch = Mock(
-        side_effect=lambda selected, **kwargs: (
-            [] if "unknown" in selected else [replace(VENUE, country_iso=next(iter(selected)))]
+        side_effect=lambda iso, qids, **kwargs: (
+            [] if iso == "unknown" else [replace(VENUE, country_iso=iso)]
         )
     )
     seed = seed_venues.seed_countries
@@ -286,7 +286,7 @@ def test_city_and_country_survive_export_without_filling_unknown_values(tmp_path
 def test_seeds_only_country_codes_the_server_accepts(tmp_path):
     kosovo, yugoslavia = replace(VENUE, qid="Q2", country_iso="XK"), replace(VENUE, qid="Q3", country_iso="YU")
     writer = Mock()
-    fetch = Mock(side_effect=lambda selection, **_: iter([kosovo] if "XK" in selection else [yugoslavia]))
+    fetch = Mock(side_effect=lambda iso, qids, **_: [kosovo] if iso == "XK" else [yugoslavia])
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
     seed_venues.seed_countries(writer, {"XK": ["Q1246"], "YU": ["Q36704"]}, load_regions(), checkpoint, user_agent="test", fetch_venues=fetch)
     rows = [row for call in writer.upsert.call_args_list for row in call.args[1]]
