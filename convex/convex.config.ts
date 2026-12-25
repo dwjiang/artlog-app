@@ -12,6 +12,7 @@ const app = defineApp({
     APP_ATTEST_ALLOW_DEV: optional,
     APP_ATTEST_APP_ID: optional,
     APP_ATTEST_REQUIRED: optional,
+    APP_FEATURES_OFF: optional,
     APPLE_BUNDLE_ID: optional,
     APPLE_KEY_ID: optional,
     APPLE_PRIVATE_KEY: optional,
