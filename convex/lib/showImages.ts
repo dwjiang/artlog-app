@@ -49,6 +49,9 @@ function httpsUrl(value: string, base?: string): URL | undefined {
   }
 }
 
+/** The host or HTTPS address without "www": a page's relative pictures differ only by it between a site's two hosts. */
+const withoutWww = (address: string) => address.replace(/^(https:\/\/)?www\./, "$1");
+
 /** The page's link-preview image as an absolute HTTPS URL. */
 export function previewImage(html: string, pageUrl: string): string | undefined {
   const meta = metaTags(html);
@@ -216,7 +219,18 @@ export async function findShowImages(
     if (!sharedPages.has(url.href)) sharedPages.set(url.href, readListing(url));
     return sharedPages.get(url.href)!;
   }
-  const homePage = await readShared(home);
+  let homePage = await readShared(home);
+  if (homePage === "unavailable") {
+    // The recorded address may load over HTTPS only with, or only without, "www". Any other host may have a home page
+    // of its own, which says nothing about the pictures the museum's site shares.
+    const bareHost = withoutWww(home.host);
+    const otherHost = bareHost === home.host ? `www.${bareHost}` : bareHost;
+    const otherHome = httpsUrl(`https://${otherHost}/`);
+    const otherPage = otherHome ? await readShared(otherHome) : "none";
+    // Until a home page is read, a picture the whole site shares would pass for a show's own.
+    if (typeof otherPage === "string") return museum.due.map(() => "unavailable");
+    homePage = otherPage;
+  }
   const homeImages: { image?: string; firstImage?: string } = typeof homePage === "string" ? {} : homePage;
 
   async function readShowLink(link: ShowLink | undefined, title: string): Promise<Page> {
@@ -252,15 +266,20 @@ export async function findShowImages(
     if (typeof page === "string") return page;
     const preview = previewImage(page.html, page.url);
     const imageUrl = preview ?? contentImage(page.html, page.url);
+    if (!imageUrl) return "none";
     // The first picture on the home page too is the site's header or logo rather than the show's.
-    const siteImages = [homeImages.image, listingImage, ...(preview ? [] : [homeImages.firstImage])];
-    if (!imageUrl || siteImages.includes(imageUrl) || /logo/i.test(new URL(imageUrl).pathname)) return "none";
+    const siteImages = [homeImages.image, listingImage, ...(preview ? [] : [homeImages.firstImage])].map(
+      (url) => url && withoutWww(url),
+    );
+    if (siteImages.includes(withoutWww(imageUrl)) || /logo/i.test(new URL(imageUrl).pathname)) return "none";
     return { imageUrl };
   }
 
   const uses = new Map<string, number>();
-  for (const imageUrl of museum.checked.flatMap((show) => show.imageUrl ?? [])) {
-    uses.set(imageUrl, (uses.get(imageUrl) ?? 0) + 1);
+  const usesOf = (imageUrl: string) => uses.get(withoutWww(imageUrl)) ?? 0;
+  const addUse = (imageUrl: string) => uses.set(withoutWww(imageUrl), usesOf(imageUrl) + 1);
+  for (const { imageUrl } of museum.checked) {
+    if (imageUrl) addUse(imageUrl);
   }
   // Finish each image before reading the next page so a slow museum makes progress within the budget.
   const previews: ShowImage[] = [];
@@ -271,9 +290,9 @@ export async function findShowImages(
     if (typeof preview === "string") {
       images.push(preview);
     } else {
-      uses.set(preview.imageUrl, (uses.get(preview.imageUrl) ?? 0) + 1);
+      addUse(preview.imageUrl);
       images.push(
-        uses.get(preview.imageUrl)! > 1
+        usesOf(preview.imageUrl) > 1
           ? "none"
           : Date.now() < deadline
             ? await loadsAsPicture(follow, preview.imageUrl)
@@ -283,6 +302,6 @@ export async function findShowImages(
   }
   // A later show can identify an earlier picture as shared even after that picture has been validated.
   return previews.map((preview, index) =>
-    typeof preview !== "string" && uses.get(preview.imageUrl)! > 1 ? "none" : images[index],
+    typeof preview !== "string" && usesOf(preview.imageUrl) > 1 ? "none" : images[index],
   );
 }
