@@ -8,7 +8,6 @@ import { internalMutation } from "./functions";
 import { inOrder } from "./lib/inOrder";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { deletePinecone, pineconeHost, PINECONE_NAMESPACE, upsertPinecone, verifyPinecone } from "./lib/pinecone";
-import { embedding } from "./lib/validators";
 import { readVector } from "./lib/vectorStore";
 import { queueVectorSync, searchRecordId } from "./lib/vectorSyncQueue";
 import schema from "./schema";
@@ -224,39 +223,6 @@ export const rebuild = internalMutation({
     for (const row of page.page) await queueVectorSync(ctx, row);
     return { queued: page.page.length, cursor: page.isDone ? null : page.continueCursor };
   },
-});
-
-export const page = internalQuery({
-  args: { cursor: v.union(v.string(), v.null()) },
-  returns: v.object({ rows: v.array(schema.doc("vectors")), cursor: v.union(v.string(), v.null()) }),
-  handler: async (ctx, { cursor }) => {
-    const page = await ctx.db.query("vectors").withIndex("by_creation_time").paginate({ cursor, numItems: BATCH_SIZE });
-    return { rows: page.page, cursor: page.isDone ? null : page.continueCursor };
-  },
-});
-
-export const exportPage = internalAction({
-  args: { cursor: v.union(v.string(), v.null()) },
-  returns: v.object({
-    records: v.array(v.object({ id: v.string(), values: embedding, metadata: v.object({ partition: v.string() }) })),
-    cursor: v.union(v.string(), v.null()),
-  }),
-  handler: (
-    ctx,
-    args,
-  ): Promise<{ records: { id: string; values: number[]; metadata: { partition: string } }[]; cursor: string | null }> =>
-    withErrorReporting("vectorSync.exportPage", async () => {
-      const page = await ctx.runQuery(internal.vectorSync.page, args);
-      const records = [];
-      for (const row of page.rows) {
-        records.push({
-          id: searchRecordId(row),
-          values: await readVector(ctx, row),
-          metadata: { partition: row.partition },
-        });
-      }
-      return { records, cursor: page.cursor };
-    }),
 });
 
 export const configuration = internalAction({

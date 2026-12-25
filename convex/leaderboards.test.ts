@@ -59,7 +59,7 @@ it("counts a catalog artwork once per person across entries, objects, and save p
     ["Ada", 1],
     ["Ben", 1],
   ]);
-  expect((await ada.as.query(api.collections.listMine, { scope: ada.scope })).page).toHaveLength(3);
+  expect(await t.run((ctx) => ctx.db.query("collections").collect())).toHaveLength(4);
 });
 
 it("keeps different catalog artworks and unidentified entries separate despite identical labels", async () => {
@@ -100,18 +100,12 @@ it("counts each artwork once across out-of-order saves and duplicate deletions",
   expect(await total()).toBe(1);
   await sync([older]);
   expect(await total()).toBe(1);
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: duplicate.localId,
-  });
+  await sync([{ ...duplicate, deletedAt: Date.now() }]);
   expect(await total()).toBe(1);
   await sync([{ ...older, deletedAt: Date.now() }]);
   expect(await total()).toBe(1);
   await sync([older]);
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: current.localId,
-  });
+  await sync([{ ...current, deletedAt: Date.now() }]);
   expect(await total()).toBe(0);
 });
 
@@ -176,7 +170,7 @@ it("counts lifetime saved artworks once across retries and edits", async () => {
   const user = await socialUser(t, "Ada");
   const current = artworkSave();
   const older = artworkSave(Date.UTC(2020, 0, 1));
-  const sync = (saves: ReturnType<typeof artworkSave>[]) =>
+  const sync = (saves: JournalSave[]) =>
     user.as.mutation(api.sync.syncJournal, {
       scope: user.scope,
       since: 0,
@@ -189,14 +183,9 @@ it("counts lifetime saved artworks once across retries and edits", async () => {
   const board = await user.as.query(api.leaderboards.list, artworkQuery);
   expect(board.rows[0].score).toBe(2);
   expect(JSON.stringify(board)).not.toMatch(/PRIVATE|snapshot|savedAt|note|localId/);
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: current.localId,
-  });
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: current.localId,
-  });
+  const removed = { ...current, deletedAt: Date.now() };
+  await sync([removed]);
+  await sync([removed]);
   await sync([current]);
   expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(1);
 });

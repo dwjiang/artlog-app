@@ -1,16 +1,14 @@
 import { ConvexError, v } from "convex/values";
 
-import { pageArgs, pagination, validateSave } from "../shared/journal/contracts";
+import { validateSave } from "../shared/journal/contracts";
 import { internal } from "./_generated/api";
-import { query } from "./_generated/server";
 import { feedbackChanged } from "./feedbackReplay";
 import { mutation } from "./functions";
-import { deleteSave, upsertJournalSave } from "./lib/journal";
+import { upsertJournalSave } from "./lib/journal";
 import { requireJournalOwner, findOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { eligibleObject } from "./lib/recognitionEligibility";
 import { snapshotFields } from "./lib/validators";
-import schema from "./schema";
 
 const suggestion = v.object({ title: v.string(), artist: v.string() });
 
@@ -126,39 +124,5 @@ export const saveToCollection = mutation({
       updatedBy,
       deletedAt: existing?.deletedAt,
     };
-  },
-});
-
-export const listMine = query({
-  args: { scope: v.string(), ...pageArgs },
-  returns: v.object({
-    page: v.array(schema.doc("collections")),
-    cursor: v.union(v.string(), v.null()),
-    isDone: v.boolean(),
-  }),
-  handler: async (ctx, args) => {
-    const { owner } = await requireJournalOwner(ctx, args.scope);
-    const result = await ctx.db
-      .query("collections")
-      .withIndex("by_owner_savedAt", (q) => q.eq("owner", owner).eq("deletedAt", undefined))
-      .order("desc")
-      .paginate(pagination(args));
-    return {
-      page: result.page,
-      cursor: result.isDone ? null : result.continueCursor,
-      isDone: result.isDone,
-    };
-  },
-});
-
-export const remove = mutation({
-  args: { scope: v.string(), localId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { scope, localId }) => {
-    const { device, owner } = await requireJournalOwner(ctx, scope);
-    const row = await findOwnedSave(ctx, owner, localId);
-    if (!row) throw new ConvexError({ code: "not_found" });
-    await deleteSave(ctx, owner, device._id, row);
-    return null;
   },
 });

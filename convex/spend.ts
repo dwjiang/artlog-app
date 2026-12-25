@@ -2,21 +2,9 @@ import { v } from "convex/values";
 
 import { internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { addSpend, assertUnderCap, dailyCap, reconcileSpend, recordSpend, spentToday } from "./lib/spend";
+import { addSpend, assertUnderCap, dailyCap, reconcileSpend, spentToday } from "./lib/spend";
 
 const spendKind = v.union(v.literal("tokenFactory"), v.literal("tavily"));
-
-export const record = internalMutation({
-  args: {
-    tokenFactoryCalls: v.optional(v.number()),
-    tavilyCredits: v.optional(v.number()),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await recordSpend(ctx, args);
-    return null;
-  },
-});
 
 // Callers check the cap through `assertCap` first; see `reserveSpend`.
 export const add = internalMutation({

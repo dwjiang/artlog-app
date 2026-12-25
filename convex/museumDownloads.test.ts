@@ -19,7 +19,7 @@ import {
   seedVector,
   testVector,
 } from "./lib/testFactories";
-import { packVector, replaceVector } from "./lib/vectorStore";
+import { packVector, replaceArchivedVector, vectorHash } from "./lib/vectorStore";
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
@@ -196,8 +196,8 @@ it("finishes a package when an imported vector is replaced after the page is sel
   const read = vi.spyOn(fileStorage, "get").mockImplementationOnce(async (ctx, id) => {
     await t.run(async (ctx) => {
       const row = (await ctx.db.get("vectors", work.vectorId))!;
-      const { _id, _creationTime: _time, contentHash: _hash, ...identity } = row;
-      await replaceVector(ctx, row, { ...identity, archiveId, vector: testVector(0.8) });
+      const { _id, _creationTime: _time, ...fields } = row;
+      await replaceArchivedVector(ctx, row, { ...fields, archiveId, contentHash: await vectorHash(testVector(0.8)) });
     });
     return get(ctx, id);
   });
