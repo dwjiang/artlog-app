@@ -99,9 +99,13 @@ export async function readablePublication(ctx: ReadCtx, publication: Doc<"shared
   }
   return { publication, profile, visit };
 }
-export async function requireSharedVisit(ctx: ReadCtx, postId: string, viewerId?: Id<"profiles">) {
+/** The post as this viewer may read it, or null when it is missing or hidden from them. */
+export async function findSharedVisit(ctx: ReadCtx, postId: string, viewerId?: Id<"profiles">) {
   const publication = await findPublication(ctx, postId);
-  const access = publication && (await readablePublication(ctx, publication, viewerId));
+  return publication && readablePublication(ctx, publication, viewerId);
+}
+export async function requireSharedVisit(ctx: ReadCtx, postId: string, viewerId?: Id<"profiles">) {
+  const access = await findSharedVisit(ctx, postId, viewerId);
   if (!access) throw new ConvexError({ code: "not_found" });
   return access;
 }

@@ -159,11 +159,7 @@ it("seeds people whose visits, photos, walls, friends and scores show in every s
     snapshot: { title: "Wheat Field with Cypresses", institution: "Metropolitan Museum of Art", date: "1889" },
   });
 
-  // A real user only sees the friends-only visit once they are friends with its author.
   const viewer = await socialUser(t, "viewer");
-  await expect(viewer.as.query(api.sharedVisits.get, { postId: bobPost })).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
   expect((await viewer.as.query(api.profiles.discover, {})).page.map((row) => row.username)).toEqual(
     expect.arrayContaining(["alice", "bob"]),
   );

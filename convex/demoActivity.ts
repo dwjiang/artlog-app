@@ -38,7 +38,7 @@ import { limitKey, type RateLimitName } from "./lib/rateLimits";
 import { sha256Hex } from "./lib/sha256";
 import { publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
 import { selectCompanions } from "./lib/visitCompanions";
-import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
+import { findVisitLike, insertVisitComment, insertVisitLike } from "./lib/visitReactions";
 import schema from "./schema";
 
 // The demo bot's API. artlog-bot's docs/artlog-integration.md owns the contract; these validators are its types.
@@ -533,11 +533,9 @@ export const like = internalMutation({
     const duplicate = await readReceipt(ctx, activity);
     if (duplicate) return duplicate;
     const { profile, publication } = await demoPost(ctx, activity.author, activity.postId);
-    const existing = await ctx.db
-      .query("visitLikes")
-      .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
-      .unique();
-    if (existing) return { status: "unchanged" as const, postId: publication.postId };
+    if (await findVisitLike(ctx, publication._id, profile._id)) {
+      return { status: "unchanged" as const, postId: publication.postId };
+    }
     await admitDemoActivity(ctx, "like", profile.accountId);
     await insertVisitLike(ctx, publication._id, profile._id);
     await storeReceipt(ctx, activity, { postId: publication.postId });

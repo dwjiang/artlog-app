@@ -15,9 +15,9 @@ import {
   readableBy,
 } from "./lib/demoAccounts";
 import { fileStorage } from "./lib/fileStorage";
-import { canonicalPair } from "./lib/friendships";
+import { canonicalPair, findRelationship } from "./lib/friendships";
 import { findProfile } from "./lib/ownership";
-import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
+import { findVisitLike, insertVisitComment, insertVisitLike } from "./lib/visitReactions";
 
 export const storeImages = internalAction({
   args: { images: v.array(v.bytes()) },
@@ -59,15 +59,10 @@ export const seedSocial = internalMutation({
     for (const edge of input.friendships) {
       const from = await demoProfile(ctx, edge.from);
       const to = await demoProfile(ctx, edge.to);
-      const [firstProfileId, secondProfileId] = canonicalPair(from._id, to._id);
-      if (
-        await ctx.db
-          .query("friendships")
-          .withIndex("by_pair", (q) => q.eq("firstProfileId", firstProfileId).eq("secondProfileId", secondProfileId))
-          .unique()
-      ) {
+      if (await findRelationship(ctx, from._id, to._id)) {
         throw new ConvexError({ code: "invalid_relationship", from: edge.from, to: edge.to });
       }
+      const [firstProfileId, secondProfileId] = canonicalPair(from._id, to._id);
       await ctx.db.insert("friendships", {
         firstProfileId,
         secondProfileId,
@@ -80,11 +75,7 @@ export const seedSocial = internalMutation({
     }
     for (const like of input.likes) {
       const { profile, publication } = await readableBy(ctx, like.username, like.postId);
-      const existing = await ctx.db
-        .query("visitLikes")
-        .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
-        .unique();
-      if (existing) continue;
+      if (await findVisitLike(ctx, publication._id, profile._id)) continue;
       await insertVisitLike(ctx, publication._id, profile._id);
     }
     for (const comment of input.comments) {

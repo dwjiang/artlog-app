@@ -4,7 +4,7 @@ import { validateAlbumPhoto } from "../../shared/collection/album";
 import { journalVisit } from "../../shared/journal/contracts";
 import { isUuid, normalizeSearch } from "../../shared/journal/limits";
 import { avatarId } from "../../shared/social/avatars";
-import { validateProfile, validateWallItems, wallLayout, wallPattern } from "../../shared/social/contracts";
+import { validateProfile } from "../../shared/social/contracts";
 import type { leaderboardVisibility } from "../../shared/social/leaderboard";
 import { randomWallStyle } from "../../shared/wall/defaults";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -13,11 +13,11 @@ import { queueFeedPhoto } from "./feedPhotos";
 import { upsertJournalSave, upsertJournalVisit } from "./journal";
 import { resolveMentions } from "./mentions";
 import { venueByKey } from "./museumDiscovery";
-import { activeProfile, findOwnedSave, findProfileByUsername, nextChangeVersion } from "./ownership";
+import { activeProfile, findProfileByUsername, nextChangeVersion } from "./ownership";
 import { loadCurrentPlacement } from "./placements";
-import { findPublication, readablePublication } from "./publicationAccess";
+import { findPublication, findSharedVisit } from "./publicationAccess";
 import { isLiveObject } from "./recognitionEligibility";
-import { refreshPublishedWallCount } from "./wallItems";
+import { setWallLayout, wallEdit } from "./wallLayouts";
 
 type DemoOwner = { kind: "account"; accountId: Id<"accounts"> };
 
@@ -33,7 +33,6 @@ export const demoAccountRange = (ctx: QueryCtx) =>
 export const isDemoAccount = (account: Doc<"accounts"> | null) =>
   account?.provider === "apple" && account.providerUserId.startsWith(DEMO_PREFIX);
 
-/** The active profile of a demo account, or null for anyone else. */
 export async function demoPerson(ctx: QueryCtx, profileId: Id<"profiles">) {
   const profile = await activeProfile(ctx, profileId);
   return profile && isDemoAccount(await ctx.db.get("accounts", profile.accountId)) ? profile : null;
@@ -46,8 +45,7 @@ export async function demoProfile(ctx: QueryCtx, username: string) {
 }
 export async function readableBy(ctx: QueryCtx, username: string, postId: string) {
   const profile = await demoProfile(ctx, username);
-  const publication = await findPublication(ctx, postId);
-  const access = publication && (await readablePublication(ctx, publication, profile._id));
+  const access = await findSharedVisit(ctx, postId, profile._id);
   if (!access) throw new ConvexError({ code: "not_found", username, postId });
   return { profile, publication: access.publication, author: access.profile };
 }
@@ -197,25 +195,13 @@ const demoVisit = v.object({
   saves: v.array(demoSave),
   post: v.optional(v.object({ postId: v.string(), publishedAt: v.number() })),
 });
-const demoWall = v.object({
-  color: v.string(),
-  pattern: v.optional(wallPattern),
-  items: v.array(
-    v.object({
-      placementId: v.string(),
-      saveLocalId: v.string(),
-      photoLocalId: v.optional(v.string()),
-      layout: wallLayout,
-    }),
-  ),
-});
 export const demoPersonArgs = {
   username: v.string(),
   name: v.string(),
   bio: v.optional(v.string()),
   avatar: avatarId,
   visits: v.array(demoVisit),
-  wall: v.optional(demoWall),
+  wall: v.optional(wallEdit.omit("revision")),
 };
 type DemoPersonInput = ObjectType<typeof demoPersonArgs> & {
   leaderboardVisibility: Infer<typeof leaderboardVisibility>;
@@ -273,37 +259,9 @@ export async function insertDemoPerson(ctx: MutationCtx, providerUserId: string,
       await insertDemoPost(ctx, { profileId, visit: visitRow, saves: saveRows, ...post });
     }
   }
-  if (input.wall) await insertDemoWall(ctx, owner, profileId, input.wall);
-  return profileId;
-}
-
-async function insertDemoWall(
-  ctx: MutationCtx,
-  owner: DemoOwner,
-  profileId: Id<"profiles">,
-  wall: Infer<typeof demoWall>,
-) {
-  validateWallItems(wall.items, 0);
-  if (!/^#[0-9a-f]{6}$/i.test(wall.color)) throw new ConvexError({ code: "invalid_wall" });
-  const wallId = await ctx.db.insert("walls", {
-    profileId,
-    color: wall.color.toUpperCase(),
-    pattern: wall.pattern,
-    layoutRevision: 1,
-  });
-  for (const item of wall.items) {
-    const save = await findOwnedSave(ctx, owner, item.saveLocalId);
-    if (!save) throw new ConvexError({ code: "invalid_wall", saveLocalId: item.saveLocalId });
-    await ctx.db.insert("wallItems", {
-      wallId,
-      profileId,
-      saveId: save._id,
-      saveLocalId: save.localId,
-      placementId: item.placementId,
-      photoLocalId: item.photoLocalId,
-      layout: item.layout,
-      active: true,
-    });
+  if (input.wall) {
+    const profile = (await ctx.db.get("profiles", profileId))!;
+    await setWallLayout(ctx, { profile, owner }, { ...input.wall, revision: 0 });
   }
-  await refreshPublishedWallCount(ctx, { _id: wallId, profileId });
+  return profileId;
 }

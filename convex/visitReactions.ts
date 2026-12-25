@@ -22,6 +22,7 @@ import {
   deleteVisitComment,
   deleteVisitLike,
   engagement,
+  findVisitLike,
   insertCommentLike,
   insertVisitComment,
   insertVisitLike,
@@ -67,12 +68,7 @@ export const getSummary = query({
     const viewer = await optionalProfile(ctx);
     const { publication } = await requireSharedVisit(ctx, postId, viewer?._id);
     const counts = await engagement(ctx, publication._id);
-    const like =
-      viewer
-      && (await ctx.db
-        .query("visitLikes")
-        .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", viewer._id))
-        .unique());
+    const like = viewer && (await findVisitLike(ctx, publication._id, viewer._id));
     let latest = null;
     let scanned = 0;
     for await (const row of ctx.db
@@ -110,10 +106,7 @@ export const setLike = mutation({
   handler: async (ctx, { postId, liked }) => {
     const { profile, accountId } = await requireProfile(ctx);
     const { publication } = await requireSharedVisit(ctx, postId, profile._id);
-    const current = await ctx.db
-      .query("visitLikes")
-      .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
-      .unique();
+    const current = await findVisitLike(ctx, publication._id, profile._id);
     if (!!current === liked) return null;
     await limitKey(ctx, "likeVisit", accountId);
     if (current) {

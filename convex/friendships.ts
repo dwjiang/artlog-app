@@ -25,7 +25,7 @@ async function participants(ctx: QueryCtx, profileId: Id<"profiles">, revocation
   }
   const other = revocation ? await ctx.db.get("profiles", profileId) : await activeProfile(ctx, profileId);
   if (!other) throw new ConvexError({ code: "not_found" });
-  return actor;
+  return { ...actor, other };
 }
 export const getState = query({
   args: { profileId: v.id("profiles") },
@@ -41,7 +41,7 @@ function transition(operation: "request" | "accept" | "decline" | "cancel" | "re
     args,
     returns: state,
     handler: async (ctx, { profileId, revision }) => {
-      const { profile, accountId } = await participants(
+      const { profile, accountId, other } = await participants(
         ctx,
         profileId,
         operation !== "request" && operation !== "accept",
@@ -67,8 +67,7 @@ function transition(operation: "request" | "accept" | "decline" | "cancel" | "re
         if (edge && edge.state !== "none") {
           throw new ConvexError({ code: "invalid_relationship" });
         }
-        const other = await ctx.db.get("profiles", profileId);
-        next = other && (await isReviewFriend(ctx, other)) ? "accepted" : "pending";
+        next = (await isReviewFriend(ctx, other)) ? "accepted" : "pending";
       } else if (operation === "remove") {
         if (edge?.state !== "accepted") {
           throw new ConvexError({ code: "invalid_relationship" });

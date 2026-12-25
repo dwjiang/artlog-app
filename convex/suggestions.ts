@@ -8,7 +8,7 @@ import { acceptedRelationships, otherSide, relationshipSnapshot } from "./lib/fr
 import { activeProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
 import { publicWallItem, readablePublication } from "./lib/publicationAccess";
-import { activeWallItems, publicWallProjection } from "./lib/publicWall";
+import { activeWallItems, findWall, publicWallProjection } from "./lib/publicWall";
 import { limitKey } from "./lib/rateLimits";
 import { isReviewFriend } from "./lib/reviewFriend";
 import { findDismissal } from "./lib/suggestionDismissals";
@@ -271,10 +271,7 @@ export const inCommonWith = query({
     if (block?.active || reverseBlock?.active) return none;
     const owner = { kind: "account" as const, accountId };
 
-    const wall = await ctx.db
-      .query("walls")
-      .withIndex("by_profileId", (q) => q.eq("profileId", profileId))
-      .unique();
+    const wall = await findWall(ctx, profileId);
     const artworks = [];
     const seenArtworks = new Set<Id<"artworks">>();
     for (const item of await activeWallItems(ctx, wall)) {

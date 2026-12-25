@@ -36,6 +36,13 @@ async function changeEngagement(
   }
 }
 
+export function findVisitLike(ctx: QueryCtx, publicationId: Id<"sharedVisits">, profileId: Id<"profiles">) {
+  return ctx.db
+    .query("visitLikes")
+    .withIndex("by_publication_profile", (q) => q.eq("publicationId", publicationId).eq("profileId", profileId))
+    .unique();
+}
+
 export async function insertVisitLike(ctx: MutationCtx, publicationId: Id<"sharedVisits">, profileId: Id<"profiles">) {
   await ctx.db.insert("visitLikes", { publicationId, profileId });
   await changeEngagement(ctx, publicationId, "likeCount", 1);

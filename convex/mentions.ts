@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 
-import { isUuid, LIMITS, normalizeSearch } from "../shared/journal/limits";
+import { LIMITS, normalizeSearch } from "../shared/journal/limits";
 import { mentionPlace, mentionSuggestion } from "../shared/social/contracts";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
@@ -8,7 +8,7 @@ import { acceptedRelationships, blockedEitherWay, otherSide } from "./lib/friend
 import { canSeePost } from "./lib/mentions";
 import { activeProfile, optionalProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
-import { findPublication, readablePublication } from "./lib/publicationAccess";
+import { findSharedVisit } from "./lib/publicationAccess";
 import { isReviewFriend } from "./lib/reviewFriend";
 
 const SHOWN = 5;
@@ -34,9 +34,7 @@ export const suggest = query({
     let post: Doc<"sharedVisits"> | null = null;
     const leading: { id: Id<"profiles">; role?: Role }[] = [];
     if (place.kind === "comment") {
-      if (!isUuid(place.postId)) return [];
-      const publication = await findPublication(ctx, place.postId);
-      const access = publication && (await readablePublication(ctx, publication, viewer._id));
+      const access = await findSharedVisit(ctx, place.postId, viewer._id);
       if (!access) return [];
       post = access.publication;
       leading.push({ id: post.profileId, role: "author" });
