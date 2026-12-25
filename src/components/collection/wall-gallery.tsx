@@ -133,6 +133,12 @@ export function WallGallery({
   // earlier move's position.
   const drag = useSharedValue<Point>({ x: 0, y: 0 });
   const rest = useSharedValue({ id: "", x: 0, y: 0, since: 0, shown: true });
+  // Gestures read the artworks from here. A worklet copies all it captures, so on a full wall each artwork's gestures
+  // would copy the 99 others at every redraw, and that memory never comes back.
+  const hung = useSharedValue<WallPiece[]>([]);
+  useEffect(() => {
+    hung.set(pieces);
+  }, [hung, pieces]);
   const preview = useFrameCallback(({ timestamp }) => {
     const active = gesture.get();
     if (active.kind !== "moving") return;
@@ -142,7 +148,7 @@ export function WallGallery({
       rest.set({ ...current, since: timestamp, shown: false });
     } else if (!anchor.shown && timestamp - anchor.since >= DWELL_MS) {
       rest.set({ ...anchor, shown: true });
-      const next = dropWallPiece(pieces, current.id, current, width);
+      const next = dropWallPiece(hung.get(), current.id, current, width);
       const before = arrangement.get();
       if (Object.keys(next).some((id) => id !== current.id && !(before[id] && samePlacement(before[id], next[id])))) {
         scheduleOnRN(playSelectionHaptic);
@@ -194,6 +200,7 @@ export function WallGallery({
             key={piece.localId}
             piece={piece}
             pieces={pieces}
+            hung={hung}
             scrollGesture={scrollGesture}
             width={width}
             editing={editing}
@@ -243,6 +250,7 @@ type HangingPlacement = ReturnType<typeof usePlacement>;
 const Hanging = memo(function Hanging({
   piece,
   pieces,
+  hung,
   scrollGesture,
   width,
   editing,
@@ -257,6 +265,7 @@ const Hanging = memo(function Hanging({
 }: {
   piece: WallPiece;
   pieces: WallPiece[];
+  hung: SharedValue<WallPiece[]>;
   scrollGesture?: ReturnType<typeof Gesture.Native>;
   width: number;
   editing: boolean;
@@ -325,7 +334,7 @@ const Hanging = memo(function Hanging({
     })
     .onEnd((event, success) => {
       if (!success || !owns(gesture, piece.localId, "moving")) return;
-      const next = dropWallPiece(pieces, piece.localId, follow(event), width);
+      const next = dropWallPiece(hung.get(), piece.localId, follow(event), width);
       glide(next[piece.localId] ?? layout, { x: event.velocityX / width, y: event.velocityY / width });
       arrangement.set(next);
       scheduleOnRN(playLightHaptic);
@@ -464,7 +473,7 @@ const Hanging = memo(function Hanging({
               artworkHeight={artworkHeight}
               enabled={movable}
               pan={pan}
-              pieces={pieces}
+              hung={hung}
               scrollGesture={scrollGesture}
               placement={placement}
               arrangement={arrangement}
@@ -485,7 +494,7 @@ function ResizeCorner({
   artworkHeight,
   enabled,
   pan,
-  pieces,
+  hung,
   scrollGesture,
   placement,
   arrangement,
@@ -499,7 +508,7 @@ function ResizeCorner({
   artworkHeight: number;
   enabled: boolean;
   pan: ReturnType<typeof Gesture.Pan>;
-  pieces: WallPiece[];
+  hung: SharedValue<WallPiece[]>;
   scrollGesture?: ReturnType<typeof Gesture.Native>;
   placement: HangingPlacement;
   arrangement: SharedValue<WallArrangement>;
@@ -524,7 +533,7 @@ function ResizeCorner({
       artworkWidth / artworkHeight,
     );
     const current = { ...layout, x: placement.x.get(), y: placement.y.get(), width: placement.size.get() };
-    const constrained = constrainWallPiece({ ...piece, layout: current }, next, pieces, wallWidth);
+    const constrained = constrainWallPiece({ ...piece, layout: current }, next, hung.get(), wallWidth);
     placement.jump(constrained);
     return constrained;
   }
