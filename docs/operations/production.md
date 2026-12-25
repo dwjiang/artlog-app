@@ -80,12 +80,19 @@ A push to `main` that changes the backend runs
 [the deploy workflow](../../.github/workflows/convex-deploy.yml): typecheck and
 Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
 `convex-production` GitHub environment, which admits only `main`, then the deploy
-migrations below. [CI](../../.github/workflows/ci.yml) runs lint, typecheck,
-and every test suite on pull requests, skipping the app and Convex suites when
-only documentation changes, plus
+migrations below. [CI](../../.github/workflows/ci.yml) runs lint, the root and
+website (`www/`) typechecks, and the app, Convex, Node script and website tests
+on pull requests, skipping the app and Convex suites when only documentation
+changes, plus
 [compatibility with installed builds](app-updates.md#breaking-backend-changes)
 when a pull request changes files the deploy workflow watches. That check can make the deploy
 raise the minimum iOS build first.
+
+CI does not run the Python tests. After changing one of these folders, run
+`uv run pytest -q` in it: `scripts/data/`, `scripts/model/`,
+`scripts/model/benchmark/`, `scripts/evals/crop-accuracy/` and
+`scripts/evals/token-factory/`. Also run the `scripts/data/` tests after changing
+prompts, source rules or fixtures in `convex/lib/` or `shared/`, which they read.
 
 To block merges when CI fails, create an active branch ruleset targeting
 `main`, require a pull request, and add `ci` from GitHub Actions as a required
