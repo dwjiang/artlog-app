@@ -34,9 +34,8 @@ jest.mock("@/lib/collection/use-collection-data", () => ({
 jest.mock("./collection-header", () => ({ CollectionHeader: () => null }));
 jest.mock("@/components/visits/collection-visits", () => ({ CollectionVisits: () => null }));
 
-jest.mock("expo-crypto", () => ({
-  randomUUID: () => jest.requireActual("node:crypto").randomUUID(),
-}));
+const mockRandomUUID = jest.fn((): string => jest.requireActual("node:crypto").randomUUID());
+jest.mock("expo-crypto", () => ({ randomUUID: () => mockRandomUUID() }));
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
@@ -1238,6 +1237,20 @@ it("releases a cancelled artwork addition and lets the same owner retry in a new
   } finally {
     getSize.mockRestore();
   }
+});
+
+it("says when artworks could not be added, and adds them on the next try", async () => {
+  await openWall();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  mockRandomUUID.mockImplementationOnce(() => {
+    throw new Error("No random number");
+  });
+  await addSunflowers();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Artworks could not be added. Try again.");
+  expect(mockTransport.setLayout).not.toHaveBeenCalled();
+
+  await addSunflowers();
+  await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(1));
 });
 
 it("keeps Done outside the scrolling wall when the collection header is hidden for editing", async () => {

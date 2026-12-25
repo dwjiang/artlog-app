@@ -87,6 +87,9 @@ jest.mock("expo-file-system", () => {
       if (!file) throw new Error("No such file");
       return file.text;
     }
+    bytesSync() {
+      return new TextEncoder().encode(this.textSync());
+    }
     writeSync(text: string) {
       if (mockFull.has(this.name)) throw new Error("No space left on device");
       mockWritten(this.name);

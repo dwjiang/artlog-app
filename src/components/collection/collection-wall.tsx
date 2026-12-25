@@ -29,7 +29,7 @@ import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
 import { isLightWall, nextWallLayout, removeWallPiece, type WallDraft, type Wallpaper } from "@/lib/wall/wall-layout";
 import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
-import { arrangeWall, type WallArrangement } from "@/shared/wall/arrangement";
+import { arrangeWall, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 import { DEFAULT_WALL_COLOR } from "@/shared/wall/defaults";
 import { savedFrame } from "@/shared/wall/starting-frame";
 
@@ -67,6 +67,17 @@ type CollectionWallProps = {
   /** Whether this pane is on screen; only then may a dark wall turn the status bar light. */
   shown?: boolean;
 };
+
+async function cropAspect({ cropPath }: SavedWork) {
+  if (!cropPath) return undefined;
+  try {
+    const { width, height } = await Image.getSize(captureFileUri(cropPath));
+    return width > 0 && height > 0 ? width / height : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function CollectionWall({ works, ...props }: CollectionWallProps) {
   const wall = useCollectionWall(works);
   const owner = useLocalOwner();
@@ -87,6 +98,8 @@ export function CollectionWallContent({
   paneRef,
   shown = true,
 }: CollectionWallProps & { wall: ReturnType<typeof useCollectionWall> }) {
+  // Taken off the wall, so the handlers calling it stay the same while a read changes the rest.
+  const { setError } = wall;
   const router = useRouter();
   const owner = useLocalOwner();
   const insets = useSafeAreaInsets();
@@ -111,7 +124,12 @@ export function CollectionWallContent({
   const scrollGesture = useMemo(() => Gesture.Native(), []);
   const wallTop = useRef(0);
   const revealId = useRef<string | undefined>(undefined);
-  const pieces = wall.pieces.filter((piece) => !hiddenIds.includes(piece.saveLocalId ?? piece.localId));
+  const hidden = useMemo(() => new Set(hiddenIds), [hiddenIds]);
+  // Memoized by hand: the React Compiler would also tie it to the selection, which searches it below.
+  const pieces = useMemo(
+    () => wall.pieces.filter((piece) => !hidden.has(piece.saveLocalId ?? piece.localId)),
+    [wall.pieces, hidden],
+  );
   const selectedId = focus?.kind === "selected" ? focus.pieceId : undefined;
   const selected = pieces.find((piece) => piece.localId === selectedId);
   const sheetPiece =
@@ -126,7 +144,7 @@ export function CollectionWallContent({
     pattern: wall.draft?.pattern,
   };
   const { color } = wallpaper;
-  const count = wall.draft?.items.filter((item) => !hiddenIds.includes(item.saveLocalId)).length ?? 0;
+  const count = wall.draft?.items.filter((item) => !hidden.has(item.saveLocalId)).length ?? 0;
   const opening = wall.loading && !wall.draft && !wall.error;
   const blank = !wall.draft?.items.length && !editing && !opening && !wall.error;
   const room = usePaneRoom(scroll, { handle: paneRef, empty: blank });
@@ -136,7 +154,7 @@ export function CollectionWallContent({
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
   const pull = usePullToRefresh({ enabled: wall.signedIn && !editing, onRefresh: () => wall.refresh() });
-  const available = works.filter((item) => item.owner === owner && !hiddenIds.includes(item.localId));
+  const available = works.filter((item) => item.owner === owner && !hidden.has(item.localId));
   const hasSavedArt = available.length > 0;
   const failedSave = !!wall.layoutDraft && !!wall.error;
   const blocked = wall.pending || failedSave || adding;
@@ -172,23 +190,23 @@ export function CollectionWallContent({
     if (!wall.draft) return;
     changeEditing(true);
     if (!failedSave) {
-      wall.setError(undefined);
+      setError(undefined);
     }
   }
   function discard() {
     wall.repository.discardDrafts();
-    wall.setError(undefined);
+    setError(undefined);
     setFocus(undefined);
   }
   // A pending removal keeps its spot until it can no longer be undone.
   function keepsPlacement(localId: string) {
-    return !hiddenIds.includes(localId) || isRemovalPending({ owner, localId });
+    return !hidden.has(localId) || isRemovalPending({ owner, localId });
   }
   async function publish() {
     const snapshot = wall.repository.getSnapshot();
     if (snapshot.pending || !snapshot.layoutDraft) return;
     const session = captureOwner();
-    wall.setError(undefined);
+    setError(undefined);
     try {
       // Reassign layers by order so pieces added during a pending removal cannot share a visible piece's layer.
       wall.repository.setLayoutDraft({
@@ -207,7 +225,7 @@ export function CollectionWallContent({
       }
       reportError(cause, "wall.layout.publish", { data: failureDetails(cause) });
       closeSheet();
-      wall.setError(
+      setError(
         wallSaveError(
           cause,
           "Your wall change was not saved. Check your connection, then retry or discard this change.",
@@ -250,66 +268,59 @@ export function CollectionWallContent({
   function openPicker() {
     setPicker([]);
   }
+  // No try/finally here: the React Compiler skips a component that has one, and every render would redraw the whole wall.
   async function addSelection() {
     if (!wall.draft || !picker?.length || blocked || addingRef.current) return;
     addingRef.current = true;
     setAdding(true);
-    const session = captureOwner();
-    try {
-      const choices = available.filter((work) => picker.includes(work.localId) && canHangArtwork(work, wall.signedIn));
-      const aspects = await Promise.all(
-        choices.map(async (work) => {
-          if (!work.cropPath) return undefined;
-          try {
-            const { width, height } = await Image.getSize(captureFileUri(work.cropPath));
-            return width > 0 && height > 0 ? width / height : undefined;
-          } catch {
-            return undefined;
-          }
-        }),
-      );
-      if (!session.isCurrent()) return;
-      const nextPieces = wall.pieces.filter((piece) => keepsPlacement(piece.saveLocalId ?? piece.localId));
-      const items = [...wall.draft.items];
-      let firstPlacement: string | undefined;
-      for (const [index, selection] of choices.entries()) {
-        const { localId } = selection;
-        if (!selection || items.some((item) => item.saveLocalId === localId) || items.length >= LIMITS.wallItems) {
-          continue;
-        }
-        const placementId = randomUUID();
-        firstPlacement ??= placementId;
-        const layout = nextWallLayout(nextPieces, savedFrame(selection), width || undefined);
-        const photoLocalId = selectArtworkPhotos(localId)
-          .all()
-          .find((photo) => photo.kind !== "label")?.localId;
-        items.push({ placementId, saveLocalId: localId, photoLocalId, layout });
-        nextPieces.push({
-          localId: placementId,
-          saveLocalId: localId,
-          layout,
-          cropAspectRatio: aspects[index],
-          artwork: {
-            title: selection.title,
-            artist: selection.artist,
-            media: { kind: "placeholder", width: 1, height: 1 },
-          },
-        });
-      }
-      // A refused save keeps the picker and its choices rather than selecting a placement that was never added.
-      if (!commit({ ...wall.draft, items })) return;
-      revealId.current = firstPlacement;
-      setFocus(firstPlacement ? { kind: "selected", pieceId: firstPlacement, frameSheet: false } : undefined);
-      setPicker(undefined);
-      changeEditing(true);
-    } catch (cause) {
+    await hangWorks(wall.draft, picker).catch((cause: unknown) => {
       reportError(cause, "wall.artworks.add");
-      wall.setError("Artworks could not be added. Try again.");
+      setError("Artworks could not be added. Try again.");
       setPicker(undefined);
-    } finally {
-      addingRef.current = false;
-      setAdding(false);
+    });
+    addingRef.current = false;
+    setAdding(false);
+  }
+  async function hangWorks(draft: WallDraft, saveLocalIds: string[]) {
+    const session = captureOwner();
+    const choices = available.filter(
+      (work) => saveLocalIds.includes(work.localId) && canHangArtwork(work, wall.signedIn),
+    );
+    const aspects = await Promise.all(choices.map(cropAspect));
+    if (!session.isCurrent()) return;
+    const nextPieces = wall.pieces.filter((piece) => keepsPlacement(piece.saveLocalId ?? piece.localId));
+    const items = [...draft.items];
+    let firstPlacement: string | undefined;
+    for (const [index, selection] of choices.entries()) {
+      const { localId } = selection;
+      if (!selection || items.some((item) => item.saveLocalId === localId) || items.length >= LIMITS.wallItems) {
+        continue;
+      }
+      const placementId = randomUUID();
+      firstPlacement = firstPlacement ?? placementId;
+      const layout = nextWallLayout(nextPieces, savedFrame(selection), width || undefined);
+      const photoLocalId = selectArtworkPhotos(localId)
+        .all()
+        .find((photo) => photo.kind !== "label")?.localId;
+      items.push({ placementId, saveLocalId: localId, photoLocalId, layout });
+      nextPieces.push({
+        localId: placementId,
+        saveLocalId: localId,
+        layout,
+        cropAspectRatio: aspects[index],
+        artwork: {
+          title: selection.title,
+          artist: selection.artist,
+          media: { kind: "placeholder", width: 1, height: 1 },
+        },
+      });
     }
+    // A refused save keeps the picker and its choices rather than selecting a placement that was never added.
+    if (!commit({ ...draft, items })) return;
+    revealId.current = firstPlacement;
+    setFocus(firstPlacement ? { kind: "selected", pieceId: firstPlacement, frameSheet: false } : undefined);
+    setPicker(undefined);
+    changeEditing(true);
   }
 
   function applyWallpaper() {
@@ -320,6 +331,22 @@ export function CollectionWallContent({
       }
     }
     setWallpaperPreview(undefined);
+  }
+
+  function select(piece: WallPiece) {
+    if (editing && !wallpaperPreview) {
+      setFocus({ kind: "selected", pieceId: piece.localId, frameSheet: false });
+    } else if (!editing && works.some((work) => work.localId === piece.saveLocalId)) {
+      router.push({
+        pathname: "/saved/[savedId]",
+        params: {
+          savedId: piece.saveLocalId!,
+          photoId: piece.photoLocalId,
+        },
+      });
+    } else if (!editing) {
+      setFocus({ kind: "summary", pieceId: piece.localId });
+    }
   }
 
   function finishEditing() {
@@ -465,21 +492,7 @@ export function CollectionWallContent({
                   selectedId={selectedId}
                   onDeselect={() => setFocus(undefined)}
                   onArrange={arrange}
-                  onSelect={(piece) => {
-                    if (editing && !wallpaperPreview) {
-                      setFocus({ kind: "selected", pieceId: piece.localId, frameSheet: false });
-                    } else if (!editing && works.some((work) => work.localId === piece.saveLocalId)) {
-                      router.push({
-                        pathname: "/saved/[savedId]",
-                        params: {
-                          savedId: piece.saveLocalId!,
-                          photoId: piece.photoLocalId,
-                        },
-                      });
-                    } else if (!editing) {
-                      setFocus({ kind: "summary", pieceId: piece.localId });
-                    }
-                  }}
+                  onSelect={select}
                 >
                   {!count && (
                     <View style={styles.empty}>
