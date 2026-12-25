@@ -60,7 +60,12 @@ function pushOut(db: ReturnType<typeof open>["db"]) {
 it("runs repeated queries on one statement, each with its own values", () => {
   const { db, statements } = open();
   for (let index = 0; index < 500; index += 1) {
-    db.transaction((tx) => tx.insert(settings).values({ key: `key-${index}`, value: `${index}` }).run());
+    db.transaction((tx) =>
+      tx
+        .insert(settings)
+        .values({ key: `key-${index}`, value: `${index}` })
+        .run(),
+    );
     expect(value(db, `key-${index}`)).toBe(`${index}`);
   }
   // begin, insert, commit and select
