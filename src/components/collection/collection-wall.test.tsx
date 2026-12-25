@@ -873,6 +873,30 @@ it("never re-reads the wall over an unsaved change, so its save error stays unti
   });
 });
 
+it("drops a failed read's error once another screen saves the wall, but not the error of its own unsaved change", async () => {
+  const { result } = await renderHook(() => useCollectionWall([]));
+  const other = await renderHook(() => useCollectionWall([]));
+  await waitFor(() => expect(result.current.loading || other.result.current.loading).toBe(false));
+  const saveElsewhere = () =>
+    act(async () => {
+      const { repository } = other.result.current;
+      repository.setLayoutDraft({ color: "#45524B", items: [] });
+      await repository.publishLayout();
+    });
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await act(() => result.current.refresh());
+  expect(result.current.error).toBe("Your wall could not load. Check your connection and try again.");
+  await saveElsewhere();
+  expect(result.current).toMatchObject({ error: undefined, draft: { color: "#45524B" } });
+
+  await act(async () => {
+    result.current.repository.setLayoutDraft({ color: "#6C2F2B", items: [] });
+    result.current.setError("Your wall change was not saved.");
+  });
+  await saveElsewhere();
+  expect(result.current.error).toBe("Your wall change was not saved.");
+});
+
 it("re-reads a signed-out wall on focus after another screen changed it", async () => {
   mockToken = null;
   switchOwner("device:refocused-wall", "guest-scope");
