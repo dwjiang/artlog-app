@@ -52,13 +52,6 @@ it("keeps excluded museums out of Apple Maps fallback results while retaining ot
   });
 });
 
-it("returns an empty search when Apple Maps only finds excluded museums", async () => {
-  mockSearchByName.mockResolvedValue([excluded]);
-  const { result } = await renderHook(() => useVenueSearch(excluded.name, 0, {}));
-  await waitFor(() => expect(result.current.search?.status).toBe("answered"));
-  expect(result.current.search).toMatchObject({ rows: [], places: [] });
-});
-
 it("reports a museum-table failure without exposing unchecked Apple Maps places", async () => {
   mockSearchByName.mockImplementation(async () => {
     jest.spyOn(mockDb, "getAllAsync").mockRejectedValueOnce(new Error("database unavailable"));

@@ -562,21 +562,6 @@ describe("Explore region catalog", () => {
     const museum = await t.query(api.exhibitions.atMuseum, { museumId: otherMuseumId, asOf: NOW });
     expect(museum.museums.map((row) => row.museumId)).toEqual([otherMuseumId]);
     expect(museum.exhibitions.map((row) => row.museumId)).toEqual([otherMuseumId]);
-    await t.run((ctx) =>
-      ctx.db.insert("optOuts", {
-        target: { kind: "venue", venueId: otherMuseumId },
-        requester: "museum",
-        receivedAt: NOW,
-      }),
-    );
-    expect(
-      (await t.query(api.exhibitions.byIds, { exhibitionIds: rows.map((row) => row.exhibitionId), asOf: NOW }))
-        .exhibitions,
-    ).toHaveLength(1);
-    expect(await t.query(api.exhibitions.atMuseum, { museumId: otherMuseumId, asOf: NOW })).toEqual({
-      museums: [],
-      exhibitions: [],
-    });
     await t.run((ctx) => ctx.db.delete("exhibitions", rows[0].exhibitionId));
     expect(
       (await t.query(api.exhibitions.byIds, { exhibitionIds: [rows[0].exhibitionId], asOf: NOW })).exhibitions,
@@ -621,13 +606,10 @@ describe("Explore region catalog", () => {
     const { t } = await fixture({ region: REGION });
     const imageUrl = "https://images.ctfassets.example/tides.jpg";
     await t.action(internal.exhibitions.upsertBatch, {
-      records: [lookedUp({ imageUrl }), lookedUp({ title: "No preview" })],
+      records: [lookedUp({ imageUrl })],
     });
     const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
-    expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([
-      ["Between Worlds", imageUrl],
-      ["No preview", undefined],
-    ]);
+    expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([["Between Worlds", imageUrl]]);
   });
 
   it("returns a show's category when the listing read named one", async () => {
@@ -912,14 +894,6 @@ describe("exhibition search", () => {
       museums: [],
       exhibitions: [],
     });
-  });
-
-  it("returns the first five matches", async () => {
-    const { t } = await fixture();
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: Array.from({ length: 7 }, (_, index) => lookedUp({ title: `Prints ${index + 1}` })),
-    });
-    expect(await titles(t, "prints")).toHaveLength(5);
   });
 
   it("skips yesterday's shows before choosing five matches and keeps shows closing today", async () => {

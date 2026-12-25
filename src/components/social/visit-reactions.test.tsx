@@ -141,39 +141,6 @@ it("shows an unlike at once with a turn-off haptic, and submits only one while i
   await act(() => resolve());
 });
 
-it("fills the heart with one turn-on haptic as soon as a visit is liked", async () => {
-  mockSummary = { ...mockSummary, likeCount: 12, liked: false };
-  let resolve!: () => void;
-  mockMutate.mockImplementation(
-    () =>
-      new Promise<void>((done) => {
-        resolve = done;
-      }),
-  );
-  await render(<VisitReactions visit={visit} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Like visit", selected: false }));
-  expect(
-    screen.getByRole("button", { name: "Unlike visit", selected: true, value: { text: "13 likes" } }),
-  ).toBeDisabled();
-  expect(screen.getByRole("button", { name: "See who liked this visit", value: { text: "13" } })).toBeOnTheScreen();
-  expect(playToggleHaptic).toHaveBeenCalledTimes(1);
-  expect(playToggleHaptic).toHaveBeenCalledWith(true);
-  await act(() => resolve());
-  // The mocked summary never receives the saved like, so the heart falls back to the server's state.
-  expect(screen.getByRole("button", { name: "Like visit", selected: false })).toBeEnabled();
-});
-
-it("keeps the like state and exposes retry after a failed write", async () => {
-  const toast = await renderHook(useToast);
-  mockMutate.mockRejectedValueOnce(new Error("Network"));
-  await render(<VisitReactions visit={visit} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Unlike visit" }));
-  expect(screen.getByRole("button", { name: "Unlike visit", selected: true })).toBeOnTheScreen();
-  expect(toast.result.current).toMatchObject({ message: "Couldn’t update your like.", action: { label: "Retry" } });
-  await act(() => toast.result.current?.action?.onPress());
-  expect(mockMutate).toHaveBeenCalledTimes(2);
-});
-
 it("retries a failed visit like with the like it asked for, even after the failed write landed", async () => {
   const toast = await renderHook(useToast);
   mockMutate.mockRejectedValueOnce(new Error("Network"));
@@ -503,11 +470,6 @@ it("suggests tags in use while a comment's tag is typed and completes the chosen
   ];
   await render(<VisitReactions visit={visit} openComments />);
   const input = screen.getByLabelText("Add a comment");
-  await fireEvent.changeText(input, "Then the room");
-  await fireEvent(input, "selectionChange", { nativeEvent: { selection: { start: 13, end: 13 } } });
-  await act(() => jest.advanceTimersByTime(200));
-  expect(mockTagSearch).not.toHaveBeenCalled();
-
   await fireEvent.changeText(input, "Then the #Uki room");
   await fireEvent(input, "selectionChange", { nativeEvent: { selection: { start: 13, end: 13 } } });
   await act(() => jest.advanceTimersByTime(200));

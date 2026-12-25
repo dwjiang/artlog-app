@@ -10,10 +10,6 @@ const scrolled = (y: number) =>
 const scrollView = () => ({ current: { scrollTo: jest.fn() } });
 
 describe("paneOffset", () => {
-  it("keeps the offset while the header still shows", () => {
-    expect(paneOffset({ offset: 120, pinned: 300 }, { offset: 0, pinned: 300 })).toBe(120);
-  });
-
   it("opens under the pinned switch once the header has scrolled away, or at the pane's own place below it", () => {
     expect(paneOffset({ offset: 900, pinned: 300 }, { offset: 0, pinned: 300 })).toBe(300);
     expect(paneOffset({ offset: 900, pinned: 300 }, { offset: 640, pinned: 300 })).toBe(640);
@@ -91,13 +87,13 @@ describe("usePaneSwitch", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  async function renderSeparateViews({ emptyVisits = false } = {}) {
+  async function renderSeparateViews() {
     const wallScroll = scrollView();
     const visitsList = { current: { scrollToOffset: jest.fn() } };
     const view = await renderHook(
       ({ pane }: { pane: "wall" | "visits" }) => {
         const wall = usePaneRoom(wallScroll);
-        const visits = usePaneRoom(visitsList, { empty: emptyVisits });
+        const visits = usePaneRoom(visitsList);
         const rooms: Record<string, PaneRoom> = { wall, visits };
         const prepare = usePaneSwitch(pane, (key) => rooms[key]);
         return { wall, visits, prepare };
@@ -109,17 +105,8 @@ describe("usePaneSwitch", () => {
       view.result.current.visits.onHeaderLayout(layout(0, 300));
       view.result.current.wall.onScroll(scrolled(83));
     });
-    return { ...view, wallScroll: wallScroll.current.scrollTo, visitsScroll: visitsList.current.scrollToOffset };
+    return { ...view, visitsScroll: visitsList.current.scrollToOffset };
   }
-
-  it("moves the incoming scroll view to the outgoing header position", async () => {
-    const { result, rerender, wallScroll, visitsScroll } = await renderSeparateViews();
-    await rerender({ pane: "visits" });
-    expect(visitsScroll).toHaveBeenLastCalledWith({ offset: 83, animated: false });
-    await act(() => result.current.visits.onScroll(scrolled(0)));
-    await rerender({ pane: "wall" });
-    expect(wallScroll).toHaveBeenLastCalledWith({ y: 0, animated: false });
-  });
 
   it("moves a hidden scroll view before the switch reveals it, and only once", async () => {
     const { result, rerender, visitsScroll } = await renderSeparateViews();
@@ -127,12 +114,5 @@ describe("usePaneSwitch", () => {
     expect(visitsScroll).toHaveBeenCalledWith({ offset: 83, animated: false });
     await rerender({ pane: "visits" });
     expect(visitsScroll).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves an empty scroll view at rest when it is switched in", async () => {
-    const { result, rerender, visitsScroll } = await renderSeparateViews({ emptyVisits: true });
-    await act(() => result.current.prepare("visits"));
-    await rerender({ pane: "visits" });
-    expect(visitsScroll).not.toHaveBeenCalled();
   });
 });

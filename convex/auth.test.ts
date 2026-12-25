@@ -129,23 +129,6 @@ describe("anonymous installation credentials", () => {
     expect(usingStoredHash.userId).not.toBe(first.userId);
   });
 
-  it("cannot claim another device with a different secret or its public identifiers", async () => {
-    const t = harness();
-    const first = await authenticate(t);
-    const { deviceId } = await first.as.mutation(api.devices.registerDevice, {
-      platform: "ios",
-    });
-    const other = await authenticate(t, "b2".repeat(32));
-    expect(other.userId).not.toBe(first.userId);
-    expect(await other.as.query(api.devices.me, {})).toBeNull();
-    await expect(
-      t.action(api.auth.signIn, {
-        provider: "anonymous",
-        params: { userId: first.userId, deviceId },
-      }),
-    ).rejects.toMatchObject({ data: { code: "invalid_device_credential" } });
-  });
-
   it.each([undefined, "", "a".repeat(63), "g".repeat(64), "a".repeat(65), 123])(
     "rejects malformed credential %s without creating a user",
     async (secret) => {

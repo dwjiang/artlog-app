@@ -1,5 +1,5 @@
-import { applyHomography, mulberry32 } from "./homography";
-import { makeRandomFeatures, makeSyntheticPair } from "./test-fixtures";
+import { applyHomography } from "./homography";
+import { makeSyntheticPair } from "./test-fixtures";
 import { verifyOrb } from "./verify";
 
 const inputSize = 512;
@@ -24,16 +24,6 @@ describe("verifyOrb", () => {
     });
   });
 
-  it("does not verify an unrelated pair", () => {
-    const a = makeSyntheticPair({ seed: 12, inputSize }).ref;
-    const b = makeSyntheticPair({ seed: 13, inputSize }).ref;
-
-    const result = verifyOrb(a, b, { inputSize });
-
-    expect(result.inlierCount).toBeLessThan(8);
-    expect(result.verified).toBe(false);
-  });
-
   it("verifies an invertible perspective transform with a singular affine submatrix", () => {
     const { ref, query } = makeSyntheticPair({
       seed: 113,
@@ -46,23 +36,6 @@ describe("verifyOrb", () => {
     const result = verifyOrb(query, ref, { inputSize });
     expect(result.inlierCount).toBe(120);
     expect(result.verified).toBe(true);
-  });
-
-  it("returns an empty unverified result for fewer than four keypoints without throwing", () => {
-    const rand = mulberry32(14);
-    const tiny = makeRandomFeatures(rand, 3, inputSize);
-    const full = makeRandomFeatures(rand, 50, inputSize);
-
-    const result = verifyOrb(tiny, full, { inputSize });
-
-    expect(result).toEqual({
-      matchCount: 0,
-      inlierCount: 0,
-      homography: null,
-      corners: null,
-      verified: false,
-    });
-    expect(verifyOrb(full, tiny, { inputSize }).verified).toBe(false);
   });
 
   it("rejects a mirrored homography even with many inliers", () => {

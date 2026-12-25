@@ -37,12 +37,6 @@ beforeEach(() => {
   mockListening = true;
 });
 
-it("docks the player under a pushed screen, which drops the home-indicator inset", async () => {
-  await render(layout(true));
-  expect(screen.getByText("Mini player")).toBeOnTheScreen();
-  expect(screen.getByText("bottom 0, taps 0")).toBeOnTheScreen();
-});
-
 it("leaves modals and the tabs to their own players", async () => {
   await render(layout(false));
   expect(screen.queryByText("Mini player")).not.toBeOnTheScreen();

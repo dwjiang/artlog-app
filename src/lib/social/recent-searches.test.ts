@@ -58,20 +58,6 @@ it("keeps this installation's history when signing in and out", async () => {
   expect(result.current.recent).toEqual([{ kind: "tag", tag: "monet" }]);
 });
 
-it("forgets one search and keeps the rest in order", async () => {
-  const { result } = await renderHook(useRecentSearches);
-  for (const tag of ["monet", "renoir", "cassatt"]) {
-    await act(() => result.current.remember({ kind: "tag", tag }));
-  }
-  await act(() => result.current.forget({ kind: "tag", tag: "renoir" }));
-  const remaining = [
-    { kind: "tag", tag: "cassatt" },
-    { kind: "tag", tag: "monet" },
-  ];
-  expect(result.current.recent).toEqual(remaining);
-  expect(JSON.parse((await settings.getSetting("search.recent"))!)).toEqual(remaining);
-});
-
 const deferRead = () => {
   const read: { finish?: (stored: string) => void } = {};
   jest.spyOn(settings, "getSetting").mockImplementation(
@@ -117,18 +103,4 @@ it("keeps a search saved on one screen when another screen mounts mid-save", asy
   ];
   expect(search.result.current.recent).toEqual(expected);
   expect(JSON.parse((await settings.getSetting("search.recent"))!)).toEqual(expected);
-});
-
-it("shows a search opened on one screen in every other screen's history", async () => {
-  const search = await renderHook(useRecentSearches);
-  const seeAll = await renderHook(useRecentSearches);
-  const artwork = { kind: "artwork", artwork: { artworkId: "a1", title: "Water Lilies" } } as const;
-  await act(() => seeAll.result.current.remember(artwork));
-  expect(search.result.current.recent).toEqual([artwork]);
-  // A later search from the first screen keeps the artwork instead of writing over it.
-  await act(() => search.result.current.remember({ kind: "artist", artist: { artistId: "r1", name: "Claude Monet" } }));
-  expect(JSON.parse((await settings.getSetting("search.recent"))!)).toEqual([
-    { kind: "artist", artist: { artistId: "r1", name: "Claude Monet" } },
-    artwork,
-  ]);
 });

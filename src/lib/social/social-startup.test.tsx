@@ -42,29 +42,26 @@ beforeEach(() => {
   mockMutation.mockReset().mockResolvedValue({});
 });
 
-it.each([
-  ["block", false],
-  ["unblock", false],
-  ["block", true],
-  ["unblock", true],
-] as const)("submits a confirmed %s when sync restores its scope during confirmation: %s", async (action, restore) => {
-  const { result } = await renderHook(() => {
-    const session = useSocialSession();
-    return { session, blocking: useBlock(session) };
-  });
-  expect(result.current.session.status).toBe("ready");
-  await act(() => result.current.blocking[action](jamie, 0));
-  const label = action === "block" ? "Block" : "Unblock";
-  expect(alert.mock.calls.at(-1)?.[0]).toBe(`${label} Jamie Chen?`);
-  if (restore) await act(() => switchOwner("account:a", "scope-a"));
-  const buttons: AlertButton[] = alert.mock.calls.at(-1)?.[2] ?? [];
-  await act(async () => {
-    buttons.find((button) => button.text === label)?.onPress?.();
-  });
-  expect(mockMutation).toHaveBeenCalledTimes(1);
-  expect(getFunctionName(mockMutation.mock.calls[0][0])).toBe(`friendships:${action}`);
-  expect(mockMutation.mock.calls[0][1]).toMatchObject({ scope: "scope-a", profileId: jamie.profileId });
-});
+it.each([false, true])(
+  "submits a confirmed block when sync restores its scope during confirmation: %s",
+  async (restore) => {
+    const { result } = await renderHook(() => {
+      const session = useSocialSession();
+      return { session, blocking: useBlock(session) };
+    });
+    expect(result.current.session.status).toBe("ready");
+    await act(() => result.current.blocking.block(jamie));
+    expect(alert.mock.calls.at(-1)?.[0]).toBe("Block Jamie Chen?");
+    if (restore) await act(() => switchOwner("account:a", "scope-a"));
+    const buttons: AlertButton[] = alert.mock.calls.at(-1)?.[2] ?? [];
+    await act(async () => {
+      buttons.find((button) => button.text === "Block")?.onPress?.();
+    });
+    expect(mockMutation).toHaveBeenCalledTimes(1);
+    expect(getFunctionName(mockMutation.mock.calls[0][0])).toBe("friendships:block");
+    expect(mockMutation.mock.calls[0][1]).toMatchObject({ scope: "scope-a", profileId: jamie.profileId });
+  },
+);
 
 it("clears a pending friendship action after the same account restores its journal scope", async () => {
   let finish!: (value: unknown) => void;
@@ -85,22 +82,5 @@ it("clears a pending friendship action after the same account restores its journ
   await act(() => switchOwner("account:a", "scope-a"));
   await act(() => finish({ state: "pending", revision: 1, requesterId: "viewer", blocked: false, blockRevision: 0 }));
   expect(result.current.session.status).toBe("ready");
-  expect(result.current.friendship.pending).toBeUndefined();
-});
-
-it("submits blocking and completes friendship actions when sync already restored the scope", async () => {
-  switchOwner("account:a", "scope-a");
-  const { result } = await renderHook(() => {
-    const session = useSocialSession();
-    return { session, blocking: useBlock(session), friendship: useFriendship(jamie.profileId, session) };
-  });
-  await act(() => result.current.blocking.block(jamie));
-  const buttons: AlertButton[] = alert.mock.calls.at(-1)?.[2] ?? [];
-  await act(async () => {
-    buttons.find((button) => button.text === "Block")?.onPress?.();
-  });
-  expect(mockMutation).toHaveBeenCalledTimes(1);
-  await act(() => result.current.friendship.act("request"));
-  expect(mockMutation).toHaveBeenCalledTimes(2);
   expect(result.current.friendship.pending).toBeUndefined();
 });

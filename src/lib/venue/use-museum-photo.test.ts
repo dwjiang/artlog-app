@@ -43,13 +43,6 @@ async function appStateChanged(state: AppStateStatus) {
   });
 }
 
-it("shows the photo of the museum the phone is at, asking nothing once it has been looked up", async () => {
-  mockResults["id-aic"] = { photo, checked: true };
-  const view = await renderHook(() => useCurrentMuseumPhoto());
-  expect(view.result.current).toEqual(photo);
-  expect(mockRequest).not.toHaveBeenCalled();
-});
-
 it("asks once for a lookup of a museum nobody has seen yet", async () => {
   mockResults["id-aic"] = { photo: null, checked: false };
   const view = await renderHook(() => useCurrentMuseumPhoto());

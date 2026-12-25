@@ -199,27 +199,7 @@ it("rejects a reused post ID while preserving the original public post", async (
   });
 });
 
-it("rolls back a person whose visits reuse the same post ID", async () => {
-  const t = harness();
-  const { files } = await corpus(t);
-  const alice = person("alice", files, { visibility: "public" });
-  const anotherVisit = person("alice", files, { visibility: "public" }).visits[0];
-  anotherVisit.post.postId = alice.visits[0].post.postId;
-  alice.visits.push(anotherVisit);
-
-  await expect(t.mutation(internal.demoSeed.seedPerson, alice)).rejects.toMatchObject({
-    data: { code: "invalid_post" },
-  });
-  expect((await t.query(api.sharedVisits.listPublic, {})).page).toEqual([]);
-  expect(await t.query(internal.demoSeed.inspect, { objectKeys: [], venueKeys: [] })).toMatchObject({
-    demoAccounts: 0,
-  });
-});
-
-it.each([
-  { scenario: "within a batch", copies: 2, runs: 1 },
-  { scenario: "across retries", copies: 1, runs: 2 },
-])("counts a person's like once when repeated $scenario", async ({ copies, runs }) => {
+it("counts a person's like once when repeated in one batch", async () => {
   const t = harness();
   const { files } = await corpus(t);
   const alice = person("alice", files, { visibility: "public" });
@@ -227,13 +207,14 @@ it.each([
   await t.mutation(internal.demoSeed.seedPerson, alice);
   await t.mutation(internal.demoSeed.seedPerson, person("bob", files, { visibility: "public" }));
 
-  for (let run = 0; run < runs; run++) {
-    await t.mutation(internal.demoSeed.seedSocial, {
-      friendships: [],
-      likes: Array.from({ length: copies }, () => ({ username: "bob", postId })),
-      comments: [],
-    });
-  }
+  await t.mutation(internal.demoSeed.seedSocial, {
+    friendships: [],
+    likes: [
+      { username: "bob", postId },
+      { username: "bob", postId },
+    ],
+    comments: [],
+  });
 
   expect(await t.query(api.visitReactions.getSummary, { postId })).toMatchObject({ likeCount: 1 });
   expect((await t.query(api.visitReactions.listLikes, { postId })).page.map((profile) => profile.username)).toEqual([

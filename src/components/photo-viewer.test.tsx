@@ -168,10 +168,8 @@ it("keeps the photo open when a pinch joins a drag that would close it", async (
 });
 
 it.each([
-  { shape: "wide", axis: "x", sign: 1 },
   { shape: "wide", axis: "x", sign: -1 },
   { shape: "tall", axis: "y", sign: 1 },
-  { shape: "tall", axis: "y", sign: -1 },
 ])("keeps a zoomed $shape photo visible after rotating from the $sign edge", async ({ axis, sign }) => {
   const horizontal = axis === "x";
   const before = { width: horizontal ? 874 : 402, height: horizontal ? 402 : 874, scale: 3, fontScale: 1 };

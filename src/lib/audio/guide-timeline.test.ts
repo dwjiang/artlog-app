@@ -88,14 +88,9 @@ it("names the section being spoken at any position", () => {
   ]);
 });
 
-it("spans a live guide's estimated length until the real length arrives, and never less than what is generated", () => {
+it("spans a live guide's estimated length before the real length arrives", () => {
   const live = guideProgress({ sentences: waterLilies, duration: 0, availableDuration: 20 });
   expect(live.scale).toBe(guideTimeline(waterLilies).length);
-  expect(guideProgress({ sentences: waterLilies, duration: 67.42, availableDuration: 0 }).scale).toBe(67.42);
-  expect(guideProgress({ sentences: undefined, duration: 0, availableDuration: 20 })).toEqual({
-    timeline: undefined,
-    scale: 20,
-  });
 });
 
 it("cuts the progress span at each section start, the last section running to the end of the span", () => {

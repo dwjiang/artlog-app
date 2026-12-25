@@ -84,15 +84,22 @@ tied to an event or release phase.
 
 - Add focused automated coverage for meaningful behavior changes and reproducible
   bugs. Prefer test-first for pure logic, parsing, persistence, and authorization;
-  UI work may find its test boundary during implementation. Avoid tests that merely
-  mirror implementation details.
+  UI work may find its test boundary during implementation.
+- Before adding a test, look for one that already runs the same code, including tests
+  of its callers, and extend it. Add a new test only for a mistake no existing test
+  would catch.
+- Before deleting or merging a test, break the code it guards and confirm another
+  test fails.
+- Every test must pass alone and in any order: create the folders and rows it needs,
+  and fake the timers of background work it doesn't await.
+- Test Convex transaction limits by lowering `transactionLimits` and the row count
+  together, instead of seeding production-sized data.
 - Co-locate tests with the code as `*.test.ts`/`*.test.tsx`; organize them by
   observable behavior and contracts, not implementation functions. Keep tests
   outside `src/app/`, where Expo Router treats files as routes; test rendered
   components under `src/components/`.
 - Query UI by visible role, label, or text; use test IDs only when no semantic
   surface exists.
-- Use the existing test tooling and scripts in `package.json`.
 
 ## Completion
 

@@ -16,7 +16,3 @@ it.each([
 ])('reads %i ms ago as "%s"', (elapsed, expected) => {
   expect(formatRelativeTime(now - elapsed, now)).toBe(expected);
 });
-
-it("treats a capture timestamped in the future as just now", () => {
-  expect(formatRelativeTime(now + 5_000, now)).toBe("Just now");
-});

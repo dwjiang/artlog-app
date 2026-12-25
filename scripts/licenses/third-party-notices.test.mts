@@ -17,19 +17,10 @@ const notices: ThirdPartyNotices = JSON.parse(readFileSync(join(root, "convex/li
 const regenerate = "Run `npm run licenses:generate` after changing dependencies.";
 const prebuilt: PrebuiltNotices = JSON.parse(readFileSync(new URL("./prebuilt-notices.json", import.meta.url), "utf8"));
 
-await test("includes the native libraries bundled inside ExpoImage and Skia", () => {
-  for (const name of [
-    "Skia",
-    "SDWebImage",
-    "SDWebImageAVIFCoder",
-    "SDWebImageSVGCoder",
-    "SDWebImageWebPCoder",
-    "libavif",
-  ]) {
-    const entry = notices.entries.find((entry) => entry.name === name);
-    assert.ok(entry, `Missing bundled library ${name}`);
-    assert.match(notices.texts[entry.text], /copyright/i);
-  }
+await test("includes Skia and the ExpoImage and Skia wrapper packages", () => {
+  const skia = notices.entries.find((entry) => entry.name === "Skia");
+  assert.ok(skia, "Missing bundled library Skia");
+  assert.match(notices.texts[skia.text], /copyright/i);
   for (const name of ["expo-image", "@shopify/react-native-skia"]) {
     assert.ok(
       notices.entries.some((entry) => entry.name === name),

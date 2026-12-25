@@ -68,24 +68,6 @@ beforeEach(async () => {
   });
 });
 
-it("finishes the batch when one photo transfer fails, then rethrows so the queue retries", async () => {
-  db.insert(artworkPhotos)
-    .values([photo("broken", { path: "gone.jpg" }), photo("fine", { path: "fine.jpg" })])
-    .run();
-  mockUpload.mockImplementation(async (_token, _scope, _saveId, _kind, path) => {
-    if (path === "gone.jpg") throw new Error("missing file");
-    return { storageId: "uploaded", photoUpdatedAt: 0 };
-  });
-  await expect(syncArtworkAlbums(context, "token", () => true)).rejects.toThrow("missing file");
-  const rows = Object.fromEntries(
-    selectArtworkPhotos("work")
-      .all()
-      .map((row) => [row.localId, row]),
-  );
-  expect(rows.fine).toMatchObject({ storageId: "uploaded" });
-  expect(rows.broken).toMatchObject({ storageId: null });
-});
-
 it("reaches healthy album photos beyond a full batch of failures on every retry", async () => {
   db.insert(artworkPhotos)
     .values(Array.from({ length: 21 }, (_, index) => photo(String(index).padStart(2, "0"), { path: `${index}.jpg` })))

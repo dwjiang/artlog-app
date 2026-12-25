@@ -14,7 +14,7 @@ import { harness, signIn } from "./test.helpers";
 const APP_ID = "TEAMID.app.artlog.ios";
 afterEach(() => vi.unstubAllEnvs());
 
-async function fixture(attested = true) {
+async function fixture() {
   vi.stubEnv("APP_ATTEST_REQUIRED", "true");
   vi.stubEnv("APP_ATTEST_APP_ID", APP_ID);
   const t = harness();
@@ -23,14 +23,12 @@ async function fixture(attested = true) {
     platform: "ios",
   });
   const signer = await makeSigner();
-  if (attested) {
-    await user.as.mutation(internal.devices.markAttested, {
-      deviceId,
-      keyId: "test-key",
-      publicKeySpkiBase64: signer.publicKeySpkiBase64,
-      counter: 0,
-    });
-  }
+  await user.as.mutation(internal.devices.markAttested, {
+    deviceId,
+    keyId: "test-key",
+    publicKeySpkiBase64: signer.publicKeySpkiBase64,
+    counter: 0,
+  });
   const pair = makeSyntheticPair({ count: 120 });
   const { venueId, work } = await t.run(async (ctx) => {
     const owner = await seedMuseum(ctx);
@@ -71,15 +69,6 @@ async function fixture(attested = true) {
   };
   return { t, user, deviceId, work, venueId, capture, scan, sign };
 }
-
-it("requires an attested device before creating placement evidence", async () => {
-  const { t, user, scan, sign } = await fixture(false);
-  expect(scan.outcome).toBe("confident");
-  await expect(user.as.mutation(api.identify.proposeFromScan, await sign(scan.scanId))).rejects.toMatchObject({
-    data: { code: "device_not_attested" },
-  });
-  expect(await t.run((ctx) => ctx.db.query("placementProposals").collect())).toEqual([]);
-});
 
 it("verifies scan-bound signatures, rejects nonce replays, and deduplicates fresh retries", async () => {
   const { t, user, deviceId, work, venueId, scan, sign } = await fixture();

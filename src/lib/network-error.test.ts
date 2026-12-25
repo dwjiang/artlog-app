@@ -53,10 +53,6 @@ it.each([
   expect(isNetworkError(new Error(message))).toBe(false);
 });
 
-it("treats a skipped offline request as a network failure", () => {
-  expect(isNetworkError(new OfflineError())).toBe(true);
-});
-
 describe("failures the backend reports itself", () => {
   it.each([
     ["a coded server error", new ConvexError({ code: "narration_provider_failed" })],

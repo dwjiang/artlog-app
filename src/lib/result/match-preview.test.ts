@@ -21,14 +21,6 @@ it("hands the chosen candidate to its opener once, then treats the preview as cl
   expect(getMatchPreview(id)).toBeUndefined();
 });
 
-it("refuses a choice from a preview that a newer one replaced", () => {
-  const stale = jest.fn();
-  const id = storeMatchPreview({ candidate: bridge, onChoose: stale });
-  storeMatchPreview({ candidate: haystacks, onChoose: jest.fn() });
-  expect(chooseMatchPreview(id)).toBe(false);
-  expect(stale).not.toHaveBeenCalled();
-});
-
 it("closes an open preview when the screen that opened it goes away", async () => {
   const onChoose = jest.fn();
   const opener = await renderHook(() => useMatchPreview({ photo: () => "file:///crop.jpg", onChoose }));

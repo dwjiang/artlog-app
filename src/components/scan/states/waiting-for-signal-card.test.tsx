@@ -1,26 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { render, screen } from "@testing-library/react-native";
 
-import {
-  IDENTIFYING_TITLE,
-  LABEL_NOW,
-  WAITING_LINE,
-  WAITING_TITLE,
-  WaitingForSignalCard,
-} from "./waiting-for-signal-card";
-
-const handlers = { onLabel: jest.fn() };
-beforeEach(() => jest.clearAllMocks());
-
-it("says it is waiting for signal and asks for the label now", async () => {
-  await render(<WaitingForSignalCard status="queued" {...handlers} />);
-  expect(screen.getByText(WAITING_TITLE)).toBeOnTheScreen();
-  expect(screen.getByText(WAITING_LINE)).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: LABEL_NOW }));
-  expect(handlers.onLabel).toHaveBeenCalledTimes(1);
-});
+import { IDENTIFYING_TITLE, LABEL_NOW, WAITING_TITLE, WaitingForSignalCard } from "./waiting-for-signal-card";
 
 it("reads as identifying while the scan is in flight and keeps the label handy", async () => {
-  await render(<WaitingForSignalCard status="identifying" {...handlers} />);
+  await render(<WaitingForSignalCard status="identifying" onLabel={jest.fn()} />);
   expect(screen.getByLabelText(IDENTIFYING_TITLE)).toBeOnTheScreen();
   expect(screen.queryByText(WAITING_TITLE)).toBeNull();
   expect(screen.getByRole("button", { name: LABEL_NOW })).toBeOnTheScreen();

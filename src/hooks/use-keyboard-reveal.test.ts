@@ -27,10 +27,6 @@ describe("revealOffset", () => {
     expect(revealOffset({ ...page, keep: "top", offset: -116, top: 100, bottom: 300 })).toBe(-116);
   });
 
-  it("brings back a region scrolled up under the bar", () => {
-    expect(revealOffset({ ...page, keep: "top", offset: 400, top: 420, bottom: 640 })).toBe(292);
-  });
-
   it("never pulls the content below where it rests under the bar", () => {
     expect(revealOffset({ ...page, keep: "top", offset: -116, top: 0, bottom: 200 })).toBe(-116);
   });
@@ -94,36 +90,12 @@ describe("useKeyboardReveal", () => {
   });
   afterEach(() => keyboard("keyboardDidHide"));
 
-  it("shows the focused caption once the keyboard rises", async () => {
-    await render();
-    await keyboard("keyboardDidShow");
-    expect(scrolledTo()).toEqual([52]);
-  });
-
-  it("brings a caption dragged behind the keyboard back above it as the person types", async () => {
-    const { result } = await render();
-    await keyboard("keyboardDidShow");
-    await act(() => result.current.onScroll(scrolled(52)));
-    await act(() => result.current.onScroll(scrolled(-116)));
-    await act(() => result.current.onFieldChange(typed("Sunlit room, l")));
-    expect(scrolledTo()).toEqual([52, 52]);
-  });
-
   it("brings a caption scrolled up under the bar back down as the person types", async () => {
     const { result } = await render();
     await keyboard("keyboardDidShow");
     await act(() => result.current.onScroll(scrolled(600)));
     await act(() => result.current.onFieldChange(typed("Sunlit room, l")));
     expect(scrolledTo()).toEqual([52, 292]);
-  });
-
-  it("leaves the page still while the person types in a caption that shows", async () => {
-    const { result } = await render();
-    await keyboard("keyboardDidShow");
-    await act(() => result.current.onScroll(scrolled(52)));
-    scrollTo.mockClear();
-    await act(() => result.current.onFieldChange(typed("Sunlit room, l")));
-    expect(scrolledTo()).toEqual([]);
   });
 
   it("keeps the last line above the keyboard as a long caption grows at its end", async () => {

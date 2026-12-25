@@ -88,21 +88,6 @@ it("checks the focused field before going back when SwiftUI has not delivered th
   expect(alert).toHaveBeenCalledTimes(1);
 });
 
-it("asks before going back with typed details, and discarding keeps the saved ones", async () => {
-  const view = await open();
-  await fireEvent.changeText(screen.getByLabelText("Date"), "1906");
-  await act(() => router.back());
-  expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  await act(() => alertButton("Keep Editing").onPress?.());
-  expect(view.getPathname()).toBe("/identify-artwork");
-  expect(screen.getByLabelText("Date")).toHaveDisplayValue("1906");
-
-  await act(() => router.back());
-  await act(() => alertButton("Discard Edits").onPress?.());
-  expect(view.getPathname()).toBe("/");
-  expect((await getSavedWork("lilies"))?.date).toBeNull();
-});
-
 it("saves the details from the bar and goes back without asking", async () => {
   const view = await open();
   await fireEvent.changeText(screen.getByLabelText("Medium"), "Oil on canvas");

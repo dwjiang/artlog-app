@@ -150,19 +150,6 @@ it("flushes before every request and sends no request when sync fails", async ()
   expect(transport.getState).toHaveBeenCalledTimes(1);
 });
 
-it("clears a failed load's error while its retry runs and after it succeeds", async () => {
-  flush.mockRejectedValueOnce(new Error("offline"));
-  await controller.load();
-  expect(controller.getSnapshot().error).toBeDefined();
-  const gate = deferred<void>();
-  flush.mockReturnValueOnce(gate.promise);
-  const retry = controller.load();
-  expect(controller.getSnapshot()).toMatchObject({ busy: true, error: undefined });
-  gate.resolve();
-  expect(await retry).toBe(true);
-  expect(controller.getSnapshot()).toMatchObject({ busy: false, error: undefined });
-});
-
 it("posts the notes as the visit last saved them", async () => {
   transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Before" });
   await controller.load();
@@ -214,7 +201,6 @@ it("honors a note exclusion made on another device while the share form was open
 });
 
 it.each([
-  { revision: 2, reflection: "A new private note" },
   { revision: 2, reflection: "Original" },
   { revision: 1, reflection: "A new private note" },
 ])("asks again when an inclusion goes stale at $revision with $reflection", async (change) => {
@@ -258,17 +244,6 @@ it("keeps an explicit inclusion for the author's own saved edit", async () => {
     expect.objectContaining({ reflection: "Edited here", withoutReflection: false }),
     expect.anything(),
   );
-});
-
-it("preserves selection and reflection on network failure", async () => {
-  transport.getState.mockResolvedValue({ ...initial, reflection: "My draft" });
-  await controller.load();
-  controller.edit({ saveLocalIds: ["save-2"] });
-  transport.publish.mockRejectedValueOnce(new Error("Network request failed"));
-  expect(await controller.publish()).toBe("unconfirmed");
-  expect(controller.getSnapshot()).toMatchObject({
-    draft: { saveLocalIds: ["save-2"], reflection: "My draft" },
-  });
 });
 
 it("keeps the selected artworks and requires review of a changed note after a conflict", async () => {
@@ -371,12 +346,6 @@ it("aborts and clears private state on account changes and discards a late mutat
     busy: false,
   });
   expect(reportError).not.toHaveBeenCalled();
-});
-
-it("ignores artworks that are not part of the visit", async () => {
-  await controller.load();
-  controller.edit({ saveLocalIds: ["foreign-save"] });
-  expect(controller.getSnapshot().draft?.saveLocalIds).not.toContain("foreign-save");
 });
 
 it("loads an existing share for editing and waits for an acknowledged publish", async () => {

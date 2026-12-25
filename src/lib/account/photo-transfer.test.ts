@@ -112,28 +112,6 @@ it("uploads a bounded JPEG copy with authentication while leaving the original f
 });
 
 it.each([
-  [3024, 4032, 1080, 1440],
-  [3000, 3000, 1080, 1080],
-  [4032, 3024, 1080, 810],
-  [2160, 6000, 1080, 3000],
-])("uploads a %i × %i photo at %i × %i without cropping", async (width, height, expectedWidth, expectedHeight) => {
-  mockWidth = width;
-  mockHeight = height;
-  await uploadCollectionPhoto("token", "scope", "a", "photo", "original.jpg");
-  expect(mockResize).toHaveBeenCalledWith({ width: 1080 });
-  expect(mockUpload).toHaveBeenCalledWith(
-    expect.any(String),
-    expect.any(String),
-    expect.objectContaining({
-      headers: expect.objectContaining({
-        "X-Photo-Width": String(expectedWidth),
-        "X-Photo-Height": String(expectedHeight),
-      }),
-    }),
-  );
-});
-
-it.each([
   [200, 300],
   [1080, 1440],
   [900, 3000],

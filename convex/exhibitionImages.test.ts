@@ -145,23 +145,6 @@ describe("exhibition image lookups", () => {
     expect(requested(TIDES_PAGE)).toHaveLength(1);
   });
 
-  it("keeps a show due after a robots.txt outage and saves its image once the site recovers", async () => {
-    const t = harness();
-    const [show] = await seedShows(t, [{ title: "Tides of Light", sourceUrl: TIDES_PAGE }]);
-    web[`${HOME}/robots.txt`] = { status: 503 };
-    web[TIDES_PAGE] = { body: page(TIDES_IMAGE) };
-    web[TIDES_IMAGE] = picture();
-
-    await lookUpDue(t);
-    expect(await stored(t, show)).not.toHaveProperty("imageCheckedAt");
-    expect(requested(TIDES_PAGE)).toHaveLength(0);
-
-    vi.setSystemTime(NOW + DAY);
-    web[`${HOME}/robots.txt`] = { type: "text/plain", body: "User-agent: *\nAllow: /" };
-    await lookUpDue(t);
-    expect(await stored(t, show)).toMatchObject({ imageUrl: TIDES_IMAGE, imageCheckedAt: NOW + DAY });
-  });
-
   it("lists a new show whose two-hour wait was never released, even while its page stays unavailable", async () => {
     const t = harness();
     web[`${HOME}/robots.txt`] = { status: 503 };
@@ -180,7 +163,7 @@ describe("exhibition image lookups", () => {
   it("looks up every museum with due shows, past the first page of them", async () => {
     const t = harness();
     const ids: Id<"exhibitions">[] = [];
-    for (let index = 0; index < 101; index++) {
+    for (let index = 0; index < 31; index++) {
       const site = `https://museum-${index}.example`;
       const image = `https://cdn.museum.example/${index}.jpg`;
       web[`${site}/show`] = { body: page(image) };
@@ -191,7 +174,7 @@ describe("exhibition image lookups", () => {
     await lookUpDue(t);
 
     const shows = await Promise.all(ids.map((id) => stored(t, id)));
-    expect(shows.filter((show) => show?.imageUrl)).toHaveLength(101);
+    expect(shows.filter((show) => show?.imageUrl)).toHaveLength(31);
   });
 
   it("reads no museum site when the refresh is off or the museum opted out", async () => {

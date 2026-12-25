@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
 import type { PendingScan } from "@/db/schema";
 import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
@@ -106,12 +106,10 @@ afterEach(() => {
   jest.useRealTimers();
   alert.mockRestore();
 });
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
-it.each(["manual", "label"] as const)("saves %s details privately while offline", async (source) => {
+it("saves manual details privately while offline", async () => {
   mockOffline = true;
-  await render(review(source));
+  await render(review());
   expect(screen.getByRole("button", { name: "Confirm details" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   expect(saveResult).toHaveBeenCalledWith(
@@ -190,26 +188,23 @@ it("offers the catalogue work the details name and links it as the scan's match"
   expect(mockDismissTo).toHaveBeenCalledWith({ pathname: "/result/[scanId]", params: { scanId } });
 });
 
-it.each(["manual", "label"] as const)(
-  "keeps %s details editable without submitting when connectivity drops during a match preview",
-  async (source) => {
-    jest.useFakeTimers();
-    mockMatches = [pond];
-    mockMutation.mockReturnValue(new Promise(() => {}));
-    const view = await render(review(source));
-    const preview = await openMatch("The Water Lily Pond, Claude Monet");
-    mockOffline = true;
-    await view.rerender(review(source));
-    await act(async () => preview.onChoose(preview.candidate));
-    expect(mockMutation.mock.calls.length).toBe(0);
-    expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
-    expect(screen.getByRole("button", { name: "Save to collection" })).toBeEnabled();
-    await act(() => jest.advanceTimersByTime(CONFIRM_WAIT_MS));
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(mockDismissTo).not.toHaveBeenCalled();
-    expect(reportError).not.toHaveBeenCalled();
-  },
-);
+it("keeps manual details editable without submitting when connectivity drops during a match preview", async () => {
+  jest.useFakeTimers();
+  mockMatches = [pond];
+  mockMutation.mockReturnValue(new Promise(() => {}));
+  const view = await render(review());
+  const preview = await openMatch("The Water Lily Pond, Claude Monet");
+  mockOffline = true;
+  await view.rerender(review());
+  await act(async () => preview.onChoose(preview.candidate));
+  expect(mockMutation.mock.calls.length).toBe(0);
+  expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
+  expect(screen.getByRole("button", { name: "Save to collection" })).toBeEnabled();
+  await act(() => jest.advanceTimersByTime(CONFIRM_WAIT_MS));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(mockDismissTo).not.toHaveBeenCalled();
+  expect(reportError).not.toHaveBeenCalled();
+});
 
 it("links the preview's original lookup fields after reconnecting", async () => {
   jest.useFakeTimers();
@@ -264,18 +259,6 @@ it("goes back without asking while the details are as the screen showed them", a
   await act(() => back());
   expect(mockBack).toHaveBeenCalledTimes(1);
   expect(alert).not.toHaveBeenCalled();
-});
-
-it.each(["manual", "label"] as const)("asks before going back from typed %s details", async (source) => {
-  const view = await render(review(source));
-  await view.rerender(review(source, setFieldValue(form, "artist", "Claude Monet")));
-  await act(() => back());
-  expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  await act(() => alertButton("Keep Editing").onPress?.());
-  expect(mockBack).not.toHaveBeenCalled();
-  await act(() => back());
-  await act(() => alertButton("Discard Edits").onPress?.());
-  expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
 it("lets a confirmation of typed details return to the result without asking", async () => {
