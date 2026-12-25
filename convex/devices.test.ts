@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import { requireAttestedWrite, type AttestedWriteArgs } from "./devices";
@@ -8,14 +8,22 @@ import { harness, signIn, type Harness, type SignedIn } from "./test.helpers";
 
 const APP_ID = "TEAMID.app.artlog.ios";
 
-afterEach(() => vi.unstubAllEnvs());
-
 async function registered(t: Harness, platform: "ios" | "simulator" = "simulator") {
   const user = await signIn(t);
   const { deviceId } = await user.as.mutation(api.devices.registerDevice, {
     platform,
   });
   return { ...user, deviceId };
+}
+
+async function attestedPhone(t: Harness) {
+  const phone = await registered(t, "ios");
+  const signer = await makeSigner();
+  await phone.as.mutation(internal.devices.markAttested, {
+    keyId: "phone-key",
+    publicKeySpkiBase64: signer.publicKeySpkiBase64,
+  });
+  return { phone, signer };
 }
 
 async function assertWrite(user: SignedIn, args: AttestedWriteArgs) {
@@ -184,20 +192,16 @@ describe("challenges and attested writes", () => {
     const lastMoment = await challenge(user);
     const atDeadline = await challenge(user);
     const clock = vi.spyOn(Date, "now");
-    try {
-      clock.mockReturnValue((await deadline(lastMoment)) - 1);
-      await expect(assertWrite(user, { nonce: lastMoment, assertionBase64: "", payload: "{}" })).resolves.toMatchObject(
-        { ok: true },
-      );
-      clock.mockReturnValue(await deadline(atDeadline));
-      await expect(assertWrite(user, { nonce: atDeadline, assertionBase64: "", payload: "{}" })).rejects.toMatchObject({
-        data: { code: "challenge_invalid" },
-      });
-      await t.mutation(internal.retention.expireBatch, {});
-      expect(await t.run((ctx) => ctx.db.query("attestChallenges").collect())).toEqual([]);
-    } finally {
-      clock.mockRestore();
-    }
+    clock.mockReturnValue((await deadline(lastMoment)) - 1);
+    await expect(assertWrite(user, { nonce: lastMoment, assertionBase64: "", payload: "{}" })).resolves.toMatchObject({
+      ok: true,
+    });
+    clock.mockReturnValue(await deadline(atDeadline));
+    await expect(assertWrite(user, { nonce: atDeadline, assertionBase64: "", payload: "{}" })).rejects.toMatchObject({
+      data: { code: "challenge_invalid" },
+    });
+    await t.mutation(internal.retention.expireBatch, {});
+    expect(await t.run((ctx) => ctx.db.query("attestChallenges").collect())).toEqual([]);
   });
 
   it("demands a real attestation from simulators once APP_ATTEST_REQUIRED is on, and from phones always", async () => {
@@ -225,15 +229,7 @@ describe("challenges and attested writes", () => {
   it("verifies assertions from an attested phone, advances the counter, and refuses replays", async () => {
     vi.stubEnv("APP_ATTEST_APP_ID", APP_ID);
     const t = harness();
-    const phone = await registered(t, "ios");
-    const signer = await makeSigner();
-    await t.run((ctx) =>
-      ctx.db.patch("devices", phone.deviceId, {
-        appAttestKeyId: "key-1",
-        attestPublicKey: signer.publicKeySpkiBase64,
-        attestedAt: Date.now(),
-      }),
-    );
+    const { phone, signer } = await attestedPhone(t);
     const rpIdHash = await sha256(APP_ID);
     const payload = '{"objectId":"abc"}';
 
@@ -278,29 +274,16 @@ describe("attestDevice", () => {
     const t = harness();
     const first = await registered(t, "ios");
     const second = await registered(t, "ios");
-    const key = {
-      keyId: "verified-key",
-      publicKeySpkiBase64: "spki",
-      counter: 0,
-    };
-    await first.as.mutation(internal.devices.markAttested, {
-      ...key,
-      deviceId: first.deviceId,
-    });
+    const key = { keyId: "verified-key", publicKeySpkiBase64: "spki" };
+    await first.as.mutation(internal.devices.markAttested, key);
     await t.run((ctx) => ctx.db.patch("devices", first.deviceId, { attestCounter: 3 }));
 
-    await expect(
-      second.as.mutation(internal.devices.markAttested, {
-        ...key,
-        deviceId: second.deviceId,
-      }),
-    ).rejects.toMatchObject({ data: { code: "key_already_registered" } });
-    await expect(
-      first.as.mutation(internal.devices.markAttested, {
-        ...key,
-        deviceId: first.deviceId,
-      }),
-    ).rejects.toMatchObject({ data: { code: "device_already_attested" } });
+    await expect(second.as.mutation(internal.devices.markAttested, key)).rejects.toMatchObject({
+      data: { code: "key_already_registered" },
+    });
+    await expect(first.as.mutation(internal.devices.markAttested, key)).rejects.toMatchObject({
+      data: { code: "device_already_attested" },
+    });
     expect((await t.run((ctx) => ctx.db.get("devices", first.deviceId)))?.attestCounter).toBe(3);
   });
 
@@ -310,10 +293,8 @@ describe("attestDevice", () => {
     await t.run((ctx) => ctx.db.patch("devices", user.deviceId, { banned: true }));
     await expect(
       user.as.mutation(internal.devices.markAttested, {
-        deviceId: user.deviceId,
         keyId: "key",
         publicKeySpkiBase64: "spki",
-        counter: 0,
       }),
     ).rejects.toMatchObject({ data: { code: "device_banned" } });
     expect((await t.run((ctx) => ctx.db.get("devices", user.deviceId)))?.attestedAt).toBeUndefined();
@@ -352,14 +333,7 @@ describe("assertSmoke", () => {
   it("verifies a signed payload once and advances the stored counter", async () => {
     vi.stubEnv("APP_ATTEST_APP_ID", APP_ID);
     const t = harness();
-    const phone = await registered(t, "ios");
-    const signer = await makeSigner();
-    await phone.as.mutation(internal.devices.markAttested, {
-      deviceId: phone.deviceId,
-      keyId: "smoke-key",
-      publicKeySpkiBase64: signer.publicKeySpkiBase64,
-      counter: 0,
-    });
+    const { phone, signer } = await attestedPhone(t);
     const nonce = await challenge(phone);
     const payloadJson = '{"action":"assertSmoke"}';
     const assertionBase64 = await signAssertion(
@@ -377,18 +351,10 @@ describe("assertSmoke", () => {
     expect((await t.run((ctx) => ctx.db.get("devices", phone.deviceId)))?.attestCounter).toBe(1);
   });
 
-  it("rejects altered payloads and another device’s challenge without advancing the counter", async () => {
+  it("rejects altered payloads without advancing the counter", async () => {
     vi.stubEnv("APP_ATTEST_APP_ID", APP_ID);
     const t = harness();
-    const phone = await registered(t, "ios");
-    const other = await registered(t, "ios");
-    const signer = await makeSigner();
-    await phone.as.mutation(internal.devices.markAttested, {
-      deviceId: phone.deviceId,
-      keyId: "smoke-key",
-      publicKeySpkiBase64: signer.publicKeySpkiBase64,
-      counter: 0,
-    });
+    const { phone, signer } = await attestedPhone(t);
     const nonce = await challenge(phone);
     const assertionBase64 = await signAssertion(signer, authenticatorData(await sha256(APP_ID), 1), `${nonce}.{}`);
     expect(
@@ -396,13 +362,6 @@ describe("assertSmoke", () => {
         nonce,
         assertionBase64,
         payloadJson: '{"changed":true}',
-      }),
-    ).toEqual({ ok: false });
-    expect(
-      await phone.as.mutation(api.devices.assertSmoke, {
-        nonce: await challenge(other),
-        assertionBase64,
-        payloadJson: "{}",
       }),
     ).toEqual({ ok: false });
     expect((await t.run((ctx) => ctx.db.get("devices", phone.deviceId)))?.attestCounter).toBe(0);

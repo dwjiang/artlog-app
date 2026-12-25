@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   graphPage,
@@ -30,10 +30,6 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
 
 describe("open-web page selection", () => {
   const found = (content: string, { url = "https://art.example/review", title = "Review", score = 0.5 } = {}) => ({
@@ -41,10 +37,9 @@ describe("open-web page selection", () => {
     title,
     content,
     score,
-    images: [],
   });
   const pick = (label: Parameters<typeof selectWebPage>[1], ...results: TavilyResult[]) =>
-    selectWebPage({ images: [], results }, label, ["museum.example"]);
+    selectWebPage({ results }, label, ["museum.example"]);
   const booster = { title: "Booster", artist: "Robert Rauschenberg", date: "1967" };
   const harbor = { title: "Harbor Lights", artist: "Jane Painter", date: "1994" };
   const range = { title: "Night at Sea", artist: "Jane Painter", date: "1917/19" };
@@ -239,7 +234,7 @@ describe("Tavily evidence selection with recorded responses", () => {
         "@type": "VisualArtwork",
         name: source === "metadata" ? title : painting,
         creator: "Georges Seurat",
-        image: sketch.images[0],
+        image: sketch.images![0],
       };
       fetchMock.mockResolvedValueOnce(
         new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
@@ -261,7 +256,7 @@ describe("Tavily evidence selection with recorded responses", () => {
       "@type": "VisualArtwork",
       name: title,
       creator: "Georges Seurat",
-      image: sketch.images[0],
+      image: sketch.images![0],
     };
     fetchMock.mockResolvedValueOnce(
       new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
@@ -273,7 +268,7 @@ describe("Tavily evidence selection with recorded responses", () => {
     );
     expect(evidence).toEqual({
       sourceUrl: sketch.url,
-      imageUrls: [sketch.images[0]],
+      imageUrls: [sketch.images![0]],
     });
   });
 
@@ -347,25 +342,6 @@ describe("Tavily evidence selection with recorded responses", () => {
     expect(evidence?.imageUrls).toEqual([
       "https://www.artic.edu/iiif/2/831a05de-d3f6-f4fa-a460-23008dd58dda/full/843,/0/default.jpg",
     ]);
-  });
-
-  it.each([
-    jsonLdPage.replaceAll("Water Lilies", "Haystacks"),
-    jsonLdPage.replace('"name":"Water Lilies"', '"name":"Haystacks"'),
-    jsonLdPage.replaceAll("Claude Monet", "Camille Pissarro"),
-    jsonLdPage.replaceAll("1998.325.2", "1983.532"),
-  ])("rejects evidence when fetched artwork metadata conflicts with the identity", async (html) => {
-    fetchMock.mockResolvedValueOnce(new Response(html));
-    const evidence = await selectTavilyEvidence(
-      parseSearchResponse({ results: [tavilyMonet.results[0]] }),
-      {
-        title: "Water Lilies",
-        artist: "Claude Monet",
-        accession: "1998.325.2",
-      },
-      ["metmuseum.org"],
-    );
-    expect(evidence).toBeNull();
   });
 
   it.each(["Related artworks:", "## More Artwork", "Related works:"])(

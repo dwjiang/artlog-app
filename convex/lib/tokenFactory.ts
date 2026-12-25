@@ -26,11 +26,10 @@ export type ChatJsonRequest<T> = {
   temperature?: number;
 };
 
-export type TokenUsage = { promptTokens: number; completionTokens: number };
+type TokenUsage = { promptTokens: number; completionTokens: number };
 
-// `calls` counts every request sent, including the retry, for spend reconciliation; `usage` is what
-// the provider reported for the request that answered.
-export type ChatJsonResponse<T> = { value: T; calls: number; usage?: TokenUsage };
+// `calls` counts every request sent, including the retry.
+export type ChatJsonResponse<T> = { value: T; calls: number };
 
 // Each request may retry once. Count on dispatch so a cancelled round still pays for in-flight work.
 export async function reserveChat(ctx: ActionCtx, requests: number) {
@@ -38,10 +37,7 @@ export async function reserveChat(ctx: ActionCtx, requests: number) {
   const day = await reserveSpend(ctx, "tokenFactory", reserved);
   let actual = 0;
   return {
-    async ask<T>(request: ChatJsonRequest<T>): Promise<T> {
-      const response = await chatJson(request, () => actual++);
-      return response.value;
-    },
+    ask: async <T>(request: ChatJsonRequest<T>): Promise<T> => (await chatJson(request, () => actual++)).value,
     reconcile: () => ctx.runMutation(internal.spend.reconcile, { kind: "tokenFactory", day, reserved, actual }),
   };
 }
@@ -91,18 +87,15 @@ function tokenUsage(json: unknown): TokenUsage | undefined {
     : undefined;
 }
 
+type Choice = { message?: { content?: unknown }; finish_reason?: unknown };
+
 function parseCompletion<T>(
-  json: unknown,
+  choice: Choice | undefined,
   parse: (value: unknown) => T | null,
   calls: number,
   schema: string,
   diagnostics: Record<string, unknown>,
 ): T {
-  const choice = (
-    json as {
-      choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
-    }
-  ).choices?.[0];
   const content = choice?.message?.content;
   if (choice?.finish_reason === "length") {
     throw modelError("truncated", calls, schema, {
@@ -211,13 +204,10 @@ export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () =>
         fetchErrorName: error instanceof Error ? error.name : "other",
       });
     }
-    if (page.status === 429 || page.status >= 500) {
-      if (calls < 2) {
-        previousHttpStatus = page.status;
-        await waitForRetry(retryDelayMs(page.headers.get("retry-after")), request.signal);
-        continue;
-      }
-      throw modelError(`http_${page.status}`, calls, request.schemaName, diagnostics("http"));
+    if (calls < 2 && (page.status === 429 || page.status >= 500)) {
+      previousHttpStatus = page.status;
+      await waitForRetry(retryDelayMs(page.headers.get("retry-after")), request.signal);
+      continue;
     }
     if (page.status !== 200) throw modelError(`http_${page.status}`, calls, request.schemaName, diagnostics("http"));
     let json: unknown;
@@ -230,7 +220,7 @@ export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () =>
       throw modelError("bad_response", calls, request.schemaName, diagnostics("response"));
     }
     const usage = tokenUsage(json);
-    const choice = (json as { choices?: { message?: { content?: unknown }; finish_reason?: unknown }[] }).choices?.[0];
+    const choice = (json as { choices?: Choice[] }).choices?.[0];
     const completionDiagnostics = {
       ...diagnostics("completion"),
       ...usage,
@@ -243,10 +233,6 @@ export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () =>
       "tokenFactory usage",
       JSON.stringify({ model: request.model, schema: request.schemaName, ...usage, ms: Date.now() - started, calls }),
     );
-    return {
-      value: parseCompletion(json, request.parse, calls, request.schemaName, completionDiagnostics),
-      calls,
-      usage,
-    };
+    return { value: parseCompletion(choice, request.parse, calls, request.schemaName, completionDiagnostics), calls };
   }
 }

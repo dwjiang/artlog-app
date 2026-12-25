@@ -62,7 +62,7 @@ Production deployment: `admired-goldfinch-660` (prod). Dev is `usable-owl-256` a
   copies this logic and refuses to run if the constant changes.
 - `scripts/data/pipeline/wikidata.py:153` — the seed's `_museum_pattern` requires `wdt:P856 ?website`. That is why
   these items are missing. Names follow the seed: English label, else any label.
-- `scripts/data/pipeline/museum-audit.py:145` — `museum_row`: key `wikidata:<QID>`, `seedSource: "wikidata"`, `country`
+- `scripts/data/pipeline/museum-audit.py:145` at `45dfc4a7`, since removed — `museum_row`: key `wikidata:<QID>`, `seedSource: "wikidata"`, `country`
   only when valid; region falls back to `country:unknown`. The provided script produces the same shape.
 
 **Precedent (identical mechanism):** on 2026-10-13, 971 crawl-classified non-art museums were inserted and hidden

@@ -32,9 +32,3 @@ export const exhibitionSource = v.object({
   outcomeReason: v.string(),
   checkedAt: v.number(),
 });
-
-export const exhibitionSourceBatchResult = v.object({
-  inserted: v.number(),
-  updated: v.number(),
-  unchanged: v.number(),
-});

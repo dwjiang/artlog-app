@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from . import ng
 
 
@@ -32,13 +32,7 @@ def client(hits, total):
         body = {"hits": {"total": {"value": total}, "hits": [{"_source": hit} for hit in hits]}}
         return httpx.Response(200, json=body)
 
-    return PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(handler),
-        per_host_rps=1000,
-        sleep=lambda _: None,
-    )
+    return mock_client(handler)
 
 
 def test_a_picture_is_on_view_in_its_room_only_while_the_gallery_holds_it():

@@ -1,8 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { isEnabled } from "./flags";
-
-afterEach(() => vi.unstubAllEnvs());
 
 describe("feature flags", () => {
   it("falls back to the default for unrecognized values", () => {

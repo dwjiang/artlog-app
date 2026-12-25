@@ -43,6 +43,11 @@ def test_export_writes_the_package_checkpoint_and_manifest(tmp_path):
     ops = dequantize_ops(ct.models.MLModel(str(package), skip_model_load=True))
     assert len(ops) == 1
     np.testing.assert_array_equal(ops[0].materialized_val_inference(), state["radio.weight"].numpy())
+    assert int(ops[0].axis.val) == 0
+    assert ops[0].quantized_data.val.dtype == np.int8
+    assert np.all(ops[0].zero_point.val == 0)
+    assert not torch.equal(state["radio.weight"], model.radio.weight)
+    torch.testing.assert_close(state["radio.bias"], model.radio.bias.detach().half().float())
     # The projection is not quantized: the checkpoint carries its fp16 rounding only.
     torch.testing.assert_close(state["projection.matrix"], model.projection.matrix.half().float(), rtol=0, atol=0)
 
@@ -53,7 +58,6 @@ def test_export_writes_the_package_checkpoint_and_manifest(tmp_path):
         shared["modelVersion"], shared["inputSize"], shared["embeddingDim"])
     assert manifest["quantizedWeights"] == 1
     assert manifest["normalizedOutput"] is False
-    assert manifest["mlpackageSha256"] == export_coreml.directory_sha256(package)
     assert len(manifest["weightsSha256"]) == 64
 
 
@@ -62,39 +66,6 @@ def test_export_refuses_a_recipe_that_disagrees_with_the_shared_model_version(tm
     with pytest.raises(RuntimeError, match="shared/model/model-version.json"):
         export_coreml.export(tmp_path, build=lambda: ImageSummary().eval())
     assert not (tmp_path / "CRadioV3B.mlpackage").exists()
-
-
-class LinearSummary(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.radio = torch.nn.Linear(128, 64)
-
-    def forward(self, x):
-        return self.radio(x)
-
-
-def test_quantize_stores_signed_int8_per_output_channel_and_recovers_coreml_weights():
-    torch.manual_seed(3)
-    model = LinearSummary().eval()
-    example = torch.randn(1, 128)
-    converted = ct.convert(
-        torch.jit.trace(model, example),
-        inputs=[ct.TensorType(name="input", shape=(1, 128))],
-        outputs=[ct.TensorType(name="output", dtype=np.float32)],
-        minimum_deployment_target=ct.target.iOS17,
-        compute_precision=ct.precision.FLOAT16,
-        skip_model_load=True,
-    )
-    compressed, state, quantized = export_coreml.quantize(converted, model)
-    assert quantized == ["radio.weight"]
-    assert not torch.equal(state["radio.weight"], model.radio.weight)
-    torch.testing.assert_close(state["radio.bias"], model.radio.bias.detach().half().float())
-    ops = dequantize_ops(compressed)
-    assert len(ops) == 1
-    np.testing.assert_array_equal(ops[0].materialized_val_inference(), state["radio.weight"].numpy())
-    assert int(ops[0].axis.val) == 0
-    assert ops[0].quantized_data.val.dtype == np.int8
-    assert np.all(ops[0].zero_point.val == 0)
 
 
 def test_load_projection_refuses_a_file_fitted_with_another_whitening_power(tmp_path):

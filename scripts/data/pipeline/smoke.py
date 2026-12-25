@@ -1,5 +1,5 @@
 """Prove the job environment end to end: interpreter, compute device, scratch path and a
-Convex round trip. The same module runs locally and inside a container."""
+Convex round trip."""
 
 import json
 import sys

@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { ScrollView, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,6 +22,7 @@ import { isRemovalPending } from "@/lib/collection/pending-removals";
 import { failureDetails } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
+import { useLiftToasts } from "@/lib/ui/toast";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
@@ -109,6 +110,8 @@ export function CollectionWallContent({
   useHideTabBar(editing);
   const [canvasTop, setCanvasTop] = useState(0);
   const [paletteHeight, setPaletteHeight] = useState(0);
+  const paletteBottom = Math.max(insets.bottom, 12);
+  const [trayHeight, setTrayHeight] = useState(0);
   const [profile, setProfile] = useState(false);
   // Wallpaper remains a preview until Done; artwork edits save as they happen.
   const [wallpaperPreview, setWallpaperPreview] = useState<Wallpaper>();
@@ -152,6 +155,11 @@ export function CollectionWallContent({
   const loadRequired = !wall.draft && !wall.profileRequired;
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
+  // The picker covers the whole window, so a page opened from a link closes it. It must not reopen by itself on the
+  // return: UIKit drops a modal presented over a sheet that is about to close, and Add would then do nothing.
+  if (picker && !(shown && focused)) setPicker(undefined);
+  const toolsHeight = wallpaperPreview ? trayHeight : paletteHeight && paletteBottom + paletteHeight;
+  useLiftToasts(toolsHeight, editing && focused);
   const pull = usePullToRefresh({ enabled: wall.signedIn && !editing, onRefresh: () => wall.refresh() });
   const available = works.filter((item) => item.owner === owner && !hidden.has(item.localId));
   const hasSavedArt = available.length > 0;
@@ -356,6 +364,33 @@ export function CollectionWallContent({
     </View>
   );
 
+  const failure = wall.error && (
+    <View style={[styles.error, errorPadding]}>
+      <Text accessibilityRole="alert" style={styles.caption}>
+        {wall.error}
+      </Text>
+      {failedSave ? (
+        <View style={styles.trayHeading}>
+          <GalleryButton
+            label="Retry saving"
+            disabled={wall.saving}
+            onPress={() => {
+              void publish();
+            }}
+          />
+          <GalleryButton label="Discard unsaved change" disabled={wall.saving} onPress={discard} />
+        </View>
+      ) : (
+        <GalleryButton
+          label="Try again"
+          onPress={() => {
+            void wall.refresh();
+          }}
+        />
+      )}
+    </View>
+  );
+
   return (
     <GestureHandlerRootView style={[styles.root, editing && { backgroundColor: Gallery.paper }]}>
       {shown && focused && !opening && !editing && darkTop && <StatusBar style="light" />}
@@ -374,10 +409,18 @@ export function CollectionWallContent({
           />
         </View>
       )}
+      {/* The edit that failed may be far down the wall, and the tools wait for its Retry or Discard. */}
+      {editing && failure && (
+        // Large text can outgrow the screen, so the message scrolls on its own then.
+        <ScrollView alwaysBounceVertical={false} style={{ flexGrow: 0 }}>
+          {failure}
+        </ScrollView>
+      )}
       <GestureDetector gesture={scrollGesture}>
         <Animated.ScrollView
           ref={scroll}
-          style={{ flex: 1 }}
+          // The room under the message, so its buttons scroll clear of the palette at the largest text sizes.
+          style={{ flex: 1, minHeight: editing && failure && !wallpaperPreview ? toolsHeight : 0 }}
           contentInsetAdjustmentBehavior="automatic"
           // Grown to the screen, the content plus the tab bar inset overflows, so a blank wall keeps its own height.
           contentContainerStyle={{ flexGrow: blank ? 0 : 1, minHeight: editing ? undefined : room.minHeight }}
@@ -396,32 +439,7 @@ export function CollectionWallContent({
               {onCollectionRetry && <GalleryButton label="Try again" disabled={busy} onPress={onCollectionRetry} />}
             </View>
           )}
-          {wall.error && (
-            <View style={[styles.error, errorPadding]}>
-              <Text accessibilityRole="alert" style={styles.caption}>
-                {wall.error}
-              </Text>
-              {failedSave ? (
-                <View style={styles.trayHeading}>
-                  <GalleryButton
-                    label="Retry saving"
-                    disabled={wall.saving}
-                    onPress={() => {
-                      void publish();
-                    }}
-                  />
-                  <GalleryButton label="Discard unsaved change" disabled={wall.saving} onPress={discard} />
-                </View>
-              ) : (
-                <GalleryButton
-                  label="Try again"
-                  onPress={() => {
-                    void wall.refresh();
-                  }}
-                />
-              )}
-            </View>
-          )}
+          {!editing && failure}
           {joined && (
             <View style={[sides, { zIndex: 1 }]} onLayout={room.onPinnedLayout}>
               {controls(wallpaper)}
@@ -514,7 +532,7 @@ export function CollectionWallContent({
       {!opening && !editing && <WallTopEdge edge={edge} height={insets.top} />}
       {editing
         && (wallpaperPreview ? (
-          <View style={styles.tray}>
+          <View style={styles.tray} onLayout={(event) => setTrayHeight(event.nativeEvent.layout.height)}>
             <WallpaperEditor value={wallpaperPreview} onChange={setWallpaperPreview} />
           </View>
         ) : (
@@ -522,7 +540,7 @@ export function CollectionWallContent({
             pointerEvents="box-none"
             accessibilityElementsHidden={!!sheetPiece || !!picker}
             onLayout={(event) => setPaletteHeight(event.nativeEvent.layout.height)}
-            style={[styles.palette, { right: insets.right + 16, bottom: Math.max(insets.bottom, 12) }]}
+            style={[styles.palette, { right: insets.right + 16, bottom: paletteBottom }]}
           >
             <WallEditorPalette
               selected={selected}

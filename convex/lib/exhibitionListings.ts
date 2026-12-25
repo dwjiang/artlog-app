@@ -1,5 +1,7 @@
+import type { Infer } from "convex/values";
 import { parseFragment, serialize, type DefaultTreeAdapterTypes } from "parse5";
 
+import { compareText } from "../../shared/compare-text";
 import {
   isDateHeading,
   normalizeEvidence,
@@ -8,9 +10,11 @@ import {
   type ExhibitionCandidate,
   type ExhibitionMuseum,
 } from "../../shared/exhibitions/acceptance";
-import { isExhibitionCategory, CATEGORY_ANSWERS, type ExhibitionCategory } from "../../shared/exhibitions/category";
+import { isExhibitionCategory, CATEGORY_ANSWERS } from "../../shared/exhibitions/category";
 import { exhibitionDescription } from "../../shared/exhibitions/description";
-import { decodeEntities, metaTags, tagAttributes, visibleText } from "./pageExtract";
+import type { verifiedExhibition } from "./exhibitionValidators";
+import { documentTitle, metaTags, tagAttributes, visibleText } from "./pageExtract";
+import { sha256Hex } from "./sha256";
 
 export const EXHIBITION_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
@@ -35,7 +39,6 @@ const CHROME = /<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi;
 const MAX_REGION_CHARS = 1_000_000;
 const MAX_REGION_TAGS = 40_000;
 
-/** The page's main region, or its body, without non-text elements. */
 export function contentRegion(html: string): string {
   const main =
     /<main\b[^>]*>([\s\S]*)<\/main>/i.exec(html)?.[1] ?? /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
@@ -101,7 +104,7 @@ export type PageLink = { url: string; text: string };
 export function listingLinks(html: string, pageUrl: string): PageLink[] {
   const links = new Map<string, string>();
   for (const [, attributes, inner] of contentRegion(html).matchAll(/<a\b([^>]*\bhref\s*=[^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const href = tagAttributes(attributes!).get("href");
+    const href = tagAttributes(attributes).get("href");
     if (!href) continue;
     let url: URL;
     try {
@@ -111,13 +114,12 @@ export function listingLinks(html: string, pageUrl: string): PageLink[] {
     }
     if (url.protocol !== "https:" && url.protocol !== "http:") continue;
     url.hash = "";
-    const text = visibleText(inner!).trim();
+    const text = visibleText(inner).trim();
     if (text) links.set(url.href, [links.get(url.href), text].filter(Boolean).join(" "));
   }
   return [...links].map(([url, text]) => ({ url, text }));
 }
 
-/** Up to `max` pages of the given shows: for each title, the first link whose text contains it. */
 export function showPages(titles: string[], links: PageLink[], max: number): string[] {
   const urls: string[] = [];
   for (const title of titles) {
@@ -131,12 +133,6 @@ export function showPages(titles: string[], links: PageLink[], max: number): str
   return urls;
 }
 
-export function documentTitle(html: string): string {
-  return decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "")
-    .replaceAll(/\s+/g, " ")
-    .trim();
-}
-
 /** The name a site gives itself, from `og:site_name` or the last part of "Exhibitions | Museum". */
 export function siteName(html: string): string | undefined {
   const titleEnd = documentTitle(html)
@@ -146,21 +142,16 @@ export function siteName(html: string): string | undefined {
   return name && name.length >= 3 && name.length <= 120 ? name : undefined;
 }
 
-async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export type ListingPage = Pick<CapturedPage, "url" | "text" | "singleShow">;
 
 export async function capturePages(pages: ListingPage[], checkedAt: number): Promise<CapturedPage[]> {
-  return Promise.all(pages.map(async (page) => ({ ...page, checkedAt, sha256: await sha256(page.text) })));
+  return Promise.all(pages.map(async (page) => ({ ...page, checkedAt, sha256: await sha256Hex(page.text) })));
 }
 
 // Version extraction semantics as well as inputs, so parser changes can retry previously cached misses.
 export function listingHash(pages: CapturedPage[], links: PageLink[] = []): Promise<string> {
   const entries = pages.map((page) => `${page.url} ${page.sha256}`);
-  return sha256(JSON.stringify({ version: 3, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
+  return sha256Hex(JSON.stringify({ version: 3, pages: entries.sort(compareText), links }));
 }
 
 const candidateFields = {
@@ -306,16 +297,7 @@ export function titleKey(title: string): string {
   return title.normalize("NFKC").trim().replaceAll(/\s+/g, " ").toLocaleLowerCase("en-US");
 }
 
-export type VerifiedShow = {
-  title: string;
-  sourceUrl: string;
-  sourceSha256: string;
-  checkedAt: number;
-  timeZone: string;
-  viewingPeriods: { startDate: string | null; endDate: string }[];
-  category?: ExhibitionCategory;
-  description?: string;
-};
+export type VerifiedShow = Infer<typeof verifiedExhibition>;
 
 // The first run supplies the source. A later run listed alongside it can be a different edition.
 export function firstRunsOverlap(
@@ -360,7 +342,6 @@ export function verifiedShows(input: Parameters<typeof validateExhibitions>[0]):
   });
 }
 
-/** After a read: a few days after the next show closes, but never sooner than a week or later than a month. */
 export function nextDueAt(checkedAt: number, closings: number[]): number {
   const nextClosing = Math.min(...closings.filter((at) => at > checkedAt));
   return Math.max(checkedAt + MIN_CHECK_GAP_MS, Math.min(checkedAt + MAX_CHECK_GAP_MS, nextClosing + AFTER_CLOSING_MS));

@@ -37,7 +37,7 @@ export type Warper = {
 export type CropRanker = (vectors: number[][]) => Promise<number>;
 
 export type Triage = {
-  check(cropUri: string): Promise<{ ok: true } | { ok: false; reason: "blur" | "glare"; message: string }>;
+  check(cropUri: string): Promise<{ ok: true } | { ok: false; message: string }>;
 };
 
 export type Embedder = {
@@ -49,7 +49,6 @@ export type OrbExtractor = {
   extract(cropUri: string): Promise<{
     descriptors: ArrayBuffer;
     keypoints: ArrayBuffer;
-    count: number;
   }>;
 };
 
@@ -83,7 +82,7 @@ export type CaptureTimings = Partial<
   total: number;
 };
 export type CaptureResult = (
-  | { kind: "retake"; reason: "boundary" | "blur" | "glare"; message: string }
+  | { kind: "retake"; message: string }
   | {
       kind: "sent";
       scanId: IdentifyResponse["scanId"];
@@ -112,7 +111,6 @@ export type CaptureDependencies = {
   isOnline: () => boolean;
   /** Cancels an abandoned attempt before persistence begins. */
   isCurrent?: () => boolean;
-  recognizeOffline?: (payload: CapturePayload) => Promise<void>;
   /** Syncs a visit's pending edits before identification uses its museum, including visits with an existing remote ID. */
   resolveVisitId?: (visitLocalId: string) => Promise<CapturePayload["visitId"]>;
   store: CaptureStore;

@@ -1,6 +1,6 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { isUuid } from "../shared/journal/limits";
 import { mention, publicProfile } from "../shared/social/contracts";
 import { MAX_COMMENT_LENGTH } from "../shared/social/visit-reactions";
@@ -22,6 +22,7 @@ import {
   deleteVisitComment,
   deleteVisitLike,
   engagement,
+  findVisitLike,
   insertCommentLike,
   insertVisitComment,
   insertVisitLike,
@@ -54,10 +55,6 @@ function viewerCommentLike(ctx: QueryCtx, commentId: Id<"visitComments">, viewer
     .withIndex("by_comment_profile", (q) => q.eq("commentId", commentId).eq("profileId", viewerId))
     .unique();
 }
-const pageFields = {
-  cursor: v.union(v.string(), v.null()),
-  isDone: v.boolean(),
-};
 
 export const getSummary = query({
   args: { postId: v.string() },
@@ -71,12 +68,7 @@ export const getSummary = query({
     const viewer = await optionalProfile(ctx);
     const { publication } = await requireSharedVisit(ctx, postId, viewer?._id);
     const counts = await engagement(ctx, publication._id);
-    const like =
-      viewer
-      && (await ctx.db
-        .query("visitLikes")
-        .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", viewer._id))
-        .unique());
+    const like = viewer && (await findVisitLike(ctx, publication._id, viewer._id));
     let latest = null;
     let scanned = 0;
     for await (const row of ctx.db
@@ -114,10 +106,7 @@ export const setLike = mutation({
   handler: async (ctx, { postId, liked }) => {
     const { profile, accountId } = await requireProfile(ctx);
     const { publication } = await requireSharedVisit(ctx, postId, profile._id);
-    const current = await ctx.db
-      .query("visitLikes")
-      .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
-      .unique();
+    const current = await findVisitLike(ctx, publication._id, profile._id);
     if (!!current === liked) return null;
     await limitKey(ctx, "likeVisit", accountId);
     if (current) {

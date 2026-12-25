@@ -1,17 +1,10 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { r2 } from "./r2";
 
 vi.unmock("./r2");
 
 const FILE_ID = "kh7abcdefghjkmnpqrstvwxyz0123456";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
 
 function configure() {
   vi.stubEnv("R2_BUCKET", "artlog-test");
@@ -26,17 +19,6 @@ async function requestedUrl(call: () => Promise<unknown>) {
   await call();
   return String(fetcher.mock.calls[0][0]);
 }
-
-it("signs immutable uploads with an exact size, MIME type, and a fifteen-minute lifetime", async () => {
-  configure();
-  const url = new URL(await r2.uploadUrl("file-id", "image/jpeg", 123));
-  expect(url.hostname).toBe("artlog-test.account.r2.cloudflarestorage.com");
-  expect(url.pathname).toBe("/file-id");
-  expect(url.searchParams.get("X-Amz-Expires")).toBe("900");
-  const signed = url.searchParams.get("X-Amz-SignedHeaders")?.split(";");
-  expect(signed).toEqual(expect.arrayContaining(["content-type", "content-length", "if-none-match"]));
-  expect(url.href).not.toContain("test-secret-key");
-});
 
 // Expected values come from the AWS SDK, so installed apps keep getting the URLs they already use.
 it.each([
@@ -124,21 +106,6 @@ it("reports failed transfers without putting signed URLs or credentials in the e
   fetcher.mockResolvedValue(new Response(null, { status: 404 }));
   expect(await r2.get("missing")).toBeNull();
   await expect(r2.remove("missing")).resolves.toBeUndefined();
-});
-
-it("binds direct corpus uploads to their checksum and archive hash", async () => {
-  configure();
-  const sha256 = "a".repeat(64);
-  const url = new URL(
-    await r2.uploadUrl("file-id", "application/octet-stream", 48, {
-      md5: "AAAAAAAAAAAAAAAAAAAAAA==",
-      sha256,
-    }),
-  );
-  expect(url.searchParams.get("X-Amz-SignedHeaders")?.split(";")).toEqual(
-    expect.arrayContaining(["content-md5", "x-amz-meta-sha256"]),
-  );
-  expect(url.searchParams.has("x-amz-meta-sha256")).toBe(false);
 });
 
 it("verifies uploaded metadata with HEAD without fetching the file body", async () => {

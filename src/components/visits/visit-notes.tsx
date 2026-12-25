@@ -1,7 +1,7 @@
 import { Host, Switch } from "@expo/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import { AppState, StyleSheet, View, type TextInputProps } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { MotionPressable } from "@/components/motion-pressable";
@@ -33,6 +33,9 @@ type VisitNotesProps = {
   companionIds?: readonly Id<"profiles">[];
   /** Hears each edit to the note, as `useNoteEdited` does for a parent that holds the note for its own Save. */
   onDraftChange?: (text: string) => void;
+  /** Tells a page that keeps the note above the keyboard when and where the person types. */
+  onFocusChange?: (focused: boolean) => void;
+  onChange?: TextInputProps["onChange"];
   ref?: Ref<VisitNotesHandle>;
 };
 type NoteDraft = {
@@ -100,6 +103,8 @@ function NoteField({
   sharing,
   companionIds = [],
   onDraftChange,
+  onFocusChange,
+  onChange,
   ref,
 }: VisitNotesProps) {
   const [draft, setDraft] = useState(visit.reflection ?? "");
@@ -168,6 +173,10 @@ function NoteField({
       }, 500);
     }
   };
+  const setFocused = (focused: boolean) => {
+    latest.current.focused = focused;
+    onFocusChange?.(focused);
+  };
   const tagging = useRichTextInput({
     text: draft,
     onChangeText: change,
@@ -208,7 +217,7 @@ function NoteField({
             onPress={() => {
               if (editing) {
                 // A focused field can close before iOS delivers its blur.
-                latest.current.focused = false;
+                setFocused(false);
                 void persist(latest.current);
               }
               setEditing(!editing);
@@ -221,12 +230,11 @@ function NoteField({
       ) : editing ? (
         <>
           <VisitNoteInput
-            onFocus={() => {
-              latest.current.focused = true;
-            }}
+            onFocus={() => setFocused(true)}
             {...tagging.inputProps}
+            onChange={onChange}
             onBlur={() => {
-              latest.current.focused = false;
+              setFocused(false);
               if (autoSave) void persist(latest.current);
             }}
             autoFocus={autoSave}

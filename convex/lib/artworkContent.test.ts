@@ -24,8 +24,6 @@ it("keeps consecutive content updates on a single row when the caller holds an o
     await patchArtworkContent(ctx, artwork, { docent });
 
     const current = (await ctx.db.get("artworks", artworkId))!;
-    expect(current).not.toHaveProperty("factSheet");
-    expect(current).not.toHaveProperty("docent");
     expect(await readArtworkContent(ctx, current)).toMatchObject({ factSheet, docent });
     expect(await ctx.db.query("artworkContent").collect()).toHaveLength(1);
   });

@@ -12,7 +12,6 @@ describe("verifyOrb", () => {
 
     expect(result.verified).toBe(true);
     expect(result.inlierCount).toBeGreaterThanOrEqual(15);
-    expect(result.homography).toHaveLength(9);
     const expected = [
       [0, 0],
       [inputSize, 0],

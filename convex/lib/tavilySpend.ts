@@ -18,8 +18,7 @@ export const searchWithCredit = (ctx: ActionCtx, request: TavilySearchRequest): 
 export const extractWithCredit = (ctx: ActionCtx, urls: string[], depth: ExtractDepth = "advanced") =>
   withCredit(ctx, () => extract(urls, depth), "extract", extractCredits(urls.length, depth));
 
-// Credits are reserved atomically before dispatch and reconciled from the reported
-// usage. Returns null when the cap is reached, the key is missing, or the search fails; the caller
+// Returns null when the cap is reached, the key is missing, or the search fails; the caller
 // continues without web evidence.
 async function withCredit<T extends { credits?: number }>(
   ctx: ActionCtx,

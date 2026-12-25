@@ -18,6 +18,7 @@ import type {
   Quad,
 } from "./stages";
 import { useCapture } from "./use-capture";
+import type { UprightPhoto } from "./use-upright-photo";
 
 const mockVisit = jest.fn();
 jest.mock("@/lib/convex-connection", () => ({ connectionDiagnostics: () => ({}) }));
@@ -88,12 +89,8 @@ const painting: PreparedPainting = {
   contentBounds: { x: 0, y: 64, width: 512, height: 384 },
   cropSize: 512,
 };
-const input: CaptureInput = {
-  photoUri: "file:///photo.jpg",
-  quad: null,
-  source: "camera",
-  capturedAt: 123,
-};
+const photoUri = "file:///photo.jpg";
+const takePhoto = async () => ({ filePath: "/photo.jpg", turns: 0 });
 /** What the pipeline was given, with the venue lookup it runs alongside settled into it. */
 async function pipelineInput(call = 0) {
   const { context, ...given } = mockPipeline.mock.calls[call][0] as CaptureInput;
@@ -130,7 +127,7 @@ it.each([
   });
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   expect(mockPush).not.toHaveBeenCalled();
   await act(() => hook.result.current.completeReveal(hook.result.current.presentation!.attempt));
@@ -168,7 +165,7 @@ it.each([
   });
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   expect(playSuccessHaptic).not.toHaveBeenCalled();
   await act(() => hook.result.current.completeReveal(hook.result.current.presentation!.attempt));
@@ -181,13 +178,12 @@ it.each([
 it("shows retake guidance without navigating", async () => {
   mockPipeline.mockResolvedValue({
     kind: "retake",
-    reason: "blur",
     message: "Hold steady",
     timings: { total: 2 },
   });
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   expect(hook.result.current.state.message).toBe("Hold steady");
   expect(hook.result.current.state.phase).toBe("retry");
@@ -375,13 +371,13 @@ it("reports a handled capture failure without including the photo", async () => 
   mockPipeline.mockRejectedValue(error);
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(reportError).toHaveBeenCalledWith(error, "capture.process", {
-    data: { step: "embed", source: input.source, steady: false, online: true },
+    data: { step: "embed", source: "camera", steady: false, online: true },
   });
-  expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain(input.photoUri);
+  expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain(photoUri);
   expect(hook.result.current.state).toMatchObject({ phase: "retry", message: "Couldn’t capture the painting." });
 });
 
@@ -395,7 +391,7 @@ it.each([
   mockPipeline.mockRejectedValue(error);
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   expect(hook.result.current.state).toMatchObject({ phase: "retry", message });
 });
@@ -403,7 +399,7 @@ it.each([
 it("checks current reachability after processing, not the value at shutter press", async () => {
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   const deps = mockPipeline.mock.calls[0][1] as CaptureDependencies;
   expect(deps.isOnline()).toBe(true);
@@ -429,7 +425,7 @@ it("invalidates pipeline persistence when focus is lost during venue lookup", as
   });
   let pending!: Promise<void>;
   await act(async () => {
-    pending = hook.result.current.captureManually(async () => ({ filePath: "/photo.jpg", turns: 0 }));
+    pending = hook.result.current.captureManually(takePhoto);
   });
   const deps = mockPipeline.mock.calls[0][1] as CaptureDependencies;
   expect(deps.isCurrent?.()).toBe(true);
@@ -456,7 +452,7 @@ it("holds the revealed artwork during slow recognition and navigates exactly onc
   const hook = await renderHook(useCapture);
   let pending!: Promise<void>;
   await act(async () => {
-    pending = hook.result.current.capture(async () => input);
+    pending = hook.result.current.captureManually(takePhoto);
   });
   const { attempt } = hook.result.current.presentation!;
   await act(() => hook.result.current.completeReveal(attempt));
@@ -482,7 +478,7 @@ it("continues to the result after failed presentation decoding with one recognit
   mockImageLoad.mockRejectedValue(new Error("Decode failed"));
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   expect(mockPush).toHaveBeenCalledTimes(1);
   expect(mockPipeline).toHaveBeenCalledTimes(1);
@@ -492,7 +488,6 @@ it("continues to the result after failed presentation decoding with one recognit
 it("retains a failed import when choosing another photo is canceled, and supports Use camera", async () => {
   mockPipeline.mockResolvedValue({
     kind: "retake",
-    reason: "boundary",
     message: "Fit all corners",
     timings: { total: 1 },
   });
@@ -527,7 +522,7 @@ it("defers navigation while backgrounded and resumes exactly once on return", as
     initialProps: { active: true, focused: true },
   });
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   const { attempt } = hook.result.current.presentation!;
   await hook.rerender({ active: false, focused: true });
@@ -542,7 +537,7 @@ it("drops presentation and old completion callbacks when a different screen take
     initialProps: { active: true, focused: true },
   });
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   const { attempt } = hook.result.current.presentation!;
   await hook.rerender({ active: false, focused: false });
@@ -556,7 +551,7 @@ it("drops presentation and old completion callbacks when a different screen take
 it("releases images and refuses old results after an owner change", async () => {
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   const { attempt } = hook.result.current.presentation!;
   await act(() => switchOwner("user:someone-else", "other-scope"));
@@ -601,7 +596,7 @@ it("keeps the artwork visible through the native result transition and releases 
     initialProps: { active: true, focused: true },
   });
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
   await act(() => hook.result.current.completeReveal(hook.result.current.presentation!.attempt));
   await hook.rerender({ active: false, focused: false });
@@ -625,10 +620,7 @@ it("captures automatically with the detected corners and announces it", async ()
   const hook = await renderHook(useCapture);
   await act(async () => {
     const attempt = hook.result.current.controller.begin("camera", quad)!;
-    await hook.result.current.captureAutomatically(attempt, async () => ({
-      filePath: "/photo.jpg",
-      turns: 0,
-    }));
+    await hook.result.current.captureAutomatically(attempt, takePhoto);
   });
   expect(mockPipeline.mock.calls[0][0]).toMatchObject({
     photoUri: "file:///photo.jpg",
@@ -640,17 +632,14 @@ it("captures automatically with the detected corners and announces it", async ()
 });
 
 it.each([
-  [
-    "a retake",
-    async () => ({ kind: "retake", reason: "blur", message: "Hold steady and try again", timings: { total: 1 } }),
-  ],
+  ["a retake", async () => ({ kind: "retake", message: "Hold steady and try again", timings: { total: 1 } })],
   ["an error", async () => Promise.reject(new Error("Unable to correct the painting perspective"))],
 ])("returns a capture taken by holding the phone still to searching without a buzz after %s", async (_case, run) => {
   mockPipeline.mockImplementation(run);
   const hook = await renderHook(useCapture);
   await act(async () => {
     const attempt = hook.result.current.controller.begin("camera", null, true)!;
-    await hook.result.current.captureAutomatically(attempt, async () => ({ filePath: "/photo.jpg", turns: 0 }));
+    await hook.result.current.captureAutomatically(attempt, takePhoto);
   });
   expect(mockPipeline.mock.calls[0][0]).toMatchObject({ quad: null, source: "camera" });
   expect(hook.result.current.state).toMatchObject({ phase: "searching", occupied: false, message: undefined });
@@ -676,15 +665,15 @@ it("ignores the shutter while a capture is already running", async () => {
     }),
   );
   const hook = await renderHook(useCapture);
-  const takePhoto = jest.fn(async () => ({ filePath: "/photo.jpg", turns: 0 }));
+  const shutter = jest.fn(takePhoto);
   let pending!: Promise<void> | undefined;
   await act(async () => {
-    pending = hook.result.current.captureManually(takePhoto);
+    pending = hook.result.current.captureManually(shutter);
   });
   await act(async () => {
-    await hook.result.current.captureManually(takePhoto);
+    await hook.result.current.captureManually(shutter);
   });
-  expect(takePhoto).toHaveBeenCalledTimes(1);
+  expect(shutter).toHaveBeenCalledTimes(1);
   expect(playLightHaptic).toHaveBeenCalledTimes(1);
   await act(async () => {
     complete({ kind: "queued", localId: "id", timings: { total: 1 } });
@@ -713,10 +702,7 @@ it.each(["camera", "library"] as const)(
       if (source === "library") {
         await hook.result.current.importPhoto();
       } else {
-        await hook.result.current.captureManually(async () => ({
-          filePath: "/photo.jpg",
-          turns: 0,
-        }));
+        await hook.result.current.captureManually(takePhoto);
       }
     });
     expect(await pipelineInput()).toMatchObject({
@@ -732,12 +718,12 @@ it.each(["camera", "library"] as const)(
 it("reports an unavailable visit before taking the photo instead of assigning the scan elsewhere", async () => {
   mockVisit.mockResolvedValue(undefined);
   const onVisitUnavailable = jest.fn();
-  const takePhoto = jest.fn(async () => ({ filePath: "/photo.jpg", turns: 0 }));
+  const shutter = jest.fn(takePhoto);
   const hook = await renderHook(() => useCapture({ visitLocalId: "missing-visit", onVisitUnavailable }));
   await act(async () => {
-    await hook.result.current.captureManually(takePhoto);
+    await hook.result.current.captureManually(shutter);
   });
-  expect(takePhoto).not.toHaveBeenCalled();
+  expect(shutter).not.toHaveBeenCalled();
   expect(mockPipeline).not.toHaveBeenCalled();
   expect(onVisitUnavailable).toHaveBeenCalledTimes(1);
   expect(playLightHaptic).not.toHaveBeenCalled();
@@ -753,28 +739,28 @@ it.each(["retake", "error", "sent"])("releases the camera temporary file after %
   });
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => input);
+    await hook.result.current.captureManually(takePhoto);
   });
-  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(input.photoUri);
+  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(photoUri);
 });
 
 it("cleans a photo delivered after leaving the screen without starting processing", async () => {
-  let finish!: (input: CaptureInput) => void;
-  const photo = new Promise<CaptureInput>((resolve) => {
+  let finish!: (photo: UprightPhoto) => void;
+  const photo = new Promise<UprightPhoto>((resolve) => {
     finish = resolve;
   });
   const hook = await renderHook(useCapture);
   let pending: Promise<void> | undefined;
   await act(async () => {
-    pending = hook.result.current.capture(() => photo);
+    pending = hook.result.current.captureManually(() => photo);
   });
   await hook.unmount();
   await act(async () => {
-    finish(input);
+    finish(await takePhoto());
     await pending;
   });
   expect(mockPipeline).not.toHaveBeenCalled();
-  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(input.photoUri);
+  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(photoUri);
 });
 
 it("waits for processing to settle before cleaning an abandoned capture", async () => {
@@ -787,7 +773,7 @@ it("waits for processing to settle before cleaning an abandoned capture", async 
   const hook = await renderHook(useCapture);
   let pending: Promise<void> | undefined;
   await act(async () => {
-    pending = hook.result.current.capture(async () => input);
+    pending = hook.result.current.captureManually(takePhoto);
   });
   await hook.unmount();
   expect(mockRemoveCameraTempFile).not.toHaveBeenCalled();
@@ -795,15 +781,15 @@ it("waits for processing to settle before cleaning an abandoned capture", async 
     finish({ kind: "queued", localId: "id", timings: { total: 1 } });
     await pending;
   });
-  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(input.photoUri);
+  expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(photoUri);
 });
 
 it("keeps a rejected library image available for its retry preview", async () => {
   mockPipeline.mockResolvedValue({ kind: "retake", message: "Retry", timings: { total: 1 } });
   const hook = await renderHook(useCapture);
   await act(async () => {
-    await hook.result.current.capture(async () => ({ ...input, source: "library" }));
+    await hook.result.current.importPhoto(async () => ({ uri: photoUri }));
   });
   expect(mockRemoveCameraTempFile).not.toHaveBeenCalled();
-  expect(hook.result.current.presentation?.photoUri).toBe(input.photoUri);
+  expect(hook.result.current.presentation?.photoUri).toBe(photoUri);
 });

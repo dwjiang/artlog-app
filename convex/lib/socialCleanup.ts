@@ -1,48 +1,46 @@
 import type { JournalOwner } from "../../shared/journal/contracts";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { deleteUnreferencedAlbumPhoto, deleteUnreferencedPhoto } from "./collectionPhotos";
-import { fileStorage } from "./fileStorage";
+import { findProfile } from "./ownership";
 import { deleteCommentLike, deleteVisitComment, deleteVisitLike, engagement } from "./visitReactions";
 
 const BATCH = 50;
+
+async function drain<T>(
+  query: { take: (count: number) => Promise<T[]> },
+  remove: (row: T) => Promise<unknown>,
+): Promise<boolean> {
+  const rows = await query.take(BATCH);
+  for (const row of rows) await remove(row);
+  return rows.length > 0;
+}
+
 export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts">): Promise<boolean> {
-  const scores = await ctx.db
-    .query("leaderboardScores")
-    .withIndex("by_account_metric", (q) => q.eq("accountId", accountId))
-    .take(BATCH);
-  if (scores.length > 0) {
-    for (const row of scores) await ctx.db.delete("leaderboardScores", row._id);
+  if (
+    await drain(
+      ctx.db.query("leaderboardScores").withIndex("by_account_metric", (q) => q.eq("accountId", accountId)),
+      (row) => ctx.db.delete("leaderboardScores", row._id),
+    )
+  ) {
     return true;
   }
   if (await clearAttributionBatch(ctx, { kind: "account", accountId })) return true;
-  const profile = await ctx.db
-    .query("profiles")
-    .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
-    .unique();
+  const profile = await findProfile(ctx, accountId);
   if (!profile) return false;
-  const likes = await ctx.db
-    .query("visitLikes")
-    .withIndex("by_profile", (q) => q.eq("profileId", profile._id))
-    .take(BATCH);
-  if (likes.length > 0) {
-    for (const like of likes) await deleteVisitLike(ctx, like);
-    return true;
-  }
-  const commentLikes = await ctx.db
-    .query("commentLikes")
-    .withIndex("by_profile", (q) => q.eq("profileId", profile._id))
-    .take(BATCH);
-  if (commentLikes.length > 0) {
-    for (const like of commentLikes) await deleteCommentLike(ctx, like);
-    return true;
-  }
-  const comments = await ctx.db
-    .query("visitComments")
-    .withIndex("by_profile_request", (q) => q.eq("profileId", profile._id))
-    .take(BATCH);
-  if (comments.length > 0) {
-    for (const comment of comments) await deleteVisitComment(ctx, comment);
+  if (
+    (await drain(
+      ctx.db.query("visitLikes").withIndex("by_profile", (q) => q.eq("profileId", profile._id)),
+      (row) => deleteVisitLike(ctx, row),
+    ))
+    || (await drain(
+      ctx.db.query("commentLikes").withIndex("by_profile", (q) => q.eq("profileId", profile._id)),
+      (row) => deleteCommentLike(ctx, row),
+    ))
+    || (await drain(
+      ctx.db.query("visitComments").withIndex("by_profile_request", (q) => q.eq("profileId", profile._id)),
+      (row) => deleteVisitComment(ctx, row),
+    ))
+  ) {
     return true;
   }
   const publication = await ctx.db
@@ -86,51 +84,32 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     if (items.length < BATCH) await ctx.db.delete("walls", wall._id);
     return true;
   }
-  const first = await ctx.db
-    .query("friendships")
-    .withIndex("by_first_state", (q) => q.eq("firstProfileId", profile._id))
-    .take(BATCH);
-  const second =
-    first.length > 0
-      ? []
-      : await ctx.db
-          .query("friendships")
-          .withIndex("by_second_state", (q) => q.eq("secondProfileId", profile._id))
-          .take(BATCH);
-  if (first.length > 0 || second.length > 0) {
-    for (const edge of [...first, ...second]) await ctx.db.delete("friendships", edge._id);
-    return true;
-  }
-  const outgoing = await ctx.db
-    .query("blocks")
-    .withIndex("by_pair", (q) => q.eq("blockerId", profile._id))
-    .take(BATCH);
-  const incoming =
-    outgoing.length > 0
-      ? []
-      : await ctx.db
-          .query("blocks")
-          .withIndex("by_blockedId", (q) => q.eq("blockedId", profile._id))
-          .take(BATCH);
-  if (outgoing.length > 0 || incoming.length > 0) {
-    for (const block of [...outgoing, ...incoming]) {
-      await ctx.db.delete("blocks", block._id);
-    }
-    return true;
-  }
-  const received = await ctx.db
-    .query("notifications")
-    .withIndex("by_recipient", (q) => q.eq("recipientId", profile._id))
-    .take(BATCH);
-  const sent =
-    received.length > 0
-      ? []
-      : await ctx.db
-          .query("notifications")
-          .withIndex("by_actor_recipient_event", (q) => q.eq("actorId", profile._id))
-          .take(BATCH);
-  if (received.length > 0 || sent.length > 0) {
-    for (const row of [...received, ...sent]) await ctx.db.delete("notifications", row._id);
+  if (
+    (await drain(
+      ctx.db.query("friendships").withIndex("by_first_state", (q) => q.eq("firstProfileId", profile._id)),
+      (row) => ctx.db.delete("friendships", row._id),
+    ))
+    || (await drain(
+      ctx.db.query("friendships").withIndex("by_second_state", (q) => q.eq("secondProfileId", profile._id)),
+      (row) => ctx.db.delete("friendships", row._id),
+    ))
+    || (await drain(
+      ctx.db.query("blocks").withIndex("by_pair", (q) => q.eq("blockerId", profile._id)),
+      (row) => ctx.db.delete("blocks", row._id),
+    ))
+    || (await drain(
+      ctx.db.query("blocks").withIndex("by_blockedId", (q) => q.eq("blockedId", profile._id)),
+      (row) => ctx.db.delete("blocks", row._id),
+    ))
+    || (await drain(
+      ctx.db.query("notifications").withIndex("by_recipient", (q) => q.eq("recipientId", profile._id)),
+      (row) => ctx.db.delete("notifications", row._id),
+    ))
+    || (await drain(
+      ctx.db.query("notifications").withIndex("by_actor_recipient_event", (q) => q.eq("actorId", profile._id)),
+      (row) => ctx.db.delete("notifications", row._id),
+    ))
+  ) {
     return true;
   }
   const read = await ctx.db
@@ -138,22 +117,18 @@ export async function purgeSocialBatch(ctx: MutationCtx, accountId: Id<"accounts
     .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
     .unique();
   if (read) await ctx.db.delete("notificationReads", read._id);
-  const dismissed = await ctx.db
-    .query("suggestionDismissals")
-    .withIndex("by_profile_dismissed", (q) => q.eq("profileId", profile._id))
-    .take(BATCH);
-  const dismissedBy =
-    dismissed.length > 0
-      ? []
-      : await ctx.db
-          .query("suggestionDismissals")
-          .withIndex("by_dismissedId", (q) => q.eq("dismissedId", profile._id))
-          .take(BATCH);
-  if (dismissed.length > 0 || dismissedBy.length > 0) {
-    for (const row of [...dismissed, ...dismissedBy]) await ctx.db.delete("suggestionDismissals", row._id);
+  if (
+    (await drain(
+      ctx.db.query("suggestionDismissals").withIndex("by_profile_dismissed", (q) => q.eq("profileId", profile._id)),
+      (row) => ctx.db.delete("suggestionDismissals", row._id),
+    ))
+    || (await drain(
+      ctx.db.query("suggestionDismissals").withIndex("by_dismissedId", (q) => q.eq("dismissedId", profile._id)),
+      (row) => ctx.db.delete("suggestionDismissals", row._id),
+    ))
+  ) {
     return true;
   }
-  if (profile.photoStorageId) await fileStorage.delete(ctx, profile.photoStorageId);
   await ctx.db.delete("profiles", profile._id);
   return true;
 }
@@ -191,15 +166,11 @@ export async function purgeSaveMediaBatch(ctx: MutationCtx, saveId: Id<"collecti
     .take(BATCH);
   for (const photo of photos) await ctx.db.delete("artworkPhotos", photo._id);
   for (const encounter of encounters) await ctx.db.delete("artworkEncounters", encounter._id);
-  for (const photo of photos) await deleteUnreferencedAlbumPhoto(ctx, photo);
   if (photos.length === BATCH || encounters.length === BATCH) return true;
   const assets = await ctx.db
     .query("mediaAssets")
     .withIndex("by_save_kind", (q) => q.eq("saveId", saveId))
     .take(BATCH);
   for (const asset of assets) await ctx.db.delete("mediaAssets", asset._id);
-  for (const storageId of new Set(assets.map((asset) => asset.storageId))) {
-    if (storageId) await deleteUnreferencedPhoto(ctx, storageId);
-  }
   return assets.length === BATCH;
 }

@@ -6,7 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { findExhibitionSave, newestExhibitionSaves } from "./lib/exhibitionSaves";
-import { acceptedRelationships, blockedEitherWay } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, otherSide } from "./lib/friendships";
 import { findMuseumSaves, newestMuseumSaves } from "./lib/museumSaves";
 import { activeProfile, optionalProfile, requireClaimComplete, resolveOwner } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
@@ -104,7 +104,7 @@ export const friends = query({
     const edges = (await acceptedRelationships(ctx, viewer._id)).slice(0, LIMITS.friends);
     const saves = await Promise.all(
       edges.map(async (edge) => {
-        const id = edge.firstProfileId === viewer._id ? edge.secondProfileId : edge.firstProfileId;
+        const id = otherSide(edge, viewer._id);
         const [person, blocked] = await Promise.all([activeProfile(ctx, id), blockedEitherWay(ctx, viewer._id, id)]);
         if (!person || blocked) return [];
         const theirs = await newestExhibitionSaves(ctx, { kind: "account", accountId: person.accountId }, FRIEND_SAVES);

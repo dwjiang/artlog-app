@@ -27,9 +27,8 @@ def fetch(client: PoliteClient, out: Path) -> dict:
     works, page = [], 1
     while True:
         query = {"bundle": "artwork", "exposed": "exposed", "langcode": "es"}
-        body = get_json(
-            client, f"{SEARCH}?{urlencode(query | {'pageSize': PAGE_SIZE, 'page': page})}"
-        )
+        url = f"{SEARCH}?{urlencode(query | {'pageSize': PAGE_SIZE, 'page': page})}"
+        body = client.get(url).raise_for_status().json()
         works += body["results"]
         if page >= body["metadata"]["totalPages"]:
             break
@@ -51,14 +50,8 @@ def fetch(client: PoliteClient, out: Path) -> dict:
     return write_snapshot(out, [row(work, galleries) for work in works], minimum_on_view=800)
 
 
-def get_json(client: PoliteClient, url: str) -> dict:
-    response = client.get(url)
-    response.raise_for_status()
-    return response.json()
-
-
 def page_data(client: PoliteClient, path: str) -> dict:
-    return get_json(client, f"{SITE}/page-data{path}/page-data.json")
+    return client.get(f"{SITE}/page-data{path}/page-data.json").raise_for_status().json()
 
 
 def text(value: dict | None) -> str | None:

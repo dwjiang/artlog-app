@@ -10,33 +10,34 @@ import {
 
 import { revealOffset, useKeyboardReveal } from "./use-keyboard-reveal";
 
-jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 }));
+let mockHeaderHeight = 116;
+jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => mockHeaderHeight }));
+jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 62 }) }));
 
 // An iPhone 17 Pro page under a 116-point bar with the keyboard's top at 540; the content rests at offset -116.
 const page = { barBottom: 116, keyboardTop: 540, margin: 12 };
 
 describe("revealOffset", () => {
   it("scrolls a region the keyboard covers just far enough to show its bottom above the keyboard", () => {
-    for (const keep of ["top", "bottom", "nearest"] as const) {
+    for (const keep of ["bottom", "nearest"] as const) {
       expect(revealOffset({ ...page, keep, offset: -116, top: 420, bottom: 640 })).toBe(112);
     }
   });
 
   it("leaves the page still when the region already shows between the bar and the keyboard", () => {
-    expect(revealOffset({ ...page, keep: "top", offset: 200, top: 420, bottom: 640 })).toBe(200);
-    expect(revealOffset({ ...page, keep: "top", offset: -116, top: 100, bottom: 300 })).toBe(-116);
+    expect(revealOffset({ ...page, keep: "nearest", offset: 200, top: 420, bottom: 640 })).toBe(200);
+    expect(revealOffset({ ...page, keep: "nearest", offset: -116, top: 100, bottom: 300 })).toBe(-116);
   });
 
   it("never pulls the content below where it rests under the bar", () => {
-    expect(revealOffset({ ...page, keep: "top", offset: -116, top: 0, bottom: 200 })).toBe(-116);
+    expect(revealOffset({ ...page, keep: "nearest", offset: -116, top: 0, bottom: 200 })).toBe(-116);
   });
 
   describe("a region taller than the gap", () => {
     const tall = { ...page, top: 420, bottom: 1000 };
 
-    it("puts its top under the bar or its bottom above the keyboard, whatever the current offset", () => {
+    it("puts its bottom above the keyboard, whatever the current offset", () => {
       for (const offset of [-116, 380, 700]) {
-        expect(revealOffset({ ...tall, offset, keep: "top" })).toBe(292);
         expect(revealOffset({ ...tall, offset, keep: "bottom" })).toBe(472);
       }
     });
@@ -86,6 +87,7 @@ describe("useKeyboardReveal", () => {
 
   beforeEach(() => {
     scrollTo.mockClear();
+    mockHeaderHeight = 116;
     region = { top: 420, height: 160 };
   });
   afterEach(() => keyboard("keyboardDidHide"));
@@ -98,6 +100,22 @@ describe("useKeyboardReveal", () => {
     expect(scrolledTo()).toEqual([52, 292]);
   });
 
+  it("folds a large title away instead of stopping with the page over it", async () => {
+    mockHeaderHeight = 168;
+    region = { top: 215, height: 180 };
+    await render();
+    await keyboard("keyboardDidShow");
+    expect(scrolledTo()).toEqual([-116]);
+  });
+
+  it("leaves a large title open when nothing needs to scroll", async () => {
+    mockHeaderHeight = 168;
+    region = { top: 215, height: 100 };
+    await render();
+    await keyboard("keyboardDidShow");
+    expect(scrolledTo()).toEqual([]);
+  });
+
   it("keeps the last line above the keyboard as a long caption grows at its end", async () => {
     const { result } = await render();
     region = { top: 420, height: 580 };
@@ -107,6 +125,14 @@ describe("useKeyboardReveal", () => {
     region = { top: 420, height: 605 };
     await act(() => result.current.onFieldContentSizeChange());
     expect(scrolledTo()).toEqual([292, 472, 497]);
+  });
+
+  it("stays on the caret's line when the keyboard opens at the end of a long caption", async () => {
+    const { result } = await render();
+    region = { top: 420, height: 580 };
+    await act(() => result.current.onScroll(scrolled(460)));
+    await keyboard("keyboardDidShow");
+    expect(scrolledTo()).toEqual([]);
   });
 
   it("leaves a long caption filling the gap in place while the person types inside it", async () => {

@@ -2,7 +2,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 
 import { isCountry, isRevision, isUuid, LIMITS, normalizeSearch } from "../journal/limits";
 import { WALL_FRAMES } from "../wall/frames";
-import { avatarId } from "./avatars";
+import { avatarId, isAvatarId } from "./avatars";
 import { isAllowedIdentity } from "./offensive-text";
 import { isUsername } from "./username";
 
@@ -285,7 +285,7 @@ export const sharedSelection = v.object({
   /** Friends who went along; publishing keeps only those who are still friends. */
   companionIds: v.array(v.id("profiles")),
 });
-export function validateProfile(input: { username?: string; name: string; bio?: string }) {
+export function validateProfile(input: { username?: string; name: string; bio?: string; avatar?: string }) {
   const name = input.name.trim();
   const bio = input.bio?.trim();
   if (
@@ -293,6 +293,7 @@ export function validateProfile(input: { username?: string; name: string; bio?: 
     || name.length > LIMITS.name
     || (bio?.length ?? 0) > LIMITS.bio
     || (input.username !== undefined && !isUsername(input.username))
+    || (input.avatar !== undefined && !isAvatarId(input.avatar))
   ) {
     throw new ConvexError({ code: "invalid_profile" });
   }
@@ -406,20 +407,6 @@ export function validateSelection(input: Infer<typeof sharedSelection>): void {
     )
   ) {
     throw new ConvexError({ code: "invalid_post" });
-  }
-}
-export function validateRelationship(input: {
-  firstProfileId: string;
-  secondProfileId: string;
-  requesterId: string;
-  revision: number;
-}): void {
-  if (
-    input.firstProfileId >= input.secondProfileId
-    || ![input.firstProfileId, input.secondProfileId].includes(input.requesterId)
-    || !isRevision(input.revision)
-  ) {
-    throw new ConvexError({ code: "invalid_relationship" });
   }
 }
 export function validateWallItems(

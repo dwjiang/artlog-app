@@ -197,31 +197,6 @@ export function linkArtworkVisits(savedLocalId: string, visitLocalIds: string[],
     }
   });
 }
-export function addArtworkPhoto(input: AlbumPhoto & { path: string }, owner = getLocalOwner()) {
-  requireWork(input.savedLocalId, owner);
-  if (input.visitLocalId) requireVisit(input.visitLocalId, owner);
-  const existing = db
-    .select()
-    .from(artworkPhotos)
-    .where(and(eq(artworkPhotos.owner, owner), eq(artworkPhotos.localId, input.localId)))
-    .get();
-  if (existing && existing.savedLocalId !== input.savedLocalId) {
-    throw new Error("Photo already belongs to another artwork");
-  }
-  if (!existing && selectArtworkPhotos(input.savedLocalId, owner).all().length >= 100) {
-    throw new Error("An artwork can hold 100 photos");
-  }
-  db.transaction(() => {
-    db.insert(artworkPhotos)
-      .values({ ...input, owner })
-      .onConflictDoNothing()
-      .run();
-    if (input.visitLocalId) {
-      linkArtworkVisit(input.savedLocalId, input.visitLocalId, owner);
-    }
-  });
-  requestCollectionSync();
-}
 export function editArtworkPhoto(
   localId: string,
   patch: Pick<Partial<ArtworkPhoto>, "kind" | "caption" | "deletedAt" | "savedLocalId">,

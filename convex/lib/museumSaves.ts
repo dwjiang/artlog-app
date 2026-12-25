@@ -37,7 +37,6 @@ export async function findMuseumSaves(ctx: MutationCtx, owner: JournalOwner, mus
   return saves;
 }
 
-/** Claims one batch of guest saves, dropping museums the account already saved. */
 export async function claimMuseumSaves(ctx: MutationCtx, from: JournalOwner, to: JournalOwner) {
   if (sameOwner(from, to)) return { complete: true, moved: 0 };
   const saves = await newestMuseumSaves(ctx, from, LIMITS.batchRecords);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -8,8 +8,6 @@ import { patchContributionState } from "./lib/objectContributionState";
 import { newObjectCounters } from "./lib/objectCounters";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => vi.restoreAllMocks());
 
 const HOUR = 60 * 60 * 1000;
 

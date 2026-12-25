@@ -12,7 +12,6 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { AllArtworksScreen } from "./all-artworks-screen";
 import { CollectionScreen } from "./collection-screen";
 
-jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/ui/haptics");
 
 jest.mock("expo-network", () => ({
@@ -61,7 +60,7 @@ jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///documents/${path}`,
 }));
 jest.mock("expo-router", () => {
-  const { Pressable, TextInput, View, Text } = jest.requireActual("react-native");
+  const { Pressable } = jest.requireActual("react-native");
   return {
     router: {
       push: jest.fn(),
@@ -84,24 +83,6 @@ jest.mock("expo-router", () => {
         MenuAction: () => null,
       },
     ),
-    Stack: {
-      Toolbar: Object.assign(View, {
-        Button: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-          <Pressable accessibilityRole="button" onPress={onPress}>
-            <Text>{children}</Text>
-          </Pressable>
-        ),
-      }),
-      SearchBar: ({
-        placeholder,
-        onChangeText,
-      }: {
-        placeholder: string;
-        onChangeText: (event: { nativeEvent: { text: string } }) => void;
-      }) => (
-        <TextInput placeholder={placeholder} onChangeText={(text: string) => onChangeText({ nativeEvent: { text } })} />
-      ),
-    },
   };
 });
 jest.mock("./collection-wall", () => {

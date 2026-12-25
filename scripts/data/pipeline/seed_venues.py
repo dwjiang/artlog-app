@@ -18,7 +18,8 @@ from .config import DATA_DIR, Settings, get_settings, setup_logging
 from .convex_writer import ConvexWriter
 from .model_version import REPO_ROOT
 from .regions import Region, load_regions, region_for
-from .wikidata import MAX_VENUES, IncompleteCountry, VenueRow, iter_museums, resolve_cities
+from .sources.fetch import write_json
+from .wikidata import MAX_VENUES, IncompleteCountry, VenueRow, country_museums, resolve_cities
 
 log = logging.getLogger(__name__)
 MAX_ASSET_BYTES = 10_000_000
@@ -43,7 +44,7 @@ def seed_countries(
     checkpoint: Checkpoint,
     *,
     user_agent: str,
-    fetch_venues: Callable = iter_museums,
+    fetch_venues: Callable = country_museums,
 ) -> int:
     # Shared Q-IDs use the first selected country, so another selection can overwrite them.
     selection = json.dumps(list(countries))
@@ -51,7 +52,6 @@ def seed_countries(
         checkpoint.clear("seed")
         checkpoint.set_cursor("seed", selection)
     cache_dir = checkpoint.path.parent / "countries"
-    cache_dir.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
     failed: list[str] = []
     for iso, qids in countries.items():
@@ -73,13 +73,8 @@ def seed_countries(
                 }
             )
             try:
-                venues = list(
-                    fetch_venues(
-                        {iso: qids},
-                        user_agent=user_agent,
-                        metro_admin_qids=metro_ids,
-                        known_qids=seen,
-                    )
+                venues = fetch_venues(
+                    iso, qids, user_agent=user_agent, metro_admin_qids=metro_ids, known_qids=seen
                 )
                 cities = resolve_cities([venue.qid for venue in venues], user_agent=user_agent)
             except (IncompleteCountry, httpx.HTTPError) as error:
@@ -92,9 +87,7 @@ def seed_countries(
                 else venue
                 for venue in venues
             ]
-            temporary = cache.with_suffix(".tmp")
-            temporary.write_text(json.dumps([asdict(row) for row in venues], ensure_ascii=False))
-            temporary.replace(cache)
+            write_json(cache, [asdict(row) for row in venues])
         rows = []
         for venue in venues:
             if venue.qid in seen:
@@ -310,7 +303,6 @@ def main() -> None:
         parser.error("--refresh starts a fresh census; --cities-only runs none")
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     regions = load_regions()
     writer = ConvexWriter(settings)
     if args.cities_only:

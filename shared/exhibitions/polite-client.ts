@@ -77,28 +77,17 @@ export function politeClient({
   userAgent,
   fetchImpl = fetch,
   sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
-  now = () => Date.now(),
   maxCrawlDelayS = 120,
   reserveHost,
 }: {
   userAgent: string;
   fetchImpl?: Fetch;
   sleep?: (ms: number) => Promise<void>;
-  now?: () => number;
   maxCrawlDelayS?: number;
   /** Claims a host slot shared across clients through `claimHostSlot`, resolving to 0 or the wait before retrying. */
-  reserveHost?: (host: string, gapMs: number) => Promise<number>;
+  reserveHost: (host: string, gapMs: number) => Promise<number>;
 }) {
   const robots = new Map<string, Promise<Robot | undefined>>();
-  const slots = new Map<string, number>();
-  const reserve =
-    reserveHost
-    ?? (async (host: string, gapMs: number) => {
-      const slot = claimHostSlot(slots.get(host), now(), gapMs);
-      if ("retryAfter" in slot) return slot.retryAfter;
-      slots.set(host, slot.nextAt);
-      return 0;
-    });
 
   async function get(
     url: URL,
@@ -108,7 +97,7 @@ export function politeClient({
     keepBytes = maxBytes,
   ): Promise<Fetched> {
     for (;;) {
-      const retryAfter = await reserve(url.host, gapMs);
+      const retryAfter = await reserveHost(url.host, gapMs);
       if (retryAfter <= 0) break;
       await sleep(retryAfter);
     }

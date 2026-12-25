@@ -63,11 +63,7 @@ export function VisitBand({ onCamera = false, beforeVisit = false }: { onCamera?
   return (
     <SafeAreaBand style={[styles.band, !onCamera && styles.headerGap]}>
       <View style={[styles.surface, { paddingTop: windowTop }, padding]}>
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[StyleSheet.absoluteFill, styles.passThrough]}
-        >
+        <View accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.passThrough]}>
           {blend && (
             <BlurView tint="systemUltraThinMaterialDark" intensity={CAMERA_BLUR} style={StyleSheet.absoluteFill} />
           )}

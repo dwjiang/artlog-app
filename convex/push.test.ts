@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { PUSH_GRACE_MS } from "./lib/notifications";
-import { befriend, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
+import { befriend, publishedVisit, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
 import { LIKE_PUSH_INTERVAL_MS } from "./push";
 import { harness, type Harness } from "./test.helpers";
@@ -64,18 +64,17 @@ async function advance(t: Harness, ms: number) {
   await t.finishInProgressScheduledFunctions();
 }
 
-async function publishedVisit(t: Harness, author: SocialUser) {
-  const visit = await socialVisit(t, author);
-  return (await author.as.action(api.sharedVisits.publish, visit.selection)).postId!;
+/** An author whose phone takes every push, the visit they published, and two people to react to it. */
+async function publishedAuthor(t: Harness) {
+  const author = await socialUser(t, "Author");
+  const [ana, ben] = [await socialUser(t, "Ana"), await socialUser(t, "Ben")];
+  const postId = await publishedVisit(t, author);
+  await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+  return { author, ana, ben, postId };
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe("push notifications", () => {
@@ -93,10 +92,8 @@ describe("push notifications", () => {
     });
     await quiet.as.mutation(api.push.register, {
       token: token("ben-ipad"),
+      ...everything,
       friends: false,
-      reactions: true,
-      companions: true,
-      mentions: true,
     });
     await signedOut.as.mutation(api.push.register, { token: token("old-phone"), ...everything });
 
@@ -129,10 +126,7 @@ describe("push notifications", () => {
   it("quotes a comment and opens the visit's comments", async () => {
     const t = harness();
     const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { ana, postId } = await publishedAuthor(t);
 
     await ana.as.action(api.visitReactions.addComment, {
       postId,
@@ -229,49 +223,21 @@ describe("push notifications", () => {
     ]);
   });
 
-  it("holds a like inside the hour after a like push and pushes it when the hour is up", async () => {
+  it("holds every like inside the hour for one deferred push that counts them all", async () => {
     const t = harness();
     const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const [ana, ben] = [await socialUser(t, "Ana"), await socialUser(t, "Ben")];
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { ana, ben, postId } = await publishedAuthor(t);
+    const cy = await socialUser(t, "Cy");
 
     await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     await advance(t, PUSH_GRACE_MS + 1_000);
     const [{ likePushedAt }] = await engagementRows(t);
     await ben.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     await advance(t, PUSH_GRACE_MS + 1_000);
-    expect(sent.map((batch) => batch[0].body)).toEqual([expect.stringMatching(/^Ana \(@u_ana\) liked your visit to /)]);
-
-    await flush(t);
-    expect(sent).toHaveLength(2);
-    expect(sent[1][0]).toMatchObject({
-      body: expect.stringMatching(/^Ben \(@u_ben\) liked your visit to /),
-      badge: 1,
-      collapseId: expect.stringMatching(/^like:/),
-      data: { url: `/visit/${postId}` },
-    });
-    expect(await engagementRows(t)).toEqual([
-      expect.objectContaining({ likePushedAt: likePushedAt! + LIKE_PUSH_INTERVAL_MS }),
-    ]);
-  });
-
-  it("holds every like inside the hour for one deferred push that counts them all", async () => {
-    const t = harness();
-    const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const [ana, ben, cy] = [await socialUser(t, "Ana"), await socialUser(t, "Ben"), await socialUser(t, "Cy")];
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
-
-    await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-    await advance(t, PUSH_GRACE_MS + 1_000);
-    await ben.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-    await advance(t, PUSH_GRACE_MS + 1_000);
     await advance(t, 10 * 60_000);
     await cy.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     await advance(t, PUSH_GRACE_MS + 1_000);
+    expect(sent).toHaveLength(1);
     expect(await deferredBatches(t)).toHaveLength(1);
 
     await flush(t);
@@ -279,15 +245,17 @@ describe("push notifications", () => {
       expect.stringMatching(/^Ana \(@u_ana\) liked/),
       expect.stringMatching(/^Cy \(@u_cy\) and Ben \(@u_ben\) liked/),
     ]);
+    expect(sent[1][0]).toMatchObject({ badge: 1, collapseId: `like:${postId}`, data: { url: `/visit/${postId}` } });
+    expect(await engagementRows(t)).toEqual([
+      expect.objectContaining({ likePushedAt: likePushedAt! + LIKE_PUSH_INTERVAL_MS }),
+    ]);
     expect(await deferredBatches(t)).toEqual([]);
   });
 
   it("skips the deferred push when a newer like push already covered the held likes", async () => {
     const t = harness();
-    const author = await socialUser(t, "Author");
-    const [ana, ben, cy] = [await socialUser(t, "Ana"), await socialUser(t, "Ben"), await socialUser(t, "Cy")];
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { ana, ben, postId } = await publishedAuthor(t);
+    const cy = await socialUser(t, "Cy");
     let benLiked = false;
     const sent = stubExpo({
       sendStatus: [503, 503, 503],
@@ -319,10 +287,7 @@ describe("push notifications", () => {
     "lets the next like push when the last like push was %s before reaching the phone",
     async (outcome) => {
       const t = harness();
-      const author = await socialUser(t, "Author");
-      const [ana, ben] = [await socialUser(t, "Ana"), await socialUser(t, "Ben")];
-      const postId = await publishedVisit(t, author);
-      await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+      const { author, ana, ben, postId } = await publishedAuthor(t);
       const sent = stubExpo({
         sendStatus: [outcome === "rejected" ? 400 : 503],
         beforeFailure: async () => {
@@ -379,10 +344,7 @@ describe("push notifications", () => {
 
   it("resends a push whose answer timed out under the same collapse id, so the copy replaces the first", async () => {
     const t = harness();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { author, ana, postId } = await publishedAuthor(t);
     const sent = stubExpo({ timeouts: 1 });
 
     await ana.as.action(api.visitReactions.addComment, { postId, body: "Lovely.", requestId: crypto.randomUUID() });
@@ -457,10 +419,8 @@ describe("push notifications", () => {
     await first.as.mutation(api.push.register, { token: token("shared"), ...everything });
     await second.as.mutation(api.push.register, {
       token: token("shared"),
+      ...everything,
       friends: false,
-      reactions: true,
-      companions: true,
-      mentions: true,
     });
     expect(await pushTokens(t)).toEqual([
       expect.objectContaining({ deviceId: second.deviceId, token: token("shared"), friends: false }),
@@ -498,10 +458,8 @@ describe("push notifications", () => {
             case "opt out":
               await author.as.mutation(api.push.register, {
                 token: token("author"),
-                friends: true,
+                ...everything,
                 reactions: false,
-                companions: true,
-                mentions: true,
               });
               break;
             case "replace token":
@@ -525,11 +483,7 @@ describe("push notifications", () => {
   it("counts only visible notifications in the push badge", async () => {
     const t = harness();
     const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { author, ana, ben, postId } = await publishedAuthor(t);
     await ben.as.action(api.visitReactions.addComment, { postId, body: "Hidden.", requestId: crypto.randomUUID() });
     await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: ben.profileId });
     await ana.as.mutation(api.friendships.request, { profileId: author.profileId, revision: 0 });
@@ -540,10 +494,7 @@ describe("push notifications", () => {
 
   it("refreshes the badge when notifications are read before a retry", async () => {
     const t = harness();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { author, ana, postId } = await publishedAuthor(t);
     await ana.as.action(api.visitReactions.addComment, { postId, body: "Lovely.", requestId: crypto.randomUUID() });
     const sent = stubExpo({
       sendStatus: [503],
@@ -579,11 +530,7 @@ describe("push notifications", () => {
 
   it.each(["block", "unlike"])("rebuilds grouped likes after %s before a retry", async (change) => {
     const t = harness();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { author, ana, ben, postId } = await publishedAuthor(t);
     await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     await ben.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     const sent = stubExpo({
@@ -604,11 +551,7 @@ describe("push notifications", () => {
 
   it("keeps newer likes for the next batch when retrying an earlier batch", async () => {
     const t = harness();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
+    const { ana, ben, postId } = await publishedAuthor(t);
     await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     const sent = stubExpo({
       sendStatus: [503],
@@ -627,19 +570,12 @@ describe("push notifications", () => {
   it.each([true, false])("waits out every grouped like's grace period (newer like withdrawn: %s)", async (withdraw) => {
     const t = harness();
     const sent = stubExpo();
-    const author = await socialUser(t, "Author");
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
+    const { ana, ben, postId } = await publishedAuthor(t);
     const cy = await socialUser(t, "Cy");
-    const postId = await publishedVisit(t, author);
-    await author.as.mutation(api.push.register, { token: token("author"), ...everything });
     await ana.as.mutation(api.visitReactions.setLike, { postId, liked: true });
     await vi.advanceTimersByTimeAsync(20_000);
     await ben.as.mutation(api.visitReactions.setLike, { postId, liked: true });
-    await vi.advanceTimersByTimeAsync(11_000);
-    await t.finishInProgressScheduledFunctions();
-    await vi.advanceTimersByTimeAsync(1);
-    await t.finishInProgressScheduledFunctions();
+    await advance(t, 11_000);
     expect(sent.flat().map(({ body }) => body)).toEqual([expect.stringMatching(/^Ana \(@u_ana\) liked/)]);
     await vi.advanceTimersByTimeAsync(10_000);
     if (withdraw) await ben.as.mutation(api.visitReactions.setLike, { postId, liked: false });

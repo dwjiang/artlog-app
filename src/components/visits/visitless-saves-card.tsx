@@ -29,7 +29,7 @@ function OwnerVisitlessSavesCard({ owner }: { owner: string }) {
         Today
       </Text>
       <View style={styles.card}>
-        <View style={styles.thumbnails} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={styles.thumbnails} accessibilityElementsHidden>
           {saves.slice(0, MAX_THUMBNAILS).map((work) => (
             <SavedWorkImage key={work.localId} path={work.cropPath} title={work.title} style={styles.thumbnail} />
           ))}

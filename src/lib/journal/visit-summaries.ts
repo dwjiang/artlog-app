@@ -7,9 +7,7 @@ import { filterVisits, groupHistoryByMonth } from "./history";
 
 export type VisitSummary = Visit & {
   city?: string | null;
-  cityKey?: string | null;
   country?: string | null;
-  regionKey?: string;
   regionName?: string;
   location: string;
   works: SavedWork[];
@@ -43,7 +41,6 @@ export function visitSummaries(
       return {
         ...visit,
         city: venue?.city,
-        cityKey: venue?.cityKey,
         ...place,
         works: (byVisit.get(visit.localId) ?? []).sort(
           (a, b) => b.savedAt - a.savedAt || a.localId.localeCompare(b.localId),

@@ -67,9 +67,6 @@ jest.mock("@/lib/label/share-saved-label", () => ({
 jest.mock("@/lib/result/use-save-result", () => ({
   useSaveResult: () => ({ saving: false, save: jest.fn() }),
 }));
-jest.mock("@/lib/journal/use-visit-works", () => ({
-  useVisitWorks: () => ({ works: [], loading: false }),
-}));
 jest.mock("@/lib/result/use-scan", () => ({ useScan: () => undefined }));
 jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
 

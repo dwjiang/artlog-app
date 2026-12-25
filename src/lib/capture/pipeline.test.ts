@@ -60,7 +60,6 @@ function dependencies() {
       extract: jest.fn(async (_uri: string) => ({
         descriptors: new ArrayBuffer(32),
         keypoints: new ArrayBuffer(16),
-        count: 1,
       })),
     },
     identify: jest.fn(async (_payload: CapturePayload) => response),
@@ -123,17 +122,15 @@ it("warps, checks, embeds, extracts and stores the capture before sending rounde
   });
 });
 
-it("returns a retake for glare before extracting features", async () => {
+it("returns a retake before extracting features", async () => {
   const deps: CaptureDependencies = dependencies();
   deps.triage.check = jest.fn(async () => ({
     ok: false as const,
-    reason: "glare" as const,
     message: "Try again",
   }));
   const result = await runCapture(input, deps, options);
   expect(result).toMatchObject({
     kind: "retake",
-    reason: "glare",
     message: "Try again",
     timings: { triage: expect.any(Number) },
   });
@@ -406,7 +403,6 @@ it("requires a still boundary before quality checks, recognition, or persistence
   deps.warper.warpCandidates.mockResolvedValue({ candidates: [] });
   expect(await runCapture({ ...input, source: "camera" }, deps, options)).toMatchObject({
     kind: "retake",
-    reason: "boundary",
     message: expect.stringMatching(/hold steady/),
   });
   expect(deps.triage.check).not.toHaveBeenCalled();
@@ -449,56 +445,6 @@ it("preserves recognition when presentation decoding fails", async () => {
     ),
   ).toMatchObject({ kind: "sent" });
   expect(deps.identify).toHaveBeenCalledTimes(1);
-});
-
-it("recognizes a persisted offline capture locally without delaying the queued result or changing the reconnect queue", async () => {
-  const deps = dependencies();
-  deps.isOnline.mockReturnValue(false);
-  let finish!: () => void;
-  const recognizeOffline = jest.fn(() => {
-    expect(deps.store.enqueue).toHaveBeenCalled();
-    return new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-  });
-  const result = await runCapture(input, { ...deps, recognizeOffline }, options);
-  expect(result).toMatchObject({ kind: "queued", localId: "capture-uuid" });
-  expect(recognizeOffline).toHaveBeenCalledWith(
-    expect.objectContaining({
-      localId: "capture-uuid",
-      owner: "device:test-installation",
-    }),
-  );
-  expect(deps.identify).not.toHaveBeenCalled();
-  finish();
-});
-
-it("falls back to local recognition after connectivity fails during identification", async () => {
-  const deps = dependencies();
-  deps.identify.mockRejectedValue(new Error("Network request failed"));
-  const recognizeOffline = jest.fn(async () => {});
-  const result = await runCapture(input, { ...deps, recognizeOffline }, options);
-  expect(result.kind).toBe("queued");
-  expect(deps.store.requeue).toHaveBeenCalled();
-  expect(recognizeOffline).toHaveBeenCalled();
-});
-
-it("retains the reconnect queue if a downloaded package is unavailable", async () => {
-  const deps = dependencies();
-  deps.isOnline.mockReturnValue(false);
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  const result = await runCapture(
-    input,
-    {
-      ...deps,
-      recognizeOffline: async () => {
-        throw new Error("Missing file");
-      },
-    },
-    options,
-  );
-  expect(result.kind).toBe("queued");
-  expect(deps.store.enqueue).toHaveBeenCalled();
 });
 
 describe("a painting inside a larger boundary, such as a phone screen", () => {

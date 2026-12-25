@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { deletePinecone, queryPinecone, upsertPinecone, verifyPinecone, type SearchMeasurement } from "./pinecone";
 import { testVector } from "./testFactories";
@@ -6,11 +6,6 @@ import { testVector } from "./testFactories";
 beforeEach(() => {
   vi.stubEnv("PINECONE_API_KEY", "test-secret");
   vi.stubEnv("PINECONE_INDEX_HOST", "test.svc.us-east-1.pinecone.io");
-});
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 it("requests IDs and cosine scores only, with the exact model/venue partition", async () => {

@@ -1,12 +1,12 @@
 import type { Infer } from "convex/values";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { capturePages, listingHash, listingText } from "./lib/exhibitionListings";
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
-import { jsonResponse } from "./lib/labelFixtures";
-import { readSpend, seedMuseum } from "./lib/testFactories";
+import { completion } from "./lib/labelFixtures";
+import { readSpend, seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, runScheduled, type Harness } from "./test.helpers";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -79,19 +79,11 @@ function descriptionData(request: ModelRequest): { titles: string[]; pages: { ur
 }
 
 function describeAnswer(descriptions: { title: string; description: string }[]): Response {
-  return jsonResponse({
-    choices: [{ message: { content: JSON.stringify({ descriptions }) }, finish_reason: "stop" }],
-    usage: { prompt_tokens: 2000, completion_tokens: 100 },
-  });
+  return completion({ descriptions });
 }
 
 function modelAnswer(candidates: unknown[]): Response {
-  return jsonResponse({
-    choices: [
-      { message: { content: JSON.stringify({ candidates, outcomeReason: "Listed shows" }) }, finish_reason: "stop" },
-    ],
-    usage: { prompt_tokens: 2000, completion_tokens: 500 },
-  });
+  return completion({ candidates, outcomeReason: "Listed shows" });
 }
 
 beforeEach(() => {
@@ -134,26 +126,19 @@ beforeEach(() => {
           return [id, { id, labels: Object.fromEntries(labels), aliases: Object.fromEntries(aliases) }];
         }),
       );
-      return jsonResponse({ entities });
+      return Response.json({ entities });
     }
     if (url === TAVILY) {
       const { urls } = JSON.parse(String(init?.body)) as { urls: string[] };
       const results = urls.flatMap((page) =>
         tavilyPages[page] ? [{ url: page, raw_content: tavilyPages[page] }] : [],
       );
-      return jsonResponse({ results, usage: { credits: Math.ceil(results.length / 5) } });
+      return Response.json({ results, usage: { credits: Math.ceil(results.length / 5) } });
     }
     const { status = 200, type = "text/html", body = "" } = web[url] ?? { status: 404 };
     return new Response(body, { status, headers: { "content-type": type } });
   });
   vi.stubGlobal("fetch", fetchMock);
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
 });
 
 function source(museumId: Id<"museums">, url: string, overrides: Partial<Infer<typeof exhibitionSource>> = {}) {
@@ -347,7 +332,7 @@ describe("exhibition listing refresh", () => {
     },
   );
 
-  it("keeps a hand-written description filled while the model is answering", async () => {
+  it("keeps a description stored while the model is answering", async () => {
     const t = harness();
     const { url } = await listedMuseum(t, "museum.example");
     web[url] = { body: listing(TIDES.html) };
@@ -356,9 +341,7 @@ describe("exhibition listing refresh", () => {
     const show = (await t.run((ctx) => ctx.db.query("exhibitions").unique()))!;
     const description = "Photographs of coastal light.";
     describeReply = async () => {
-      await t.mutation(internal.exhibitions.fillDescriptions, {
-        descriptions: [{ exhibitionId: show._id, checkedAt: show.checkedAt, description }],
-      });
+      await t.run((ctx) => ctx.db.patch("exhibitions", show._id, { description }));
       return describeAnswer([{ title: show.title, description: "A model description." }]);
     };
     vi.setSystemTime(NOW + DAY);
@@ -418,11 +401,12 @@ describe("exhibition listing refresh", () => {
     await readDue(t);
 
     vi.setSystemTime((await refreshRow(t, museumId))!.dueAt);
+    const { key: venueKey } = (await t.run((ctx) => ctx.db.get("museums", museumId)))!;
     describeReply = async () => {
-      const { page } = await t.query(internal.exhibitions.exportPage, {
-        paginationOpts: { numItems: 1, cursor: null },
+      const [show] = await t.query(internal.exhibitions.exportByTitles, {
+        shows: [{ venueKey, title: "Tides of Light" }],
       });
-      const { exhibitionId, museumId, region, finalEndAt, ...record } = page[0];
+      const { exhibitionId, museumId, region, finalEndAt, ...record } = show;
       await t.action(internal.exhibitions.upsertBatch, { records: [{ ...record, category: "photography" }] });
       return describeAnswer([{ title: record.title, description: "Photographs." }]);
     };
@@ -684,6 +668,7 @@ describe("exhibition listing refresh", () => {
     await readDue(t);
     const initial = await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW });
     expect(initial.exhibitions).toHaveLength(1);
+    expect((await refreshRow(t, museumId))?.pageHash).toBeUndefined();
 
     dated = {
       ...dated,
@@ -708,52 +693,6 @@ describe("exhibition listing refresh", () => {
     });
     expect(extended.exhibitions[0].description).toBe("Photographs of coastal light.");
     expect(requested(showUrl)).toHaveLength(2);
-    expect((await refreshRow(t, museumId))?.failures).toBe(0);
-  });
-
-  it("retries a cached typography miss and imports dates from the detail page's own heading", async () => {
-    const t = harness();
-    const { museumId, url } = await listedMuseum(t, "museum.example");
-    const showUrl = `${url}/artist`;
-    const title = "An Artist's World";
-    web[url] = { body: listing('<a href="/exhibitions/artist">An Artist’s World</a>') };
-    web[showUrl] = {
-      body: `<title>An Artist’s World | Verified Museum</title><main><h1>An Artist’s World</h1>
-        <p>A temporary exhibition at Verified Museum.</p><h2><button>October 1 – October 31, 2026</button></h2>
-        <h2>Related exhibitions</h2><h3>Paper Worlds</h3><p>Until January 3, 2027</p></main>`,
-    };
-    const row = (await refreshRow(t, museumId))!;
-    // The unversioned parser cached this listing without following its curly-apostrophe link.
-    await t.run((ctx) =>
-      ctx.db.patch("exhibitionRefreshes", row._id, {
-        pageHash: "9296533e9f9963c9723eee51187a613a1f5a1850bffb14c26cb5c514c7fe814d",
-      }),
-    );
-    answer = ({ messages }) =>
-      modelAnswer([
-        messages[1].content.includes(showUrl)
-          ? {
-              ...TIDES.candidate(showUrl),
-              title,
-              titleEvidence: title,
-              venueEvidence: "Verified Museum",
-              dateEvidence: "October 1 – October 31, 2026",
-            }
-          : undatedShow(url, title),
-      ]);
-
-    await readDue(t);
-
-    const catalog = await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW });
-    expect(catalog.exhibitions).toEqual([
-      expect.objectContaining({
-        title,
-        sourceUrl: showUrl,
-        viewingPeriods: [{ startDate: "2026-10-01", endDate: "2026-10-31" }],
-      }),
-    ]);
-    expect(requested(showUrl)).toHaveLength(1);
-    expect((await refreshRow(t, museumId))?.pageHash).toBeUndefined();
     expect((await refreshRow(t, museumId))?.failures).toBe(0);
   });
 
@@ -1115,7 +1054,7 @@ describe("exhibition listing refresh", () => {
     const t = harness();
     const { museumId, url } = await listedMuseum(t, "budget.example");
     web[url] = { body: listing(TIDES.html) };
-    await t.mutation(internal.spend.record, { tavilyCredits: 1000 });
+    await t.mutation(internal.spend.add, { kind: "tavily", amount: 1000 });
 
     await readDue(t);
     expect(requested(url)).toHaveLength(0);
@@ -1177,15 +1116,6 @@ describe("exhibition listing refresh", () => {
       records: [{ ...source(museumId, url), status: "no_listing_found", urls: [], checkedAt: NOW }],
     });
     expect(await refreshRow(t, museumId)).toBeNull();
-
-    const imported = await t.run(async (ctx) => {
-      const id = await seedMuseum(ctx, { website: "https://older.example", region: BAY_AREA });
-      await ctx.db.insert("exhibitionSources", source(id, "https://older.example/exhibitions"));
-      return id;
-    });
-    await t.mutation(internal.exhibitionRefresh.backfill, { cursor: null });
-    await runScheduled(t);
-    expect(await refreshRow(t, imported)).toMatchObject({ dueAt: Date.now(), failures: 0 });
   });
 
   it("never schedules or fetches listings of museums Explore hides or merged away", async () => {
@@ -1194,16 +1124,15 @@ describe("exhibition listing refresh", () => {
     const hidden = await t.run((ctx) =>
       seedMuseum(ctx, { website: "https://hidden.example", region: BAY_AREA, excludedFromDiscovery: true }),
     );
+    const merged = await t.run((ctx) =>
+      seedMuseum(ctx, { website: "https://merged.example", region: BAY_AREA, mergedInto: kept }),
+    );
     await t.action(internal.exhibitionSources.upsertBatch, {
-      records: [source(hidden, "https://hidden.example/exhibitions")],
+      records: [
+        source(hidden, "https://hidden.example/exhibitions"),
+        source(merged, "https://merged.example/exhibitions"),
+      ],
     });
-    const merged = await t.run(async (ctx) => {
-      const id = await seedMuseum(ctx, { website: "https://merged.example", region: BAY_AREA, mergedInto: kept });
-      await ctx.db.insert("exhibitionSources", source(id, "https://merged.example/exhibitions"));
-      return id;
-    });
-    await t.mutation(internal.exhibitionRefresh.backfill, { cursor: null });
-    await runScheduled(t);
     expect(await refreshRow(t, hidden)).toBeNull();
     expect(await refreshRow(t, merged)).toBeNull();
 
@@ -1319,11 +1248,7 @@ describe("exhibition listing refresh", () => {
         } else if (change === "flag") {
           await ctx.db.patch("museums", museumId, { optOut: true });
         } else {
-          await ctx.db.insert("optOuts", {
-            target: { kind: "venue", venueId: museumId },
-            requester: "museum",
-            receivedAt: NOW,
-          });
+          await seedOptOut(ctx, museumId);
         }
       });
 

@@ -3,8 +3,8 @@ import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 
 import { normalizeEvidence } from "../../shared/exhibitions/acceptance";
 import { PoliteResponseTooLargeError, sameSite, type politeClient } from "../../shared/exhibitions/polite-client";
-import { contentRegion, documentTitle, listingLinks, showPage, showPages } from "./exhibitionListings";
-import { metaTags, tagAttributes } from "./pageExtract";
+import { contentRegion, listingLinks, showPage, showPages } from "./exhibitionListings";
+import { documentTitle, metaTags, tagAttributes } from "./pageExtract";
 
 type Follow = ReturnType<typeof politeClient>["follow"];
 
@@ -41,8 +41,8 @@ type Page = { url: string; html: string } | "none" | "unavailable";
 type ShowLink = { url: string; card: boolean };
 type SharedPage = { image?: string; firstImage?: string; showLinks: Map<string, ShowLink> } | "none" | "unavailable";
 
-/** The link as HTTPS without credentials, since iOS refuses plain HTTP images. */
-function httpsUrl(value: string, base?: string): URL | undefined {
+/** The link as HTTPS without credentials: iOS refuses plain HTTP images, and our reads of a museum's site avoid it. */
+export function httpsUrl(value: string, base?: string): URL | undefined {
   try {
     const url = new URL(value, base);
     if (url.protocol === "http:") url.protocol = "https:";
@@ -55,7 +55,6 @@ function httpsUrl(value: string, base?: string): URL | undefined {
 /** The host or HTTPS address without "www": a page's relative pictures differ only by it between a site's two hosts. */
 const withoutWww = (address: string) => address.replace(/^(https:\/\/)?www\./, "$1");
 
-/** The page's link-preview image as an absolute HTTPS URL. */
 export function previewImage(html: string, pageUrl: string): string | undefined {
   const meta = metaTags(html);
   for (const key of PREVIEW_KEYS) {
@@ -129,7 +128,6 @@ const words = (text: string) =>
     .replaceAll(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** Whether the page's title or main heading names the show. */
 function namesShow(html: string, title: string): boolean {
   const key = words(title);
   const isNamedBy = (name: string) => words(name).includes(key);

@@ -2,7 +2,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import type { ReactNode } from "react";
 import { Alert, type AlertButton } from "react-native";
 
-import { addArtworkPhoto, selectArtworkEncounters, selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
+import { selectArtworkEncounters, selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { getVisit, listVisits, upsertVisit } from "@/db/repos/visits";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
@@ -75,7 +76,6 @@ jest.mock("@/lib/venue/venue-db", () => ({
   openVenueDb: async () => ({}),
   filterExcludedPlaces: async (_db: unknown, places: unknown[]) => places,
   venueMetadataForIds: (...args: unknown[]) => mockVenueMetadata(...args),
-  onVenueMetadataChange: () => () => {},
 }));
 // Like Expo Router's removal prevention: a blocked removal goes to the screen's callback, whose `repeat` performs it.
 let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };

@@ -1,7 +1,7 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
 import { normalizeText } from "../shared/catalog/text";
-import { sameOwner } from "../shared/journal/contracts";
+import { journalSnapshot, sameOwner } from "../shared/journal/contracts";
 import { LIMITS } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -12,7 +12,7 @@ import { readArtworkContent } from "./lib/artworkContent";
 import { requireDevice } from "./lib/auth";
 import { findCorpusMatches, type CorpusMatch } from "./lib/corpusMatch";
 import { fileStorage } from "./lib/fileStorage";
-import { displayLabelFlow } from "./lib/labelVerify";
+import { displayLabelFlow, FIELD_NAMES } from "./lib/labelVerify";
 import { scheduleMatchFollowUps } from "./lib/matchFollowUps";
 import { isSupported } from "./lib/modelVersion";
 import { readObjectDetails } from "./lib/objectDetails";
@@ -33,17 +33,16 @@ import {
   labelFlowDisplay,
   rightsStatus,
   scanLink,
-  snapshotFields,
   type ConfirmedFields,
   type ConfirmedSource,
 } from "./lib/validators";
-import { vectorHash, withVectorArchives } from "./lib/vectorStore";
+import { vectorHash, withVectorArchive } from "./lib/vectorStore";
 import { dropLinkedView } from "./linkedViews";
 import { deleteEmbedding, insertExpiringEmbedding, getEmbedding } from "./scanEmbeddings";
 import schema from "./schema";
 
 const scanFields = schema.tables.scans.validator.fields;
-export const displayCandidate = snapshotFields.extend({
+export const displayCandidate = journalSnapshot.extend({
   objectId: v.id("objects"),
   artworkId: v.id("artworks"),
   // Absent on a work the owner named from a label or their details rather than recognition.
@@ -88,7 +87,6 @@ const createArgs = {
   localId: v.string(),
   venueId: scanFields.venueId,
   visitId: scanFields.visitId,
-  gallery: scanFields.gallery,
   modelVersion: v.string(),
   capturedAt: v.number(),
   cropCorners: scanFields.cropCorners,
@@ -197,7 +195,7 @@ export async function createScan<T>(
   if (!isSupported(args.modelVersion)) return ctx.runMutation(internal.scans.commit, args);
   const contentHash = await vectorHash(vector);
   const [stored, extra] = await Promise.allSettled([
-    withVectorArchives(ctx, [{ vector }], ([archiveId]) =>
+    withVectorArchive(ctx, vector, (archiveId) =>
       ctx.runMutation(internal.scans.commit, {
         ...args,
         archive: { archiveId, contentHash },
@@ -272,10 +270,8 @@ export const setResult = internalMutation({
     });
     if (outcome === "confident" && scan.visitId && args.best?.gallery !== undefined) {
       const visit = await ctx.db.get("visits", scan.visitId);
-      const device = await ctx.db.get("devices", scan.deviceId);
       if (
         visit
-        && device
         && sameOwner(visit.owner, await ownerForDevice(ctx, device))
         && visit.venueId === scan.venueId
         && (visit.lastConfidentAt === undefined || scan.capturedAt >= visit.lastConfidentAt)
@@ -385,8 +381,8 @@ async function displayScan(ctx: QueryCtx, scan: Doc<"scans">): Promise<ScanDispl
 }
 
 function trimConfirmed(fields: ConfirmedFields): ConfirmedFields {
-  const trimmed: ConfirmedFields = { title: fields.title.trim() };
-  for (const name of ["artist", "date", "accession", "medium", "creditLine"] as const) {
+  const trimmed: ConfirmedFields = { title: "" };
+  for (const name of FIELD_NAMES) {
     const value = fields[name]?.trim();
     if (value) trimmed[name] = value;
   }
@@ -429,8 +425,7 @@ async function requireNamingScan(ctx: QueryCtx, scanId: Id<"scans">, source: Con
 }
 
 function sameFields(a: ConfirmedFields, b: ConfirmedFields): boolean {
-  const names = ["title", "artist", "date", "accession", "medium", "creditLine"] as const;
-  return names.every((name) => a[name] === b[name]);
+  return FIELD_NAMES.every((name) => a[name] === b[name]);
 }
 
 // The owner names a work the index couldn't: from a verified label or typed by hand. Changed details
@@ -443,7 +438,7 @@ export const confirm = mutation({
     const trimmed = trimConfirmed(fields);
     const previous = scan.confirmed;
     if (scan.linked) await dropLinkedView(ctx, scanId);
-    // "Right now" follows the recognised or linked work; confirmed details never get a card (rightNow.applyCard).
+    // A stored "Right now" card follows the recognised or linked work, never the owner's own details.
     if (previous?.source === source && sameFields(previous.fields, trimmed)) {
       if (scan.linked) await ctx.db.patch("scans", scanId, { linked: undefined, rightNow: undefined });
       return null;

@@ -1,5 +1,5 @@
 import { jwtVerify } from "jose";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { verifyGoogleIdentityToken } from "./googleToken";
 
@@ -10,9 +10,7 @@ vi.mock("jose", () => ({
 
 beforeEach(() => {
   vi.stubEnv("GOOGLE_WEB_CLIENT_ID", "web-client.apps.googleusercontent.com");
-  vi.clearAllMocks();
 });
-afterEach(() => vi.unstubAllEnvs());
 
 it("verifies Google's signature, issuer, server audience and expiration before returning identity", async () => {
   vi.mocked(jwtVerify).mockResolvedValue({

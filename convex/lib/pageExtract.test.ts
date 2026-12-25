@@ -16,6 +16,12 @@ describe("page extraction", () => {
     expect(page.imageUrls).toEqual(["https://openaccess-cdn.clevelandart.org/1917.42/1917.42_web.jpg"]);
   });
 
+  it("takes the title from the structured data when the page title disagrees", () => {
+    expect(extractPage(jsonLdPage.replace('"name":"Water Lilies"', '"name":"Haystacks"')).fields.title).toBe(
+      "Haystacks",
+    );
+  });
+
   it("does not read dimensions or script literals as an accession without a cue", () => {
     const page = extractPage(
       '<html><body><p>Oil on canvas, 130.2 x 200.7 cm</p><script>v="2012.5"</script></body></html>',

@@ -63,8 +63,11 @@ export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: Confi
     try {
       // Convex retains an offline mutation for reconnection. Stop waiting without letting its late reply navigate.
       await Promise.race([write(), disconnected]);
+      // Busy until the screen is gone: the router acts after the next render, and idle edits would ask to be discarded.
       if (current()) router.dismissTo({ pathname: "/result/[scanId]", params: { scanId: scan } });
+      else setBusy(undefined);
     } catch (cause) {
+      setBusy(undefined);
       if (!current()) return;
       const networkFailure = isNetworkError(cause);
       if (!networkFailure) {
@@ -73,10 +76,7 @@ export function useConfirmDetails(scanId: Id<"scans"> | undefined, source: Confi
       setFailure(networkFailure ? "unavailable" : action.kind);
     } finally {
       clearTimeout(timeout);
-      if (pending.current === cancel) {
-        pending.current = undefined;
-        setBusy(undefined);
-      }
+      if (pending.current === cancel) pending.current = undefined;
     }
   }
 

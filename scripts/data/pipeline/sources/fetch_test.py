@@ -3,17 +3,8 @@ import json
 import httpx
 import pytest
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from .fetch import download, fetch_aic_live, validate_met_header
-
-
-def client(handler):
-    return PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(handler),
-        sleep=lambda _: None,
-    )
 
 
 def test_met_requires_object_number_and_reports_the_actual_header():
@@ -34,7 +25,7 @@ def test_download_resumes_ranges_and_reuses_a_completed_file(tmp_path):
         )
 
     out = tmp_path / "dump"
-    with client(handler) as http:
+    with mock_client(handler) as http:
         download(http, "https://example.org/dump", out, chunk_bytes=3)
         download(http, "https://example.org/dump", out, chunk_bytes=3)
     assert out.read_bytes() == b"abcdef"
@@ -51,7 +42,7 @@ def test_interrupted_download_keeps_bytes_and_resumes_with_validator(tmp_path):
             )
         raise httpx.ReadTimeout("interrupted")
 
-    with client(interrupted) as http, pytest.raises(httpx.ReadTimeout):
+    with mock_client(interrupted) as http, pytest.raises(httpx.ReadTimeout):
         download(http, "https://example.org/dump", out, chunk_bytes=3)
 
     def resumed(request):
@@ -61,7 +52,7 @@ def test_interrupted_download_keeps_bytes_and_resumes_with_validator(tmp_path):
             206, content=b"def", headers={"Content-Range": "bytes 3-5/6", "ETag": '"v1"'}
         )
 
-    with client(resumed) as http:
+    with mock_client(resumed) as http:
         download(http, "https://example.org/dump", out, chunk_bytes=3)
     assert out.read_bytes() == b"abcdef"
 
@@ -72,20 +63,20 @@ def test_download_replaces_partial_when_server_returns_full_representation(tmp_p
     out.with_suffix(".download.json").write_text(
         json.dumps({"url": "https://example.org/dump", "validator": '"old"'})
     )
-    with client(lambda _: httpx.Response(200, content=b"new version")) as http:
+    with mock_client(lambda _: httpx.Response(200, content=b"new version")) as http:
         download(http, "https://example.org/dump", out)
     assert out.read_bytes() == b"new version"
 
 
 def test_download_rejects_wrong_range_without_appending(tmp_path):
     with (
-        client(
+        mock_client(
             lambda _: httpx.Response(206, content=b"abc", headers={"Content-Range": "bytes 3-5/6"})
         ) as http,
         pytest.raises(ValueError, match="range"),
     ):
         download(http, "https://example.org/dump", tmp_path / "dump")
-    assert not (tmp_path / "dump").exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_live_aic_fetch_preserves_response_licenses_and_resumes_pages(tmp_path):
@@ -106,7 +97,7 @@ def test_live_aic_fetch_preserves_response_licenses_and_resumes_pages(tmp_path):
             },
         )
 
-    with client(handler) as http:
+    with mock_client(handler) as http:
         result = fetch_aic_live(http, tmp_path)
         assert fetch_aic_live(http, tmp_path) == result
     assert calls == [0, 1]
@@ -125,7 +116,7 @@ def test_resumed_download_rejects_a_different_etag(tmp_path):
         json.dumps({"url": "https://example.org/dump", "validator": '"v1"', "bytes": 6})
     )
     with (
-        client(
+        mock_client(
             lambda _: httpx.Response(
                 206, content=b"def", headers={"Content-Range": "bytes 3-5/6", "ETag": '"v2"'}
             )
@@ -146,14 +137,16 @@ def test_resume_after_final_chunk_finishes_without_an_out_of_range_request(tmp_p
     def unexpected(_):
         raise AssertionError("complete bytes must not request another range")
 
-    with client(unexpected) as http:
+    with mock_client(unexpected) as http:
         download(http, "https://example.org/dump", out)
     assert out.read_bytes() == b"abcdef"
 
 
 def test_blocked_aic_refresh_records_coverage_and_stops_requests(tmp_path):
     with (
-        client(lambda _: httpx.Response(403, json={"error": "Invalid number of results"})) as http,
+        mock_client(
+            lambda _: httpx.Response(403, json={"error": "Invalid number of results"})
+        ) as http,
         pytest.raises(httpx.HTTPStatusError),
     ):
         fetch_aic_live(http, tmp_path)
@@ -185,7 +178,7 @@ def test_aic_continues_past_the_servers_result_window_and_resumes_after_failure(
             },
         )
 
-    with client(handler) as http:
+    with mock_client(handler) as http:
         with pytest.raises(httpx.HTTPStatusError):
             fetch_aic_live(http, tmp_path)
         result = fetch_aic_live(http, tmp_path)
@@ -208,7 +201,7 @@ def test_aic_rejects_invalid_pages_without_publishing_a_complete_snapshot(
     tmp_path, ids, total, message
 ):
     with (
-        client(
+        mock_client(
             lambda _: httpx.Response(
                 200,
                 json={
@@ -235,7 +228,7 @@ def test_aic_rejects_a_census_that_changes_during_a_resumed_run(tmp_path):
             },
         )
 
-    with client(handler) as http, pytest.raises(RuntimeError, match="census changed"):
+    with mock_client(handler) as http, pytest.raises(RuntimeError, match="census changed"):
         fetch_aic_live(http, tmp_path)
     stats = json.loads((tmp_path / "stats.json").read_text())
     assert stats["complete"] is False and stats["rows"] == 1

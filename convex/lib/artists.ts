@@ -9,7 +9,6 @@ export function artworkSearchFields({ title, artist }: Pick<Doc<"artworks">, "ti
   return { searchText: normalizeText(`${title} ${artist}`), artistKey: artistKey(artist) };
 }
 
-/** The artist a work counts toward: established, unretired works with a named artist. */
 function countedKey(artwork: Doc<"artworks"> | null): string | undefined {
   return artwork && !artwork.retiredAt && artwork.identityStatus === "established" ? artwork.artistKey : undefined;
 }

@@ -262,14 +262,10 @@ export function guideWordFloor(factCount: number): number {
 // An editor's insertion inside a quote ("[t]he light", "my [most] beautiful") is part of the quote.
 const EDITORIAL_INSERT = /\[(?!citation needed\])[\p{L}\p{M}' ]{1,40}\]/gu;
 
-// What is wrong with a script body, said so the writer can fix it on a retry; empty when it is valid.
-export function guideBodyProblems(value: unknown, factIds: ReadonlySet<string>): string[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 24) {
-    return ["The script must have 1 to 24 sentences after the opening."];
-  }
-  const problems: string[] = [];
+export function validateGuideBody(value: unknown, factIds: ReadonlySet<string>): GuideSentence[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 24) return null;
   const seen = new Set<string>();
-  const kept: string[] = [];
+  const body: GuideSentence[] = [];
   for (const entry of value) {
     if (
       !entry
@@ -279,39 +275,25 @@ export function guideBodyProblems(value: unknown, factIds: ReadonlySet<string>):
       || entry.factIds.length === 0
       || entry.factIds.some((id: unknown) => typeof id !== "string" || !factIds.has(id))
     ) {
-      problems.push("Every sentence needs a section and at least one real fact id.");
-      continue;
+      return null;
     }
     const sentence = entry.sentence.replaceAll(/\s+/g, " ").trim();
     // Braces, brackets and tags never belong in speech; they mean JSON or markup leaked into a sentence.
-    if (!sentence || sentence.length > 500) {
-      problems.push(`"${sentence}" is empty or too long.`);
-    } else if (seen.has(sentence)) {
-      problems.push(`"${sentence}" is repeated.`);
-    } else if (/[{}[\]<>]|\bfact_ids\b/.test(sentence.replaceAll(EDITORIAL_INSERT, ""))) {
-      problems.push(`"${sentence}" contains braces, brackets, tags or ids; write it as speech.`);
-    } else if (!SENTENCE_END.test(sentence)) {
-      problems.push(`"${sentence}" does not end with punctuation.`);
+    if (
+      !sentence
+      || sentence.length > 500
+      || seen.has(sentence)
+      || /[{}[\]<>]|\bfact_ids\b/.test(sentence.replaceAll(EDITORIAL_INSERT, ""))
+      || !SENTENCE_END.test(sentence)
+    ) {
+      return null;
     }
     seen.add(sentence);
-    kept.push(sentence);
+    body.push({ sentence, factIds: [...new Set<string>(entry.factIds)], section: entry.section });
   }
-  const text = kept.join(" ");
+  const text = body.map((line) => line.sentence).join(" ");
   const words = text.split(/\s+/).length;
-  const floor = guideWordFloor(factIds.size);
   // Harper reads about 155–165 words a minute: 100–225 words is about 35 to 90 seconds.
-  if (words < floor || words > GUIDE_MAX_WORDS) {
-    problems.push(`The script has ${words} words after the opening; it needs ${floor} to ${GUIDE_MAX_WORDS}.`);
-  }
-  if (text.length > 3500) problems.push("The script is longer than 3500 characters.");
-  return problems;
-}
-
-export function validateGuideBody(value: unknown, factIds: ReadonlySet<string>): GuideSentence[] | null {
-  if (guideBodyProblems(value, factIds).length > 0) return null;
-  return (value as GuideSentence[]).map((entry) => ({
-    sentence: entry.sentence.replaceAll(/\s+/g, " ").trim(),
-    factIds: [...new Set<string>(entry.factIds)],
-    section: entry.section,
-  }));
+  if (words < guideWordFloor(factIds.size) || words > GUIDE_MAX_WORDS || text.length > 3500) return null;
+  return body;
 }
