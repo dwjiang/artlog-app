@@ -7,13 +7,7 @@ import { contributionPayload } from "@/shared/attestation/attested-payloads";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
-import {
-  CONTRIBUTION_MESSAGES,
-  contributeLabel,
-  contributionErrorMessage,
-  contributionMessage,
-  uploadCrop,
-} from "./contribute";
+import { CONTRIBUTION_MESSAGES, contributeLabel, contributionErrorMessage, contributionMessage } from "./contribute";
 import { clearLabelDraft, loadLabelDraft } from "./draft";
 import { formStateFromFlow, setFieldValue } from "./fields";
 
@@ -197,7 +191,7 @@ it("re-verifies edited values first and flags the edited fields; no rejection me
   expect(mockMutation).not.toHaveBeenCalledWith("feedback:resolveRejection", expect.anything());
 });
 
-it("needs a title and an artist, an attestable device and a successful upload", async () => {
+it("needs a title and an artist and an attestable device", async () => {
   await expect(
     contributeLabel({
       scanId,
@@ -211,10 +205,6 @@ it("needs a title and an artist, an attestable device and a successful upload", 
   );
   expect(mockAction).not.toHaveBeenCalled();
   expect(mockRemove).toHaveBeenCalledWith("file:///cache/crop-256.jpg");
-  mockUpload.mockResolvedValue({ status: 413, headers: {}, body: "" });
-  await expect(uploadCrop("https://upload.example/crop", "file:///cache/crop-256.jpg")).rejects.toThrow(
-    "Crop upload failed with HTTP 413",
-  );
 });
 
 it("keeps the contribution when resolving the rejection fails", async () => {
@@ -286,8 +276,8 @@ it("keeps edits marked as user edits when reopening after an upload failure", as
     };
     return mockStoredFlow;
   });
-  mockUpload.mockResolvedValueOnce({ status: 503, headers: {}, body: "" });
-  await expect(contributeLabel({ scanId, capture, state })).rejects.toThrow("HTTP 503");
+  mockUpload.mockResolvedValueOnce({ status: 413, headers: {}, body: "" });
+  await expect(contributeLabel({ scanId, capture, state })).rejects.toThrow("Crop upload failed with HTTP 413");
   const reopened = (await loadLabelDraft(scanId)) ?? formStateFromFlow(mockStoredFlow);
   await contributeLabel({ scanId, capture, state: reopened });
   expect(mockVerify).toHaveBeenCalledTimes(1);

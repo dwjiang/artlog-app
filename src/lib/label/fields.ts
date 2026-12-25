@@ -1,23 +1,8 @@
 import type { FunctionArgs } from "convex/server";
 
 import type { api } from "../../../convex/_generated/api";
-import type {
-  ConfirmedFields,
-  LabelEvidence,
-  LabelFieldName,
-  LabelFlowDisplay,
-  LabelWarning,
-} from "../../../convex/lib/validators";
+import type { ConfirmedFields, LabelFieldName, LabelFlowDisplay, LabelWarning } from "../../../convex/lib/validators";
 import type { LabelInput } from "./flow";
-
-export const LABEL_FIELD_NAMES = [
-  "title",
-  "artist",
-  "date",
-  "accession",
-  "medium",
-  "creditLine",
-] as const satisfies readonly LabelFieldName[];
 
 export const LABEL_FIELD_LABELS: Record<LabelFieldName, string> = {
   title: "Title",
@@ -27,6 +12,8 @@ export const LABEL_FIELD_LABELS: Record<LabelFieldName, string> = {
   medium: "Medium",
   creditLine: "Credit line",
 };
+
+export const LABEL_FIELD_NAMES = Object.keys(LABEL_FIELD_LABELS) as LabelFieldName[];
 
 export const WARNING_MESSAGES: Record<LabelWarning, string> = {
   date_outside_lifespan: "The date is outside the artist’s lifespan — please check",
@@ -38,7 +25,6 @@ export type FieldState = {
   value: string;
   /** The reading's value; the field counts as edited while its trimmed value differs from it. */
   original: string;
-  evidence?: LabelEvidence;
 };
 export type LabelFormState = Record<LabelFieldName, FieldState>;
 
@@ -51,7 +37,6 @@ export function formStateFromFlow(flow: LabelFlowDisplay): LabelFormState {
     state[name] = {
       value: field?.value ?? "",
       original: field?.value ?? "",
-      evidence: field?.evidence,
     };
   }
   return state;
@@ -78,15 +63,14 @@ export function setFieldValue(state: LabelFormState, name: LabelFieldName, value
   return { ...state, [name]: { ...state[name], value } };
 }
 
-/** A typo that is corrected back to the reading does not count as an edit. */
 export function isEdited(field: FieldState): boolean {
   return field.value.trim() !== field.original;
 }
 
-export function toVerifyInput(state: LabelFormState): LabelInput {
+export function toVerifyInput(fields: Partial<Record<LabelFieldName, { value: string }>>): LabelInput {
   const input: LabelInput = {};
   for (const name of LABEL_FIELD_NAMES) {
-    const value = state[name].value.trim();
+    const value = fields[name]?.value.trim();
     if (value) input[name] = value;
   }
   return input;
@@ -113,16 +97,9 @@ export function differsFromFlow(state: LabelFormState, flow: LabelFlowDisplay): 
   return LABEL_FIELD_NAMES.some((name) => state[name].value.trim() !== (flow.fields[name]?.value ?? ""));
 }
 
-/** The details to confirm; `null` until there is a title. */
 export function toConfirmedFields(state: LabelFormState): ConfirmedFields | null {
-  const title = state.title.value.trim();
-  if (!title) return null;
-  const fields: ConfirmedFields = { title };
-  for (const name of ["artist", "date", "accession", "medium", "creditLine"] as const) {
-    const value = state[name].value.trim();
-    if (value) fields[name] = value;
-  }
-  return fields;
+  const { title, ...rest } = toVerifyInput(state);
+  return title ? { title, ...rest } : null;
 }
 
 export function canShareLabel(state: LabelFormState): boolean {

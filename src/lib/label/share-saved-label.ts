@@ -123,7 +123,6 @@ async function isSaved(share: PendingShare, captureLocalId: string, owner: strin
   return false;
 }
 
-/** Flushes now, on reconnect and on foreground. */
 export function startPendingShareFlusher(): () => void {
   void flushPendingShares();
   return onForegroundOrReconnect(() => void flushPendingShares());

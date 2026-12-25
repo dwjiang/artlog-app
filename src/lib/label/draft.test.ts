@@ -63,14 +63,17 @@ it.each([
   expect(reportError).toHaveBeenCalledWith(expect.any(Error), "label.restore_draft", { level: "warning" });
 });
 
-it("restores a draft stored with lock flags as its values and readings", async () => {
+it("restores a draft an earlier build stored with evidence and lock flags as its values and readings", async () => {
   const scanId = "flagged-draft" as Id<"scans">;
   const flagged = Object.fromEntries(
-    Object.entries(reading).map(([name, field]) => [name, { ...field, locked: true, unlocked: true }]),
+    Object.entries(reading).map(([name, field]) => [
+      name,
+      { ...field, evidence: "wikidata", locked: true, unlocked: true },
+    ]),
   );
   await setSetting(`labelDraft:${getLocalOwner()}:${scanId}`, JSON.stringify({ state: flagged }));
   const restored = await loadLabelDraft(scanId);
-  expect(restored?.title).toStrictEqual({ value: "Water Lilies", original: "Water Lilies", evidence: "wikidata" });
+  expect(restored?.title).toStrictEqual({ value: "Water Lilies", original: "Water Lilies" });
   expect(toSubmittedFields(restored!)?.title.edited).toBe(false);
   expect(reportError).not.toHaveBeenCalled();
 });

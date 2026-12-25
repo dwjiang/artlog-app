@@ -24,6 +24,17 @@ let mockOwner = "one";
 const mockConstants = { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "40" } } };
 const mockHash = (value: string) => createHash("sha256").update(value).digest("hex");
 const mockStore = (uri: string, text: string) => mockDisk.set(uri, { text, modified: ++mockClock });
+const mockImage = {
+  width: 3,
+  height: 2,
+  release() {},
+  saveAsync: async () => {
+    await mockSaving();
+    mockStore("cache/copy.jpg", "a smaller copy");
+    mockCopied();
+    return { uri: "cache/copy.jpg" };
+  },
+};
 
 jest.mock("@/lib/account/owner-store", () => ({ getLocalOwner: () => mockOwner }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
@@ -38,7 +49,7 @@ jest.mock("expo-asset", () => ({ Asset: { fromModule: () => ({ downloadAsync: ()
 jest.mock("@/lib/files/local-image", () => ({
   loadLocalImage: async (uri: string) => {
     mockDecoded(uri);
-    return { width: 3, height: 2, release() {} };
+    return mockImage;
   },
 }));
 jest.mock("expo-image-manipulator", () => ({
@@ -52,15 +63,7 @@ jest.mock("expo-image-manipulator", () => ({
         return this;
       },
       release() {},
-      renderAsync: async () => ({
-        release() {},
-        saveAsync: async () => {
-          await mockSaving();
-          mockStore("cache/copy.jpg", "a smaller copy");
-          mockCopied();
-          return { uri: "cache/copy.jpg" };
-        },
-      }),
+      renderAsync: async () => mockImage,
     }),
   },
 }));

@@ -38,7 +38,7 @@ it("typing over a verified field marks it edited and typing the verified value b
     edited: true,
   });
   const restored = setFieldValue(changed, "title", " The Thinker ");
-  expect(restored.title).toEqual({ value: " The Thinker ", original: "The Thinker", evidence: "accession" });
+  expect(restored.title).toEqual({ value: " The Thinker ", original: "The Thinker" });
   expect(isEdited(restored.title)).toBe(false);
   expect(toSubmittedFields(restored)?.title).toEqual({
     value: "The Thinker",
@@ -70,6 +70,7 @@ it("confirms any titled details, trimmed", () => {
     date: "1880",
     medium: "bronze",
   });
+  expect(toConfirmedFields(setFieldValue(base, "title", " "))).toBeNull();
 });
 
 it("rebuilds confirmed label details against the reading, so only changed fields count as edited", () => {

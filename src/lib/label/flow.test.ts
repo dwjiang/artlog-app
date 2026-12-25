@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
-import { LabelFlowError, runLabelFlow, toLabelInput, type LabelApi, type LabelStage } from "./flow";
+import { LabelFlowError, runLabelFlow, type LabelApi, type LabelStage } from "./flow";
 
 const scanId = "scan-1" as Id<"scans">;
 
@@ -274,23 +274,6 @@ it.each([
   }).catch((e: unknown) => e);
   expect(failure).toBeInstanceOf(LabelFlowError);
   expect(failure).toMatchObject({ code, message, cause: error });
-});
-
-it("turns the reader’s fields into the verifier’s input, dropping blanks", () => {
-  expect(
-    toLabelInput({
-      title: { value: "Water Lilies", evidence: "ocr", locked: false },
-      artist: { value: "", evidence: "ocr", locked: false },
-      creditLine: {
-        value: "Gift of Louise Reinhardt Smith",
-        evidence: "ocr",
-        locked: false,
-      },
-    }),
-  ).toEqual({
-    title: "Water Lilies",
-    creditLine: "Gift of Louise Reinhardt Smith",
-  });
 });
 
 it("rejects a moderated verification without reporting completion", async () => {
