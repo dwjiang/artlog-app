@@ -1647,6 +1647,27 @@ describe("pausing, ending and the day", () => {
     expect(relaunched.visitByDefault(metId)).toBe(false);
   });
 
+  it("carries a move and a discard of the open visit into the venue state when the sync scope changes before they run", async () => {
+    const owner = getLocalOwner();
+    mockNearest.mockResolvedValue([metRow]);
+    await controller.resolve();
+    const { localId, timeZone } = await controller.visitForSave(metId, mockNow);
+    try {
+      const moving = controller.move(localId, { venueId: neueId, venueName: "Neue Galerie", timeZone });
+      switchOwner(owner, "next-scope");
+      await moving;
+      expect(controller.getState().visit).toMatchObject({ localId, venueId: neueId });
+      const discarding = controller.discard(localId);
+      switchOwner(owner, "later-scope");
+      await discarding;
+      expect(mockVisits.get(localId)).toMatchObject({ deletedAt: mockNow });
+      expect(controller.getState().visit).toBeUndefined();
+      expect(controller.visitByDefault(neueId)).toBe(false);
+    } finally {
+      switchOwner(owner, "test-scope");
+    }
+  });
+
   it.each(["endedAt", "deletedAt"] as const)(
     "closes the open visit once another device sets its %s, and a relaunch remembers the ending",
     async (field) => {

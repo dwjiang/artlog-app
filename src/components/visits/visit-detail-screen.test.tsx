@@ -754,6 +754,28 @@ it("offers only Save & end visit on the open visit, ending it in one step", asyn
   expect(mockToast).toHaveBeenCalledWith("Visit saved.");
 });
 
+it.each(["ends", "saves its note"])(
+  "saves the visit when sync starts for the same person while it %s",
+  async (step) => {
+    mockVisit.endedAt = null;
+    mockVisit.visibility = "private";
+    mockOpenVisit = { localId: "visit" };
+    const startSync = async () => switchOwner(mockVisit.owner, "next-scope");
+    const saveNote = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    (step === "ends" ? mockEnd : saveNote).mockImplementationOnce(startSync);
+    const navigation = await renderRouter(
+      { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/" },
+    );
+    await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit", endVisit: "true" } }));
+    await fireEvent.changeText(screen.getByLabelText("Notes"), "Keep this memory");
+    await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Visit saved."));
+    expect(mockEnd).toHaveBeenCalledWith("visit");
+    expect(navigation.getPathname()).toBe("/");
+  },
+);
+
 it("discards the open visit after confirming, keeping its artworks, and goes back", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
@@ -771,6 +793,21 @@ it("discards the open visit after confirming, keeping its artworks, and goes bac
   await act(() => buttons?.find((button) => button.style === "destructive")?.onPress?.());
   expect(mockDiscard).toHaveBeenCalledWith("visit");
   expect(mockEnd).not.toHaveBeenCalled();
+  expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
+  expect(navigation.getPathname()).toBe("/");
+});
+
+it("goes back from a discarded visit when sync starts for the same person meanwhile", async () => {
+  mockVisit.endedAt = null;
+  mockOpenVisit = { localId: "visit" };
+  mockDiscard.mockImplementationOnce(async () => switchOwner(mockVisit.owner, "next-scope"));
+  const navigation = await renderRouter(
+    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
+  await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
+  await act(() => alertButton("Discard Visit")?.onPress?.());
   expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
   expect(navigation.getPathname()).toBe("/");
 });

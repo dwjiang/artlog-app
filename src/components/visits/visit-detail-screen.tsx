@@ -314,7 +314,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     const session = captureOwner();
     if (session.owner !== visit.owner || !startAction("opening")) return;
     try {
-      if (!(await notes.current?.save()) || !session.isCurrent()) return;
+      if (!(await notes.current?.save()) || !session.isOwnerCurrent()) return;
       open();
     } finally {
       finishAction();
@@ -354,11 +354,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     try {
       if (heldVisibility !== undefined) {
         await patchVisit(visit.localId, { visibility: heldVisibility }, visit.owner);
-        if (!session.isCurrent()) return;
+        if (!session.isOwnerCurrent()) return;
       }
-      if (!(await notes.current?.save()) || !session.isCurrent()) return;
+      if (!(await notes.current?.save()) || !session.isOwnerCurrent()) return;
       await end(visit.localId);
-      if (!session.isCurrent()) return;
+      if (!session.isOwnerCurrent()) return;
       playSuccessHaptic();
       router.setParams({ endVisit: undefined });
       if (shared) {
@@ -369,7 +369,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       }
     } catch (cause) {
       reportError(cause, "visit.save");
-      if (session.isCurrent()) {
+      if (session.isOwnerCurrent()) {
         playErrorHaptic();
         setSaveError("Couldn’t save visit. Try again.");
       }
@@ -403,7 +403,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     if (session.owner !== visit.owner || !startAction("discarding")) return;
     try {
       await discard(visit.localId);
-      if (!session.isCurrent()) return;
+      if (!session.isOwnerCurrent()) return;
       showToast(ending ? "Visit discarded." : "Visit deleted.");
       if (router.canGoBack()) leave();
     } catch (cause) {

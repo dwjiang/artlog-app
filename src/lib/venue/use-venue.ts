@@ -360,9 +360,9 @@ export function createVenueController(): VenueController {
 
   async function refreshOpenVisit(ownership: ReturnType<typeof captureOwner>): Promise<void> {
     const open = state.visit;
-    if (!ownership.isCurrent() || !open) return;
+    if (!ownership.isOwnerCurrent() || !open) return;
     const row = await getVisit(open.localId, ownership.owner, { discarded: true });
-    if (!ownership.isCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
+    if (!ownership.isOwnerCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
     if (row.endedAt !== null || row.deletedAt !== null) {
       const at = row.endedAt ?? row.deletedAt!;
       try {
@@ -840,7 +840,7 @@ export function createVenueController(): VenueController {
     const ownership = captureOwner();
     return updateLocally(async () => {
       const { visit } = state;
-      if (visit?.localId === localId && ownership.isCurrent()) closeVisit(visit, Date.now(), ownership.owner);
+      if (visit?.localId === localId && ownership.isOwnerCurrent()) closeVisit(visit, Date.now(), ownership.owner);
       discardVisit(localId, ownership.owner);
       await clearWrapUp(ownership.owner, localId);
     });
