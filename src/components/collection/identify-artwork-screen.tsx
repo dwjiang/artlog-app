@@ -16,6 +16,7 @@ import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 import { reportError } from "@/lib/observability";
+import { normalizeSearch } from "@/shared/journal/limits";
 
 import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
@@ -79,12 +80,13 @@ function Editor({ work }: { work: SavedWork }) {
       reportError(works.error, "collection.merge-destinations.load");
     }
   }, [works.error]);
+  const query = normalizeSearch(search);
   const matches = works.data.filter(
     (target) =>
       target.owner === work.owner
       && target.localId !== work.localId
       && target.deletedAt === null
-      && `${target.title} ${target.artist}`.toLowerCase().includes(search.toLowerCase()),
+      && (!query || normalizeSearch(`${target.title} ${target.artist}`).includes(query)),
   );
   const merge = async (target: SavedWork) => {
     setMergingInto(target.localId);
@@ -165,9 +167,7 @@ function Editor({ work }: { work: SavedWork }) {
                 <ListSkeleton label="Loading artworks…" rows={3} />
               ) : matches.length === 0 ? (
                 <Text style={{ color: Gallery.muted }}>
-                  {search
-                    ? "No matching artworks. Try another title or artist."
-                    : "No other saved artworks to combine."}
+                  {query ? "No matching artworks. Try another title or artist." : "No other saved artworks to combine."}
                 </Text>
               ) : null}
               {matches.map((target) => (

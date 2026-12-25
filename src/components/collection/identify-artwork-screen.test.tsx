@@ -108,6 +108,19 @@ it("saves a focused field when SwiftUI has not delivered its last change event",
   expect((await getSavedWork("lilies"))?.title).toBe("Water Lilies II");
 });
 
+it("finds the saved artwork to combine without its accents or exact spacing", async () => {
+  await open();
+  await fireEvent.press(screen.getByRole("button", { name: "This is an artwork I already saved" }));
+  await screen.findByRole("button", { name: "Nymphéas · Claude Monet" });
+  const search = screen.getByLabelText("Find saved artwork");
+  await fireEvent.changeText(search, "Vermeer");
+  expect(screen.queryByRole("button", { name: "Nymphéas · Claude Monet" })).toBeNull();
+  for (const typed of ["Monet ", "nympheas", "claude  monet"]) {
+    await fireEvent.changeText(search, typed);
+    expect(screen.getByRole("button", { name: "Nymphéas · Claude Monet" })).toBeOnTheScreen();
+  }
+});
+
 const combineInto = async (label: string) => {
   await fireEvent.press(screen.getByRole("button", { name: "This is an artwork I already saved" }));
   await fireEvent.press(await screen.findByRole("button", { name: label }));

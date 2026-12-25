@@ -20,7 +20,7 @@ import { useFriends } from "@/lib/social/use-friends";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
 import { useSuggestions } from "@/lib/social/use-suggestions";
-import { LIMITS } from "@/shared/journal/limits";
+import { LIMITS, normalizeSearch } from "@/shared/journal/limits";
 
 import { api } from "../../../convex/_generated/api";
 import { FriendsInvitation } from "./friends-invitation";
@@ -98,9 +98,8 @@ export function PeopleScreen() {
     person.relationship ? { data: person.relationship, refresh } : undefined;
   const rows =
     mode === "friends"
-      ? (friends.data ?? []).filter(
-          (person) =>
-            !text.trim() || `${person.name} ${person.username}`.toLowerCase().includes(text.trim().toLowerCase()),
+      ? (friends.data ?? []).filter((person) =>
+          normalizeSearch(`${person.name} ${person.username}`).includes(normalizeSearch(text)),
         )
       : mode === "explore-browse"
         ? newest

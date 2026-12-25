@@ -605,10 +605,15 @@ it("shows a friendship in Explore and omits the redundant label on your own list
 });
 
 it("narrows your friends as you type, highlighting the match, and opens a friend’s profile", async () => {
-  queryData({ "profiles:friends": [profile("Maya Chen"), profile("Ruth Mendel")], "profiles:requests": [] });
+  queryData({
+    "profiles:friends": [profile("Maya Chen"), profile("Ruth Mendel"), profile("Zoë Martin")],
+    "profiles:requests": [],
+  });
   await render(<PeopleScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-  expect(screen.getByRole("header", { name: "Your friends 2" })).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "Your friends 3" })).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByLabelText("Name or username"), "zoe");
+  expect(screen.getByRole("button", { name: "View Zoë Martin’s profile" })).toBeOnTheScreen();
   await fireEvent.changeText(screen.getByLabelText("Name or username"), "ruth");
   expect(screen.queryByRole("button", { name: "View Maya Chen’s profile" })).toBeNull();
   expect(screen.getByText("Ruth", { includeHiddenElements: true })).toHaveStyle({ backgroundColor: Gallery.highlight });
