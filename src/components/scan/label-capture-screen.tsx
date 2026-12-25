@@ -461,7 +461,11 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
             label="Retake label"
             variant="filled"
             fullWidth
-            onPress={() => setPhase({ kind: "capture", restore: false })}
+            disabled={busy}
+            onPress={() => {
+              if (pendingLabel) void retakeLabel();
+              else setPhase({ kind: "capture", restore: false });
+            }}
           />
         </ActionStack>
       </StateCard>

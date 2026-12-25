@@ -797,6 +797,19 @@ it("explains a failed label retry while keeping the stored capture", async () =>
   expect(mockDiscardLabel).not.toHaveBeenCalled();
 });
 
+it("replaces a stopped label from the card shown when retrying or discarding it failed", async () => {
+  mockCapture = { ...capture, labelPhotoPath: "labels/failed.jpg", lastError: "model_error", attempts: 5 };
+  mockRetryLabel.mockRejectedValueOnce(new Error("Disk unavailable"));
+  mockDiscardLabel.mockRejectedValueOnce(new Error("Disk unavailable"));
+  await start();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Retake label" }));
+  expect(await screen.findByText("Couldn’t replace the label. Try again.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Retake label" }));
+  expect(mockDiscardLabel).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole("button", { name: "Import a label photo" })).toBeOnTheScreen();
+});
+
 it("explains a failed restore and allows a new label capture", async () => {
   mockScan = new Error("Server unavailable");
   await render(<LabelCaptureScreen scanId={scanId} />);
