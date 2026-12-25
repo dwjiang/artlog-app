@@ -902,6 +902,23 @@ describe("the visit a save links to", () => {
     });
   });
 
+  it("files saves under a visit still open on another phone without ending it, until its museum day is over", async () => {
+    const other = { ...openVisitRow("other-phone", metId, mockNow), remoteVisitId: "remote-1", syncedAt: mockNow };
+    mockVisits.set(other.localId, other as Visit);
+    await controller.hydrate();
+    await expect(controller.visitForSave(metId, mockNow + 60_000, { past: true })).resolves.toMatchObject({
+      localId: other.localId,
+    });
+    expect(mockVisits.get(other.localId)).toEqual(other);
+    await controller.visitForSave(metId, mockNow - 60_000, { past: true });
+    expect(mockVisits.get(other.localId)).toMatchObject({ startedAt: mockNow - 60_000, endedAt: null });
+    expect(mockMarkSeen).not.toHaveBeenCalled();
+    expect(controller.getState().visit).toBeUndefined();
+    mockNow += DAY;
+    await controller.visitForSave(metId, mockNow - DAY + 120_000, { past: true });
+    expect(mockVisits.get(other.localId)).toMatchObject({ endedAt: mockNow - DAY + 120_000 });
+  });
+
   it("never badges a visit that was not open as new: one filed after the fact, or one logged by hand that a save joins", async () => {
     const owner = "device:test-installation";
     const byHandVisit = {
