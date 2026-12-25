@@ -27,11 +27,12 @@ type Answer = { data?: { friendCount: number; people: Suggestion[] }; error?: Er
 // What the server says to someone it is asked about only when they have few friends, and to anyone.
 let mockFew: Answer;
 let mockAll: Answer;
-let mockAsked: object[];
+let mockAsked: { fewerThan?: number }[];
 jest.mock("./use-social-query", () => ({
   useSocialQuery: (_: unknown, args: { fewerThan?: number } | "skip") => {
     if (args === "skip") return { loading: false };
-    mockAsked.push(args);
+    // Each question once, however often the hook renders.
+    if (!mockAsked.some(({ fewerThan }) => fewerThan === args.fewerThan)) mockAsked.push(args);
     return args.fewerThan ? mockFew : mockAll;
   },
 }));
@@ -89,6 +90,33 @@ it("asks for everyone only when someone with enough friends needs people, and ne
   mockAll = { data: { friendCount: 12, people: mockPeople }, loading: false };
   await view.rerender({ needed: true });
   expect(view.result.current).toMatchObject({ people: mockPeople, fewFriends: false, loading: false });
+});
+
+it("keeps the people on screen after a fifth friend until everyone's answer, for the same viewer only", async () => {
+  const { result, rerender } = await renderHook(useHarness, { initialProps: session });
+  const shown = () => result.current.suggestions.people.map((p) => p.profile.name);
+  await act(async () => result.current.suggestions.dismiss(mockPeople[0]));
+  const few = mockFew;
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  await rerender({ ...session });
+  expect(shown()).toEqual(["priya"]);
+  mockAll = { data: { friendCount: 5, people: [person("omar")] }, loading: false };
+  await rerender({ ...session });
+  expect(shown()).toEqual(["omar"]);
+
+  mockFew = few;
+  await rerender({ ...session });
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  mockAll = { error: new Error("offline"), loading: false };
+  await rerender({ ...session });
+  expect(shown()).toEqual([]);
+
+  mockFew = few;
+  await rerender({ ...session });
+  mockFew = { data: { friendCount: 5, people: [] }, loading: false };
+  mockAll = { loading: true };
+  await rerender({ ...session, key: "b" });
+  expect(shown()).toEqual([]);
 });
 
 it("asks a server that does not know the limit yet for everyone", async () => {

@@ -31,6 +31,11 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
   // A server older than this build refuses `fewerThan`; it still answers in full.
   const all = useSocialQuery(api.suggestions.list, few.error || (withheld && needed) ? {} : "skip", session.key);
   const query = few.error || withheld ? all : few;
+  // Making the fifth friend empties the short answer; its last people stay until the full answer replaces them.
+  const [kept, setKept] = useState<{ key: string; people: Suggestion[] }>();
+  const listed = withheld ? undefined : few.data?.people;
+  const keeping = withheld && all.loading && kept?.key === session.key;
+  if (!keeping && kept?.people !== listed) setKept(listed && { key: session.key, people: listed });
   // Hides are scoped to the owner, not `session.key`, and writes are never aborted: after a network change or a closed
   // screen each still ends in its confirmation or retry toast. Only a new owner drops them unanswered.
   const identity = useOwnerIdentityGeneration();
@@ -84,7 +89,9 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
   };
   const hiddenProfileIds = [...currentHidden.byId.keys()];
   return {
-    people: query.data?.people.filter((person) => !currentHidden.byId.has(person.profile.profileId)) ?? [],
+    people: (keeping ? kept.people : (query.data?.people ?? [])).filter(
+      (person) => !currentHidden.byId.has(person.profile.profileId),
+    ),
     hiddenProfileIds,
     fewFriends: query.data !== undefined && query.data.friendCount < FEW_FRIENDS,
     loading: query.loading || (withheld && !needed),
