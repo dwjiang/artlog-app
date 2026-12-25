@@ -1,6 +1,8 @@
+import { convexToJson } from "convex/values";
+
 import type { MuseumManifest } from "@/shared/offline/types";
 
-import { museumDownloads, previewUri } from "./storage";
+import { decodeEntry, museumDownloads, previewUri, readEntries } from "./storage";
 
 const mockFiles = new Map<string, Uint8Array | true>();
 jest.mock("expo-file-system", () => {
@@ -17,6 +19,9 @@ jest.mock("expo-file-system", () => {
     }
     writeSync(bytes: Uint8Array) {
       mockFiles.set(this.uri, bytes);
+    }
+    async bytes() {
+      return mockFiles.get(this.uri);
     }
     delete() {
       for (const key of mockFiles.keys()) {
@@ -171,4 +176,41 @@ it("finishes a package whose preview thumbnail the museum refuses, keeping the p
   expect(previewUri(row.active, 0)).toBeUndefined();
   expect(previewUri(row.active, 1)).toBe("file:///documents/museum-downloads/museum-1-v2/preview-1");
   expect(console.warn).toHaveBeenCalledWith("Museum preview unavailable", manifest.previews[0].url, expect.any(Error));
+});
+
+it("ranks a package part on its vectors alone and decodes the rest of an entry on request", async () => {
+  const entry = {
+    // Convex encodes negative zero as an object, which arithmetic would turn into NaN.
+    vectors: [[0.6, -0, 0.8]],
+    candidate: {
+      object: { _id: "object-1", calibratorPenalty: -0 },
+      descriptors: new Uint8Array([1, 2, 3]).buffer,
+      similarity: 0,
+    },
+  };
+  const damaged = { ...(convexToJson(entry as never) as object), candidate: { descriptors: { $bytes: "A" } } };
+  const part = JSON.stringify([convexToJson(entry as never), damaged]);
+  mockFiles.set("file:///documents/museum-downloads/museum-1-v2/0.json", new TextEncoder().encode(part));
+
+  const [stored, unreadable] = await readEntries({ manifest, folder: "museum-1-v2" }, 0);
+  expect(stored.vectors).toEqual([[0.6, -0, 0.8]]);
+  expect(decodeEntry(stored)).toEqual(entry);
+  expect(unreadable.vectors).toEqual([[0.6, -0, 0.8]]);
+  expect(() => decodeEntry(unreadable)).toThrow("Invalid string");
+});
+
+it("reads accented titles whole and refuses a part cut or damaged inside a character", async () => {
+  const uri = "file:///documents/museum-downloads/museum-1-v2/0.json";
+  const read = () => readEntries({ manifest, folder: "museum-1-v2" }, 0);
+  const bytes = new TextEncoder().encode(JSON.stringify([{ vectors: [[1]], title: "Déjeuner 睡蓮" }]));
+  mockFiles.set(uri, bytes);
+  expect(await read()).toEqual([{ vectors: [[1]], title: "Déjeuner 睡蓮" }]);
+
+  const inside = bytes.lastIndexOf(0xe8) + 1;
+  mockFiles.set(uri, bytes.slice(0, inside));
+  await expect(read()).rejects.toThrow("not valid");
+  mockFiles.set(uri, bytes.with(inside, 0x20));
+  await expect(read()).rejects.toThrow("not valid");
+  mockFiles.set(uri, new Uint8Array());
+  await expect(read()).rejects.toThrow("end of JSON");
 });
