@@ -62,8 +62,6 @@ const works = [
     artist: "Alice",
     title: "Garden",
     savedAt: 1,
-    photoCount: 3,
-    visitCount: 2,
   },
   {
     localId: "newer",
@@ -71,8 +69,6 @@ const works = [
     artist: "Zora",
     title: "Coast",
     savedAt: 2,
-    photoCount: 1,
-    visitCount: 1,
   },
 ] as ComponentProps<typeof CollectionArtworks>["works"];
 

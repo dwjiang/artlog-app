@@ -2,7 +2,7 @@ import { Image } from "expo-image";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 
 import { LoadingImage } from "@/components/loading-image";
-import { PhotoStripSkeleton, TextSkeleton } from "@/components/loading-skeleton";
+import { PhotoStripSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
@@ -21,12 +21,10 @@ export function WallPhotoPicker({
   savedId,
   selectedId,
   onSelect,
-  compact = false,
 }: {
   savedId: string;
   selectedId?: string;
   onSelect: (id: string) => void;
-  compact?: boolean;
 }) {
   const owner = useLocalOwner();
   const { fontScale } = useWindowDimensions();
@@ -45,9 +43,9 @@ export function WallPhotoPicker({
     );
   }
   if (!updatedAt && photos.length === 0) return <PhotoStripSkeleton />;
-  const width = (compact ? 112 : 116) * fontScale;
+  const width = 112 * fontScale;
   const imageWidth = width - 2 * (OPTION_PADDING + OPTION_BORDER);
-  const imageSize = { width: imageWidth, height: compact ? imageWidth / 1.6 : imageWidth };
+  const imageSize = { width: imageWidth, height: imageWidth / 1.6 };
   return (
     <View style={{ gap: 4 }}>
       <ScrollView
@@ -75,7 +73,6 @@ export function WallPhotoPicker({
               style={{
                 width,
                 padding: OPTION_PADDING,
-                gap: 6,
                 borderWidth: OPTION_BORDER,
                 borderColor: photo.localId === selectedId ? Gallery.accent : "transparent",
                 backgroundColor: Gallery.paper,
@@ -93,40 +90,7 @@ export function WallPhotoPicker({
                   />
                 )}
               </View>
-              {!compact && (
-                <>
-                  <Text
-                    style={{
-                      color: Gallery.ink,
-                      fontSize: 15,
-                      lineHeight: 22,
-                      fontWeight: "500",
-                    }}
-                  >
-                    {photo.caption || kind}
-                    {photo.localId === selectedId ? " ✓" : ""}
-                  </Text>
-                  {!visits.updatedAt && !visits.error ? (
-                    <TextSkeleton label="Loading photo visit" width="80%" />
-                  ) : (
-                    <Text
-                      style={{
-                        color: Gallery.muted,
-                        fontSize: 13,
-                        lineHeight: 18,
-                      }}
-                    >
-                      {visits.error
-                        ? "Visit unavailable"
-                        : visit
-                          ? formatVisitDate(visit.visitedOn)
-                          : "Not linked to a visit"}{" "}
-                      · {kind}
-                    </Text>
-                  )}
-                </>
-              )}
-              {compact && photo.localId === selectedId && (
+              {photo.localId === selectedId && (
                 <Image
                   source="sf:checkmark.circle.fill"
                   tintColor={Gallery.accent}
@@ -145,7 +109,7 @@ export function WallPhotoPicker({
           );
         })}
       </ScrollView>
-      {compact && selected && (
+      {selected && (
         <Text style={{ color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
           {selected.caption
             || (selected.kind === "full" ? "Full painting" : selected.kind === "detail" ? "Detail" : "Wall label")}

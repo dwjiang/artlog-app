@@ -6,7 +6,7 @@ import { ListIcon, ListRow, ListSection } from "@/components/list-row";
 import { LoadingRing } from "@/components/loading-ring";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
-import { selectArtworkEncounters, selectArtworkPhotos, unlinkArtworkVisit } from "@/db/repos/artwork-album";
+import { selectArtworkEncounters, unlinkArtworkVisit } from "@/db/repos/artwork-album";
 import { listVisits } from "@/db/repos/visits";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
@@ -20,33 +20,20 @@ import { GalleryButton } from "./gallery-button";
 export function useArtworkEncounters(work: SavedWork) {
   const encounters = useLiveQuery(selectArtworkEncounters(work.owner), [work.owner]);
   const visits = useLiveQuery(listVisits(work.owner), [work.owner]);
-  const photos = useLiveQuery(selectArtworkPhotos(work.localId, work.owner), [work.localId, work.owner]);
-  const queryError = encounters.error ?? visits.error ?? photos.error;
-  useReportError(queryError, "collection.encounters.load");
+  useReportError(encounters.error ?? visits.error, "collection.encounters.load");
   const rows = visits.data
-    .filter((visit) => visit.owner === work.owner)
-    .flatMap((visit) => {
-      const encounter = encounters.data.find(
-        (row) =>
-          row.owner === work.owner
-          && row.savedLocalId === work.localId
-          && row.visitLocalId === visit.localId
-          && row.deletedAt === null,
-      );
-      return encounter
-        ? [
-            {
-              visit,
-              photoCount: photos.data.filter(
-                (photo) =>
-                  photo.owner === work.owner
-                  && photo.savedLocalId === work.localId
-                  && photo.visitLocalId === visit.localId,
-              ).length,
-            },
-          ]
-        : [];
-    });
+    .filter(
+      (visit) =>
+        visit.owner === work.owner
+        && encounters.data.some(
+          (row) =>
+            row.owner === work.owner
+            && row.savedLocalId === work.localId
+            && row.visitLocalId === visit.localId
+            && row.deletedAt === null,
+        ),
+    )
+    .map((visit) => ({ visit }));
   return {
     encounters: rows,
     loading: !visits.updatedAt || !encounters.updatedAt,
@@ -69,7 +56,6 @@ function SectionHeading({ title, children }: { title: string; children?: ReactNo
   );
 }
 
-/** One row per visit the artwork was seen on, each opening that visit in the journal. */
 export function ArtworkEncounterList({
   work,
   encounters,

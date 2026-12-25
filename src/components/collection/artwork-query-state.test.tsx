@@ -32,7 +32,6 @@ jest.mock("@/lib/account/owner-store", () => ({
   captureOwner: jest.fn(),
 }));
 jest.mock("@/db/repos/saved-works", () => ({
-  selectSavedWork: jest.fn(),
   listSavedWorks: jest.fn(),
   editSavedWork: jest.fn(),
 }));

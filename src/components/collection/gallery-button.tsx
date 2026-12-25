@@ -4,8 +4,6 @@ import {
   accessibilityValue,
   buttonStyle,
   contentShape,
-  type DynamicTypeSizeValue,
-  dynamicTypeSize,
   fixedSize,
   font,
   frame,
@@ -41,7 +39,6 @@ export function GalleryButton({
   iconOnly = false,
   maskInReplay = false,
   iconModifiers = [],
-  maxTypeSize,
 }: {
   label: string;
   accessibilityLabel?: string;
@@ -64,8 +61,6 @@ export function GalleryButton({
   iconOnly?: boolean;
   maskInReplay?: boolean;
   iconModifiers?: ComponentProps<typeof Icon>["modifiers"];
-  /** The Dynamic Type size the label stops growing at, as `maxFontSizeMultiplier` caps React Native text. */
-  maxTypeSize?: DynamicTypeSizeValue;
 }) {
   const { fontScale } = useWindowDimensions();
   const expand = fullWidth ?? fontScale >= 1.5;
@@ -147,7 +142,6 @@ export function GalleryButton({
                 }),
                 contentShape(shapes.rectangle()),
                 opacity(busy ? 0 : 1),
-                ...(maxTypeSize ? [dynamicTypeSize({ max: maxTypeSize })] : []),
               ]}
             >
               {icon && iconPosition === "leading" && (

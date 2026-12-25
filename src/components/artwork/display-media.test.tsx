@@ -18,23 +18,23 @@ const derivative = {
   height: 256,
   reference: { kind: "wallItem" as const, itemId: "item-a" as never },
 };
+const box = { width: 200, height: 100 };
 beforeEach(() => {
   process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
 });
 
 it("reveals the image when loaded and removes the ghost after failure", async () => {
-  const view = await render(<DisplayMedia media={catalog} label="Saved title" width={200} />);
+  const view = await render(<DisplayMedia media={catalog} label="Saved title" {...box} />);
   expect(screen.getByRole("progressbar", { name: "Loading image: Saved title" })).toHaveStyle({
     position: "absolute",
   });
   await fireEvent(screen.getByRole("image", { name: "Saved title" }), "load");
   expect(screen.queryByRole("progressbar")).toBeNull();
-  expect(screen.getByRole("image", { name: "Saved title" })).toHaveStyle({
-    width: 200,
-    height: 100,
-  });
+  const image = screen.getByRole("image", { name: "Saved title" });
+  expect(image).toHaveStyle(box);
+  expect(image.props.cachePolicy).toBe("memory-disk");
   await view.rerender(
-    <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" width={200} />,
+    <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" {...box} />,
   );
   expect(screen.getByRole("progressbar")).toBeOnTheScreen();
   await fireEvent(screen.getByRole("image", { name: "Saved title" }), "error", { error: "Image data is nil" });
@@ -42,15 +42,9 @@ it("reveals the image when loaded and removes the ghost after failure", async ()
   expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
 });
 
-it("allows normal caching of eligible catalog images", async () => {
-  await render(<DisplayMedia media={catalog} label="Saved title" width={200} />);
-  expect(screen.getByRole("image", { name: "Saved title" }).props.cachePolicy).toBe("memory-disk");
-});
-
 it("serves derivatives through the context route from memory only", async () => {
-  await render(<DisplayMedia media={derivative} label="Saved title" width={100} />);
+  await render(<DisplayMedia media={derivative} label="Saved title" {...box} />);
   const image = screen.getByRole("image", { name: "Saved title" });
-  expect(image).toHaveStyle({ width: 100, height: 200 });
   expect(image.props.cachePolicy).toBe("memory");
   expect(image.props.source.uri).toBe("https://test.convex.site/display-media?kind=wallItem&itemId=item-a");
 });
@@ -68,15 +62,11 @@ it("reloads a replaced wall crop even when its dimensions stay the same", async 
       cropRevision: 1,
     },
   };
-  const view = await render(<DisplayMedia media={media} label="Painting" width={200} />);
+  const view = await render(<DisplayMedia media={media} label="Painting" {...box} />);
   const previousUri = screen.getByRole("image").props.source.uri;
   await fireEvent(screen.getByRole("image"), "load");
   await view.rerender(
-    <DisplayMedia
-      media={{ ...media, reference: { ...media.reference, cropRevision: 2 } }}
-      label="Painting"
-      width={200}
-    />,
+    <DisplayMedia media={{ ...media, reference: { ...media.reference, cropRevision: 2 } }} label="Painting" {...box} />,
   );
   const image = screen.getByRole("image");
   expect(image.props.source.uri).not.toBe(previousUri);
@@ -84,21 +74,18 @@ it("reloads a replaced wall crop even when its dimensions stay the same", async 
   expect(screen.getByRole("progressbar", { name: "Loading image: Painting" })).toBeOnTheScreen();
 });
 
-it("renders accessible square placeholders for absent and broken images and recovers for a new source", async () => {
+it("renders accessible placeholders for absent and broken images and recovers for a new source", async () => {
   const view = await render(
-    <DisplayMedia media={{ kind: "placeholder", width: 1, height: 1 }} label="Saved title" width={100} />,
+    <DisplayMedia media={{ kind: "placeholder", width: 1, height: 1 }} label="Saved title" {...box} />,
   );
-  expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toHaveStyle({
-    width: 100,
-    height: 100,
-  });
-  await view.rerender(<DisplayMedia media={catalog} label="Saved title" width={100} />);
+  expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toHaveStyle(box);
+  await view.rerender(<DisplayMedia media={catalog} label="Saved title" {...box} />);
   await fireEvent(screen.getByRole("image"), "error", {
     error: "Download marked as failed because of invalid response status code 404",
   });
   expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
   await view.rerender(
-    <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" width={100} />,
+    <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" {...box} />,
   );
   expect(screen.getByRole("image", { name: "Saved title" })).toBeOnTheScreen();
 });
@@ -112,10 +99,10 @@ it("serves shared visits with optional credentials and requires them only for pr
       itemId: "shared-item" as never,
     },
   };
-  const view = await render(<DisplayMedia media={media} label="Saved title" width={100} />);
+  const view = await render(<DisplayMedia media={media} label="Saved title" {...box} />);
   expect(screen.getByRole("image").props.source.uri).toContain("kind=sharedVisit&itemId=shared-item&postId=post-a");
   expect(screen.getByRole("image").props.source.headers).toBeUndefined();
-  await view.rerender(<DisplayMedia media={media} label="Saved title" width={100} token="token-a" />);
+  await view.rerender(<DisplayMedia media={media} label="Saved title" {...box} token="token-a" />);
   expect(screen.getByRole("image").props.source.headers).toEqual({
     Authorization: "Bearer token-a",
   });
@@ -123,7 +110,7 @@ it("serves shared visits with optional credentials and requires them only for pr
 
 it("keeps replaceable shared derivatives in memory only", async () => {
   const reference = { kind: "sharedVisit" as const, postId: "post-a", itemId: "shared-item" as never };
-  await render(<DisplayMedia media={{ ...derivative, reference }} label="Saved title" width={100} token="token-a" />);
+  await render(<DisplayMedia media={{ ...derivative, reference }} label="Saved title" {...box} token="token-a" />);
   expect(screen.getByRole("image").props.cachePolicy).toBe("memory");
 });
 
@@ -135,13 +122,11 @@ it("asks for a shared visit photo's feed copy only when both the view and the ph
     reference: { kind: "sharedVisit" as const, postId: "post-a", itemId: "shared-item" as never, photoLocalId: "a" },
   };
   const size = () => new URL(screen.getByRole("image").props.source.uri).searchParams.get("size");
-  const view = await render(
-    <DisplayMedia media={{ ...media, feedSize: true }} label="Painting" width={100} feedSize />,
-  );
+  const view = await render(<DisplayMedia media={{ ...media, feedSize: true }} label="Painting" {...box} feedSize />);
   expect(size()).toBe("feed");
   expect(screen.getByRole("image").props.cachePolicy).toBe("memory-disk");
-  await view.rerender(<DisplayMedia media={{ ...media, feedSize: true }} label="Painting" width={100} />);
+  await view.rerender(<DisplayMedia media={{ ...media, feedSize: true }} label="Painting" {...box} />);
   expect(size()).toBeNull();
-  await view.rerender(<DisplayMedia media={media} label="Painting" width={100} feedSize />);
+  await view.rerender(<DisplayMedia media={media} label="Painting" {...box} feedSize />);
   expect(size()).toBeNull();
 });

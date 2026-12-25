@@ -10,44 +10,24 @@ import { SearchField } from "@/components/search-field";
 import { CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import { editSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved-works";
+import { editSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReportError } from "@/hooks/use-report-error";
-import { useLocalOwner } from "@/lib/account/owner-store";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 import { matchesSearch } from "@/lib/journal/query";
 import { reportError } from "@/lib/observability";
 import { normalizeSearch } from "@/shared/journal/limits";
 
-import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
 import { SavedRecognition } from "./saved-recognition";
 import { SavedWorkImage } from "./saved-work-image";
+import { SavedWorkQuery } from "./saved-work-query";
 
 export function IdentifyArtworkScreen() {
   const { savedId } = useLocalSearchParams<{ savedId: string }>();
-  const owner = useLocalOwner();
-  const [attempt, setAttempt] = useState(0);
-  return (
-    <ArtworkQuery
-      key={`${owner}:${savedId}:${attempt}`}
-      owner={owner}
-      savedId={savedId}
-      onRetry={() => setAttempt((value) => value + 1)}
-    />
-  );
-}
-function ArtworkQuery({ owner, savedId, onRetry }: { owner: string; savedId: string; onRetry: () => void }) {
-  const { data, error, updatedAt } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
-  useReportError(error, "collection.artwork.load");
-  const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
-  return work ? (
-    <Editor key={`${owner}:${savedId}`} work={work} />
-  ) : (
-    <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
-  );
+  return <SavedWorkQuery savedId={savedId}>{(work) => <Editor work={work} />}</SavedWorkQuery>;
 }
 function Editor({ work }: { work: SavedWork }) {
   const [initial] = useState({
