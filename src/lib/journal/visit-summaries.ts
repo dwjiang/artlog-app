@@ -22,12 +22,14 @@ export function visitSummaries(
   owner: string,
   encounters: ArtworkEncounter[] = [],
 ): VisitSummary[] {
+  const worksById = Map.groupBy(
+    works.filter((row) => row.owner === owner && row.deletedAt === null),
+    (row) => row.localId,
+  );
   const byVisit = new Map<string, SavedWork[]>();
   for (const encounter of encounters) {
     if (encounter.owner !== owner || encounter.deletedAt !== null) continue;
-    const work = works.find(
-      (row) => row.owner === owner && row.localId === encounter.savedLocalId && row.deletedAt === null,
-    );
+    const work = worksById.get(encounter.savedLocalId)?.[0];
     if (!work) continue;
     const group = byVisit.get(encounter.visitLocalId) ?? [];
     group.push(work);

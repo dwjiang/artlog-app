@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react-native";
 
-import type { SavedWork } from "@/db/schema";
+import type { ArtworkEncounter, ArtworkPhoto, SavedWork, Visit } from "@/db/schema";
+import { visitSummaries } from "@/lib/journal/visit-summaries";
+import { widgetCollection } from "@/lib/widgets/widget-collection";
 
 import { scheduleRemoval, usePendingRemovals } from "./pending-removals";
 import { useCollectionData } from "./use-collection-data";
@@ -46,6 +48,78 @@ it.each(["encounters", "photos"])("ends loading and surfaces a failed %s read", 
   const view = await renderHook(useCollectionData);
   expect(view.result.current.loading).toBe(false);
   expect(view.result.current.error).toBe(error);
+});
+
+it("counts each artwork's own photos and visits", async () => {
+  const [owner, other] = ["account:a", "account:b"];
+  mockReads.works.data = ["busy", "bare"].map((localId) => ({ owner, localId, deletedAt: null }));
+  mockReads.photos.data = [
+    { owner, savedLocalId: "busy" },
+    { owner, savedLocalId: "gone" },
+    { owner: other, savedLocalId: "busy" },
+    { owner, savedLocalId: "busy" },
+  ];
+  mockReads.encounters.data = [
+    { owner, savedLocalId: "busy", visitLocalId: "visit", deletedAt: null },
+    { owner: other, savedLocalId: "bare", visitLocalId: "visit", deletedAt: null },
+  ];
+  const { result } = await renderHook(useCollectionData);
+  expect(result.current.works).toEqual([
+    expect.objectContaining({ localId: "busy", photoCount: 2, visitCount: 1 }),
+    expect.objectContaining({ localId: "bare", photoCount: 0, visitCount: 0 }),
+  ]);
+});
+
+type Rows = {
+  owner: string;
+  works: SavedWork[];
+  photos: ArtworkPhoto[];
+  encounters: ArtworkEncounter[];
+  visits: Visit[];
+};
+
+/** Property reads `join` makes on a collection of `size` artworks, each with one photo and one visit link. */
+async function rowReads(join: (rows: Rows) => unknown, size: number) {
+  const owner = "account:a";
+  let reads = 0;
+  const table = <T>(count: number, row: (index: number) => object) =>
+    Array.from({ length: count }, (_, index) => {
+      const get = (target: object, key: PropertyKey) => {
+        reads++;
+        return Reflect.get(target, key) as unknown;
+      };
+      return new Proxy({ owner, deletedAt: null, ...row(index) }, { get }) as T;
+    });
+  await join({
+    owner,
+    works: table<SavedWork>(size, (index) => ({ localId: `save-${index}`, savedAt: index })),
+    photos: table<ArtworkPhoto>(size, (index) => ({ savedLocalId: `save-${index}`, kind: "full", path: `${index}` })),
+    encounters: table<ArtworkEncounter>(size, (index) => ({
+      savedLocalId: `save-${index}`,
+      visitLocalId: `visit-${index % 8}`,
+    })),
+    visits: table<Visit>(8, (index) => ({ localId: `visit-${index}`, venueId: "museum", visitedOn: "2026-09-22" })),
+  });
+  return reads;
+}
+
+it.each<[string, (rows: Rows) => unknown]>([
+  [
+    "collection",
+    ({ owner: _, ...rows }) => {
+      for (const [key, data] of Object.entries(rows)) mockReads[key].data = data;
+      return renderHook(useCollectionData);
+    },
+  ],
+  ["visits", (rows) => visitSummaries(rows.visits, rows.works, new Map(), rows.owner, rows.encounters)],
+  [
+    "widget",
+    (rows) =>
+      widgetCollection(rows.owner, rows.works, rows.visits, rows.encounters, rows.photos, { kind: "collection" }),
+  ],
+])("does work in step with the size of the collection for the %s", async (_name, join) => {
+  // Four times the artworks is about four times the reads; matching every artwork with every row would be sixteen.
+  expect(await rowReads(join, 400)).toBeLessThan(6 * (await rowReads(join, 100)));
 });
 
 it("keeps a removed artwork hidden after Undo expires while the live query catches up", async () => {

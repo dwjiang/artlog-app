@@ -74,6 +74,47 @@ it("replaces deleted or unavailable art with a settings link and clears old imag
   expect(prune).toHaveBeenCalledWith([]);
 });
 
+it("leaves the widget alone until something it shows has changed", async () => {
+  const prepare = jest.fn(async (artwork: WidgetArtwork) =>
+    artwork.paths.length > 0 ? { ...ready, ...artwork } : undefined,
+  );
+  const write = jest.fn();
+  const publisher = createWidgetPublisher({ currentOwner: () => "one", prepare, write, prune: jest.fn() });
+  const withoutPhoto = { ...art, id: "bare", paths: [] };
+  const first = await publisher.publish("one", [art, withoutPhoto], defaultWidgetSettings);
+  prepare.mockClear();
+
+  expect(await publisher.publish("one", [{ ...art }, withoutPhoto], { ...defaultWidgetSettings })).toBe(first);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(write).toHaveBeenCalledTimes(1);
+
+  await publisher.publish("one", [{ ...art, paths: ["new.jpg"] }, withoutPhoto], defaultWidgetSettings);
+  await publisher.publish("one", [art, withoutPhoto], { ...defaultWidgetSettings, color: "sage" });
+  await publisher.publish("one", [art, withoutPhoto], { ...defaultWidgetSettings, color: "sage" }, 1);
+  expect(write).toHaveBeenCalledTimes(4);
+  publisher.forget();
+  await publisher.publish("one", [art, withoutPhoto], { ...defaultWidgetSettings, color: "sage" }, 1);
+  expect(write).toHaveBeenCalledTimes(5);
+});
+
+it.each<[string, Partial<Parameters<typeof createWidgetPublisher>[0]>]>([
+  ["a photo could not be read", { prepare: jest.fn(async () => ready).mockResolvedValueOnce(undefined as never) }],
+  [
+    "the widget could not be written",
+    {
+      write: jest.fn().mockImplementationOnce(() => {
+        throw new Error("No space left on device");
+      }),
+    },
+  ],
+])("publishes the same artworks again after %s", async (_reason, failing) => {
+  const dependencies = { currentOwner: () => "one", prepare: async () => ready, write: jest.fn(), prune: jest.fn() };
+  const publisher = createWidgetPublisher({ ...dependencies, ...failing });
+  await publisher.publish("one", [art], defaultWidgetSettings).catch(() => {});
+  expect(await publisher.publish("one", [art], defaultWidgetSettings)).toEqual([ready]);
+  expect(failing.write ?? dependencies.write).toHaveBeenCalledTimes(2);
+});
+
 it("cycles all artworks and keeps a single selected painting fixed", () => {
   const interval = widgetRotationSeconds * 1000;
   expect([0, 1, 2, 3, 4, 5].map((time) => currentWidgetIndex(3, time * interval))).toEqual([0, 1, 2, 0, 1, 2]);

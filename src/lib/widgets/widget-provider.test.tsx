@@ -8,7 +8,7 @@ import { deleteAllLocalData } from "@/db/repos/local-data";
 import * as savedWorks from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { savedWorks as artworks, visits } from "@/db/schema";
-import { anonymousOwner, initializeOwner, switchOwner } from "@/lib/account/owner-store";
+import { anonymousOwner, initializeOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
 import { setMeasurementUnits } from "@/lib/settings/measurement-units";
 import { useMeasurementUnits } from "@/lib/settings/use-measurement-units";
 
@@ -19,7 +19,13 @@ import { clearWidgetCollection, prepareWidgetArtwork, writeWidgetManifest } from
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
-jest.mock("expo-sqlite", () => ({ addDatabaseChangeListener: () => ({ remove() {} }) }));
+const mockChangeListeners = new Set<(event: { tableName: string }) => void>();
+jest.mock("expo-sqlite", () => ({
+  addDatabaseChangeListener: (listener: (event: { tableName: string }) => void) => {
+    mockChangeListeners.add(listener);
+    return { remove: () => mockChangeListeners.delete(listener) };
+  },
+}));
 jest.mock("expo-localization", () => ({ getLocales: () => [{ measurementSystem: "metric" }] }));
 jest.mock("./widget-storage", () => ({
   clearWidgetCollection: jest.fn(),
@@ -175,6 +181,38 @@ it("applies a saved choice and republishes the widget with it", async () => {
   expect(JSON.parse((await storedSettings())!)).toMatchObject({ color: "rose" });
   await waitFor(() => expect(jest.mocked(writeWidgetManifest)).toHaveBeenCalledTimes(2));
   expect(jest.mocked(writeWidgetManifest).mock.calls[1]).not.toEqual(jest.mocked(writeWidgetManifest).mock.calls[0]);
+});
+
+it("republishes for a visible change or after the widget was cleared, not for sync bookkeeping", async () => {
+  jest
+    .mocked(prepareWidgetArtwork)
+    .mockImplementation(async (artwork) => ({ ...artwork, uri: "file:///monet.jpg", aspect: 1 }));
+  const owner = anonymousOwner();
+  await db
+    .insert(artworks)
+    .values({ owner, localId: "monet", title: "Lilies", artist: "Claude Monet", cropPath: "monet.jpg", savedAt: 1 });
+  const change = (fields: Partial<typeof artworks.$inferInsert>) =>
+    act(async () => {
+      await db.update(artworks).set(fields);
+      for (const listener of mockChangeListeners) listener({ tableName: "savedWorks" });
+    });
+  const view = await renderCollection();
+  expect(view.result.current.artworks).toBe(view.result.current.allArtworks);
+  expect(writeWidgetManifest).toHaveBeenCalledTimes(1);
+
+  await change({ syncedAt: 5, revision: 1 });
+  expect(view.result.current.works).toEqual([expect.objectContaining({ syncedAt: 5 })]);
+  expect(view.result.current.syncing).toBe(false);
+  expect(prepareWidgetArtwork).toHaveBeenCalledTimes(1);
+  expect(writeWidgetManifest).toHaveBeenCalledTimes(1);
+
+  await change({ title: "Water Lilies" });
+  expect(writeWidgetManifest).toHaveBeenCalledTimes(2);
+
+  await act(() => invalidateOwnerIdentity());
+  expect(clearWidgetCollection).toHaveBeenCalledTimes(1);
+  await change({ syncedAt: 6 });
+  expect(writeWidgetManifest).toHaveBeenCalledTimes(3);
 });
 
 it("shows the whole collection while the chosen visit is gone and the chosen visit again once it is relinked", async () => {

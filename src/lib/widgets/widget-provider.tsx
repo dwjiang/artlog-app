@@ -103,8 +103,10 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
   );
   const chosen = useMemo(
     () =>
-      data ? widgetCollection(owner, data.works, data.visits, data.encounters, data.photos, preferences.source) : [],
-    [owner, data, preferences.source],
+      data && preferences.source.kind !== "collection"
+        ? widgetCollection(owner, data.works, data.visits, data.encounters, data.photos, preferences.source)
+        : allArtworks,
+    [owner, data, preferences.source, allArtworks],
   );
   // A chosen visit or artwork that is gone shows the whole collection; the stored choice stays, so a relinked visit
   // comes back.
@@ -122,6 +124,18 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
     });
     return () => subscription.remove();
   }, []);
+  useEffect(
+    () =>
+      subscribeOwnerChange(() => {
+        publisher.forget();
+        try {
+          clearWidgetCollection();
+        } catch {
+          /* The next collection refresh retries unavailable native storage. */
+        }
+      }),
+    [publisher],
+  );
   useEffect(() => {
     if (queryError) reportError(queryError, "widget.publish", { level: "warning", data: { stage: "query" } });
   }, [queryError]);
@@ -134,7 +148,7 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
         await prepareWidgetFont();
         if (cancelled) return;
         stage = "publish";
-        const result = await publisher.publish(owner, artworks, preferences);
+        const result = await publisher.publish(owner, artworks, preferences, revision);
         if (!cancelled && result) {
           setPrepared(result);
           setPublishFailed(false);
@@ -212,17 +226,6 @@ export function WidgetProvider({ children }: { children: ReactNode }) {
     setData(undefined);
     setAttempt((current) => current + 1);
   });
-  useEffect(
-    () =>
-      subscribeOwnerChange(() => {
-        try {
-          clearWidgetCollection();
-        } catch {
-          /* The next collection refresh retries unavailable native storage. */
-        }
-      }),
-    [],
-  );
   return (
     <WidgetContext key={installation} value={value}>
       <WidgetDataReader key={`${owner}:${attempt}`} owner={owner} onData={setData} />
