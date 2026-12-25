@@ -270,7 +270,7 @@ it.each([undefined, "remote-visit"])(
   },
 );
 
-it("queues when visit sync fails or times out, including an existing id", async () => {
+it("queues a capture that already has a visit id when visit sync fails or times out", async () => {
   const capture = {
     ...input,
     context: Promise.resolve({ ...visitContext, visitId: "remote-visit" as VenueContext["visitId"] }),

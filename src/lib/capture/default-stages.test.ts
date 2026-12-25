@@ -195,10 +195,6 @@ describe("a painting shown on a phone", () => {
       ],
       subjects: [],
     });
-    mockWarp.mockImplementation(async (_path: string, used: typeof corners) => ({
-      cropPath: { [corners[0].x]: "/phone.jpg", [painting[0].x]: "/painting.jpg" }[used[0].x] ?? "/whole.jpg",
-      usedQuad: used,
-    }));
   });
 
   it("keeps the phone crop and reports the failures when the other warps fail", async () => {

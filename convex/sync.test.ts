@@ -63,7 +63,7 @@ async function fixture() {
   return { t, user, other, visit, sync, link, claim };
 }
 
-it("syncs empty visits and later edits to artwork details without duplicating the artwork", async () => {
+it("syncs later edits to a saved artwork's details", async () => {
   const { user, visit, sync } = await fixture();
   const work = {
     ...save(),

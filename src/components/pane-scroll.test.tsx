@@ -87,13 +87,13 @@ describe("usePaneSwitch", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  async function renderSeparateViews({ emptyVisits = false } = {}) {
+  async function renderSeparateViews() {
     const wallScroll = scrollView();
     const visitsList = { current: { scrollToOffset: jest.fn() } };
     const view = await renderHook(
       ({ pane }: { pane: "wall" | "visits" }) => {
         const wall = usePaneRoom(wallScroll);
-        const visits = usePaneRoom(visitsList, { empty: emptyVisits });
+        const visits = usePaneRoom(visitsList);
         const rooms: Record<string, PaneRoom> = { wall, visits };
         const prepare = usePaneSwitch(pane, (key) => rooms[key]);
         return { wall, visits, prepare };
@@ -105,7 +105,7 @@ describe("usePaneSwitch", () => {
       view.result.current.visits.onHeaderLayout(layout(0, 300));
       view.result.current.wall.onScroll(scrolled(83));
     });
-    return { ...view, wallScroll: wallScroll.current.scrollTo, visitsScroll: visitsList.current.scrollToOffset };
+    return { ...view, visitsScroll: visitsList.current.scrollToOffset };
   }
 
   it("moves a hidden scroll view before the switch reveals it, and only once", async () => {

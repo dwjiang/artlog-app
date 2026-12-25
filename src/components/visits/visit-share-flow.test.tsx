@@ -168,13 +168,11 @@ jest.mock("drizzle-orm/expo-sqlite", () => ({
   ...jest.requireActual("drizzle-orm/expo-sqlite"),
   useLiveQuery: () => ({ data: mockPhotos }),
 }));
-const mockPublishClaimedWall = jest.fn();
 const mockWallRepository = { refresh: async () => {} };
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token" }));
 jest.mock("@/lib/wall/use-wall-repository", () => ({
   useWallRepository: () => ({ acknowledged: null, layoutDraft: null, repository: mockWallRepository }),
 }));
-jest.mock("@/lib/wall/claimed-wall", () => ({ publishClaimedWall: () => mockPublishClaimedWall() }));
 // The frame is decoration with nothing to read, so the test finds it by its finish.
 jest.mock("@/components/collection/wall-frame", () => ({
   WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {

@@ -20,9 +20,6 @@ function EditRoute() {
       <Pressable accessibilityRole="button" onPress={() => router.back()}>
         <Text>Cancel</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" onPress={() => leave()}>
-        <Text>Save</Text>
-      </Pressable>
       <Pressable accessibilityRole="button" onPress={() => leave(() => router.replace("/all-artworks"))}>
         <Text>Merge</Text>
       </Pressable>

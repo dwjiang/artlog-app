@@ -71,11 +71,9 @@ jest.mock("@/lib/label/label-deps", () => ({
   runLabelFlowForScan: (...args: unknown[]) => mockRunLabelFlow(...args),
 }));
 jest.mock("@/lib/capture/features", () => ({
-  roundVector: jest.requireActual("@/lib/capture/features").roundVector,
   orb: { name: "orb" },
   extractFeatures: (...args: unknown[]) => mockExtract(...args),
 }));
-jest.mock("expo-crypto", () => ({ randomUUID: () => "cap-1" }));
 jest.mock("expo-network", () => ({
   getNetworkStateAsync: () => mockNetworkState(),
   addNetworkStateListener: (listener: unknown) => mockNetworkListener(listener),

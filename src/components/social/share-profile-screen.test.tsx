@@ -74,7 +74,7 @@ async function displayQr() {
   await fireEvent(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile"), "display");
 }
 
-it("blocks exports until the QR image has displayed", async () => {
+it("keeps Share disabled before the QR image has displayed", async () => {
   mockResult = { data: person, loading: false };
   await render(<ShareProfileScreen />);
   expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();

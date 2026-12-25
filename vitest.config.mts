@@ -6,19 +6,13 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 // Seconds each of the slowest files takes on a CI runner. Vitest splits shards by file count, which can put most of
 // these in one. A stale number only unbalances the shards; every file still runs in exactly one.
 const slowFiles: Record<string, number> = {
-  "convex/enrich.test.ts": 24,
-  "convex/visitCompanions.test.ts": 22,
-  "convex/narration.test.ts": 17,
-  "convex/notifications.test.ts": 15,
-  "convex/ingest.test.ts": 14,
-  "convex/placements.test.ts": 12,
-  "convex/visitReactions.test.ts": 11,
-  "convex/suggestions.test.ts": 9,
-  "convex/sharedVisits.test.ts": 8,
-  "convex/contributions.test.ts": 8,
-  "convex/revert.test.ts": 7,
-  "convex/leaderboards.test.ts": 6,
-  "convex/feedPhotos.test.ts": 5,
+  "convex/narration.test.ts": 16,
+  "convex/ingest.test.ts": 11,
+  "convex/sharedVisits.test.ts": 10,
+  "convex/contributions.test.ts": 9,
+  "convex/visitCompanions.test.ts": 9,
+  "convex/feedPhotos.test.ts": 6,
+  "convex/revert.test.ts": 6,
 };
 
 class SlowestFirstSequencer extends BaseSequencer {
@@ -49,7 +43,7 @@ export default defineConfig({
     setupFiles: ["./convex/test.setup.ts", "./convex/r2.test.setup.ts"],
     include: ["convex/**/*.test.ts"],
     environment: "edge-runtime",
-    // Transaction-limit tests write thousands of documents in convex-test; some take over 30 s on CI runners.
+    // Transaction-limit tests write thousands of documents in convex-test; some take over 10 s on CI runners.
     testTimeout: 120_000,
     sequence: { sequencer: SlowestFirstSequencer },
     // Vitest leaves one core idle by default, which only helps on a machine someone is using.

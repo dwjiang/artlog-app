@@ -581,12 +581,9 @@ it.each(["device", "venue"] as const)(
   },
 );
 
-it.each([
-  { source: "feed", expiredHome: false },
-  { source: "feed", expiredHome: true },
-] as const)(
-  "rollback preserves a temporary checklist and the home window ($source, expired: $expiredHome)",
-  async ({ source, expiredHome }) => {
+it.each([{ expiredHome: false }, { expiredHome: true }])(
+  "rollback preserves a temporary checklist and the home window (expired: $expiredHome)",
+  async ({ expiredHome }) => {
     vi.useFakeTimers();
     const { t, ready, users, objectId, home, savedId } = await fixture();
     const saved = await t.run((ctx) => ctx.db.get("collections", savedId));
@@ -596,7 +593,6 @@ it.each([
         .withIndex("by_objectId", (q) => q.eq("objectId", objectId))
         .unique())!;
       await ctx.db.patch("placements", homePlacement._id, {
-        source,
         to: expiredHome ? NOW + 2 * DAY : undefined,
       });
       return seedMuseum(ctx, {

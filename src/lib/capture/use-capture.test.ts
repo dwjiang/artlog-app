@@ -253,6 +253,7 @@ it("imports without EXIF metadata without asking for the current venue", async (
   await act(async () => {
     await hook.result.current.importPhoto();
   });
+  expect(mockPipeline).toHaveBeenCalledTimes(1);
   expect(mockResolveVenue).not.toHaveBeenCalled();
 });
 
@@ -317,7 +318,7 @@ it.each([
   expect(hook.result.current.state.message).toBeUndefined();
 });
 
-it("shows picker errors and releases the capture for another import", async () => {
+it("releases the capture for another import after the picker fails", async () => {
   mockPicker.mockRejectedValueOnce(new Error("Picker unavailable"));
   const hook = await renderHook(useCapture);
   await act(async () => {

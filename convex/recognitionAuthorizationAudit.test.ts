@@ -86,13 +86,13 @@ it("keeps another device's scans private across reads, label actions, writes, an
   expect(await t.run((ctx) => ctx.db.get("contributions", contributionId))).toMatchObject({ status: "tentative" });
 });
 
-it("cannot attach recognition work to a foreign visit or recover a deleted save with a stale scope", async () => {
+it("refuses recognition work sent with another owner's scope", async () => {
   const t = harness();
   const owner = await socialUser(t);
   const other = await seedDevice(t);
   const { visit, saves } = await socialVisit(t, owner, 1);
   const input = {
-    scope: other.scope,
+    scope: owner.scope,
     localId: crypto.randomUUID(),
     vector: [],
     descriptors: new ArrayBuffer(0),
@@ -101,7 +101,7 @@ it("cannot attach recognition work to a foreign visit or recover a deleted save 
     capturedAt: 1,
     visitId: visit._id,
   };
-  await expect(other.as.action(api.identify.identify, { ...input, scope: owner.scope })).rejects.toMatchObject({
+  await expect(other.as.action(api.identify.identify, input)).rejects.toMatchObject({
     data: { code: "sync_scope_changed" },
   });
   const saved = { scope: owner.scope, localId: saves[0].localId };

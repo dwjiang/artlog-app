@@ -8,22 +8,18 @@ import { WelcomePrompt } from "./welcome-prompt";
 const mockPush = jest.fn();
 const mockRouter = { push: mockPush };
 let mockActive = true;
-let mockSegments = ["(tabs)"];
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
 jest.mock("@/hooks/use-screen-active", () => ({
   useScreenActive: () => mockActive,
 }));
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useSegments: () => mockSegments }));
-let mockJudgesDemo = false;
-jest.mock("@/lib/judges-demo", () => ({ isJudgesDemo: () => mockJudgesDemo }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("@/lib/judges-demo", () => ({ isJudgesDemo: () => false }));
 let installs = 0;
 beforeEach(async () => {
   jest.clearAllMocks();
   mockActive = true;
-  mockSegments = ["(tabs)"];
-  mockJudgesDemo = false;
   await removeSetting("welcome-seen");
   await removeSetting("local-profile-name");
   // Each test is a fresh install, which reads the welcome-seen flag again.

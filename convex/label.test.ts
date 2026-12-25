@@ -79,8 +79,8 @@ function wikidata(searches: Record<string, unknown> = {}, status = 200) {
 function tokenFactory(handler: (body: { model: string; messages: { content: unknown }[] }) => Response) {
   routes.push((url, init) => (url.href === TOKEN_FACTORY ? handler(JSON.parse(String(init?.body))) : undefined));
 }
-function models(reading: object = labelReading, flagged = false) {
-  tokenFactory((body) => (body.model === LABEL_MODEL ? completion(reading) : completion({ flagged })));
+function models() {
+  tokenFactory((body) => completion(body.model === LABEL_MODEL ? labelReading : { flagged: false }));
 }
 function tavily(response: unknown) {
   routes.push((url) => (url.href === TAVILY ? jsonResponse(response) : undefined));

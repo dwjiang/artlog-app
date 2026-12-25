@@ -57,7 +57,7 @@ describe("scoreCandidates", () => {
     }
   });
 
-  it("treats an unknown gallery as neutral", () => {
+  it("scores a candidate in the visit's gallery above one whose gallery is unknown", () => {
     const unknown = signals({
       gallery: "unknown",
       similarity: 0.8,

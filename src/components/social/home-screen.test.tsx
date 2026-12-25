@@ -400,7 +400,6 @@ it("shows loading for a pending feed without displaying the other feed or an emp
 it("titles the page first in its scroll content while the account is signed out", async () => {
   mockSession.status = "signed-out";
   await renderHome();
-  await deliver({ "sharedVisits:listFeed:first": page("Friends museum") });
   const list = scrollViewHolding(screen.getByRole("header", { name: "Add your friends." }));
   expect(within(list).getAllByRole("header")[0]).toHaveAccessibleName("Artlog");
 });

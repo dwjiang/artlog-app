@@ -481,7 +481,7 @@ describe("placements, vectors and descriptors", () => {
     }
   });
 
-  it("rejects malformed bytes", async () => {
+  it("rejects descriptor bytes that do not match the keypoint count", async () => {
     const { t } = await seeded();
     const row = {
       objectKey: "met:436535",

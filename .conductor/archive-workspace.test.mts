@@ -57,7 +57,6 @@ if (process.env.TEST_LONG_PROCESS_LIST) {
 if (process.env.TEST_REAL_PROCESSES) require('node:child_process').spawnSync('/bin/ps', args, { stdio: 'inherit' });
 `
         : `
-if (process.env.TEST_FAIL_WINDOWS) process.exit(1);
 if (process.env.TEST_WINDOW_TITLES) {
   const windows = JSON.parse(process.env.TEST_WINDOW_TITLES);
   const array = values => ({ count: values.length, objectAtIndex: index => values[index] });

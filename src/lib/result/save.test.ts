@@ -16,7 +16,6 @@ import { toResultViewState } from "./state";
 const mockMutation = jest.fn();
 jest.mock("@/lib/label/contribute", () => ({
   contributeLabel: jest.fn(),
-  contributionErrorMessage: () => "Couldn’t save to the shared index right now",
 }));
 const mockVisitByDefault = jest.fn();
 const mockLinkVisitForSave = jest.fn();

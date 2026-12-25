@@ -215,18 +215,11 @@ export async function seedContribution(
     deviceId: Id<"devices">;
     venueId: Id<"museums">;
     vector?: number[];
-    descriptors?: ArrayBuffer;
-    keypoints?: ArrayBuffer;
   },
 ): Promise<Id<"contributions">> {
-  const {
-    descriptors = new ArrayBuffer((overrides.keypointCount ?? 0) * 32),
-    keypoints = new ArrayBuffer((overrides.keypointCount ?? 0) * 16),
-    vector = testVector(),
-    embeddingId,
-    ...fields
-  } = overrides;
-  const orb = await storeOrb(ctx, descriptors, keypoints);
+  const { vector = testVector(), embeddingId, ...fields } = overrides;
+  const keypointCount = overrides.keypointCount ?? 0;
+  const orb = await storeOrb(ctx, new ArrayBuffer(keypointCount * 32), new ArrayBuffer(keypointCount * 16));
   return ctx.db.insert("contributions", {
     embeddingId: embeddingId ?? (await seedEmbedding(ctx, { vector })),
     modelVersion: model.modelVersion,

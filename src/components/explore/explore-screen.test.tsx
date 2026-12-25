@@ -354,7 +354,7 @@ describe("Explore", () => {
     expect(museums[1]).toHaveAccessibleName(/^Oakland Museum of California, 5\.0 mi, 1 exhibition/);
   });
 
-  it("lists every museum in the city, those without shows after those with them", async () => {
+  it("lists the city's museums without shows after those with them", async () => {
     const venue = (index: number): VenueRow => ({
       id: `gallery-${index}` as VenueRow["id"],
       key: `gallery-${index}`,

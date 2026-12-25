@@ -329,10 +329,7 @@ describe("docent.ensure", () => {
     page(PAGE, ownerPage);
     wikidata();
     tavily();
-    models(
-      [{ text: "An unsupported statement.", sourceUrl: PAGE }],
-      [{ sentence: "This sentence cites an unknown fact.", fact_ids: ["missing"] }],
-    );
+    models([{ text: "An unsupported statement.", sourceUrl: PAGE }]);
     await ensure();
     expect((await artwork())?.docent?.en?.length ?? 0).toBe(0);
     expect(await artwork()).toHaveProperty("docentFailedAt");

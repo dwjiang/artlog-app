@@ -71,7 +71,7 @@ it("starts a new profile on the painting it brings, and rejects an unknown one",
   ).toMatchObject({ avatar: "great-wave" });
 });
 
-it("persists a random starter color and design once when a profile is created", async () => {
+it("keeps the owner's customized wall, and only one wall, when profile creation is retried", async () => {
   const { t, account } = await fixture();
   const owner = await account("starter-wall");
   const input = { username: "starter_wall", name: "Starter" };

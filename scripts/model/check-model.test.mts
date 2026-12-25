@@ -47,10 +47,10 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function checkModel(...args: string[]) {
+function checkModel() {
   return execFileSync(
     process.execPath,
-    ["--experimental-strip-types", join(directory, "scripts/model/check-model.mts"), ...args],
+    ["--experimental-strip-types", join(directory, "scripts/model/check-model.mts")],
     {
       cwd: directory,
       encoding: "utf8",

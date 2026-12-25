@@ -7,8 +7,7 @@ const mockReportError = jest.fn();
 const mockToast = jest.fn();
 let mockActive = true;
 
-const mockPush = jest.fn();
-jest.mock("expo-router", () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
+jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("expo-web-browser", () => ({
   openBrowserAsync: (url: string) => mockOpenBrowser(url),
 }));

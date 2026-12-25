@@ -520,7 +520,7 @@ describe("a visit ended by hand", () => {
     { type: "visitStarted", visit: visitAt("Met", fix.at) },
   ]);
 
-  it("is kept when another museum is confirmed", () => {
+  it("is still remembered as ended when another museum is confirmed", () => {
     const ended = venueReducer(resolved, {
       type: "visitEnded",
       localId: "local-Met",

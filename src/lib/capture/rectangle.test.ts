@@ -287,7 +287,7 @@ describe("selectCaptureQuad", () => {
     expect(selectCaptureQuad(previewQuad, detection)).toEqual(petitPalaisPainting);
   });
 
-  it("ignores lifted subjects that are not quadrilaterals: visitors, visitors merged with a painting", () => {
+  it("ignores lifted subjects that are not quadrilaterals: visitors, alone or merged with a painting", () => {
     // Orsay (Jean-François Gornet, CC BY-SA 2.0): the visitors are lifted, not the painting; the sky rectangle is inside the painting.
     expect(selectCaptureQuad(null, still([orsaySky, orsayOuter], [{ quad: orsayVisitors, quadFill: 1.164 }]))).toEqual(
       orsayOuter,
@@ -505,7 +505,6 @@ describe("visibleFrame", () => {
 describe("cropQuads", () => {
   const whole = toQuad(box(0, 0, 1, 1));
   const painting = toQuad(box(0.1, 0.1, 0.9, 0.9));
-  // A window or doorway inside an artwork that fills the photo.
 
   it("tries the whole photo when an unguided photo has no boundary", () => {
     expect(cropQuads(null, still())).toEqual({ candidates: [whole] });

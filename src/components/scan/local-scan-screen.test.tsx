@@ -142,7 +142,6 @@ function row(localId: string, fields: Partial<NewPendingScan>): NewPendingScan {
 
 beforeAll(async () => {
   await enqueuePendingScan(row("cap-queued", { status: "queued" }));
-  await enqueuePendingScan(row("cap-flight", { status: "identifying" }));
   await enqueuePendingScan(
     row("cap-failed", {
       status: "failed",
