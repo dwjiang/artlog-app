@@ -105,6 +105,25 @@ export function updatePhotoSession(owner: string, draftId: string, patch: Partia
 export function writePhotoDraft(owner: string, draftId: string, photos: DraftPhoto[]) {
   updatePhotoSession(owner, draftId, { photos });
 }
+
+const changeListeners = new Set<(draftKey: string, photos: DraftPhoto[]) => void>();
+
+/** Calls `listener` with the photos after every `changePhotoDraft` of this draft. */
+export function onPhotoDraftChange(owner: string, draftId: string, listener: (photos: DraftPhoto[]) => void) {
+  const onChange = (draftKey: string, photos: DraftPhoto[]) => {
+    if (draftKey === key(owner, draftId)) listener(photos);
+  };
+  changeListeners.add(onChange);
+  return () => {
+    changeListeners.delete(onChange);
+  };
+}
+/** An import can outlive its screen, so a change applies to the photos stored now, never to a copy read earlier. */
+export function changePhotoDraft(owner: string, draftId: string, change: (stored: DraftPhoto[]) => DraftPhoto[]) {
+  const photos = change(readPhotoDraft(owner, draftId));
+  writePhotoDraft(owner, draftId, photos);
+  for (const listener of changeListeners) listener(key(owner, draftId), photos);
+}
 export function clearPhotoDraft(owner: string, draftId: string) {
   db.delete(settings)
     .where(eq(settings.key, key(owner, draftId)))
