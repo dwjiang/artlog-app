@@ -553,8 +553,10 @@ def download_shard(
                     streams=streams.get(source, 1),
                     limiter=wikimedia if source == "wikidata" else None,
                 )
-            except BaseException:
-                stop.set()
+            except BaseException as error:
+                # Images left pending in a finished queue say nothing about the other sources.
+                if type(error) is not DownloadIncomplete:
+                    stop.set()
                 raise
 
     reports: dict[str, SourceReport] = {}
@@ -572,7 +574,8 @@ def download_shard(
             raise
     state.finish(by_source)
     if errors:
-        raise errors[0]
+        # A resume alone settles pending images, so report any other error first.
+        raise next((error for error in errors if type(error) is not DownloadIncomplete), errors[0])
     return reports
 
 
