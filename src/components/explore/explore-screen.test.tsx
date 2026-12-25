@@ -115,7 +115,6 @@ jest.mock("@/lib/social/use-query-refresh", () => ({
       : mockRefresh,
   }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("../../../modules/look-around/src", () => ({
   ...jest.requireActual("../../../modules/look-around/src"),

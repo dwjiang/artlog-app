@@ -9,14 +9,8 @@ import { reportError } from "@/lib/observability";
 import { handOffAnswer } from "@/lib/result/use-scan";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 
-import type {
-  CaptureDependencies,
-  CaptureInput,
-  CapturePayload,
-  CaptureResult,
-  PreparedPainting,
-  Quad,
-} from "./stages";
+import { painting } from "./__fixtures__/painting";
+import type { CaptureDependencies, CaptureInput, CapturePayload, CaptureResult, Quad } from "./stages";
 import { useCapture } from "./use-capture";
 import type { UprightPhoto } from "./use-upright-photo";
 
@@ -77,18 +71,6 @@ jest.mock("./default-stages", () => ({
   defaultStages: {},
 }));
 
-const painting: PreparedPainting = {
-  cropUri: "file:///crop.jpg",
-  corners: [
-    [0.1, 0.2],
-    [0.9, 0.2],
-    [0.9, 0.8],
-    [0.1, 0.8],
-  ],
-  photoSize: { width: 1200, height: 1600 },
-  contentBounds: { x: 0, y: 64, width: 512, height: 384 },
-  cropSize: 512,
-};
 const photoUri = "file:///photo.jpg";
 const takePhoto = async () => ({ filePath: "/photo.jpg", turns: 0 });
 /** What the pipeline was given, with the venue lookup it runs alongside settled into it. */
@@ -409,12 +391,8 @@ it("checks current reachability after processing, not the value at shutter press
 });
 
 it("invalidates pipeline persistence when focus is lost during venue lookup", async () => {
-  let resolve!: (context: object) => void;
-  mockResolveVenue.mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<object>();
+  mockResolveVenue.mockReturnValue(promise);
   mockPipeline.mockImplementation(async (given: CaptureInput, deps: CaptureDependencies) => {
     await given.context;
     if (!deps.isCurrent?.()) throw new Error("Capture cancelled");
@@ -442,12 +420,10 @@ it("invalidates pipeline persistence when focus is lost during venue lookup", as
 });
 
 it("holds the revealed artwork during slow recognition and navigates exactly once when ready", async () => {
-  let resolve!: (result: CaptureResult) => void;
+  const { promise, resolve } = Promise.withResolvers<CaptureResult>();
   mockPipeline.mockImplementation(async (_input: CaptureInput, deps: CaptureDependencies) => {
     await deps.onPrepared?.(painting);
-    return new Promise((done) => {
-      resolve = done;
-    });
+    return promise;
   });
   const hook = await renderHook(useCapture);
   let pending!: Promise<void>;
@@ -563,7 +539,7 @@ it("releases images and refuses old results after an owner change", async () => 
 });
 
 it("publishes and starts processing an imported photo before its EXIF venue lookup finishes", async () => {
-  let resolve!: (venueId: string) => void;
+  const { promise, resolve } = Promise.withResolvers<string>();
   mockPicker.mockResolvedValue({
     canceled: false,
     assets: [
@@ -573,11 +549,7 @@ it("publishes and starts processing an imported photo before its EXIF venue look
       },
     ],
   });
-  mockVenueIdAt.mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  mockVenueIdAt.mockReturnValue(promise);
   const hook = await renderHook(useCapture);
   let pending: Promise<void> | undefined;
   await act(async () => {
@@ -658,12 +630,8 @@ it("hands the turn of a photo taken with the phone turned to the crop and the re
 });
 
 it("ignores the shutter while a capture is already running", async () => {
-  let complete!: (result: CaptureResult) => void;
-  mockPipeline.mockReturnValue(
-    new Promise<CaptureResult>((resolve) => {
-      complete = resolve;
-    }),
-  );
+  const { promise, resolve: complete } = Promise.withResolvers<CaptureResult>();
+  mockPipeline.mockReturnValue(promise);
   const hook = await renderHook(useCapture);
   const shutter = jest.fn(takePhoto);
   let pending!: Promise<void> | undefined;
@@ -745,10 +713,7 @@ it.each(["retake", "error", "sent"])("releases the camera temporary file after %
 });
 
 it("cleans a photo delivered after leaving the screen without starting processing", async () => {
-  let finish!: (photo: UprightPhoto) => void;
-  const photo = new Promise<UprightPhoto>((resolve) => {
-    finish = resolve;
-  });
+  const { promise: photo, resolve: finish } = Promise.withResolvers<UprightPhoto>();
   const hook = await renderHook(useCapture);
   let pending: Promise<void> | undefined;
   await act(async () => {
@@ -764,12 +729,8 @@ it("cleans a photo delivered after leaving the screen without starting processin
 });
 
 it("waits for processing to settle before cleaning an abandoned capture", async () => {
-  let finish!: (result: CaptureResult) => void;
-  mockPipeline.mockReturnValue(
-    new Promise<CaptureResult>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<CaptureResult>();
+  mockPipeline.mockReturnValue(promise);
   const hook = await renderHook(useCapture);
   let pending: Promise<void> | undefined;
   await act(async () => {

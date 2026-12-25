@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import type { ReactNode } from "react";
 import { AccessibilityInfo, AppState, DeviceEventEmitter, Linking, type AppStateStatus } from "react-native";
 
+import { venueView } from "@/components/venue/venue-view.testing";
 import { Spacing } from "@/constants/theme";
 import type { CaptureFeedback, CaptureState } from "@/lib/capture/capture-controller";
 import { WALK_REQUEST_POLL_MS, type DemoVideo } from "@/lib/capture/demo-viewfinder";
@@ -82,10 +83,6 @@ const mockDemoPlay = jest.fn();
 const mockCopyForImport = jest.fn();
 const mockCameraRender = jest.fn();
 
-jest.mock("@shopify/react-native-skia", () => {
-  const { View } = jest.requireActual("react-native");
-  return { Canvas: View, Path: View };
-});
 jest.mock("react-native-reanimated", () => {
   const { View } = jest.requireActual("react-native");
   const { useRef } = jest.requireActual("react");
@@ -137,9 +134,7 @@ jest.mock("./capture-visit-pill", () => ({
 jest.mock("expo-router/react-navigation", () => ({
   useIsFocused: () => mockFocused,
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/ui/haptics");
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 60, bottom: 34, left: 0, right: 0 }),
@@ -260,26 +255,10 @@ beforeEach(() => {
   mockMessage = undefined;
   mockPresentation = undefined;
   mockPending = 0;
-  mockVenueView = {
-    hydrated: true,
+  mockVenueView = venueView({
     status: "resolved",
-    venue: {
-      kind: "seeded",
-      venueId: "museum-1" as never,
-      name: "Legion of Honor",
-    },
-    options: [],
-    resolve: jest.fn(),
-    confirm: jest.fn(),
-    dismiss: jest.fn(),
-    declinePrompt: jest.fn(),
-    promptChooser: jest.fn(),
-    keepLocated: jest.fn(),
-    end: jest.fn(),
-    discard: jest.fn(),
-    startVisit: jest.fn(),
-    move: jest.fn(),
-  };
+    venue: { kind: "seeded", venueId: "museum-1" as never, name: "Legion of Honor" },
+  });
   mockDetectorActive.length = 0;
   mockDemoVideo = undefined;
   AppState.currentState = "active";

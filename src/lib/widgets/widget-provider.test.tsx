@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { useEffect } from "react";
 import { AppState, Button, Text, type AppStateStatus } from "react-native";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import { db } from "@/db/client";
 import { linkArtworkVisit } from "@/db/repos/artwork-album";
 import { deleteAllLocalData } from "@/db/repos/local-data";
@@ -18,16 +19,7 @@ import type { PublishedWidget } from "./widget-publisher";
 import { widgetSettingsKey } from "./widget-settings";
 import { clearWidgetCollection, prepareWidgetFont, prepareWidgetPhoto, writePublishedWidget } from "./widget-storage";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-const mockChangeListeners = new Set<(event: { tableName: string }) => void>();
-jest.mock("expo-sqlite", () => ({
-  addDatabaseChangeListener: (listener: (event: { tableName: string }) => void) => {
-    mockChangeListeners.add(listener);
-    return { remove: () => mockChangeListeners.delete(listener) };
-  },
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("expo-localization", () => ({ getLocales: () => [{ measurementSystem: "metric" }] }));
 let mockPublished: PublishedWidget | undefined;
@@ -238,7 +230,7 @@ it("republishes for a visible change or after the widget was cleared, not for sy
   const change = (fields: Partial<typeof artworks.$inferInsert>) =>
     act(async () => {
       await db.update(artworks).set(fields);
-      for (const listener of mockChangeListeners) listener({ tableName: "savedWorks" });
+      announceChange("savedWorks");
     });
   const view = await renderCollection();
   expect(view.result.current.artworks).toBe(view.result.current.allArtworks);

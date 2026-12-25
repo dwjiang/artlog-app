@@ -99,13 +99,8 @@ afterEach(() => {
 });
 
 it("holds a launch with no saved answer until checked, then blocks an older build and caches the requirement", async () => {
-  let finish!: (policy: AppPolicy) => void;
-  fetchPolicyMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<AppPolicy>();
+  fetchPolicyMock.mockReturnValue(promise);
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: true, updateRequired: false });
   await act(() => finish(supported("11")));
@@ -163,13 +158,8 @@ it("keeps a first launch waiting when it leaves before an answer, then checks ag
 it("waits for recognition support before opening even with a cached pass and no build minimum", async () => {
   readCacheMock.mockResolvedValue(supported());
   mockWatched = supported();
-  let finish!: (policy: AppPolicy) => void;
-  fetchPolicyMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<AppPolicy>();
+  fetchPolicyMock.mockReturnValue(promise);
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: true, updateRequired: false });
   await act(() => finish(retiredModel));
@@ -246,13 +236,8 @@ it("checks after reconnecting and periodically while active", async () => {
 });
 
 it("discards a stale response after backgrounding and a newer check", async () => {
-  let finishOld!: (policy: AppPolicy) => void;
-  fetchPolicyMock.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishOld = resolve;
-      }),
-  );
+  const { promise, resolve: finishOld } = Promise.withResolvers<AppPolicy>();
+  fetchPolicyMock.mockReturnValueOnce(promise);
   fetchPolicyMock.mockResolvedValue(supported("11"));
   const { result } = await renderHook(useAppCompatibility);
   await backgroundThenReturn();

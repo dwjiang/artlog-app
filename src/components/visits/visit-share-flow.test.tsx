@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { useSyncExternalStore, type ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { useSyncExternalStore } from "react";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
 import type { ArtworkPhoto } from "@/db/schema";
 import { captureFileUri } from "@/lib/files/photos";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
@@ -58,18 +60,9 @@ jest.mock("@/db/repos/visits", () => ({
   patchVisit: (...args: unknown[]) => mockPatchVisit(...args),
 }));
 jest.mock("@/lib/ui/haptics");
-jest.mock("expo-file-system", () => ({
-  Paths: { document: { uri: "file:///documents" } },
-  File: class {
-    uri: string;
-    constructor(...parts: (string | { uri: string })[]) {
-      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
-    }
-    get exists() {
-      return !this.uri.includes("missing.jpg");
-    }
-  },
-}));
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => !uri.includes("missing.jpg")),
+);
 jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
 }));
@@ -167,13 +160,7 @@ jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token" }));
 jest.mock("@/lib/wall/use-wall-repository", () => ({
   useWallRepository: () => ({ acknowledged: null, layoutDraft: null, repository: mockWallRepository }),
 }));
-// The frame is decoration with nothing to read, so the test finds it by its finish.
-jest.mock("@/components/collection/wall-frame", () => ({
-  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
-    const { View } = jest.requireActual("react-native");
-    return <View testID={`frame-${frame}`}>{children}</View>;
-  },
-}));
+jest.mock("@/components/collection/wall-frame");
 jest.mock("@/components/collection/saved-work-image", () => ({
   SavedWorkImage: ({ title, path, onError }: { title: string; path: string | null; onError?: () => void }) => {
     const { Text } = jest.requireActual("react-native");
@@ -184,31 +171,8 @@ jest.mock("@/components/collection/saved-work-image", () => ({
     );
   },
 }));
-// Like Expo Router's removal prevention: a blocked removal goes to the screen's callback, whose `repeat` performs it.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
-const mockRemove = (remove: () => void) =>
-  mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: remove }) : remove();
 jest.mock("expo-router", () => {
   const React = jest.requireActual("react");
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  const ToolbarButton = ({
-    children,
-    disabled,
-    onPress,
-  }: {
-    children: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-    >
-      <Text>{children}</Text>
-    </Pressable>
-  );
   return {
     useRouter: () => ({ push: mockPush }),
     router: {
@@ -218,36 +182,25 @@ jest.mock("expo-router", () => {
       dismiss: () => mockRemove(mockDismiss),
       dismissTo: (...args: unknown[]) => mockRemove(() => mockDismissTo(...args)),
     },
-    usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-      mockGuard = { prevented, onPrevented };
-      return () => {
-        mockGuard.prevented = false;
-      };
-    },
+    usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
     useLocalSearchParams: () => ({ visitId: "visit", saveId: "save", audience: mockAudience }),
     useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-    Stack: Object.assign(
-      () => {
-        const screens = jest.requireActual("./visit-share-flow");
-        return React.createElement(
-          mockPage === "photos"
-            ? screens.VisitSharePhotosScreen
-            : mockPage === "companions"
-              ? screens.VisitShareCompanionsScreen
-              : screens.VisitShareScreen,
-        );
-      },
-      {
-        Screen: () => null,
-        Toolbar: Object.assign(View, { View, Button: ToolbarButton }),
-      },
-    ),
+    Stack: Object.assign(() => {
+      const screens = jest.requireActual("./visit-share-flow");
+      return React.createElement(
+        mockPage === "photos"
+          ? screens.VisitSharePhotosScreen
+          : mockPage === "companions"
+            ? screens.VisitShareCompanionsScreen
+            : screens.VisitShareScreen,
+      );
+    }, jest.requireActual("@/components/stack-toolbar-mock").mockStack),
   };
 });
 beforeEach(() => {
   jest.clearAllMocks();
   jest.restoreAllMocks();
-  mockGuard = { prevented: false };
+  mockGuard.prevented = false;
   mockPage = "index";
   mockAudience = undefined;
   mockLiveSharing = undefined;
@@ -732,13 +685,6 @@ describe("loading the sharing session", () => {
     await fireEvent.changeText(screen.getByLabelText("Name"), "Ada Lovelace");
     return view;
   };
-  const rejection = () => {
-    let reject!: (cause: unknown) => void;
-    const promise = new Promise<ShareState>((_, fail) => {
-      reject = fail;
-    });
-    return { promise, reject };
-  };
   beforeEach(() => {
     token = "token";
     getState = jest
@@ -781,7 +727,7 @@ describe("loading the sharing session", () => {
 
   it("keeps the typed name when the reload fails on the network", async () => {
     const view = await openProfileForm();
-    const reload = rejection();
+    const reload = Promise.withResolvers<ShareState>();
     await refreshToken(view, reload.promise);
     await act(async () => reload.reject(new Error("Network request failed")));
     expect(controller.getSnapshot().profileRequired).toBe(false);
@@ -1084,8 +1030,6 @@ it("offers Find friends when there is no one to pick", async () => {
 
 describe("leaving Share visit before posting", () => {
   let alert: jest.SpyInstance;
-  const discardButton = (text: string) =>
-    (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
   beforeEach(() => {
     alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
@@ -1112,9 +1056,9 @@ describe("leaving Share visit before posting", () => {
     await edit();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-    await act(() => discardButton("Keep Editing").onPress?.());
+    await act(() => alertButton("Keep Editing").onPress?.());
     expect(mockDismiss).not.toHaveBeenCalled();
-    await act(() => discardButton("Discard Edits").onPress?.());
+    await act(() => alertButton("Discard Edits").onPress?.());
     expect(mockDismiss).toHaveBeenCalledTimes(1);
     expect(mockController.publish).not.toHaveBeenCalled();
   });

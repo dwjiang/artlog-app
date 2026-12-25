@@ -2,8 +2,9 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { AccessibilityInfo, Alert, Text, View, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, Text, View } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import type { useVisitSharing } from "@/lib/visits/use-visit-sharing";
 
@@ -100,7 +101,6 @@ it("asks before Cancel dismisses the whole flow with a changed draft, and dismis
   await act(() => router.dismiss());
   expect(view.getPathname()).toBe("/visit-share/visit");
   expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")?.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(view.getPathname()).toBe("/");
 });

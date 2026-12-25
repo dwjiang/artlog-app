@@ -15,6 +15,7 @@ import {
   type ViewInstance,
 } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import * as visits from "@/db/repos/visits";
 import { switchOwner } from "@/lib/account/owner-store";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
@@ -25,29 +26,11 @@ import { VisitDetailScreen } from "./visit-detail-screen";
 jest.mock("expo-router", () => {
   const actual = jest.requireActual("expo-router");
   const React = jest.requireActual("react");
-  const { View, Text, Pressable } = jest.requireActual("react-native");
-  const MenuAction = ({
-    children,
-    disabled,
-    onPress,
-  }: {
-    children: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-    >
-      <Text>{children}</Text>
-    </Pressable>
-  );
+  const { mockStack } = jest.requireActual("@/components/stack-toolbar-mock");
   return {
     ...actual,
     Stack: Object.assign((props: object) => React.createElement(actual.Stack, props), actual.Stack, {
-      Toolbar: Object.assign(View, { Menu: View, MenuAction }),
+      Toolbar: mockStack.Toolbar,
     }),
   };
 });
@@ -790,13 +773,8 @@ it("releases the visibility control if an offline sync never finishes", async ()
 it("waits for pending notes to save before opening sharing", async () => {
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
-  let finish!: () => void;
-  const save = jest.spyOn(visits, "patchVisit").mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  const save = jest.spyOn(visits, "patchVisit").mockReturnValueOnce(promise);
   const navigation = await renderRouter(
     {
       _layout: () => <Stack />,
@@ -882,7 +860,7 @@ it("goes back from a discarded visit when sync starts for the same person meanwh
   );
   await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
   await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
-  await act(() => alertButton("Discard Visit")?.onPress?.());
+  await act(() => alertButton("Discard Visit").onPress?.());
   expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
   expect(navigation.getPathname()).toBe("/");
 });
@@ -927,18 +905,14 @@ it("deletes a saved visit from its menu, warning that its post comes down", asyn
 it("holds Save & end visit and Discard while the open visit is being discarded, and frees them if it fails", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
-  let fail!: (cause: Error) => void;
-  mockDiscard.mockReturnValueOnce(
-    new Promise<void>((_resolve, reject) => {
-      fail = reject;
-    }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockDiscard.mockReturnValueOnce(promise);
   await renderRouter(
     { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
     { initialUrl: "/journal/visit" },
   );
   await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
-  await act(() => alertButton("Discard Visit")?.onPress?.());
+  await act(() => alertButton("Discard Visit").onPress?.());
   expect(screen.getByRole("button", { name: "Save & end visit" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Discard visit" })).toBeDisabled();
   await act(async () => fail(new Error("Storage unavailable")));
@@ -960,7 +934,7 @@ it("deletes the visit from a late Retry without closing the screen the person we
   );
   await act(() => router.push("/journal/visit"));
   await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
-  await act(() => alertButton("Delete Visit")?.onPress?.());
+  await act(() => alertButton("Delete Visit").onPress?.());
   const [message, retry] = mockErrorToast.mock.lastCall as [string, () => void];
   expect(message).toBe("Couldn’t delete the visit.");
   await act(() => router.back());
@@ -971,18 +945,14 @@ it("deletes the visit from a late Retry without closing the screen the person we
 });
 
 it("holds Share Visit and Delete Visit while a saved visit is being deleted", async () => {
-  let finish!: () => void;
-  mockDiscard.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockDiscard.mockReturnValueOnce(promise);
   await renderRouter(
     { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
     { initialUrl: "/journal/visit" },
   );
   await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
-  await act(() => alertButton("Delete Visit")?.onPress?.());
+  await act(() => alertButton("Delete Visit").onPress?.());
   expect(screen.getByRole("button", { name: "Share Visit…" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Delete Visit…" })).toBeDisabled();
   await act(async () => finish());
@@ -1149,13 +1119,6 @@ it("hides the end-visit Save while the keyboard is up and restores it after the 
   expect(chip("Public")).toBeOnTheScreen();
 });
 
-/** The last alert's button named `text`. */
-const alertButton = (text: string) =>
-  jest
-    .mocked(Alert.alert)
-    .mock.calls.at(-1)?.[2]
-    ?.find((button) => button.text === text);
-
 it("asks before Back discards end-visit edits, then keeps the visit open", async () => {
   mockVisit.endedAt = null;
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
@@ -1166,11 +1129,11 @@ it("asks before Back discards end-visit edits, then keeps the visit open", async
   expect(chip("Private")).toBeOnTheScreen();
   await act(() => router.back());
   expect(Alert.alert).toHaveBeenLastCalledWith("Discard your edits?", undefined, expect.any(Array));
-  await act(() => alertButton("Keep Editing")?.onPress?.());
+  await act(() => alertButton("Keep Editing").onPress?.());
   expect(navigation.getPathname()).toBe("/journal/visit");
   expect(screen.getByLabelText("Notes")).toHaveDisplayValue("Not ready to finish");
   await act(() => router.back());
-  await act(() => alertButton("Discard Edits")?.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(navigation.getPathname()).toBe("/");
   expect(mockEnd).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
@@ -1197,7 +1160,7 @@ it("goes back after a confirmed Discard visit without asking about the edits aga
   const { navigation } = await openEndReview();
   await fireEvent.changeText(screen.getByLabelText("Notes"), "Not ready to finish");
   await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
-  await act(() => alertButton("Discard Visit")?.onPress?.());
+  await act(() => alertButton("Discard Visit").onPress?.());
   expect(mockDiscard).toHaveBeenCalledWith("visit");
   expect(navigation.getPathname()).toBe("/");
   expect(Alert.alert).not.toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
@@ -1237,12 +1200,8 @@ it("ends a public visit on Save before opening sharing", async () => {
   switchOwner(mockVisit.owner);
   mockVisit.endedAt = null;
   const { navigation } = await openEndReview();
-  let finish!: () => void;
-  mockEnd.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockEnd.mockReturnValueOnce(promise);
   await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
   expect(navigation.getPathname()).toBe("/journal/visit");
   expect(screen.getByRole("button", { name: "Save & end visit" })).toBeDisabled();

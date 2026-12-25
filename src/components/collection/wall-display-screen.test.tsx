@@ -23,12 +23,8 @@ jest.mock("@/lib/wall/use-collection-wall", () => ({
 }));
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
 jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: async () => {} }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 jest.mock("./photo-visibility", () => ({ PhotoVisibility: () => null }));
 const mockSetOptions = jest.fn();
 const mockDismissTo = jest.fn();

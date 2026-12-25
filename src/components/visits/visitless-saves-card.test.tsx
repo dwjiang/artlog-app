@@ -12,7 +12,7 @@ import { showToast } from "@/lib/ui/toast";
 
 import { VisitlessSavesCard } from "./visitless-saves-card";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 const mockPush = jest.fn();

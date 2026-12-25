@@ -8,18 +8,10 @@ import { savedWorks } from "@/db/schema";
 import { useCropDownloadFailed } from "./crop-download-failures";
 import { syncCollectionPhotos, type PhotoSyncDependencies } from "./photo-sync";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    exists: boolean;
-    constructor(_directory: string, path: string) {
-      this.exists = !path.startsWith("gone");
-    }
-  },
-}));
+jest.mock("@/db/client");
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => !uri.includes("/gone")),
+);
 let deps: PhotoSyncDependencies;
 const upload = jest.fn();
 const download = jest.fn();

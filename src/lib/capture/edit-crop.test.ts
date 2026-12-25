@@ -11,9 +11,7 @@ import { saveEditedArtworkCrop, saveEditedScanCrop, snapScanCrop, type EditedCro
 import { readPhotoSession, updatePhotoSession } from "./photo-draft";
 import type { IdentifyResponse, Quad } from "./stages";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("../../../modules/vision-rect/src", () => ({
   getVisionRect: jest.fn(),
 }));

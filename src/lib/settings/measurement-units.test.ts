@@ -2,9 +2,7 @@ import { removeSetting, setSetting } from "@/db/repos/settings";
 
 import { getMeasurementUnits, setMeasurementUnits, subscribeMeasurementUnits } from "./measurement-units";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 let mockMeasurementSystem: "metric" | "us" | "uk" | null = "metric";
 jest.mock("expo-localization", () => ({

@@ -8,9 +8,7 @@ import { resolveScanVisit } from "@/lib/venue/visit-sync";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { createFlusher, type FlushDependencies } from "./flush";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFlushJournal = jest.fn();
 jest.mock("@/lib/account/collection-sync", () => ({
   flushJournal: () => mockFlushJournal(),
@@ -88,14 +86,8 @@ it("does not upload a queued capture discarded while an earlier capture is ident
   await pending.enqueuePendingScan(capture("first"));
   await pending.enqueuePendingScan({ ...capture("discarded"), capturedAt: 2 });
   const deps = dependencies();
-  let finish!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  let identifyStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    identifyStarted = resolve;
-  });
+  const { promise: waiting, resolve: finish } = Promise.withResolvers<void>();
+  const { promise: started, resolve: identifyStarted } = Promise.withResolvers<void>();
   deps.identify.mockImplementationOnce(async ({ localId }) => {
     identifyStarted();
     await waiting;
@@ -125,14 +117,8 @@ it("does not read a queued label discarded while an earlier label is being read"
       qrUrl: `https://museum.example/${localId}`,
     });
   }
-  let finish!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  let labelStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    labelStarted = resolve;
-  });
+  const { promise: waiting, resolve: finish } = Promise.withResolvers<void>();
+  const { promise: started, resolve: labelStarted } = Promise.withResolvers<void>();
   const deps = {
     ...dependencies(),
     runLabelFlow: jest.fn(async () => {}),

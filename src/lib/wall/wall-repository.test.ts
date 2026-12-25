@@ -30,13 +30,6 @@ const draft = {
     layout,
   })),
 };
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
 function fixture() {
   let version = 0;
   let owner = "account:a";
@@ -85,7 +78,7 @@ it("updates acknowledged state only after the server replies", async () => {
   await repository.refresh();
   repository.setLayoutDraft(draft);
   expect(repository.getSnapshot().acknowledged).toEqual(wall);
-  const pending = deferred<OwnerWall>();
+  const pending = Promise.withResolvers<OwnerWall>();
   transport.setLayout.mockReturnValueOnce(pending.promise);
   const publishing = repository.publishLayout();
   expect(repository.getSnapshot()).toMatchObject({
@@ -131,7 +124,7 @@ it("preserves newer edits while an earlier draft is being acknowledged", async (
   const { repository, transport } = fixture();
   await repository.refresh();
   repository.setLayoutDraft(draft);
-  const pending = deferred<OwnerWall>();
+  const pending = Promise.withResolvers<OwnerWall>();
   transport.setLayout.mockReturnValueOnce(pending.promise);
   const publishing = repository.publishLayout();
   await Promise.resolve();
@@ -160,7 +153,7 @@ it("finishes a save whose screen closed, while other screens wait for it and tak
   const closing = fixture();
   await closing.repository.refresh();
   closing.repository.setLayoutDraft(draft);
-  const pending = deferred<OwnerWall>();
+  const pending = Promise.withResolvers<OwnerWall>();
   closing.transport.setLayout.mockReturnValueOnce(pending.promise);
   const publishing = closing.repository.publishLayout();
   await Promise.resolve();
@@ -172,7 +165,7 @@ it("finishes a save whose screen closed, while other screens wait for it and tak
   const other = fixture();
   await other.repository.refresh();
   expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: wall, pending: false, savingElsewhere: true });
-  const older = deferred<OwnerWall>();
+  const older = Promise.withResolvers<OwnerWall>();
   other.transport.getMine.mockReturnValueOnce(older.promise);
   const reading = other.repository.refresh();
   const saved = { ...wall, revision: 2, color: draft.color };
@@ -211,7 +204,7 @@ it.each([
   const f = fixture();
   await f.repository.refresh();
   f.repository.setLayoutDraft(draft);
-  const pending = deferred<OwnerWall>();
+  const pending = Promise.withResolvers<OwnerWall>();
   f.transport.setLayout.mockReturnValueOnce(pending.promise);
   const publishing = f.repository.publishLayout();
   await Promise.resolve();
@@ -263,7 +256,7 @@ it("keeps a conflicted draft editable and retryable when the latest wall cannot 
 
 it("ignores older reads and rejects reads from a switched account", async () => {
   const f = fixture();
-  const first = deferred<OwnerWall>();
+  const first = Promise.withResolvers<OwnerWall>();
   f.transport.getMine.mockReturnValueOnce(first.promise);
   const older = f.repository.refresh();
   await Promise.resolve();
@@ -273,7 +266,7 @@ it("ignores older reads and rejects reads from a switched account", async () => 
   first.resolve(wall);
   await older;
   expect(f.repository.getSnapshot().acknowledged?.revision).toBe(5);
-  const pending = deferred<OwnerWall>();
+  const pending = Promise.withResolvers<OwnerWall>();
   f.transport.getMine.mockReturnValueOnce(pending.promise);
   const reading = f.repository.refresh();
   await Promise.resolve();
@@ -288,7 +281,7 @@ it("does not send a request if the account changes during connectivity checking"
   const f = fixture();
   await f.repository.refresh();
   f.repository.setLayoutDraft(draft);
-  const online = deferred<boolean>();
+  const online = Promise.withResolvers<boolean>();
   f.online.mockReturnValueOnce(online.promise);
   const publishing = f.repository.publishLayout();
   f.switch();

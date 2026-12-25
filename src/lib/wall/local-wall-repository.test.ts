@@ -6,9 +6,7 @@ import { DEFAULT_WALL_COLOR, STARTER_WALLS } from "@/shared/wall/defaults";
 
 import { createLocalWallRepository } from "./local-wall-repository";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const layout = { x: 0, y: 0, width: 0.5, layer: 0, frame: "black" as const };
 let counter = 0;

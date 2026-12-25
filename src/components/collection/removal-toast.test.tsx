@@ -7,7 +7,6 @@ import { scheduleRemoval } from "@/lib/collection/pending-removals";
 
 import { RemovalToast } from "./removal-toast";
 
-jest.mock("@/lib/observability", () => ({ addBreadcrumb: jest.fn(), reportError: jest.fn() }));
 jest.mock("@/db/repos/saved-works", () => ({ softDeleteSavedWork: jest.fn() }));
 
 beforeEach(() => jest.useFakeTimers());

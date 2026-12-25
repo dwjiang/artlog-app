@@ -6,9 +6,7 @@ import { anonymousOwner, initializeOwner, switchOwner } from "@/lib/account/owne
 
 import { useRecentSearches } from "./recent-searches";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 beforeEach(() => {
   deleteAllLocalData();

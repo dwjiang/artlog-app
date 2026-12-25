@@ -32,9 +32,7 @@ jest.mock("@/lib/social/use-social-query", () => ({
     data: mockAccount?.linked ? { name: "Alex", username: "alex" } : undefined,
   }),
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => true }));
 jest.mock("./dev-tools", () => ({ DevTools: () => null }));
 jest.mock("expo-localization", () => ({ getLocales: () => [{ measurementSystem: "metric" }] }));

@@ -1,7 +1,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
-import type { ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
 import { selectArtworkEncounters, selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork } from "@/db/repos/saved-works";
@@ -51,9 +52,7 @@ const mockIsland = {
 jest.mock("expo-crypto", () => ({
   randomUUID: () => jest.requireActual("node:crypto").randomUUID(),
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/venue/search-venues", () => ({
   MUSEUM_SEARCH_LIMIT: 30,
   searchVenues: async (query: string) => (/^fr/i.test(query) ? [] : [mockVenue, mockIsland]),
@@ -77,57 +76,36 @@ jest.mock("@/lib/venue/venue-db", () => ({
   filterExcludedPlaces: async (_db: unknown, places: unknown[]) => places,
   venueMetadataForIds: (...args: unknown[]) => mockVenueMetadata(...args),
 }));
-// Like Expo Router's removal prevention: a blocked removal goes to the screen's callback, whose `repeat` performs it.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
-const mockRemove = (remove: () => void) =>
-  mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: remove }) : remove();
-jest.mock("expo-router", () => {
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  return {
-    router: {
-      back: () => mockRemove(mockBack),
-      dismissTo: (...args: unknown[]) => mockRemove(() => mockDismissTo(...args)),
-    },
-    usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-      mockGuard = { prevented, onPrevented };
-      return () => {
-        mockGuard.prevented = false;
-      };
-    },
-    useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, []),
-    useNavigation: () => {
-      jest.requireActual("react").useEffect(
-        () => () => {
-          mockFocused = false;
-        },
-        [],
-      );
-      return { isFocused: () => mockFocused };
-    },
-    useRouter: () => ({ back: () => mockBack(), push: jest.fn() }),
-    useLocalSearchParams: () => ({
-      savedId: mockSavedId,
-      venueId: mockVenueId,
-      savedIds: mockSavedIds,
-      visitId: mockMovingVisit.localId,
-      capturedAt: mockCapturedAt,
-      photoIds: mockPhotoIds,
-    }),
-    Stack: {
-      Toolbar: Object.assign(View, {
-        View,
-        Button: ({ children, onPress, disabled }: { children: ReactNode; onPress: () => void; disabled?: boolean }) => (
-          <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}>
-            <Text>{children}</Text>
-          </Pressable>
-        ),
-      }),
-    },
-  };
-});
+jest.mock("expo-router", () => ({
+  router: {
+    back: () => mockRemove(mockBack),
+    dismissTo: (...args: unknown[]) => mockRemove(() => mockDismissTo(...args)),
+  },
+  usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
+  useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, []),
+  useNavigation: () => {
+    jest.requireActual("react").useEffect(
+      () => () => {
+        mockFocused = false;
+      },
+      [],
+    );
+    return { isFocused: () => mockFocused };
+  },
+  useRouter: () => ({ back: () => mockBack(), push: jest.fn() }),
+  useLocalSearchParams: () => ({
+    savedId: mockSavedId,
+    venueId: mockVenueId,
+    savedIds: mockSavedIds,
+    visitId: mockMovingVisit.localId,
+    capturedAt: mockCapturedAt,
+    photoIds: mockPhotoIds,
+  }),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
 beforeEach(() => {
   dismissToast();
-  mockGuard = { prevented: false };
+  mockGuard.prevented = false;
   mockSavedId = undefined;
   mockVenueId = undefined;
   mockSavedIds = undefined;
@@ -145,8 +123,6 @@ beforeEach(() => {
 });
 afterEach(() => dismissToast());
 afterEach(() => jest.restoreAllMocks());
-const alertButton = (alert: jest.SpyInstance, text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 async function fill() {
   await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
   await fireEvent.press(
@@ -207,12 +183,8 @@ it("keeps a museum picked before the one the form opened on has loaded, with tha
   // 10:00 UTC on the 16th is still the 15th on Niue (UTC-11) but the 16th in New York.
   jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-16T10:00:00Z"));
   mockVenueId = "island";
-  let load!: (rows: unknown[]) => void;
-  mockVenueMetadata.mockReturnValueOnce(
-    new Promise((resolve) => {
-      load = resolve;
-    }),
-  );
+  const { promise, resolve: load } = Promise.withResolvers<unknown[]>();
+  mockVenueMetadata.mockReturnValueOnce(promise);
   await render(<VisitCreateScreen />);
   await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
   await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
@@ -224,12 +196,8 @@ it("keeps a museum picked before the one the form opened on has loaded, with tha
 
 it("keeps the museum search open when the museum the form opened on loads after Change museum", async () => {
   mockVenueId = "island";
-  let load!: (rows: unknown[]) => void;
-  mockVenueMetadata.mockReturnValueOnce(
-    new Promise((resolve) => {
-      load = resolve;
-    }),
-  );
+  const { promise, resolve: load } = Promise.withResolvers<unknown[]>();
+  mockVenueMetadata.mockReturnValueOnce(promise);
   await render(<VisitCreateScreen />);
   await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
   await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
@@ -291,7 +259,7 @@ describe("leaving Add visit", () => {
     await edit();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-    await act(() => alertButton(alert, "Keep Editing").onPress?.());
+    await act(() => alertButton("Keep Editing").onPress?.());
     expect(mockBack).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Add" })).toBeOnTheScreen();
   });
@@ -489,12 +457,8 @@ describe("changing a visit's museum", () => {
 
   it("lets the chooser move the visit again after an owner change interrupted a move", async () => {
     switchOwner(mockMovingVisit.owner);
-    let finish!: () => void;
-    mockMove.mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-    );
+    const { promise, resolve: finish } = Promise.withResolvers<void>();
+    mockMove.mockReturnValueOnce(promise);
     await render(<VisitMuseumScreen />);
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
     await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));

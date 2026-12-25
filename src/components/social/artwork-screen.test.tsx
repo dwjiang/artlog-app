@@ -49,12 +49,7 @@ const mockEnrichment = jest.fn();
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => mockEnrichment() }));
 const mockResearch = jest.fn();
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => mockResearch }));
-jest.mock("expo-image", () => ({
-  Image: (props: object) => {
-    const { View } = jest.requireActual("react-native");
-    return <View accessibilityRole="image" {...props} />;
-  },
-}));
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 
 const media = (photoLocalId: string): Extract<NonNullable<SharedArtwork["photos"]>[number], { kind: "photo" }> => ({
   kind: "photo",

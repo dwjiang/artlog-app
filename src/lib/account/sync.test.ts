@@ -7,9 +7,7 @@ import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { getLocalOwner } from "./owner-store";
 import { syncJournal, type SyncContext, type SyncDependencies } from "./sync";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const context: SyncContext = {
   scope: "scope",
   owner: getLocalOwner(),

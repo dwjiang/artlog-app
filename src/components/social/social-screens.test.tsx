@@ -62,12 +62,7 @@ jest.mock("@/db/repos/settings", () => ({
   getSetting: jest.fn(async () => undefined),
   setSetting: jest.fn(async () => {}),
 }));
-jest.mock("expo-image", () => ({
-  Image: (props: object) => {
-    const { View } = jest.requireActual("react-native");
-    return <View accessibilityRole="image" {...props} />;
-  },
-}));
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 jest.mock("expo-network", () => ({
   useNetworkState: () => ({ isConnected: true, isInternetReachable: true }),
 }));

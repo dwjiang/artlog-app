@@ -134,13 +134,8 @@ it("keeps delivered pages on screen through a pull-to-refresh, then restarts fro
   );
   await act(() => view.result.current.loadMore());
   expect(view.result.current.items.map((profile) => profile.name)).toEqual(["alex", "bea"]);
-  let finish!: () => void;
-  mockHttpQuery.mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockHttpQuery.mockReturnValue(promise);
   await act(() => view.result.current.refresh());
   expect(view.result.current.items.map((profile) => profile.name)).toEqual(["alex", "bea"]);
   expect(view.result.current.first).toEqual(page("alex", "next"));
@@ -379,13 +374,8 @@ it("shows a page requested after a failed refresh as loading, not as failed", as
 it("finishes a refresh when the account changes under a scope shared by every account", async () => {
   switchOwner("account:a");
   mockResults.first = page("alex", null, true).page[0];
-  let fail!: (error: Error) => void;
-  mockHttpQuery.mockImplementationOnce(
-    () =>
-      new Promise((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockHttpQuery.mockReturnValueOnce(promise);
   const view = await renderHook(() =>
     useSocialQuery(api.profiles.getPublic, { profileId: "alex" as never }, "explore"),
   );

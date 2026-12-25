@@ -8,9 +8,7 @@ import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
 import { CollectionHeader } from "./collection-header";
 
 const mockPush = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({
   router: { push: (...args: unknown[]) => mockPush(...args) },
   useRouter: () => ({ push: mockPush }),

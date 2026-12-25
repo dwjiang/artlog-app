@@ -40,9 +40,7 @@ jest.mock("@/components/visits/collection-visits", () => ({ CollectionVisits: ()
 
 const mockRandomUUID = jest.fn((): string => jest.requireActual("node:crypto").randomUUID());
 jest.mock("expo-crypto", () => ({ randomUUID: () => mockRandomUUID() }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/collection-sync", () => ({
   flushCollectionMedia: async () => {},
 }));
@@ -69,9 +67,7 @@ jest.mock("expo-network", () => ({
 jest.mock("@/lib/wall/wall-transport", () => ({
   createWallTransport: () => mockTransport,
 }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("./wall-gallery", () => {
   const { View, Pressable, Text } = jest.requireActual("react-native");
   return {
@@ -671,13 +667,8 @@ it("keeps a conflicted edit on the wall and saves it on retry when the latest wa
 
 it("keeps editor controls visible and locked during a save", async () => {
   await openWall();
-  let resolveSave!: (wall: OwnerWall) => void;
-  mockTransport.setLayout.mockImplementationOnce(
-    () =>
-      new Promise<OwnerWall>((resolve) => {
-        resolveSave = resolve;
-      }),
-  );
+  const { promise, resolve: resolveSave } = Promise.withResolvers<OwnerWall>();
+  mockTransport.setLayout.mockReturnValueOnce(promise);
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
   await fireEvent.press(screen.getByRole("button", { name: "The Milkmaid" }));
   await fireEvent.press(screen.getByRole("button", { name: "Frame" }));
@@ -735,13 +726,8 @@ it("holds Edit Wall but not All Artworks until a closed page’s save lands, the
 
 it("cancels an in-flight save when its owner changes without retaining a stale wall or error", async () => {
   await openWall();
-  let resolveSave!: (wall: OwnerWall) => void;
-  mockTransport.setLayout.mockImplementationOnce(
-    () =>
-      new Promise<OwnerWall>((resolve) => {
-        resolveSave = resolve;
-      }),
-  );
+  const { promise, resolve: resolveSave } = Promise.withResolvers<OwnerWall>();
+  mockTransport.setLayout.mockReturnValueOnce(promise);
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
   await chooseWallColor("Burgundy");
   await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(1));
@@ -1138,13 +1124,8 @@ it("shows a blank wall and opens Scan when there is no saved art", async () => {
   expect(mockPush).toHaveBeenLastCalledWith("/scan");
   expect(screen.getByText("No artworks on your wall yet.")).toBeOnTheScreen();
   expect(screen.queryByText("No saved artworks yet.")).toBeNull();
-  let settle: (wall: OwnerWall) => void = () => {};
-  mockTransport.getMine.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        settle = resolve;
-      }),
-  );
+  const { promise, resolve: settle } = Promise.withResolvers<OwnerWall>();
+  mockTransport.getMine.mockReturnValue(promise);
   await act(async () => {
     mockFocus?.();
   });
@@ -1160,13 +1141,8 @@ it("shows only the pull spinner while a pull refreshes the wall", async () => {
   mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
   await render(<CollectionWall works={[]} />);
   await screen.findByText("No artworks on your wall yet.");
-  let settle: (wall: OwnerWall) => void = () => {};
-  mockTransport.getMine.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        settle = resolve;
-      }),
-  );
+  const { promise, resolve: settle } = Promise.withResolvers<OwnerWall>();
+  mockTransport.getMine.mockReturnValue(promise);
   await act(async () => {
     void lastRefreshControl().onRefresh?.();
   });
@@ -1417,10 +1393,7 @@ it("publishes a reviewed multi-artwork selection in one wall update", async () =
 });
 
 it("releases a cancelled artwork addition and lets the same owner retry in a new session", async () => {
-  let resolveSize!: (size: { width: number; height: number }) => void;
-  const measurement = new Promise<{ width: number; height: number }>((resolve) => {
-    resolveSize = resolve;
-  });
+  const { promise: measurement, resolve: resolveSize } = Promise.withResolvers<{ width: number; height: number }>();
   const getSize = jest.spyOn(Image, "getSize").mockImplementation(() => measurement);
   try {
     await render(<CollectionWall works={[{ ...libraryWorks[0], cropPath: "sunflowers.jpg" }]} />);

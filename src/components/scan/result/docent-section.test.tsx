@@ -177,13 +177,8 @@ describe("while the backend is still writing", () => {
 
 describe("after a failed run", () => {
   it("explains the failure in place and in one toast, and retries from either", async () => {
-    let finish = () => {};
-    const onRetry = jest.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
+    const { promise, resolve: finish } = Promise.withResolvers<void>();
+    const onRetry = jest.fn(() => promise);
     const view = await render(<DocentSection title="About this work" status="failed" onRetry={onRetry} />);
     expect(screen.getByText("Couldn’t load background information for this work.")).toBeOnTheScreen();
     expect(mockToast).toHaveBeenCalledTimes(1);

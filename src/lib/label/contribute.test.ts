@@ -28,9 +28,7 @@ const mockRemove = jest.fn();
 const mockUpload = jest.fn();
 const calls: string[] = [];
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 jest.mock("@/lib/convex-client", () => ({
   convex: {
@@ -43,9 +41,7 @@ jest.mock("@/lib/convex-client", () => ({
 jest.mock("@/lib/attested-write", () => ({
   signPayload: (payload: unknown) => mockSign(payload),
 }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("./crop", () => ({
   resizeCropForContribution: (uri: string) => mockResize(uri),
   removeFile: (uri: string) => mockRemove(uri),

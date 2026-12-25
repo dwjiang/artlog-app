@@ -25,7 +25,6 @@ jest.mock("convex/react", () => ({
   useMutation: () => mockRequest,
 }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceStatus: () => ({ status: mockDeviceStatus }) }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("./use-venue", () => ({ useVenue: () => ({ visit: mockVisit, ready: mockReady }) }));
 
 const aic = { kind: "seeded", venueId: "id-aic" as never, name: "Art Institute of Chicago" } as const;

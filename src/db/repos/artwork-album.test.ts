@@ -33,22 +33,11 @@ import {
 } from "./saved-works";
 import { discardVisit, getVisit, upsertVisit } from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFiles = new Set<string>();
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
-    }
-    get exists() {
-      return mockFiles.has(this.uri);
-    }
-  },
-}));
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => mockFiles.has(uri)),
+);
 const owner = "device:test-installation";
 beforeAll(async () => {
   await upsertVisit({

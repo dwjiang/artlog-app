@@ -3,9 +3,7 @@ import type { NewPendingScan } from "@/db/schema";
 import type { Id } from "../../../convex/_generated/dataModel";
 import * as repo from "./pending-scans";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const scanId = "scan-1" as Id<"scans">;
 

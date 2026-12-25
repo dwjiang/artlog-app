@@ -141,13 +141,8 @@ it("syncs on launch, local changes, foreground and reconnect", async () => {
 
 it("keeps syncing notes while a photo transfer runs and retries a failed transfer on its own", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  let finishTransfer!: () => void;
-  mockPhotos.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finishTransfer = resolve;
-      }),
-  );
+  const { promise, resolve: finishTransfer } = Promise.withResolvers<void>();
+  mockPhotos.mockReturnValueOnce(promise);
   await render(<CollectionSync />);
   await tick();
   await tick();
@@ -460,13 +455,8 @@ it("backs up the registered device before Apple sign-in and switches scope after
 it("suspends capture scope until the account claim finishes and invalidates it on sign-out", async () => {
   switchOwner("device:test-installation", "anonymous-scope");
   const before = captureOwner();
-  let finish!: (value: { claimId: null; complete: boolean }) => void;
-  mockClaim.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<{ claimId: null; complete: boolean }>();
+  mockClaim.mockReturnValueOnce(promise);
   const screen = await render(<CollectionSync />);
   await tick();
   expect(before.isCurrent()).toBe(false);
@@ -541,13 +531,8 @@ it("keeps a failing batch's backoff and reports across token refreshes and accou
 });
 
 it("restarts an in-flight sync with a refreshed token", async () => {
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockSync.mockReturnValueOnce(promise);
   const screen = await render(<CollectionSync />);
   await tick();
   const isCurrent = mockSync.mock.calls[0][2] as () => boolean;
@@ -681,13 +666,8 @@ it.each([
 it.each([0, 600])("syncs again for a change made during a flush that finishes %s ms later", async (remaining) => {
   await render(<CollectionSync />);
   await tick();
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockSync.mockReturnValueOnce(promise);
   requestCollectionSync();
   const flushed = flushJournal();
   await act(async () => {});
@@ -845,13 +825,8 @@ it("reports a failed owner persistence without exposing the owner or stopping th
 
 it("uploads saved scans on their own queue, so media flushes never wait for them and failures retry alone", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  let failUpload!: (error: Error) => void;
-  mockRecognition.mockImplementationOnce(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        failUpload = reject;
-      }),
-  );
+  const { promise, reject: failUpload } = Promise.withResolvers<never>();
+  mockRecognition.mockReturnValueOnce(promise);
   await render(<CollectionSync />);
   await tick();
   await tick();
@@ -907,13 +882,8 @@ it.each([false, true])(
 
 it("does not carry an old account's failed request backoff into the next account", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  let fail!: (error: Error) => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockSync.mockReturnValueOnce(promise);
   const screen = await render(<CollectionSync />);
   await tick();
   mockAccount = { scope: "account:next", accountId: "next" };

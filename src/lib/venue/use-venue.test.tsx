@@ -365,14 +365,6 @@ async function mountResolver() {
   });
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
 describe("resolving the museum", () => {
   it("resolves a single nearby venue without a visit; the first save starts one dated by the shutter and syncs it", async () => {
     mockNearest.mockResolvedValue([metRow]);
@@ -707,8 +699,8 @@ describe("resolving the museum", () => {
 
   it("locates afresh for the next owner instead of joining a resolve the owner change superseded", async () => {
     mockNearest.mockResolvedValue([metRow]);
-    const position = deferred<{ coords: { latitude: number; longitude: number } }>();
-    const locating = deferred<void>();
+    const position = Promise.withResolvers<{ coords: { latitude: number; longitude: number } }>();
+    const locating = Promise.withResolvers<void>();
     mockGetPosition.mockImplementationOnce(() => {
       locating.resolve();
       return position.promise;
@@ -1539,7 +1531,7 @@ it("stops watching for a fix once a scan has its answer", async () => {
 });
 
 it("sends a scan away from any museum without waiting for Apple Maps, whose places still fill the sheet", async () => {
-  const places = deferred<(typeof place)[]>();
+  const places = Promise.withResolvers<(typeof place)[]>();
   mockSearchNearby.mockReturnValue(places.promise);
   await expect(controller.resolveForScan(mockNow)).resolves.toEqual({});
   expect(controller.getState()).toMatchObject({ status: "none", options: [] });
@@ -1726,7 +1718,7 @@ describe("pausing, ending and the day", () => {
     await controller.resolve();
     const open = await controller.visitForSave(metId, mockNow);
     mockVenueName.mockResolvedValue(neueRow.name);
-    const loading = deferred<void>();
+    const loading = Promise.withResolvers<void>();
     mockGetSetting.mockImplementationOnce(async (key: string) => {
       const value = mockSettings.get(key);
       await loading.promise;
@@ -1909,7 +1901,7 @@ describe("pausing, ending and the day", () => {
 
 describe("the sheet", () => {
   it("keeps resolving local venues and confirming seeded choices while the server is offline", async () => {
-    const remote = deferred<{ visitId: string }>();
+    const remote = Promise.withResolvers<{ visitId: string }>();
     mockMutation.mockReturnValueOnce(remote.promise);
     mockNearest.mockResolvedValueOnce([metRow]).mockResolvedValueOnce([{ ...neueRow, distanceM: 30 }]);
     await controller.resolve();
@@ -1964,7 +1956,7 @@ describe("the sheet", () => {
   it("ignores a POI confirmation dismissed while signing", async () => {
     mockSearchNearby.mockResolvedValue([place]);
     await controller.resolve();
-    const signed = deferred<{
+    const signed = Promise.withResolvers<{
       nonce: string;
       assertionBase64: string;
       payloadJson: string;
@@ -1986,7 +1978,7 @@ describe("the sheet", () => {
     const owner = getLocalOwner();
     mockSearchNearby.mockResolvedValue([place]);
     await controller.resolve();
-    const signed = deferred<{ nonce: string; assertionBase64: string; payloadJson: string }>();
+    const signed = Promise.withResolvers<{ nonce: string; assertionBase64: string; payloadJson: string }>();
     mockSignPayload.mockReturnValue(signed.promise);
     const confirming = controller.confirm(controller.getState().options[0]);
     try {
@@ -2003,7 +1995,7 @@ describe("the sheet", () => {
   it("does not resolve the place if the sheet unmounts while the server confirms it", async () => {
     mockSearchNearby.mockResolvedValue([place]);
     await controller.resolve();
-    const remote = deferred<{
+    const remote = Promise.withResolvers<{
       venueId: string;
       venue: {
         id: string;
@@ -2071,7 +2063,7 @@ describe("the sheet", () => {
     await controller.resolve();
     const selected = controller.getState().options[1];
     mockNow += 5 * 60 * 1000;
-    const fix = deferred<{
+    const fix = Promise.withResolvers<{
       coords: { latitude: number; longitude: number };
     }>();
     mockGetPosition.mockReturnValueOnce(fix.promise);
@@ -2443,7 +2435,7 @@ describe("starting a visit from the museum prompt", () => {
 
   it("ignores an End for the visit a start queued before it has replaced", async () => {
     const previous = await prepareReplacement();
-    const coordinates = deferred<{ lat: number; lng: number }>();
+    const coordinates = Promise.withResolvers<{ lat: number; lng: number }>();
     mockCoordinates.mockImplementationOnce(() => coordinates.promise);
     const replacedAt = mockNow;
     const starting = controller.startVisit(neueId, { replaceVisitLocalId: previous.localId });
@@ -2460,8 +2452,8 @@ describe("starting a visit from the museum prompt", () => {
 
   it("cancels during the venue lookup without changing visits", async () => {
     const previous = await prepareReplacement();
-    const coordinates = deferred<{ lat: number; lng: number }>();
-    const locating = deferred<void>();
+    const coordinates = Promise.withResolvers<{ lat: number; lng: number }>();
+    const locating = Promise.withResolvers<void>();
     mockCoordinates.mockImplementationOnce(() => {
       locating.resolve();
       return coordinates.promise;

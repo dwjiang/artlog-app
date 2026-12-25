@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { ConvexError } from "convex/values";
 import { Dimensions, Linking } from "react-native";
 
+import { venueView } from "@/components/venue/venue-view.testing";
 import { removeSetting } from "@/db/repos/settings";
 import { setMeasurementUnits } from "@/lib/settings/measurement-units";
 import type { VenueView } from "@/lib/venue/use-venue";
@@ -9,9 +10,7 @@ import type { CurrentVisit, VenueOption } from "@/lib/venue/venue-reducer";
 
 import { VenuePickerSheet } from "./venue-picker-sheet";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-localization", () => ({
   getLocales: () => [{ measurementSystem: "metric" }],
 }));
@@ -99,21 +98,16 @@ beforeEach(async () => {
   mockParams = {};
   mockLocation = { granted: false, canAskAgain: false };
   mockRequestLocation = async () => ({ granted: true });
-  mockView = {
-    hydrated: true,
+  mockView = venueView({
     status: "choose",
     options: [seeded, neighbour],
     resolve: mockResolve,
     confirm: mockConfirm,
     dismiss: mockDismiss,
     declinePrompt: mockDeclinePrompt,
-    promptChooser: jest.fn(),
-    keepLocated: jest.fn(),
     end: mockEnd,
-    discard: jest.fn(),
     startVisit: mockStartVisit,
-    move: jest.fn(),
-  };
+  });
 });
 
 describe("the location prompt", () => {
@@ -440,12 +434,8 @@ describe("choosing a museum", () => {
   it("can cancel a pending single-place confirmation without ending a paused visit", async () => {
     mockParams = { mode: "choose" };
     mockView = { ...mockView, visit, options: [seeded] };
-    let finish!: () => void;
-    mockConfirm.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-    );
+    const { promise, resolve: finish } = Promise.withResolvers<void>();
+    mockConfirm.mockReturnValue(promise);
     await render(<VenuePickerSheet />);
     const confirm = screen.getByRole("button", { name: "Start visit" });
     await fireEvent.press(confirm);
@@ -599,12 +589,8 @@ describe("choosing a museum", () => {
   });
 
   it.each(["Not here", "swipe"])("cancels a pending confirmation on %s without navigating again", async (method) => {
-    let finish!: () => void;
-    mockConfirm.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-    );
+    const { promise, resolve: finish } = Promise.withResolvers<void>();
+    mockConfirm.mockReturnValue(promise);
     const view = await render(<VenuePickerSheet />);
     await fireEvent.press(screen.getByRole("button", { name: seeded.name }));
     if (method === "Not here") {
@@ -716,13 +702,8 @@ describe("recovering or cancelling a prompted visit start", () => {
   });
 
   it.each(["decline", "swipe"])("cancels a pending visit start on %s", async (action) => {
-    let fail!: (error: Error) => void;
-    mockStartVisit.mockImplementation(
-      () =>
-        new Promise((_resolve, reject) => {
-          fail = reject;
-        }),
-    );
+    const { promise, reject: fail } = Promise.withResolvers<never>();
+    mockStartVisit.mockReturnValue(promise);
     const ui = await render(<VenuePickerSheet />);
     await fireEvent.press(screen.getByRole("button", { name: "Start visit" }));
     const signal = mockStartVisit.mock.calls[0][1]?.signal;

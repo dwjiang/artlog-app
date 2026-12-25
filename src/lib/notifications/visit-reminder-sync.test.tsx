@@ -1,7 +1,7 @@
 import { act, render, waitFor } from "@testing-library/react-native";
 import * as Notifications from "expo-notifications";
-import * as SQLite from "expo-sqlite";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import { db } from "@/db/client";
 import { linkArtworkVisit } from "@/db/repos/artwork-album";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
@@ -12,8 +12,7 @@ import { setNotificationPreference } from "./preferences";
 import { VisitReminderSync } from "./visit-reminder-sync";
 
 let mockVisit: CurrentVisit | undefined;
-const listeners = new Set<Parameters<typeof SQLite.addDatabaseChangeListener>[0]>();
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: mockVisit, hydrated: true }) }));
 
@@ -33,15 +32,6 @@ beforeEach(async () => {
   jest.spyOn(Date, "now").mockReturnValue(at(13));
   jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
   mockVisit = visit;
-  listeners.clear();
-  jest.spyOn(SQLite, "addDatabaseChangeListener").mockImplementation((listener) => {
-    listeners.add(listener);
-    return {
-      remove: () => {
-        listeners.delete(listener);
-      },
-    };
-  });
   await db.delete(settings);
   await db.delete(artworkPhotos);
   await db.delete(artworkEncounters);
@@ -60,14 +50,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => jest.restoreAllMocks());
-
-async function changed(tableName: string) {
-  await act(() => {
-    for (const listener of listeners) {
-      listener({ tableName, databaseName: "artlog.db", databaseFilePath: "", rowId: 1 });
-    }
-  });
-}
 
 it("reminds about an open visit three hours after its latest save", async () => {
   await render(<VisitReminderSync />);
@@ -125,7 +107,7 @@ it("postpones repeat-visit reminders when another photo is saved", async () => {
   );
 
   addArtworkPhoto({ ...photo, localId: "one", capturedAt: at(13) }, "device:test");
-  await changed("artworkPhotos");
+  await act(() => announceChange("artworkPhotos"));
   await waitFor(() =>
     expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(
       expect.objectContaining({ trigger: { type: "date", date: at(16) } }),

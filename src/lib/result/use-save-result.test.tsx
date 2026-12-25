@@ -3,7 +3,7 @@ import { Alert, type AlertButton } from "react-native";
 
 import type { CaptureCompletion } from "@/lib/capture/completion";
 import { CONTRIBUTION_MESSAGES } from "@/lib/label/contribute";
-import { formStateFromFlow } from "@/lib/label/fields";
+import { formStateFromValues } from "@/lib/label/fields";
 import { shareSavedLabel } from "@/lib/label/share-saved-label";
 import { reportError } from "@/lib/observability";
 import { dismissToast, useToast } from "@/lib/ui/toast";
@@ -51,17 +51,7 @@ const capture = {
 const contribution = {
   scanId: "scan-1" as Id<"scans">,
   capture,
-  state: formStateFromFlow({
-    stage: "verified",
-    moderation: "clear",
-    evidence: ["ocr"],
-    warnings: [],
-    updatedAt: 1,
-    fields: {
-      title: { value: "Water Lilies", evidence: "ocr", locked: false },
-      artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-    },
-  }),
+  state: formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" }),
 };
 const outcome = {
   contributionId: "contribution-1" as Id<"contributions">,
@@ -140,12 +130,8 @@ describe("a completed save", () => {
 });
 
 it("starts one save for repeated taps while it runs", async () => {
-  let finish!: (value: Awaited<ReturnType<typeof saveResult>>) => void;
-  jest.mocked(saveResult).mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<Awaited<ReturnType<typeof saveResult>>>();
+  jest.mocked(saveResult).mockReturnValue(promise);
   const hook = await renderHook(useSaveResult);
   const draft = { title: "Water Lilies", artist: "", date: "", medium: "", institution: "" };
   let first!: Promise<void>;

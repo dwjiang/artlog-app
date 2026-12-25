@@ -7,9 +7,7 @@ import { draftFromCandidate } from "./snapshot";
 import { toResultViewState } from "./state";
 import { useSavedCopy } from "./use-saved-copy";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 beforeAll(async () => {
   await insertSavedWork({

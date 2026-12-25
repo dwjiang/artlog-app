@@ -26,7 +26,6 @@ jest.mock("@/lib/social/use-social-query", () => ({
     loadMore: mockLoadMore,
   }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("convex/react", () => ({ useMutation: () => mockMarkSeen }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush }),

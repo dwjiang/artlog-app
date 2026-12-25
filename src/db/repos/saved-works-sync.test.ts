@@ -7,9 +7,7 @@ import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import * as repo from "./saved-works";
 import { editSavedWork } from "./saved-works";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const deviceId = "this-device" as Id<"devices">;
 const remote: Doc<"collections"> = {
   _id: "collection-1" as Id<"collections">,

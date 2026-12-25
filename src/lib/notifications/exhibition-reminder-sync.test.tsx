@@ -12,7 +12,7 @@ import { setNotificationPreference } from "./preferences";
 
 let mockCatalog: ExploreCatalog | undefined;
 let mockSavedReady: boolean;
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/explore/want-to-see", () => ({
   useWantToSee: () => ({ saved: new Set(["orchard"]), ready: mockSavedReady }),

@@ -2,9 +2,7 @@ import type { NewSavedWork } from "@/db/schema";
 
 import * as repo from "./saved-works";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 function work(localId: string, overrides: Partial<NewSavedWork> = {}): NewSavedWork {
   return {

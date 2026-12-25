@@ -2,12 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import { DisplayMedia } from "./display-media";
 
-jest.mock("expo-image", () => {
-  const { View } = jest.requireActual("react-native");
-  return {
-    Image: (props: object) => <View accessibilityRole="image" {...props} />,
-  };
-});
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 const catalog = {
   kind: "catalog" as const,
   url: "https://museum.example/image.jpg",

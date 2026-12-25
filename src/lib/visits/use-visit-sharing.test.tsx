@@ -12,21 +12,11 @@ const mockGetState = jest.fn();
 const mockPublish = jest.fn();
 const mockFlush = jest.fn().mockResolvedValue(undefined);
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token" }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    get exists() {
-      return false;
-    }
-  },
-}));
+jest.mock("@/db/client");
+jest.mock("expo-file-system", () => jest.requireActual("@/lib/files/file-system-mock").mockFileSystem(() => false));
 jest.mock("@/lib/account/collection-sync", () => ({
   flushCollectionMedia: (media: unknown) => mockFlush(media),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn(), addBreadcrumb: jest.fn() }));
 jest.mock("./visit-sharing-transport", () => ({
   createVisitSharingTransport: () => ({
     getState: (...args: unknown[]) => mockGetState(...args),

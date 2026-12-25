@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import * as SQLite from "expo-sqlite";
 import { Alert, AppState } from "react-native";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
 import { enqueuePendingScan, markIdentified, markIdentifying, retryPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
@@ -46,16 +46,9 @@ const mockRetry = jest.fn();
 const mockMutation = jest.fn();
 let mockUuid = 0;
 let mockFocused = true;
-const databaseListeners = new Set<Parameters<typeof SQLite.addDatabaseChangeListener>[0]>();
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/venue/venue-db", () => ({
   venueNameById: async () => "Legion of Honor",
 }));
@@ -94,30 +87,14 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `saved-${++mockUuid}` }));
 jest.mock("expo-router/react-navigation", () => ({
   useIsFocused: () => mockFocused,
 }));
-jest.mock("expo-router", () => {
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  const Action = ({
-    children,
-    onPress,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    onPress: () => void;
-    disabled?: boolean;
-  }) => (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}>
-      <Text>{children}</Text>
-    </Pressable>
-  );
-  return {
-    useRouter: () => ({
-      push: mockPush,
-      replace: mockReplace,
-      dismissTo: mockDismissTo,
-    }),
-    Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
-  };
-});
+jest.mock("expo-router", () => ({
+  useRouter: () => ({
+    push: mockPush,
+    replace: mockReplace,
+    dismissTo: mockDismissTo,
+  }),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
 jest.mock("@/lib/ui/haptics");
 
 function row(localId: string, fields: Partial<NewPendingScan>): NewPendingScan {
@@ -160,15 +137,6 @@ beforeEach(() => {
   mockFocused = true;
   jest.clearAllMocks();
   AppState.currentState = "active";
-  databaseListeners.clear();
-  jest.spyOn(SQLite, "addDatabaseChangeListener").mockImplementation((listener) => {
-    databaseListeners.add(listener);
-    return {
-      remove: () => {
-        databaseListeners.delete(listener);
-      },
-    };
-  });
   mockRetry.mockResolvedValue(undefined);
   mockMutation.mockResolvedValue({
     collectionId: "col-1",
@@ -181,14 +149,7 @@ afterEach(() => jest.restoreAllMocks());
 async function complete(localId: string) {
   await act(async () => {
     await markIdentified(localId, `scan-${localId}` as Id<"scans">);
-    for (const listener of databaseListeners) {
-      listener({
-        tableName: "pendingScans",
-        databaseName: "artlog.db",
-        databaseFilePath: "",
-        rowId: 1,
-      });
-    }
+    announceChange("pendingScans");
   });
 }
 
@@ -324,10 +285,7 @@ it("keeps a manual draft on completion, then saves it before opening the result"
 
 it("finishes an in-flight save when identification completes and keeps the saved link", async () => {
   await enqueuePendingScan(row("saving-completion", { status: "queued" }));
-  let finishWrite!: () => void;
-  const pendingWrite = new Promise<void>((resolve) => {
-    finishWrite = resolve;
-  });
+  const { promise: pendingWrite, resolve: finishWrite } = Promise.withResolvers<void>();
   const save = resultSave.saveResult;
   jest.spyOn(resultSave, "saveResult").mockImplementationOnce(async (input) => {
     await pendingWrite;
@@ -595,9 +553,7 @@ it("forgets a waiting-form draft once the on-device match replaces the form", as
   await fireEvent.changeText(await screen.findByLabelText("Title"), "Pond at dusk");
   await act(async () => {
     await cacheOfflineResult("offline-late", confidentScan);
-    for (const listener of databaseListeners) {
-      listener({ tableName: "offlineScanResults", databaseName: "artlog.db", databaseFilePath: "", rowId: 1 });
-    }
+    announceChange("offlineScanResults");
   });
   expect(await screen.findByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
   await complete("offline-late");

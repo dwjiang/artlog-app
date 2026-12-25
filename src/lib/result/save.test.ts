@@ -7,7 +7,7 @@ import { artworkPhotos, artworkEncounters, savedWorks, settings } from "@/db/sch
 import { readPhotoDraft, writePhotoDraft, updatePhotoSession, isLabelCapture } from "@/lib/capture/photo-draft";
 import type { Quad } from "@/lib/capture/stages";
 import { contributeLabel } from "@/lib/label/contribute";
-import { formStateFromFlow } from "@/lib/label/fields";
+import { formStateFromValues } from "@/lib/label/fields";
 
 import { chosenSaveContextChanged, saveErrorMessage, saveResult } from "./save";
 import { draftFromCandidate } from "./snapshot";
@@ -21,9 +21,7 @@ const mockVisitByDefault = jest.fn();
 const mockLinkVisitForSave = jest.fn();
 let mockUuid = 0;
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({
   convex: {
     mutation: (fn: unknown, args: unknown) =>
@@ -105,17 +103,7 @@ const contribution = {
     descriptors: new ArrayBuffer(0),
     keypoints: new ArrayBuffer(0),
   },
-  state: formStateFromFlow({
-    stage: "verified",
-    moderation: "clear",
-    evidence: ["ocr"],
-    warnings: [],
-    updatedAt: 1,
-    fields: {
-      title: { value: "Water Lilies", evidence: "ocr", locked: false },
-      artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-    },
-  }),
+  state: formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" }),
 };
 
 it("automatically shares a confirmed label after the artwork is saved locally", async () => {

@@ -183,10 +183,7 @@ it("keeps the likeliest boundary when ranking outlasts the timeout", async () =>
 
 it("waits for what ranking depends on before its timeout starts", async () => {
   jest.useFakeTimers();
-  let settle!: () => void;
-  const ready = new Promise<void>((done) => {
-    settle = done;
-  });
+  const { promise: ready, resolve: settle } = Promise.withResolvers<void>();
   const rank = jest.fn(() => new Promise<number>((done) => setTimeout(() => done(1), RANK_TIMEOUT_MS / 2)));
   const choice = chooseCrop({ candidates: [phone, painting] }, stages, rank, { ready });
   await jest.advanceTimersByTimeAsync(RANK_TIMEOUT_MS);

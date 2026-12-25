@@ -114,9 +114,7 @@ jest.mock("@/lib/capture/use-qr-scanner", () => ({
     return enabled ? { kind: "qr-output" } : undefined;
   },
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/db/repos/pending-scans", () => ({
   MAX_IDENTIFY_ATTEMPTS: 5,
   MAX_LABEL_ATTEMPTS: 5,
@@ -887,13 +885,8 @@ it("shows a recoverable failure when a queued verification was moderated", async
 });
 
 it("locks the shutter and ignores QR callbacks while a native photo is being taken", async () => {
-  let finish!: (result: { filePath: string }) => void;
-  mockPhoto.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<{ filePath: string }>();
+  mockPhoto.mockReturnValue(promise);
   await start();
   await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
   expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
@@ -909,13 +902,8 @@ it("locks the shutter and ignores QR callbacks while a native photo is being tak
 });
 
 it("locks input until the picker is dismissed and releases it after cancellation or failure", async () => {
-  let dismiss!: (result: { canceled: true; assets: null }) => void;
-  mockPicker.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        dismiss = resolve;
-      }),
-  );
+  const { promise, resolve: dismiss } = Promise.withResolvers<{ canceled: true; assets: null }>();
+  mockPicker.mockReturnValueOnce(promise);
   await start();
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeDisabled();

@@ -7,22 +7,11 @@ import { switchOwner } from "@/lib/account/owner-store";
 import { saveResult } from "./save";
 import { draftFromCandidate } from "./snapshot";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFiles = new Set<string>();
-jest.mock("expo-file-system", () => ({
-  Paths: { document: { uri: "file:///documents" } },
-  File: class {
-    uri: string;
-    constructor(...parts: (string | { uri: string })[]) {
-      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
-    }
-    get exists() {
-      return mockFiles.has(this.uri);
-    }
-  },
-}));
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => mockFiles.has(uri)),
+);
 jest.mock("expo-crypto", () => ({ randomUUID: () => "saved-water-lilies" }));
 jest.mock("@/lib/files/kept-photos", () => ({ keepPhotos: async () => {} }));
 jest.mock("@/lib/account/collection-sync", () => ({ flushJournal: async () => {} }));

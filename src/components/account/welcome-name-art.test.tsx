@@ -2,7 +2,6 @@ import { render } from "@testing-library/react-native";
 
 import { NameArt, PictureFlight } from "./welcome-name-art";
 
-jest.mock("react-native-worklets", () => jest.requireActual("react-native-worklets/lib/module/mock"));
 jest.mock("react-native-reanimated", () => ({
   ...jest.requireActual("react-native-reanimated/mock"),
   cubicBezier: () => "ease-out",

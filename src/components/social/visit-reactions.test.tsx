@@ -118,13 +118,8 @@ beforeEach(() => {
 });
 
 it("shows an unlike at once with a turn-off haptic, and submits only one while it is pending", async () => {
-  let resolve!: () => void;
-  mockMutate.mockImplementation(
-    () =>
-      new Promise<void>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<void>();
+  mockMutate.mockReturnValue(promise);
   await render(<VisitReactions visit={visit} />);
   expect(screen.getByRole("button", { name: "See who liked this visit", value: { text: "13" } })).toBeOnTheScreen();
   const unlike = screen.getByRole("button", { name: "Unlike visit", selected: true });
@@ -315,13 +310,8 @@ it("opens the previewed comment author’s profile, by touch or with VoiceOver",
 });
 
 it("shows a comment heart at once while its write is in flight", async () => {
-  let resolve!: () => void;
-  mockMutate.mockImplementation(
-    () =>
-      new Promise<void>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<void>();
+  mockMutate.mockReturnValue(promise);
   mockComments = [comment("theirs", "Beautiful light.", { profileId: "friend", name: "Jules Morgan" }, 2)];
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.press(screen.getByRole("button", { name: "Like Jules Morgan’s comment" }));
@@ -542,13 +532,8 @@ it("locks hashtag completion while posting and restores it after a failure", asy
   jest.useFakeTimers();
   try {
     mockTags = [{ tag: "monet", postCount: 1 }];
-    let reject!: (cause: Error) => void;
-    mockMutate.mockImplementationOnce(
-      () =>
-        new Promise((_resolve, fail) => {
-          reject = fail;
-        }),
-    );
+    const { promise, reject } = Promise.withResolvers<never>();
+    mockMutate.mockReturnValueOnce(promise);
     await render(<VisitReactions visit={visit} openComments />);
     const input = screen.getByLabelText("Add a comment");
     await fireEvent.changeText(input, "#mon");
@@ -757,13 +742,8 @@ it("allows a reply that exactly fits the comment limit after shortening the draf
 
 it("holds back Reply, Delete and Report while a comment posts, then offers them again", async () => {
   mockComments = [comment("theirs", "Found it.", theirs), comment("mine", "My note.", { profileId: "me", name: "Me" })];
-  let resolve!: (id: string) => void;
-  mockMutate.mockImplementationOnce(
-    () =>
-      new Promise<string>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<string>();
+  mockMutate.mockReturnValueOnce(promise);
   const sheet = chooseAction("Cancel");
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.press(screen.getByText("Reply"));
@@ -784,12 +764,8 @@ it("holds back Reply, Delete and Report while a comment posts, then offers them 
 
 it("keeps the draft when a profile or tag is tapped while posting", async () => {
   mockComments = [comment("theirs", "Found #monet", theirs)];
-  let fail!: (error: Error) => void;
-  mockMutate.mockReturnValueOnce(
-    new Promise((_, reject) => {
-      fail = reject;
-    }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockMutate.mockReturnValueOnce(promise);
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.changeText(screen.getByLabelText("Add a comment"), "My draft");
   await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));

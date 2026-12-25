@@ -10,9 +10,7 @@ import { acknowledgeAlbum, linkArtworkVisit, pendingAlbum, selectArtworkEncounte
 import { addArtworkPhoto } from "./artwork-album.testing";
 import * as repo from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const venueId = "museum-1" as Id<"museums">;
 const first = "00000000-0000-4000-8000-000000000001";
 const second = "00000000-0000-4000-8000-000000000002";

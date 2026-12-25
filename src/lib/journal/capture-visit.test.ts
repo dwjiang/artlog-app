@@ -6,9 +6,7 @@ import { calendarDate } from "@/shared/journal/limits";
 
 import { prepareCaptureVisit } from "./capture-visit";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const venueId = "museum" as never;
 const localId = "00000000-0000-4000-8000-000000000001";
 const capturedAt = Date.parse("2024-02-29T20:00Z");

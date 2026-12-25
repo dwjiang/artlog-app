@@ -16,7 +16,6 @@ jest.mock("convex/react", () => ({ useQueries: () => ({ scan: mockScan }) }));
 jest.mock("expo-network", () => ({ useNetworkState: () => mockNetwork }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/convex-connection", () => ({ connectionDiagnostics: () => ({ ws_connected: false }) }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/stall-report", () => ({
   reportIfStalled: jest.fn((task: Promise<unknown>) => {
     mockWatched = task;

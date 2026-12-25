@@ -2,8 +2,9 @@ import { act, fireEvent, screen, within } from "@testing-library/react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { Alert, Text, type AlertButton } from "react-native";
+import { Alert, Text } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import { withholdTextChanges } from "@/components/scan/result/__fixtures__/pending-input";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { mergeSavedWorks, type MergeOutcome } from "@/lib/collection/merge-artworks";
@@ -16,14 +17,10 @@ jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => ({
   __esModule: true,
   default: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }),
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: jest.fn() } }));
 jest.mock("@/lib/collection/merge-artworks", () => ({ mergeSavedWorks: jest.fn() }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 // The page's own Stack.Toolbar renders inline; the test layout keeps the real stack from expo-router/stack.
 jest.mock("expo-router", () => ({
   ...jest.requireActual("expo-router"),
@@ -60,8 +57,6 @@ const open = async (initialUrl?: string) => {
   await openDetails();
   return view;
 };
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 let alert: jest.SpyInstance;
 beforeAll(async () => {

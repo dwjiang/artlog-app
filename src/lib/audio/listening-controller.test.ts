@@ -227,13 +227,13 @@ it("moves a work from History to Up next when it is queued again, so it is liste
 
 it("ignores late synthesis after a different track or stop", async () => {
   const { controller, deps } = setup();
-  let resolve!: (value: { uri: string; renderId: string; duration: number; sentences: GuideSentence[] }) => void;
-  deps.render.mockImplementationOnce(
-    () =>
-      new Promise((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<{
+    uri: string;
+    renderId: string;
+    duration: number;
+    sentences: GuideSentence[];
+  }>();
+  deps.render.mockReturnValueOnce(promise);
   const old = controller.play(track("a"));
   await Promise.resolve();
   await controller.play(track("b"));

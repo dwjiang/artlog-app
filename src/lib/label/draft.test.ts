@@ -5,11 +5,9 @@ import { reportError } from "@/lib/observability";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { clearLabelDraft, loadLabelDraft, saveLabelDraft } from "./draft";
-import { formStateFromFlow, setFieldValue, toSubmittedFields } from "./fields";
+import { formStateFromFlow, formStateFromValues, setFieldValue, toSubmittedFields } from "./fields";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
 const reading = formStateFromFlow({
@@ -43,16 +41,7 @@ it("persists edit provenance per scan and clears it for a new label", async () =
 
 it("claims anonymous label edits and hides account drafts after sign-out", async () => {
   const scanId = "scoped-draft" as Id<"scans">;
-  const state = formStateFromFlow({
-    stage: "verified",
-    moderation: "clear",
-    evidence: [],
-    warnings: [],
-    updatedAt: 1,
-    fields: {
-      title: { value: "Private title", evidence: "ocr", locked: false },
-    },
-  });
+  const state = formStateFromValues({ title: "Private title" });
   await saveLabelDraft(scanId, state);
   await claimLocalJournal(anonymousOwner(), "account:a", "claim-draft");
   expect(await loadLabelDraft(scanId)).toBeUndefined();

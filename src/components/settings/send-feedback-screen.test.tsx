@@ -4,7 +4,9 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import * as ReactNative from "react-native";
-import { Alert, ScrollView, Text, type AlertButton } from "react-native";
+import { Alert, ScrollView, Text } from "react-native";
+
+import { alertButton } from "@/components/alert-button.testing";
 
 import { SendFeedbackScreen } from "./send-feedback-screen";
 
@@ -57,8 +59,6 @@ async function retry() {
   const [, onRetry] = mockErrorToast.mock.lastCall as [string, () => void];
   await act(async () => onRetry());
 }
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 it("sends the trimmed message with app details, then closes", async () => {
   const view = await open();

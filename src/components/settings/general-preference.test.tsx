@@ -7,9 +7,7 @@ import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { GeneralPreference } from "./general-preference";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 let mockMeasurementSystem: "metric" | "us" = "metric";
 jest.mock("expo-localization", () => ({
@@ -105,13 +103,8 @@ it("moves the checkmark on tap without a saving state and ignores taps until the
     </GroupedList>,
   );
   await screen.findByRole("button", { name: "Metric", selected: true });
-  let finish!: () => void;
-  const write = jest.spyOn(settings, "setSetting").mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  const write = jest.spyOn(settings, "setSetting").mockReturnValueOnce(promise);
   await fireEvent.press(screen.getByRole("button", { name: "Imperial" }));
   expect(screen.getByRole("button", { name: "Imperial", selected: true })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Metric" })).toBeEnabled();

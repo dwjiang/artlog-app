@@ -1,7 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import type { ReactNode } from "react";
 import { ActionSheetIOS, StyleSheet } from "react-native";
 
 import { Gallery } from "@/constants/theme";
@@ -51,19 +50,8 @@ jest.mock("expo-router", () => ({
   router: { push: (...args: unknown[]) => mockPush(...args), dismissTo: jest.fn() },
   useRouter: () => ({ push: mockPush }),
 }));
-// The frame is decoration with nothing to read, so the test finds it by its finish.
-jest.mock("@/components/collection/wall-frame", () => ({
-  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
-    const { View } = jest.requireActual("react-native");
-    return <View testID={`frame-${frame}`}>{children}</View>;
-  },
-}));
-jest.mock("expo-image", () => ({
-  Image: (props: object) => {
-    const { View } = jest.requireActual("react-native");
-    return <View accessibilityRole="image" {...props} />;
-  },
-}));
+jest.mock("@/components/collection/wall-frame");
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 
 const artwork = (id: string, title: string, artist = "Claude Monet"): SharedVisit["artworks"]["page"][number] => ({
   itemId: id as never,

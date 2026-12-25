@@ -5,9 +5,7 @@ import { formStateFromFlow, setFieldValue } from "./fields";
 import { runLabelFlowForScan } from "./label-deps";
 
 const mockAction = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({
   convex: { action: (...args: unknown[]) => mockAction(...args) },
 }));

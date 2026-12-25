@@ -14,31 +14,27 @@ import { syncArtworkAlbums } from "./album-sync";
 import { restorePhotos } from "./photo-restore";
 import { syncCollectionPhotos } from "./photo-sync";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const mockFiles = new Set<string>();
 const mockMutation = jest.fn();
 const mockUpload = jest.fn();
 const mockDownload = jest.fn();
 const mockRemove = jest.fn();
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
-    }
-    get exists() {
-      return mockFiles.has(this.uri);
-    }
-    async move(target: { uri: string }) {
-      if (!mockFiles.delete(this.uri)) throw new Error("missing original");
-      mockFiles.add(target.uri);
-    }
-  },
-}));
+jest.mock("expo-file-system", () => {
+  const { Paths, File } = jest
+    .requireActual<typeof import("@/lib/files/file-system-mock")>("@/lib/files/file-system-mock")
+    .mockFileSystem((uri) => mockFiles.has(uri));
+  return {
+    Paths,
+    File: class extends File {
+      async move(target: { uri: string }) {
+        if (!mockFiles.delete(this.uri)) throw new Error("missing original");
+        mockFiles.add(target.uri);
+      }
+    },
+  };
+});
 jest.mock("@/lib/convex-client", () => ({
   convex: { mutation: (...args: unknown[]) => mockMutation(...args) },
 }));

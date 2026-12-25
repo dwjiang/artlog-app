@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import * as visits from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { anonymousOwner, switchOwner, useLocalOwner } from "@/lib/account/owner-store";
@@ -9,20 +10,11 @@ import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { useNoteEdited, VisitNotes } from "./visit-notes";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({
   useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect]),
   useRouter: () => ({ push: mockPush }),
-}));
-const mockDatabaseListeners = new Set<(event: { tableName: string }) => void>();
-jest.mock("expo-sqlite", () => ({
-  addDatabaseChangeListener: (listener: (event: { tableName: string }) => void) => {
-    mockDatabaseListeners.add(listener);
-    return { remove: () => mockDatabaseListeners.delete(listener) };
-  },
 }));
 
 const localId = "00000000-0000-4000-8000-000000000001";
@@ -51,14 +43,7 @@ afterEach(() => {
   dismissToast();
 });
 
-async function notifyVisitChange() {
-  // The in-memory database needs the change event normally emitted by Expo SQLite.
-  await act(() => {
-    for (const listener of mockDatabaseListeners) {
-      listener({ tableName: "visits" });
-    }
-  });
-}
+const notifyVisitChange = () => act(() => announceChange("visits"));
 
 it("opens notes for editing explicitly and keeps saved notes readable after returning", async () => {
   const view = await render(<Notes />);
@@ -160,10 +145,7 @@ it("pushes a pause-saved note to sync only when the field blurs", async () => {
 
 it("flushes the newest text when closing during an earlier save", async () => {
   const write = visits.patchVisit;
-  let finishWrite!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finishWrite = resolve;
-  });
+  const { promise: pending, resolve: finishWrite } = Promise.withResolvers<void>();
   jest.spyOn(visits, "patchVisit").mockImplementationOnce(async (...args) => {
     await pending;
     await write(...args);

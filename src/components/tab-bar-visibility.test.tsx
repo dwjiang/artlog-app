@@ -35,10 +35,6 @@ jest.mock("expo-router/native-tabs", () => {
     ),
   };
 });
-jest.mock("@/lib/observability", () => ({
-  ...jest.requireActual("@/lib/observability"),
-  addBreadcrumb: jest.fn(),
-}));
 jest.mock("@/lib/social/unseen-notifications", () => ({
   ...jest.requireActual("@/lib/social/unseen-notifications"),
   useWatchUnseenNotifications: () => 0,

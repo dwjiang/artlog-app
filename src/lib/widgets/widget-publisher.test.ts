@@ -17,13 +17,6 @@ const art: WidgetArtwork = {
 };
 const photo = (path: string): WidgetPhoto => ({ uri: `file:///shared/${path}`, aspect: 1 });
 const ready = { ...art, path: "photo.jpg", ...photo("photo.jpg") };
-const deferred = () => {
-  let resolve!: (value: WidgetPhoto) => void;
-  const promise = new Promise<WidgetPhoto>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
 
 /** Stands in for the shared directory, which outlives a publisher. */
 function widgetFiles({
@@ -56,7 +49,7 @@ function widgetFiles({
 afterEach(() => jest.restoreAllMocks());
 
 it("publishes only the latest source when image preparation overlaps", async () => {
-  const first = deferred();
+  const first = Promise.withResolvers<WidgetPhoto>();
   const files = widgetFiles();
   files.prepare.mockReturnValueOnce(first.promise);
   const publisher = files.launch();
@@ -70,7 +63,7 @@ it("publishes only the latest source when image preparation overlaps", async () 
 });
 
 it("never restores another account’s images after an owner change", async () => {
-  const loading = deferred();
+  const loading = Promise.withResolvers<WidgetPhoto>();
   let owner = "one";
   const files = widgetFiles({ currentOwner: () => owner, prepare: () => loading.promise });
   const pending = files.launch().publish("one", [art], defaultWidgetSettings);
@@ -117,7 +110,7 @@ it("continues an interrupted publish instead of starting over, and deletes copie
   const publisher = files.launch();
   await publisher.publish("one", [art], defaultWidgetSettings);
   files.prepare.mockClear();
-  const third = deferred();
+  const third = Promise.withResolvers<WidgetPhoto>();
   files.prepare
     .mockResolvedValueOnce(photo("a.jpg"))
     .mockResolvedValueOnce(photo("b.jpg"))

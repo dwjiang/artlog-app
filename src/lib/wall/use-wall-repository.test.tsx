@@ -12,17 +12,8 @@ let mockToken = "token-a";
 const mockGetMine = jest.fn();
 const mockSetLayout = jest.fn();
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => mockToken }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    get exists() {
-      return false;
-    }
-  },
-}));
+jest.mock("@/db/client");
+jest.mock("expo-file-system", () => jest.requireActual("@/lib/files/file-system-mock").mockFileSystem(() => false));
 jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: async () => {} }));
 jest.mock("expo-network", () => ({
   getNetworkStateAsync: async () => ({

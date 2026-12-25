@@ -15,7 +15,7 @@ let mockReady = true;
 const online = { isConnected: true, isInternetReachable: true };
 let mockNetwork: Partial<NetworkState> = online;
 const mockNetworkListeners = new Set<(state: Partial<NetworkState>) => void>();
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => mockReady }));
 jest.mock("convex/react", () => ({ useMutation: () => mockRegister }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));

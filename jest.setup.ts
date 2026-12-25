@@ -5,6 +5,7 @@ import { initializeOwner, switchOwner } from "./src/lib/account/owner-store";
 // Frame geometry has pure tests; native texture rendering is checked on iOS.
 jest.mock("@shopify/react-native-skia", () => ({
   Canvas: jest.requireActual("react-native").View,
+  Path: jest.requireActual("react-native").View,
   Picture: jest.requireActual("react-native").View,
   useImage: () => null,
 }));

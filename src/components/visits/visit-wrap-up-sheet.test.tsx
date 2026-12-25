@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
 import { db } from "@/db/client";
 import { getVisit } from "@/db/repos/visits";
 import { visits } from "@/db/schema";
@@ -18,26 +20,16 @@ const mockSaveNotes = jest.fn();
 const mockFlush = jest.fn();
 let mockVisits: VisitSummary[] = [];
 let mockLoading = false;
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/collection-sync", () => ({ flushJournal: () => mockFlush() }));
-// Like Expo Router's removal prevention: a blocked removal goes to the screen's callback, whose `repeat` performs it.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
-const mockRemove = (remove: () => void) =>
-  mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: remove }) : remove();
 jest.mock("expo-router", () => ({
   router: {
     back: () => mockRemove(mockBack),
     replace: (to: unknown) => mockRemove(() => mockReplace(to)),
   },
-  usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-    mockGuard = { prevented, onPrevented };
-    return () => {
-      mockGuard.prevented = false;
-    };
-  },
+  usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
   useLocalSearchParams: () => ({ visitId: "550e8400-e29b-41d4-a716-446655440000" }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: (message: string) => mockToast(message) }));
 jest.mock("@/lib/journal/wrap-up", () => ({
   clearWrapUp: (owner: string, visitId: string) => mockClearWrapUp(owner, visitId),
@@ -49,9 +41,6 @@ jest.mock("@/lib/journal/use-visits", () => ({
     loading: mockLoading,
     error: undefined,
   }),
-}));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock("./visit-ui", () => ({
   ...jest.requireActual("./visit-ui"),
@@ -81,7 +70,7 @@ jest.mock("./visit-notes", () => {
 const started = Date.UTC(2026, 8, 30, 17, 42);
 beforeEach(async () => {
   jest.clearAllMocks();
-  mockGuard = { prevented: false };
+  mockGuard.prevented = false;
   jest.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 9, 1, 13, 0));
   mockClearWrapUp.mockResolvedValue(undefined);
   mockSaveNotes.mockResolvedValue(true);
@@ -138,13 +127,8 @@ it("summarizes yesterday's visit and keeps it private after saving the note", as
 
 it("makes a public visit private and waits for sync before closing", async () => {
   await seedVisit({ owner: "account:test", visibility: "public" });
-  let finishSync!: () => void;
-  mockFlush.mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finishSync = resolve;
-      }),
-  );
+  const { promise, resolve: finishSync } = Promise.withResolvers<void>();
+  mockFlush.mockReturnValue(promise);
   await render(<VisitWrapUpSheet />);
   await fireEvent.press(screen.getByRole("button", { name: "Keep it private" }));
   await waitFor(() => expect(mockFlush).toHaveBeenCalledTimes(1));
@@ -203,13 +187,8 @@ it("allows a retry when privacy sync does not finish", async () => {
 
 it("does not navigate or report success after the owner changes during privacy sync", async () => {
   await seedVisit({ owner: "account:test", visibility: "public" });
-  let finishSync!: () => void;
-  mockFlush.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finishSync = resolve;
-      }),
-  );
+  const { promise, resolve: finishSync } = Promise.withResolvers<void>();
+  mockFlush.mockReturnValueOnce(promise);
   await render(<VisitWrapUpSheet />);
   await fireEvent.press(screen.getByRole("button", { name: "Keep it private" }));
   await waitFor(() => expect(mockFlush).toHaveBeenCalledTimes(1));
@@ -246,13 +225,8 @@ it("keeps an already-synced private visit usable without a connection", async ()
 
 it("does not dismiss another screen when the sheet is swiped away during sync", async () => {
   await seedVisit({ owner: "account:test", visibility: "public" });
-  let finishSync!: () => void;
-  mockFlush.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finishSync = resolve;
-      }),
-  );
+  const { promise, resolve: finishSync } = Promise.withResolvers<void>();
+  mockFlush.mockReturnValueOnce(promise);
   const view = await render(<VisitWrapUpSheet />);
   await fireEvent.press(screen.getByRole("button", { name: "Keep it private" }));
   await waitFor(() => expect(mockFlush).toHaveBeenCalledTimes(1));
@@ -290,8 +264,6 @@ it("clears the displayed wrap-up when the native sheet is swiped away", async ()
 
 describe("a typed note", () => {
   let alert: jest.SpyInstance;
-  const alertButton = (text: string) =>
-    (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
   beforeEach(() => {
     alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });

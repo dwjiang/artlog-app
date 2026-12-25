@@ -115,13 +115,8 @@ it.each([
 });
 
 it("prevents double submission while a friendship request is in flight", async () => {
-  let resolve!: (state: Relationship) => void;
-  mockMutation.mockImplementation(
-    () =>
-      new Promise<Relationship>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<Relationship>();
+  mockMutation.mockReturnValue(promise);
   const { result } = await renderHook(() => useFriendship("other" as never, session));
   await act(() => {
     void result.current.act("request");
@@ -161,13 +156,8 @@ it("hides the friendship and refuses actions while offline", async () => {
 });
 
 it("releases the controls when the session changes while a request is in flight", async () => {
-  let resolve!: (state: Relationship) => void;
-  mockMutation.mockImplementationOnce(
-    () =>
-      new Promise<Relationship>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<Relationship>();
+  mockMutation.mockReturnValueOnce(promise);
   const view = await renderHook(({ current }: { current: SocialSession }) => useFriendship("other" as never, current), {
     initialProps: { current: session },
   });

@@ -52,9 +52,7 @@ jest.mock("./google-sign-in", () => ({
 }));
 jest.mock("./sign-in-presentation", () => ({ presentWhenActive: (present: () => unknown) => present() }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceStatus: () => ({ status: "ready", retry: jest.fn() }) }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({
   convex: {
     mutation: (fn: unknown, args: unknown) =>
@@ -291,13 +289,8 @@ it("unlinks, ends the session, and drops cached social photos before restoring t
 });
 
 it("names the running operation, keeps it when a second one is refused, and clears it once it fails", async () => {
-  let fail!: (error: Error) => void;
-  mockMutation.mockImplementationOnce(
-    () =>
-      new Promise((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockMutation.mockReturnValueOnce(promise);
   const { result } = await renderHook(useAccount);
   let pending!: Promise<void>;
   await act(() => {
@@ -397,12 +390,8 @@ it("erases this iPhone once the server has deleted it, even when ending the sess
 });
 
 it("runs one account operation at a time across screens", async () => {
-  let cancel: (value: null) => void = () => {};
-  mockGoogle.mockReturnValueOnce(
-    new Promise((resolve) => {
-      cancel = resolve;
-    }),
-  );
+  const { promise, resolve: cancel } = Promise.withResolvers<null>();
+  mockGoogle.mockReturnValueOnce(promise);
   const sheet = await renderHook(useAccount);
   const settings = await renderHook(useAccount);
   let pending: Promise<void>;

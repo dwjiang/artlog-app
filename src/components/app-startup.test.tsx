@@ -1,4 +1,5 @@
-import { screen } from "@testing-library/react-native";
+import { act, screen } from "@testing-library/react-native";
+import { router } from "expo-router";
 import { cleanup, renderRouter } from "expo-router/testing-library";
 import type { PropsWithChildren } from "react";
 import { Text } from "react-native";
@@ -94,4 +95,19 @@ it.each([
   expect(embedder.warmUp).not.toHaveBeenCalled();
   expect(mockWarmUp).not.toHaveBeenCalled();
   expect(mockEmbed).not.toHaveBeenCalled();
+});
+
+it("returns to Home after dismissing a museum picker opened by both a tap and a later venue prompt", async () => {
+  const navigation = await renderRouter({ ...routes, "venue-picker": () => <Text>Museum picker</Text> });
+
+  await act(() => router.push("/venue-picker"));
+  expect(navigation.getPathname()).toBe("/venue-picker");
+  await act(() => router.push("/venue-picker"));
+  await act(() => router.back());
+  expect(navigation.getPathname()).toBe("/");
+
+  await act(() => router.push("/venue-picker"));
+  expect(navigation.getPathname()).toBe("/venue-picker");
+  await act(() => router.back());
+  expect(navigation.getPathname()).toBe("/");
 });

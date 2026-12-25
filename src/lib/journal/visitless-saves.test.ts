@@ -12,7 +12,7 @@ import { calendarDate } from "@/shared/journal/limits";
 
 import { addToMuseumVisit, sharedMuseum, useMakeVisit, visitlessToday } from "./visitless-saves";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 const mockPush = jest.fn();

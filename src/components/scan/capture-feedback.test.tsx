@@ -8,10 +8,6 @@ import { CaptureFeedback, CaptureShutter } from "./capture-feedback";
 
 let mockFeedback: Feedback = null;
 const mockRing: number[] = [];
-jest.mock("@shopify/react-native-skia", () => {
-  const { View } = jest.requireActual("react-native");
-  return { Canvas: View, Path: View };
-});
 jest.mock("react-native-reanimated", () => {
   const { useRef } = jest.requireActual("react");
   return {

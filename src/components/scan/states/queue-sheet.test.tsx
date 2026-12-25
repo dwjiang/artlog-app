@@ -7,9 +7,7 @@ import type { PendingScan } from "@/db/schema";
 import { RETRY_ROW } from "./queue-row";
 import { QUEUE_FOOTER, QueueSheet } from "./queue-sheet";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/result/use-scan", () => ({ useScan: () => undefined }));
 
 jest.mock("@/lib/capture/photo-draft", () => ({
@@ -36,11 +34,7 @@ jest.mock("expo-router", () => ({
     navigate: mockNavigate,
   }),
 }));
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/queue/queue", () => ({
   retryPendingScan: (localId: string) => mockRetry(localId),
 }));
@@ -114,12 +108,8 @@ it("discards only after confirmation and keeps the sheet usable after a failure"
 it("leaves a row idle when its discard fails after another row’s retry settled", async () => {
   const alert = jest.spyOn(Alert, "alert");
   mockItems = [row("draft", "identified", 2), row("bad", "failed", 1)];
-  let failDiscard!: (error: Error) => void;
-  mockDiscard.mockReturnValueOnce(
-    new Promise((_resolve, fail) => {
-      failDiscard = fail;
-    }),
-  );
+  const { promise, reject: failDiscard } = Promise.withResolvers<never>();
+  mockDiscard.mockReturnValueOnce(promise);
   await renderSheet();
   await fireEvent.press(screen.getAllByRole("button", { name: "Discard Scan" })[0]);
   const confirmation = alert.mock.calls[0][2]?.find((button) => button.style === "destructive");
@@ -199,12 +189,8 @@ it("explains a failed query instead of showing an empty queue", async () => {
 
 it("blocks duplicate retries and preserves the photo when a retry fails", async () => {
   mockItems = [row("bad", "failed", 1)];
-  let reject!: (error: Error) => void;
-  mockRetry.mockReturnValueOnce(
-    new Promise((_resolve, fail) => {
-      reject = fail;
-    }),
-  );
+  const { promise, reject } = Promise.withResolvers<never>();
+  mockRetry.mockReturnValueOnce(promise);
   await renderSheet();
   await fireEvent.press(screen.getByRole("button", { name: RETRY_ROW }));
   const pending = screen.getByRole("button", { name: RETRY_ROW });

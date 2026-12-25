@@ -24,7 +24,6 @@ jest.mock("expo-status-bar", () => ({
   },
 }));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 jest.mock("@/lib/venue/use-venue", () => ({
   useVenue: () => ({ visit: mockVisit, venue: mockVenue, ready: mockReady, startVisit: mockStartVisit }),

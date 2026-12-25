@@ -6,9 +6,7 @@ import { enqueuePendingScan } from "./pending-scans";
 import { insertSavedWork, softDeleteSavedWork } from "./saved-works";
 import { getVisit, upsertVisit } from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
 const venueId = "museum" as never;
 const owner = "account:me";

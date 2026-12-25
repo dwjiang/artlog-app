@@ -53,12 +53,8 @@ jest.mock("@/lib/venue/venue-db", () => ({
   onVenueMetadataChange: () => () => {},
 }));
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 jest.mock("expo-router", () => {
   const { Pressable } = jest.requireActual("react-native");
   return {

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ImageRef } from "expo-image-manipulator";
 
+import { painting } from "@/lib/capture/__fixtures__/painting";
 import type { CapturePresentation } from "@/lib/capture/use-capture";
 
 import { CaptureReveal, REVEAL_TIMEOUT_MS } from "./capture-reveal";
@@ -40,18 +41,7 @@ const presentation: CapturePresentation = {
   source: "camera",
   photo: {} as ImageRef,
   crop: {} as ImageRef,
-  painting: {
-    cropUri: "file:///crop.jpg",
-    cropSize: 512,
-    contentBounds: { x: 0, y: 64, width: 512, height: 384 },
-    photoSize: { width: 1200, height: 1600 },
-    corners: [
-      [0.1, 0.2],
-      [0.9, 0.2],
-      [0.9, 0.8],
-      [0.1, 0.8],
-    ],
-  },
+  painting,
 };
 
 beforeEach(() => {

@@ -12,9 +12,7 @@ import { useScan } from "@/lib/result/use-scan";
 
 import { QueueRow, RETRY_ROW, queueStatusText, type QueueRowProps } from "./queue-row";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 let mockScan: ScanResult | Error | undefined;
 let mockSession: PhotoSessionDraft;
@@ -22,11 +20,7 @@ jest.mock("@/lib/result/use-scan", () => ({
   useScan: jest.fn((scanId?: string) => (scanId ? mockScan : undefined)),
 }));
 
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 
 jest.mock("@/lib/capture/photo-draft", () => ({
   readPhotoSession: () => mockSession,

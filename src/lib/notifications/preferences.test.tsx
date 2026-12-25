@@ -6,8 +6,7 @@ import { settings } from "@/db/schema";
 
 import { useNotificationPreferences } from "./preferences";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
+jest.mock("@/db/client");
 
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
 const failNextRead = () =>

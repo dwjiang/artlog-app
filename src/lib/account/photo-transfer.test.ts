@@ -14,9 +14,7 @@ let mockWidth = 4000;
 let mockHeight = 3000;
 let mockSize = 1000;
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("expo-file-system", () => {
   class Node {
     uri: string;

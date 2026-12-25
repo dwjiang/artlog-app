@@ -5,9 +5,7 @@ import { claimLocalJournal } from "./journal-claim";
 import { cacheOfflineResult, offlineResultQuery } from "./offline-scan-results";
 import { deletePendingScan, enqueuePendingScan, updateFeatures } from "./pending-scans";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const capture: NewPendingScan = {
   localId: "offline",
   photoPath: "photos/offline.jpg",

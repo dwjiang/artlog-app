@@ -13,7 +13,7 @@ import { removePhotoFile } from "@/lib/account/photo-transfer";
 import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
 import { readPhotoSession, updatePhotoSession, writePhotoDraft } from "@/lib/capture/photo-draft";
 import { CONTRIBUTION_MESSAGES, contributeLabel } from "@/lib/label/contribute";
-import { formStateFromFlow } from "@/lib/label/fields";
+import { formStateFromValues } from "@/lib/label/fields";
 import { draftFromCandidate } from "@/lib/result/snapshot";
 import { dismissToast, useToast } from "@/lib/ui/toast";
 import { VisitInProgressError } from "@/lib/venue/use-venue";
@@ -31,9 +31,7 @@ let mockParams: {
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockDismissTo = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   useFocusEffect: (callback: () => void) => jest.requireActual("react").useEffect(callback, [callback]),
@@ -494,17 +492,7 @@ it("reloads scan bytes from storage for automatic sharing and retries without sa
     createdAt: 1,
   });
   const capture = (await getPendingScan("capture"))!;
-  const state = formStateFromFlow({
-    stage: "verified",
-    moderation: "clear",
-    evidence: ["ocr"],
-    warnings: [],
-    updatedAt: 1,
-    fields: {
-      title: { value: "Water Lilies", evidence: "ocr", locked: false },
-      artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-    },
-  });
+  const state = formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" });
   mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
   updatePhotoSession(owner, capture.photoPath, {
     saveInput: {
@@ -555,17 +543,7 @@ it.each(["no visit", "visit moved by sync"] as const)(
       createdAt: 1,
     });
     const capture = (await getPendingScan("capture"))!;
-    const state = formStateFromFlow({
-      stage: "verified",
-      moderation: "clear",
-      evidence: ["ocr"],
-      warnings: [],
-      updatedAt: 1,
-      fields: {
-        title: { value: "Water Lilies", evidence: "ocr", locked: false },
-        artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-      },
-    });
+    const state = formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" });
     mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
     updatePhotoSession(owner, capture.photoPath, {
       visit: choice === "no visit" ? { kind: "none" } : { kind: "visit", localId: otherVisit },

@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import * as ReactNative from "react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import { chooseProfilePhoto, removeProfilePhotoDraft } from "@/lib/social/profile-photo";
 
 import { ProfilePicturePicker } from "./profile-picture-picker";
@@ -10,7 +11,6 @@ jest.mock("@/lib/social/profile-photo", () => ({
   chooseProfilePhoto: jest.fn(),
   removeProfilePhotoDraft: jest.fn(),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
 const onCancel = jest.fn();
 const onSave = jest.fn();
@@ -21,8 +21,6 @@ beforeEach(() => {
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///cache/me.jpg");
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
 });
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 function picker(shown: { photoUrl?: string; avatar?: "vermeer" }, visible = true) {
   return <ProfilePicturePicker visible={visible} name="Alex" shown={shown} onCancel={onCancel} onSave={onSave} />;
 }
@@ -81,13 +79,8 @@ it("hands a saved photo to the screen but deletes one that was dropped", async (
 });
 
 it("holds the paintings while a chosen photo is still being prepared", async () => {
-  let finish!: (uri: string) => void;
-  jest.mocked(chooseProfilePhoto).mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<string>();
+  jest.mocked(chooseProfilePhoto).mockReturnValue(promise);
   await render(picker({ avatar: "vermeer" }));
   await fireEvent.press(screen.getByRole("button", { name: "Choose photo" }));
   const klee = screen.getByRole("button", { name: "Senecio, Paul Klee" });

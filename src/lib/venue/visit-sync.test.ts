@@ -19,9 +19,7 @@ const mockFlush = jest.fn();
 jest.mock("@/lib/account/collection-sync", () => ({
   flushJournal: () => mockFlush(),
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const venueId = "museum" as never;
 beforeEach(async () => {
   await db.delete(visits);

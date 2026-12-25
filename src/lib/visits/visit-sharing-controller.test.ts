@@ -37,13 +37,6 @@ const transport = {
 const flush = jest.fn();
 let controller: ReturnType<typeof createVisitSharingController>;
 let ids: string[];
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 beforeEach(() => {
   jest.clearAllMocks();
   switchOwner("account:a", "scope-a");
@@ -141,7 +134,7 @@ it("flushes before every request and sends no request when sync fails", async ()
   flush.mockRejectedValueOnce(new Error("offline"));
   expect(await controller.load()).toBe(false);
   expect(transport.getState).not.toHaveBeenCalled();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   flush.mockReturnValueOnce(gate.promise);
   const load = controller.load();
   expect(transport.getState).not.toHaveBeenCalled();
@@ -283,7 +276,7 @@ it("keeps asking for a profile while a retry runs and replaces the prompt with t
   transport.getState.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
   await controller.load();
   expect(controller.getSnapshot().profileRequired).toBe(true);
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   flush.mockReturnValueOnce(gate.promise);
   const retry = controller.load();
   expect(controller.getSnapshot()).toMatchObject({ busy: true, profileRequired: true, error: undefined });
@@ -294,7 +287,7 @@ it("keeps asking for a profile while a retry runs and replaces the prompt with t
 });
 
 it("replaces a load in flight so the newer read wins, but never cuts a publish short", async () => {
-  const stale = deferred<ShareState>();
+  const stale = Promise.withResolvers<ShareState>();
   transport.getState.mockReturnValueOnce(stale.promise);
   const first = controller.load();
   await waitFor(() => expect(transport.getState).toHaveBeenCalledTimes(1));
@@ -305,7 +298,7 @@ it("replaces a load in flight so the newer read wins, but never cuts a publish s
   expect(controller.getSnapshot()).toMatchObject({ busy: false, acknowledged: { audience: "friends", revision: 2 } });
   expect(reportError).not.toHaveBeenCalled();
 
-  const posting = deferred<ShareState>();
+  const posting = Promise.withResolvers<ShareState>();
   transport.publish.mockReturnValueOnce(posting.promise);
   const publish = controller.publish();
   await waitFor(() => expect(transport.publish).toHaveBeenCalled());
@@ -320,7 +313,7 @@ it("reports whether an edit was applied", async () => {
   await controller.load();
   expect(controller.edit({ audience: "friends" })).toBe(true);
   expect(controller.edit({ saveLocalIds: ["foreign-save"] })).toBe(false);
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   flush.mockReturnValueOnce(gate.promise);
   const load = controller.load();
   expect(controller.edit({ audience: "private" })).toBe(false);
@@ -331,7 +324,7 @@ it("reports whether an edit was applied", async () => {
 
 it("aborts and clears private state on account changes and discards a late mutation acknowledgement", async () => {
   await controller.load();
-  const gate = deferred<ShareState>();
+  const gate = Promise.withResolvers<ShareState>();
   transport.publish.mockReturnValueOnce(gate.promise);
   const publish = controller.publish();
   await waitFor(() => expect(transport.publish).toHaveBeenCalled());
@@ -363,7 +356,7 @@ it("loads an existing share for editing and waits for an acknowledged publish", 
     reflection: "Already shared",
     revision: 3,
   });
-  const gate = deferred<ShareState>();
+  const gate = Promise.withResolvers<ShareState>();
   transport.publish.mockReturnValueOnce(gate.promise);
   const request = controller.publish();
   await waitFor(() => expect(transport.publish).toHaveBeenCalled());

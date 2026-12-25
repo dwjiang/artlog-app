@@ -8,7 +8,7 @@ import { readPreferences } from "@/lib/notifications/preferences";
 
 import { NotificationPreferences } from "./notification-preferences";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 
 const permission = (status: number) => ({ status: "", granted: status === 2, ios: { status } }) as never;
 

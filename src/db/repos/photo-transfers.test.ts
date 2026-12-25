@@ -7,9 +7,7 @@ import { reportError } from "@/lib/observability";
 import { albumPhotoTransfers } from "./artwork-album";
 import { listPhotoTransfers } from "./saved-works";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
 const mockFiles = new Set<string>();

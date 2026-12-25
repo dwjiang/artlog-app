@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
-import type { ReactNode } from "react";
 import { Alert, AppState, Dimensions } from "react-native";
 
 import { db } from "@/db/client";
@@ -70,14 +69,8 @@ let client: ConvexReactClient;
 const results = new Map<string, unknown>();
 const listeners = new Set<() => void>();
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/venue/venue-db", () => ({
   venueNameById: async () => "Legion of Honor",
 }));
@@ -101,38 +94,17 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `saved-${++mockUuid}` }));
 jest.mock("expo-router/react-navigation", () => ({
   useIsFocused: () => mockFocused,
 }));
-jest.mock("expo-router", () => {
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  const Action = ({
-    children,
-    onPress,
-    disabled,
-  }: {
-    children: ReactNode;
-    onPress: () => void;
-    disabled?: boolean;
-  }) => (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      accessibilityState={{ disabled: !!disabled }}
-      onPress={onPress}
-    >
-      <Text>{children}</Text>
-    </Pressable>
-  );
-  return {
-    router: { push: (...args: unknown[]) => mockPush(...args) },
-    useRouter: () => ({
-      push: mockPush,
-      navigate: mockPush,
-      replace: mockReplace,
-      dismissTo: mockDismissTo,
-    }),
-    useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect, mockFocusCount]),
-    Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
-  };
-});
+jest.mock("expo-router", () => ({
+  router: { push: (...args: unknown[]) => mockPush(...args) },
+  useRouter: () => ({
+    push: mockPush,
+    navigate: mockPush,
+    replace: mockReplace,
+    dismissTo: mockDismissTo,
+  }),
+  useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect, mockFocusCount]),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
 jest.mock("@/lib/ui/haptics");
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
 jest.mock("convex/react", () => ({
@@ -661,12 +633,8 @@ it("removes match choices after saving a soft card", async () => {
 it.each([confidentScan, softScan])("locks the draft and match choices while saving a $outcome card", async (scan) => {
   results.set("scans:get", scan);
   const visit = await visits.getVisit("aea0b816-f46f-5312-a657-f92d1af2cb76");
-  let finishVisit!: (value: typeof visit) => void;
-  jest.spyOn(visits, "getVisit").mockReturnValueOnce(
-    new Promise((resolve) => {
-      finishVisit = resolve;
-    }),
-  );
+  const { promise, resolve: finishVisit } = Promise.withResolvers<typeof visit>();
+  jest.spyOn(visits, "getVisit").mockReturnValueOnce(promise);
   await render(result());
   await openDetails();
   const saveButton = await screen.findByRole("button", {
@@ -814,11 +782,8 @@ it.each([false, true])("keeps the first correction when revisiting a rejected ma
         ? { feedbackId: `fb-${(args as { objectId: string }).objectId}`, canResolve: true }
         : null,
     );
-  let finishSigning = () => {};
+  const { promise: gate, resolve: finishSigning } = Promise.withResolvers<void>();
   if (pending) {
-    const gate = new Promise<void>((resolve) => {
-      finishSigning = resolve;
-    });
     mockSign.mockImplementation(async () => {
       await gate;
       return { nonce: "nonce-1", assertionBase64: "", payloadJson: "p" };

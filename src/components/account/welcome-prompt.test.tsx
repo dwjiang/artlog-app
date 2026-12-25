@@ -8,9 +8,7 @@ import { WelcomePrompt } from "./welcome-prompt";
 const mockPush = jest.fn();
 const mockRouter = { push: mockPush };
 let mockActive = true;
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/hooks/use-screen-active", () => ({
   useScreenActive: () => mockActive,
 }));

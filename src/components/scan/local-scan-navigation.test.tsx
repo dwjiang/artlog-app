@@ -55,11 +55,7 @@ jest.mock("@/db/repos/pending-scans", () => ({
 jest.mock("@/db/repos/offline-scan-results", () => ({
   offlineResultQuery: jest.fn(),
 }));
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/queue/queue", () => ({ retryPendingScan: jest.fn() }));
 jest.mock("@/lib/label/share-saved-label", () => ({
   startPendingShareFlusher: jest.fn(),
@@ -68,7 +64,7 @@ jest.mock("@/lib/result/use-save-result", () => ({
   useSaveResult: () => ({ saving: false, save: jest.fn() }),
 }));
 jest.mock("@/lib/result/use-scan", () => ({ useScan: () => undefined }));
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 
 function ResultRoute() {
   const { scanId } = useLocalSearchParams<{ scanId: string }>();

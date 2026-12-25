@@ -3,8 +3,9 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { useState } from "react";
-import { Alert, Pressable, Text, type AlertButton } from "react-native";
+import { Alert, Pressable, Text } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import type { PendingScan } from "@/db/schema";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
@@ -18,7 +19,7 @@ jest.mock("convex/react", () => ({ useQueries: () => ({}) }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: async () => null } }));
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isInternetReachable: true }) }));
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/ui/haptics");
 jest.mock("@/lib/result/save", () => ({
   saveResult: async () => ({
@@ -95,8 +96,7 @@ it("asks about unsaved edits under a saved artwork before returning to the one c
   await waitFor(() => expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array)));
   expect(stack()).toEqual(["(tabs)", "enter-details/[scanId]", "result/[scanId]"]);
 
-  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")!.onPress!());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(view.getPathname()).toBe("/scan");
   expect(stack()).toEqual(["(tabs)"]);
 });

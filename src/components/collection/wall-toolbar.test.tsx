@@ -5,9 +5,7 @@ import type { SavedWork } from "@/db/schema";
 
 import { WallToolbar } from "./wall-toolbar";
 
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 
 const work = (localId: string, cropPath: string | null) => ({ localId, cropPath, title: localId }) as SavedWork;
 const works = [work("a", "crops/a.jpg"), work("b", null), work("c", "crops/c.jpg"), work("d", "crops/d.jpg")];

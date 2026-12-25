@@ -36,9 +36,7 @@ const mockRequestLocation = jest.fn();
 let mockCamera = { hasPermission: false, canRequestPermission: true };
 let mockPhotos: Permission = null;
 let mockLocation: Permission = null;
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ back: mockBack, replace: mockReplace }),
@@ -55,11 +53,6 @@ jest.mock("expo-audio", () => ({
 }));
 let mockReduced = true;
 jest.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => mockReduced }));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-  useSafeAreaFrame: () => ({ x: 0, y: 0, width: 750, height: 1334 }),
-}));
-jest.mock("react-native-worklets", () => jest.requireActual("react-native-worklets/lib/module/mock"));
 jest.mock("react-native-reanimated", () => ({
   ...jest.requireActual("react-native-reanimated/mock"),
   cubicBezier: () => "ease-out",

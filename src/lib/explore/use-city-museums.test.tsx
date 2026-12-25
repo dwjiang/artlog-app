@@ -22,7 +22,6 @@ jest.mock("@/lib/venue/refresh", () => ({
 jest.mock("@/lib/social/use-query-refresh", () => ({
   useQueryBatchRefresh: () => ({ refreshing: false, refresh: jest.fn() }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 // The server's live answers: what each table version gets wrong, and the museums it lists when asked by ID.
 let mockUnlisted: Record<number, string[] | null | Error>;
 let mockListed: ((id: string) => boolean) | Error | undefined;

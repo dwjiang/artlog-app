@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { router } from "expo-router";
-import type { ReactNode } from "react";
 import { Dimensions, StyleSheet } from "react-native";
 
 import type { SavedWork } from "@/db/schema";
@@ -29,13 +28,7 @@ jest.mock("@/lib/ui/image-sizes", () => ({
   knownImageSize: (uri: string) => mockKnownSizes[uri],
   rememberImageSize: jest.fn(),
 }));
-// The frame is decoration with nothing to read, so the tests find it by its finish.
-jest.mock("./wall-frame", () => ({
-  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
-    const { View } = jest.requireActual("react-native");
-    return <View testID={`frame-${frame}`}>{children}</View>;
-  },
-}));
+jest.mock("./wall-frame");
 jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///${path}`,
 }));
