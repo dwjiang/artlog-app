@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 // spread by time, and the rest by a hash of their path. A stale time only unbalances the shards.
 //
 // A file's shard must not depend on which other files exist. GitHub reruns a failed shard against the latest `main`,
-// where a file added since could otherwise move the failing test to a shard that isn't rerun.
+// where a file added since could otherwise move the failing test to a shard that isn't rerun. Editing `slowFiles` still
+// moves files.
 export function balanceShards(slowFiles: Record<string, number>, count: number): (path: string) => number {
   const loads = Array.from({ length: count }, () => 0);
   const slowFileShards = new Map<string, number>();
