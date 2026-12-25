@@ -136,5 +136,7 @@ it("leaves interrupted uploads on the existing expiry path and never resurrects 
   vi.setSystemTime(Date.now() + FILE_LEASE_MS + 1);
   await expect(t.action(internal.ingestFiles.complete, { ids: [file.id] })).rejects.toThrow("file_missing");
   await t.mutation(internal.files.expire, {});
-  expect(await t.run((ctx) => ctx.db.get("files", file.id))).toMatchObject({ state: "deleting" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.get("files", file.id))).toBeNull();
+  expect(await r2.get(file.id)).toBeNull();
 });

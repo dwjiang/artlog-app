@@ -4,7 +4,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { withErrorReporting } from "./observability";
-import { r2, UPLOAD_LIFETIME_SECONDS } from "./r2";
+import { r2 } from "./r2";
 
 type Reader = Pick<QueryCtx, "db"> | Pick<ActionCtx, "runQuery">;
 type Writer = MutationCtx | Pick<ActionCtx, "runMutation">;
@@ -51,19 +51,20 @@ export async function revokeFileDownload(ctx: MutationCtx, id: Id<"files">) {
   if (file?.publicDownload) await ctx.db.patch("files", id, { publicDownload: false });
 }
 
+// Convex builds a scheduler per transaction. One sweep finds every file the transaction released.
+const sweepScheduled = new WeakSet<MutationCtx["scheduler"]>();
+
+export async function scheduleFileSweep(ctx: Pick<MutationCtx, "scheduler">): Promise<void> {
+  if (sweepScheduled.has(ctx.scheduler)) return;
+  sweepScheduled.add(ctx.scheduler);
+  await ctx.scheduler.runAfter(0, internal.files.sweep, {});
+}
+
 export async function queueFileDeletion(ctx: MutationCtx, id: Id<"files">) {
   const file = await findFile(ctx, id);
   if (!file || file.state === "deleting" || file.refCount > 0) return;
-  // A direct-upload URL can still be used until it expires. Delete only after that window.
-  const delay = file.uploadOwner
-    ? Math.max(0, file._creationTime + (UPLOAD_LIFETIME_SECONDS + 60) * 1000 - Date.now())
-    : 0;
-  await ctx.db.patch("files", file._id, {
-    state: "deleting",
-    publicDownload: false,
-    expiresAt: Date.now() + delay + 60 * 60 * 1000,
-  });
-  await ctx.scheduler.runAfter(delay, internal.files.deleteRemote, { id });
+  await ctx.db.patch("files", file._id, { state: "deleting", publicDownload: false, expiresAt: Date.now() });
+  await scheduleFileSweep(ctx);
 }
 
 export const fileStorage = {

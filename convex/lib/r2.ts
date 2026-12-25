@@ -4,6 +4,7 @@ import { env } from "../_generated/server";
 import { captureR2Diagnostics } from "./r2Diagnostics";
 
 export const UPLOAD_LIFETIME_SECONDS = 15 * 60;
+const DELETE_TIMEOUT_MS = 30_000;
 
 // Error messages never reach Sentry, so the status rides on an allowlisted code and reason instead.
 function storageError(message: string, reason: string): Error {
@@ -99,7 +100,8 @@ export const r2 = {
   },
   async remove(key: string): Promise<void> {
     const url = await presign("DELETE", key, 60, { "x-id": "DeleteObject" });
-    const response = await fetch(url, { method: "DELETE" });
+    // A sweep waits for its whole batch, so one stalled request must not hold up the rest.
+    const response = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(DELETE_TIMEOUT_MS) });
     if (!response.ok && response.status !== 404) {
       throw storageError(`R2 deletion failed (${response.status})`, `http_${response.status}`);
     }
