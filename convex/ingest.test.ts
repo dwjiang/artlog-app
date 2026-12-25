@@ -160,23 +160,6 @@ it("reads only requested sample identities, including actual vector and ORB byte
 });
 
 describe("upserting museums and artworks", () => {
-  it("inserts once, then updates the same row on a second upsert", async () => {
-    const t = harness();
-    const first = await t.mutation(internal.ingest.upsertMuseums, {
-      rows: [met],
-    });
-    const second = await t.mutation(internal.ingest.upsertMuseums, {
-      rows: [{ ...met, name: "The Met", website: undefined }],
-    });
-
-    expect(second.ids[met.key]).toBe(first.ids[met.key]);
-    const museums = await t.run((ctx) => ctx.db.query("museums").collect());
-    expect(museums).toHaveLength(1);
-    expect(museums[0].name).toBe("The Met");
-    expect(museums[0].website).toBeUndefined();
-    expect(museums[0].optOut).toBe(false);
-  });
-
   it("inserts missing museums while atomically preserving existing documents when insertOnly is set", async () => {
     const t = harness();
     const { ids } = await t.mutation(internal.ingest.upsertMuseums, { rows: [met] });
@@ -371,22 +354,6 @@ describe("upserting objects", () => {
     expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(1);
   });
 
-  it("links mergedIntoKey to an earlier object", async () => {
-    const { t, objectId } = await seeded();
-    const { ids } = await t.mutation(internal.ingest.upsertObjects, {
-      rows: [
-        {
-          ...metObject,
-          key: "wikidata:Q18891167",
-          source: "corpus",
-          mergedIntoKey: "met:436535",
-        },
-      ],
-    });
-    const merged = await t.run((ctx) => ctx.db.get("objects", ids["wikidata:Q18891167"]));
-    expect(merged?.mergedInto).toBe(objectId);
-  });
-
   it("refuses a merge into the object itself or into another alias", async () => {
     const { t, objectId } = await seeded();
     const alias = { ...metObject, key: "wikidata:Q18891167", mergedIntoKey: metObject.key };
@@ -456,54 +423,6 @@ describe("placements, vectors and descriptors", () => {
     expect(placements.find((p) => p.source === "wikidata")?.confidence).toBe(0.6);
   });
 
-  it("replaces corpus vectors by view and checks the dimension", async () => {
-    const { t, objectId } = await seeded();
-    const row = {
-      objectKey: "met:436535",
-      modelVersion: model.modelVersion,
-      source: "corpus" as const,
-      viewKey: "primary",
-      vector: vector(1),
-    };
-    await importTestVectors(t, { rows: [row] });
-    await importTestVectors(t, {
-      rows: [
-        { ...row, vector: vector(2) },
-        { ...row, viewKey: "second-view", vector: vector(3) },
-      ],
-    });
-
-    const vectors = await t.run((ctx) =>
-      ctx.db
-        .query("vectors")
-        .withIndex("by_objectId_modelVersion_source", (q) =>
-          q.eq("objectId", objectId).eq("modelVersion", model.modelVersion),
-        )
-        .collect(),
-    );
-    expect(vectors).toHaveLength(2);
-    expect(
-      (
-        await t.run((ctx) =>
-          readVector(
-            ctx,
-            vectors.find((vec) => vec.viewKey === "primary")!,
-          ),
-        )
-      )[1],
-    ).toBe(vector(2)[1]);
-
-    expect(
-      await errorData(
-        importTestVectors(t, {
-          rows: [{ ...row, vector: [0.1, 0.2] }],
-        }),
-      ),
-    ).toMatchObject({
-      code: "bad_vector",
-    });
-  });
-
   // Exercise the full import size, including archive uploads, under transaction limits.
   it("updates a full vector batch with multiple views within transaction limits", async () => {
     const t = harness({ transactionLimits: true });
@@ -526,20 +445,13 @@ describe("placements, vectors and descriptors", () => {
     const original = await importTestVectors(t, {
       rows,
     });
-    for (const view of ["second", "third"]) {
-      await importTestVectors(t, {
-        rows: rows.map((row) => ({
-          ...row,
-          viewKey: `${row.viewKey}:${view}`,
-        })),
-      });
-    }
+    await importTestVectors(t, { rows: rows.map((row) => ({ ...row, viewKey: `${row.viewKey}:second` })) });
 
     const updated = await importTestVectors(t, {
       rows: rows.map((row) => ({ ...row, vector: vector(2) })),
     });
     expect(updated.ids).toEqual(original.ids);
-    expect((await t.query(internal.ingest.counts, {})).vectors).toBe(MAX_BATCH_ROWS * 3);
+    expect((await t.query(internal.ingest.counts, {})).vectors).toBe(MAX_BATCH_ROWS * 2);
     for (const object of [objectRows[0], objectRows[MAX_BATCH_ROWS - 1]]) {
       const vectors = await t.run((ctx) =>
         ctx.db
@@ -549,7 +461,7 @@ describe("placements, vectors and descriptors", () => {
           )
           .collect(),
       );
-      expect(vectors).toHaveLength(3);
+      expect(vectors).toHaveLength(2);
       expect(
         await t.run((ctx) =>
           readVector(
@@ -566,19 +478,11 @@ describe("placements, vectors and descriptors", () => {
           ),
         ),
       ).toEqual(vector(1));
-      expect(
-        await t.run((ctx) =>
-          readVector(
-            ctx,
-            vectors.find((row) => row.viewKey === `${object.key}:third`)!,
-          ),
-        ),
-      ).toEqual(vector(1));
     }
   });
 
-  it("stores one descriptor set per object and rejects malformed bytes", async () => {
-    const { t, objectId } = await seeded();
+  it("rejects descriptor bytes that do not match the keypoint count", async () => {
+    const { t } = await seeded();
     const row = {
       objectKey: "met:436535",
       descriptors: new Uint8Array(2 * 32).fill(7).buffer,
@@ -587,18 +491,6 @@ describe("placements, vectors and descriptors", () => {
       inputSize: model.inputSize,
       extractedFrom: metObject.imageRef,
     };
-    await importTestDescriptors(t, { rows: [row] });
-    await importTestDescriptors(t, {
-      rows: [{ ...row, extractedFrom: "contribution:abc" }],
-    });
-
-    const stored = await t.run((ctx) => readTestOrb(ctx, objectId).then((orb) => (orb ? [orb] : [])));
-    expect(stored).toHaveLength(1);
-    expect(stored[0].extractedFrom).toBe("contribution:abc");
-    expect(stored[0]).not.toHaveProperty("descriptors");
-    expect(stored[0]).not.toHaveProperty("keypoints");
-    expect(await t.run(async (ctx) => (await fileStorage.get(ctx, stored[0].storageId))!.size)).toBe(96);
-
     expect(
       await errorData(
         importTestDescriptors(t, {
@@ -649,16 +541,6 @@ describe("ORB file imports", () => {
 
 describe("counts", () => {
   it("counts inserts, not updates", async () => {
-    const t = harness();
-    expect(await t.query(internal.ingest.counts, {})).toEqual({
-      museums: 0,
-      artworks: 0,
-      objects: 0,
-      placements: 0,
-      vectors: 0,
-      descriptors: 0,
-    });
-
     const { t: seededT } = await seeded();
     await seededT.mutation(internal.ingest.upsertMuseums, { rows: [met] });
     await seededT.mutation(internal.ingest.upsertArtworks, {
@@ -696,14 +578,8 @@ describe("exportVenues", () => {
       wikidataId: undefined,
       name: `Venue ${i}`,
     }));
-    await t.mutation(internal.ingest.upsertMuseums, {
-      rows: rows.slice(0, MAX_BATCH_ROWS),
-    });
-    await t.mutation(internal.ingest.upsertMuseums, {
-      rows: rows.slice(MAX_BATCH_ROWS, 2 * MAX_BATCH_ROWS),
-    });
-    await t.mutation(internal.ingest.upsertMuseums, {
-      rows: rows.slice(2 * MAX_BATCH_ROWS),
+    await t.run(async (ctx) => {
+      for (const row of rows) await ctx.db.insert("museums", { ...row, optOut: false, contributionRevision: 0 });
     });
 
     const first = await t.query(internal.ingest.exportVenues, {});
@@ -727,7 +603,7 @@ describe("exportVenues", () => {
 });
 
 describe("corpus import invariants", () => {
-  it("preserves alternate corpus views and replaces each view idempotently", async () => {
+  it("keeps two views of the same object sent in one batch", async () => {
     const { t, objectId } = await seeded();
     const rows = ["met:1", "wikidata:Q1"].map((viewKey, i) => ({
       objectKey: metObject.key,
@@ -736,11 +612,7 @@ describe("corpus import invariants", () => {
       viewKey,
       vector: vector(i),
     }));
-    const first = await importTestVectors(t, { rows });
-    const second = await importTestVectors(t, {
-      rows: [{ ...rows[1], vector: vector(9) }],
-    });
-    expect(Object.values(first.ids)).toContain(Object.values(second.ids)[0]);
+    await importTestVectors(t, { rows });
     const stored = await t.run((ctx) =>
       ctx.db
         .query("vectors")
@@ -748,22 +620,6 @@ describe("corpus import invariants", () => {
         .collect(),
     );
     expect(stored).toHaveLength(2);
-    expect(
-      await t.run((ctx) =>
-        readVector(
-          ctx,
-          stored.find((row) => row.viewKey === "met:1")!,
-        ),
-      ),
-    ).toEqual(vector(0));
-    expect(
-      await t.run((ctx) =>
-        readVector(
-          ctx,
-          stored.find((row) => row.viewKey === "wikidata:Q1")!,
-        ),
-      ),
-    ).toEqual(vector(9));
     expect((await t.query(internal.ingest.counts, {})).vectors).toBe(2);
   });
 

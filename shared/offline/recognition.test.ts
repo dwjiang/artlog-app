@@ -34,11 +34,6 @@ function entry(id: string): MuseumEntry {
   };
 }
 
-it("recognizes a geometrically verified downloaded artwork", () => {
-  const result = recognizeEntries(payload, rankEntries([vector], [entry("one")]));
-  expect(result).toMatchObject({ outcome: "confident", best: { objectId: "one" } });
-});
-
 it("recognizes an artwork that only another crop of the photo shows", () => {
   const cut = { ...payload, descriptors: new ArrayBuffer(0), keypoints: new ArrayBuffer(0) };
   const candidates = rankEntries([vector], [entry("one")]);

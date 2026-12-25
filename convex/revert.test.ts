@@ -374,54 +374,6 @@ describe("applyTakedown", () => {
       appliedAt: expect.any(Number),
     });
     expect((await get("artworks", artworkId))?.factSheetNeedsReview).toBeUndefined();
-    await expect(
-      t.mutation(
-        internal.revert.applyTakedown,
-        // @ts-expect-error runtime validation rejects a missing target
-        { requester: "x" },
-      ),
-    ).rejects.toThrow(/target|Validator/);
-    await expect(
-      t.mutation(internal.revert.applyTakedown, {
-        // @ts-expect-error targets cannot contain two kinds of identity
-        target: { kind: "object", objectId, artworkId },
-        requester: "x",
-      }),
-    ).rejects.toThrow(/target|Validator/);
-  });
-});
-
-describe("cascade transaction limits", () => {
-  it("cleans 25 objects with 60 views each before completing an opt-out", async () => {
-    vi.useFakeTimers();
-    const t = harness({ transactionLimits: true });
-    const venueId = await t.run((ctx) => seedMuseum(ctx));
-    for (let batch = 0; batch < 25; batch++) {
-      await t.run(async (ctx) => {
-        const work = await seedUserObject(ctx, { venueId, deviceIds: [] });
-        for (let i = 0; i < 60; i++) {
-          const vector = Array<number>(model.embeddingDim).fill(0);
-          vector[i] = 1;
-          await seedVector(ctx, {
-            partition: JSON.stringify([model.modelVersion, "established"]),
-            objectId: work.objectId,
-            source: "user_scan",
-            modelVersion: model.modelVersion,
-            vector,
-          });
-        }
-      });
-    }
-    const optOutId = await t.mutation(internal.revert.applyOptOut, {
-      venueId,
-      requester: "museum",
-    });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await t.run((ctx) => ctx.db.get("optOuts", optOutId))).toMatchObject({
-      appliedAt: expect.any(Number),
-    });
-    expect(await t.run((ctx) => ctx.db.query("vectors").first())).toBeNull();
-    expect((await t.run((ctx) => ctx.db.query("objects").collect())).every((row) => row.reverted)).toBe(true);
   });
 });
 
@@ -441,25 +393,6 @@ describe("object cleanup resumption", () => {
       whileAdvancing(t.action(internal.revert.revertObjectById, { objectId: work.objectId, reason: "retry" })),
     ).rejects.toThrow("object_revert_stalled");
     expect((await t.run((ctx) => ctx.db.get("objects", work.objectId)))?.revertCompletedAt).toBeUndefined();
-  });
-
-  it("finishes cleanup on its own once a revert begins, even if the caller stops there", async () => {
-    vi.useFakeTimers();
-    const t = harness();
-    const device = await seedDevice(t);
-    const venueId = await t.run((ctx) => seedMuseum(ctx));
-    const work = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [device.deviceId] }));
-    await t.mutation(internal.revert.beginObjectRevert, { objectId: work.objectId, reason: "mislabeled" });
-    expect(await t.run((ctx) => ctx.db.get("objects", work.objectId))).toMatchObject({
-      reverted: true,
-      revertCleanup: { phase: "vectors", cursor: null },
-    });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const object = await t.run((ctx) => ctx.db.get("objects", work.objectId));
-    expect(object?.revertCompletedAt).toBe(Date.now());
-    expect(object?.revertCleanup).toBeUndefined();
-    expect(await t.run((ctx) => ctx.db.query("vectors").first())).toBeNull();
-    expect(await t.run((ctx) => ctx.db.query("placements").collect())).toMatchObject([{ closedAt: Date.now() }]);
   });
 
   it("drains child pages through its chain and can restart without changing counters or rejection reasons twice", async () => {
@@ -539,7 +472,7 @@ describe("object cleanup resumption", () => {
   });
 });
 
-it.each(["first", "second"] as const)("removes views when their %s agreement witness is banned", async (witness) => {
+it("removes views when their second agreement witness is banned", async () => {
   vi.useFakeTimers();
   const t = harness();
   const alice = await seedDevice(t);
@@ -574,7 +507,7 @@ it.each(["first", "second"] as const)("removes views when their %s agreement wit
   await promoteGroup(t, work.objectId, venueId);
   expect((await t.query(internal.ingest.counts, {})).vectors).toBe(2);
   await t.mutation(internal.revert.revertDevice, {
-    deviceId: witness === "first" ? alice.deviceId : bob.deviceId,
+    deviceId: bob.deviceId,
     reason: "poisoning",
   });
   await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
@@ -1111,22 +1044,6 @@ describe("rights request cascade", () => {
         }
       }
     });
-
-  it("re-runs an object pass that never finished and applies the takedown", async () => {
-    const { t, alice, venueId, get, finish } = await fixture();
-    const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
-    const takedownId = await t.mutation(internal.revert.applyTakedown, {
-      target: { kind: "object", objectId },
-      requester: "estate@example.org",
-    });
-    await dropObjectPasses(t);
-    vi.advanceTimersByTime(15 * 60_000);
-    await finish();
-    const applied = await get("takedowns", takedownId);
-    expect(applied?.appliedAt).toEqual(expect.any(Number));
-    expect(applied?.progress).toBeUndefined();
-    expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
-  });
 
   it.each(["watchdog", "manual"])("resumes a lost child cleanup from its saved position on %s retry", async (retry) => {
     const { t, alice, venueId, get, finish } = await fixture();

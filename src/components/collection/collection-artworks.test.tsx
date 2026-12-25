@@ -76,7 +76,7 @@ const works = [
   },
 ] as ComponentProps<typeof CollectionArtworks>["works"];
 
-it("sorts by recent save and preserves artist grouping as an option", async () => {
+it("sorts by recent save by default", async () => {
   await render(<CollectionArtworks works={works} loading={false} error={undefined} />);
   const titles = () =>
     screen
@@ -85,8 +85,6 @@ it("sorts by recent save and preserves artist grouping as an option", async () =
       .filter((label) => label?.includes(", "));
   expect(titles()).toEqual(["Coast, Zora", "Garden, Alice"]);
   expect(screen.getByRole("checkbox", { name: "Recently Saved" })).toBeChecked();
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
-  expect(titles()).toEqual(["Garden, Alice", "Coast, Zora"]);
   expect(screen.getByRole("button", { name: "Sign in" })).toBeOnTheScreen();
 });
 

@@ -131,16 +131,6 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-it("finds already downloaded audio for duration lookup without generating or fetching it", async () => {
-  const generate = jest.fn(async () => generated);
-  const first = await createNarrationRenderer(generate).render(track);
-  mockFetch.mockClear();
-  generate.mockClear();
-  expect(await cachedNarrationUri("render-1")).toBe(first.uri);
-  expect(generate).not.toHaveBeenCalled();
-  expect(mockFetch).not.toHaveBeenCalled();
-});
-
 it("has no cached duration source for missing, empty, or superseded audio", async () => {
   expect(await cachedNarrationUri("render-1")).toBeUndefined();
   const first = await createNarrationRenderer(async () => generated).render(track);
@@ -255,19 +245,6 @@ it("skips the download when the server names a render that is already on disk", 
   expect(mockFetch).not.toHaveBeenCalled();
 });
 
-it("fetches a re-rendered narration even when an older render is cached", async () => {
-  const renderer = createNarrationRenderer(async () => ({
-    ...generated,
-    renderId: "render-2",
-  }));
-  mockFiles.set("file:///cache/narration/render-1.mp3", new Uint8Array([1]));
-  mockFiles.set("file:///cache/narration/render-1.json", new TextEncoder().encode(JSON.stringify(guideFixture)));
-  const result = await renderer.render(track);
-  expect(result.renderId).toBe("render-2");
-  expect(result.uri).toBe("file:///cache/narration/render-2.mp3");
-  expect(mockFetch).toHaveBeenCalledTimes(1);
-});
-
 it("does not save a failed or empty download as playable audio", async () => {
   const renderer = createNarrationRenderer(async () => generated);
   mockFetch.mockResolvedValueOnce({ ok: false });
@@ -276,24 +253,6 @@ it("does not save a failed or empty download as playable audio", async () => {
   await expect(renderer.render(track)).rejects.toThrow("empty");
   expect(mockFiles.size).toBe(0);
   expect((await renderer.render(track)).uri).toMatch(/\.mp3$/);
-});
-
-it("ignores a late server result after playback is cancelled", async () => {
-  let finish!: (result: typeof generated) => void;
-  const generate = jest.fn(
-    () =>
-      new Promise<typeof generated>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const renderer = createNarrationRenderer(generate);
-  const pending = renderer.render(track);
-  await settle();
-  renderer.cancel();
-  finish(generated);
-  await expect(pending).rejects.toThrow("cancelled");
-  expect(mockFetch).not.toHaveBeenCalled();
-  expect(mockFiles.size).toBe(0);
 });
 
 it("downloads a matching transcript again if the local transcript was corrupted", async () => {

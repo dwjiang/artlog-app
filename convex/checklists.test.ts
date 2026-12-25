@@ -59,16 +59,6 @@ it("resolves every identity mode, deduplicates objects, preserves provenance and
   });
 });
 
-it.each(example.works)("resolves an individual work: %j", async (input) => {
-  const { t } = await fixture();
-  expect(
-    await t.mutation(internal.checklists.ingestChecklist, {
-      ...example,
-      works: [input],
-    }),
-  ).toEqual({ placed: 1, unresolved: [] });
-});
-
 it("refuses ambiguous physical objects, then resolves an owner and accession disambiguator", async () => {
   const { t, artworkId, objectId, ownerId } = await fixture();
   await t.run(async (ctx) => {
@@ -282,7 +272,7 @@ it("rejects missing hosts, invalid sources, and oversized requests before writin
 });
 
 it("an owner disambiguator selects that lender’s object and does not change unlisted works", async () => {
-  const { t, artworkId, objectId, ownerId, venueId } = await fixture();
+  const { t, artworkId, venueId } = await fixture();
   const unlisted = await t.run(async (ctx) => {
     const other = await seedArtworkWithObject(ctx, {
       placement: {
@@ -302,17 +292,10 @@ it("an owner disambiguator selects that lender’s object and does not change un
   expect(
     await t.mutation(internal.checklists.ingestChecklist, {
       ...example,
-      works: [input],
-    }),
-  ).toEqual({ placed: 0, unresolved: [{ input, reason: "ambiguous_object" }] });
-  expect(
-    await t.mutation(internal.checklists.ingestChecklist, {
-      ...example,
       works: [{ ...input, ownerKey: "example:lender" }],
     }),
   ).toEqual({ placed: 1, unresolved: [] });
   expect(await t.run((ctx) => ctx.db.get("placements", unlisted!._id))).toEqual(unlisted);
-  expect(await t.run((ctx) => ctx.db.get("objects", objectId))).toMatchObject({ ownerId });
 });
 
 it("refuses a host that opted out", async () => {

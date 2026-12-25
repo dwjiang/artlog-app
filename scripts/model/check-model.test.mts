@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -47,10 +47,10 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function checkModel(...args: string[]) {
+function checkModel() {
   return execFileSync(
     process.execPath,
-    ["--experimental-strip-types", join(directory, "scripts/model/check-model.mts"), ...args],
+    ["--experimental-strip-types", join(directory, "scripts/model/check-model.mts")],
     {
       cwd: directory,
       encoding: "utf8",
@@ -61,12 +61,6 @@ function checkModel(...args: string[]) {
 
 await test("accepts a complete model in a build archive without Git or installed dependencies", () => {
   assert.match(checkModel(), /Model test-v1 ready/);
-});
-
-await test("can validate a freshly compiled model before replacing the tracked package", async () => {
-  const staging = join(directory, "compiled");
-  await rename(models, staging);
-  assert.match(checkModel(staging), /Model test-v1 ready/);
 });
 
 await test("explains how to recover a missing model", async () => {

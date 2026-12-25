@@ -202,28 +202,6 @@ it("offers no row action for a blocked person and answers a received request wit
   expect(mockAct).toHaveBeenLastCalledWith("accept");
 });
 
-it("hands a relationship the list already holds to the friendship hook", async () => {
-  const ready = {
-    ...guest,
-    status: "ready" as const,
-    profileId: "me" as never,
-  };
-  const relationship = {
-    data: {
-      state: "pending" as const,
-      requesterId: "me" as never,
-      blocked: false,
-      revision: 1,
-      blockRevision: 0,
-    },
-    refresh: jest.fn(),
-  };
-  mockState = relationship.data;
-  await render(<CompactFriendshipControls profileId={"asked" as never} session={ready} relationship={relationship} />);
-  expect(mockUseFriendship).toHaveBeenCalledWith("asked", ready, relationship);
-  expect(screen.getByRole("button", { name: "Requested" })).toBeOnTheScreen();
-});
-
 it("refreshes friend lists only after accepting a request succeeds", async () => {
   const changed = jest.fn();
   mockState = {

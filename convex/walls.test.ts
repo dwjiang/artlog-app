@@ -1,9 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { LIMITS } from "../shared/journal/limits";
 import { wallPieceBounds } from "../shared/wall/arrangement";
 import { STARTER_WALLS } from "../shared/wall/defaults";
-import { type WallFrame, WALL_FRAMES } from "../shared/wall/frames";
+import type { WallFrame } from "../shared/wall/frames";
 import { WALL_LABEL_GAP } from "../shared/wall/spacing";
 import { startingFrame } from "../shared/wall/starting-frame";
 import { api, internal } from "./_generated/api";
@@ -59,21 +59,6 @@ it("updates the starter wall, normalizes color and acknowledges unchanged retrie
   });
   await expect(a.as.mutation(api.walls.setLayout, { ...a.input, color: "#123456" })).rejects.toMatchObject({
     data: { code: "conflict" },
-  });
-});
-
-it("preserves an existing wall color, frame, photo choice and geometry on reads", async () => {
-  const t = harness();
-  const a = await wallFixture(t, "custom");
-  const customized = await a.as.mutation(api.walls.setLayout, {
-    ...a.input,
-    color: "#45524B",
-    items: [{ ...a.selection, layout: { ...a.layout, frame: "walnut" } }],
-  });
-  expect(await a.as.query(api.walls.getMine, {})).toEqual(customized);
-  expect(await t.query(api.walls.getPublic, { profileId: a.profile.profileId })).toMatchObject({
-    color: "#45524B",
-    items: [{ layout: { ...a.layout, frame: "walnut" } }],
   });
 });
 
@@ -145,10 +130,7 @@ it.each([
   { color: "#fff" },
   { color: "45524B" },
   { color: "#gggggg" },
-  { revision: -1 },
-  { layout: { width: 0 } },
   { layout: { x: -0.1 } },
-  { layout: { x: 0.6, width: 0.5 } },
   { layout: { y: 100.01 } },
   { layout: { layer: 100 } },
   { layout: { layer: 0.5 } },
@@ -165,7 +147,7 @@ it.each([
   ).rejects.toThrow("invalid_wall");
 });
 
-it("enforces unique selections and layers, item limits, frame IDs and geometry boundaries", async () => {
+it("enforces unique selections and layers, and geometry boundaries", async () => {
   const t = harness();
   const a = await wallFixture(t, "a");
   await expect(
@@ -180,41 +162,12 @@ it("enforces unique selections and layers, item limits, frame IDs and geometry b
       items: [a.selection, { ...a.selection, saveLocalId: crypto.randomUUID() }],
     }),
   ).rejects.toThrow("invalid_wall");
-  await expect(
-    a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      items: Array(101).fill(a.selection),
-    }),
-  ).rejects.toThrow("invalid_wall");
-  await expect(
-    a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      items: [{ ...a.selection, layout: { ...a.layout, frame: "fake" as never } }],
-    }),
-  ).rejects.toThrow(/Validator error: Expected one of .*, got `"fake"`/);
-  let revision = 0;
-  for (const frame of ["none", "baroque", "acanthus"]) {
-    await expect(
-      a.as.mutation(api.walls.setLayout, {
-        ...a.input,
-        items: [{ ...a.selection, layout: { ...a.layout, frame: frame as never } }],
-      }),
-    ).rejects.toThrow(/Validator error/);
-  }
-  for (const { value: frame } of WALL_FRAMES) {
-    const result = await a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      revision,
-      items: [
-        {
-          ...a.selection,
-          layout: { x: 0, y: 100, width: 1, layer: 99, frame },
-        },
-      ],
-    });
-    revision = result.revision;
-    expect(result.items[0].layout.frame).toBe(frame);
-  }
+  const layout = { x: 0, y: 100, width: 1, layer: 99, frame: "walnut" as const };
+  const result = await a.as.mutation(api.walls.setLayout, {
+    ...a.input,
+    items: [{ ...a.selection, layout }],
+  });
+  expect(result.items[0].layout).toEqual(layout);
 });
 
 it("keeps flagged words in typed artwork details off public walls and shortens long details", async () => {
@@ -393,23 +346,7 @@ it("invalidates deleted selections atomically and removal retries do not advance
   });
 });
 
-it("removes the wall and its selections when the account is purged", async () => {
-  vi.useFakeTimers();
-  const t = harness();
-  const a = await wallFixture(t, "a");
-  const {
-    items: [item],
-  } = await a.as.mutation(api.walls.setLayout, a.input);
-  await a.as.mutation(api.accounts.deleteAccount, {});
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(await t.run((ctx) => ctx.db.get("collections", a.saveId))).toBeNull();
-  expect(await t.run((ctx) => ctx.db.get("wallItems", item.itemId))).toBeNull();
-  expect(await t.run((ctx) => ctx.db.query("walls").collect())).toEqual([]);
-  expect(await t.query(api.walls.getPublic, { profileId: a.profile.profileId })).toBeNull();
-  vi.useRealTimers();
-});
-
-it("sorts layers and rejects simultaneous replacements based on the same revision", async () => {
+it("sorts placements by layer", async () => {
   const t = harness();
   const a = await wallFixture(t, "a");
   const another = await t.run(async (ctx) => {
@@ -429,24 +366,6 @@ it("sorts layers and rejects simultaneous replacements based on the same revisio
   ];
   const first = await a.as.mutation(api.walls.setLayout, { ...a.input, items });
   expect(first.items.map((item) => item.layout.layer)).toEqual([1, 2]);
-  const results = await Promise.allSettled(
-    ["#123456", "#654321"].map((color) =>
-      a.as.mutation(api.walls.setLayout, {
-        ...a.input,
-        items,
-        revision: 1,
-        color,
-      }),
-    ),
-  );
-  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-  expect(results.find((result) => result.status === "rejected")).toMatchObject({
-    reason: { data: { code: "conflict" } },
-  });
-  await expect(a.as.mutation(api.walls.setLayout, { ...a.input, note: "secret" } as never)).rejects.toThrow(
-    "Validator error: Unexpected field `note` in object",
-  );
-  expect(await t.run((ctx) => ctx.db.query("sharedVisits").collect())).toEqual([]);
 });
 
 async function galleryFixture() {

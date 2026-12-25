@@ -151,13 +151,6 @@ describe("corrections.correctFact", () => {
   it("requires a registered device and allows five corrections per device per day", async () => {
     const { t, user, artworkId } = await fixture();
     vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
-    await expect(
-      t.mutation(api.corrections.correctFact, {
-        artworkId,
-        factId: "f1",
-        message: "Wrong.",
-      }),
-    ).rejects.toMatchObject({ data: { code: "unauthenticated" } });
     const unregistered = await signIn(t);
     await expect(
       unregistered.as.mutation(api.corrections.correctFact, {

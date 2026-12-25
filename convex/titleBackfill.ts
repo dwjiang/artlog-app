@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { compareText } from "../shared/compare-text";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalQuery } from "./_generated/server";
@@ -47,11 +48,6 @@ type Name = { text: string; language: string };
 function languageRank(language: string): [number, string] {
   const index = LANGUAGE_ORDER.indexOf(language.startsWith("en-") ? "en-" : language);
   return [index === -1 ? LANGUAGE_ORDER.length : index, language];
-}
-
-function compareText(a: string, b: string): number {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
 }
 
 function best(id: string, names: Name[]): string | undefined {

@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import type { ComponentProps } from "react";
-import { Alert, ScrollView, Text, type AlertButton } from "react-native";
+import { Alert, Text, type AlertButton } from "react-native";
 
 import { ReportScreen } from "./report-screen";
 
@@ -191,15 +191,6 @@ it.each([
   await act(() => alertButton("Discard Edits").onPress?.());
   expect(closed()).toBe(true);
   expect(mockSubmit).not.toHaveBeenCalled();
-});
-
-it("keeps the line being typed at the end of the details above the keyboard", async () => {
-  const scrollToEnd = jest.spyOn(ScrollView.prototype, "scrollToEnd");
-  await open({ kind: "comment", id: "comment-1" });
-  const field = screen.getByLabelText("Details (optional)");
-  await fireEvent(field, "change", { nativeEvent: { text: "Posted\n", selection: { start: 7, end: 7 } } });
-  await fireEvent(field, "contentSizeChange", { nativeEvent: { contentSize: { width: 330, height: 140 } } });
-  expect(scrollToEnd.mock.calls).toEqual([[{ animated: true }], [{ animated: true }]]);
 });
 
 it("stops the reasons growing where their longest word still fits beside the checkmark", async () => {

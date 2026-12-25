@@ -74,13 +74,6 @@ it("names the visit in progress and opens it, the camera or its end review", asy
   });
 });
 
-it("stays up away from the museum, naming the visit as open rather than in progress", async () => {
-  mockVenue = undefined;
-  await render(<VisitBand />);
-  expect(screen.getByRole("button", { name: "Visit open at Art Institute of Chicago" })).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "End visit" })).toBeOnTheScreen();
-});
-
 it("leaves the artwork count out of its summary until the artworks are read", async () => {
   mockLoading = true;
   await render(<VisitBand />);

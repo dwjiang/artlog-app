@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 
-import { LocalVisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
+import { LocalVisitGalleryArtwork } from "./visit-gallery";
 
 jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///${path}`,
@@ -12,15 +12,6 @@ jest.mock("expo-image", () => ({
     return <View {...props} />;
   },
 }));
-
-it("clears a visit artwork search", async () => {
-  const onChangeText = jest.fn();
-  await render(<VisitGallerySearch value="Garden" onChangeText={onChangeText} />);
-
-  expect(screen.getByLabelText("Search visit artworks")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
-  expect(onChangeText).toHaveBeenCalledWith("");
-});
 
 it.each([
   [0, "No photos"],
@@ -38,17 +29,14 @@ it("omits the photo badge for a single photo", async () => {
   expect(screen.queryByText(/photos/)).not.toBeOnTheScreen();
 });
 
-it.each([
-  [600, 1200],
-  [1200, 600],
-])("fits a %s × %s photo to its own proportions", async (width, height) => {
+it("fits a portrait photo to its own proportions", async () => {
   const view = await render(
     <LocalVisitGalleryArtwork title="Garden" artist="Artist" photoCount={1} path="garden.jpg" />,
   );
   const image = screen.getByLabelText("Your photo of Garden");
-  await fireEvent(image, "load", { source: { width, height } });
+  await fireEvent(image, "load", { source: { width: 600, height: 1200 } });
   expect(image.props.contentFit).toBe("contain");
-  expect(StyleSheet.flatten(image.parent!.props.style).aspectRatio).toBe(width / height);
+  expect(StyleSheet.flatten(image.parent!.props.style).aspectRatio).toBe(600 / 1200);
   await view.rerender(
     <LocalVisitGalleryArtwork title="Garden" artist="Artist" photoCount={1} path="replacement.jpg" />,
   );

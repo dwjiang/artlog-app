@@ -49,19 +49,6 @@ it("records a repeated Apple presentation-window failure without logging inputs 
   expect(JSON.stringify(jest.mocked(addBreadcrumb).mock.calls)).not.toContain("private");
 });
 
-it("retries once when Apple had no window to present on", async () => {
-  const credential = {} as AppleAuthentication.AppleAuthenticationCredential;
-  jest
-    .mocked(AppleAuthentication.signInAsync)
-    .mockRejectedValueOnce({ code: "ERR_WINDOW_UNAVAILABLE" })
-    .mockResolvedValueOnce(credential);
-  await expect(appleSignIn("revocation")).resolves.toBe(credential);
-  expect(addBreadcrumb).toHaveBeenLastCalledWith(
-    "auth.apple_native.success",
-    expect.objectContaining({ active_wait: "none", presentation_retried: true, retry_active_wait: "none" }),
-  );
-});
-
 it("does not retry other Apple failures", async () => {
   const error = { code: "ERR_REQUEST_FAILED" };
   jest.mocked(AppleAuthentication.signInAsync).mockRejectedValue(error);

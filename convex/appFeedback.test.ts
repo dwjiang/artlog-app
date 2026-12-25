@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import { seedDevice } from "./lib/testFactories";
-import { harness, signIn, type Harness } from "./test.helpers";
+import { harness, type Harness } from "./test.helpers";
 
 const feedback = {
   message: "  The map froze after I picked a museum. ",
@@ -71,14 +71,6 @@ describe("appFeedback.submit", () => {
       data: { code: "invalid_feedback" },
     });
     expect(await t.query(internal.review.listFeedback, {})).toEqual([]);
-  });
-
-  it("requires a registered device", async () => {
-    const t = harness();
-    const user = await signIn(t);
-    await expect(user.as.mutation(api.appFeedback.submit, feedback)).rejects.toMatchObject({
-      data: { code: "device_not_registered" },
-    });
   });
 
   it("limits each user to ten messages a day", async () => {

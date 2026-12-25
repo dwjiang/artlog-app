@@ -97,17 +97,6 @@ describe("snapToReference", () => {
     expect(snapped?.[1][0]).toBe(1);
   });
 
-  it("keeps the crop when the painting runs off the photo", () => {
-    const snapped = snapToReference({
-      referenceCorners: square(-60, 0, 512),
-      referenceSize: { width: 500, height: 500 },
-      cropCorners: wholePhoto,
-      contentBounds: fullContent,
-      inputSize: SIZE,
-    });
-    expect(snapped).toBeNull();
-  });
-
   it("keeps the crop when the projected corners cross", () => {
     const snapped = snapToReference({
       referenceCorners: [

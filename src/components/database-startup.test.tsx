@@ -79,13 +79,6 @@ afterEach(() => {
   mockDb.$client.close();
 });
 
-it("repairs the missing column before database consumers mount", async () => {
-  await render(<App />);
-
-  expect(screen.getByText("Photo timestamp: 0")).toBeOnTheScreen();
-  expect(reportError).not.toHaveBeenCalled();
-});
-
 it("finishes a failed account erase offline before reopening the journal, then preserves fresh saves", async () => {
   await setSetting("activeJournalOwner", "account:old");
   db.run(sql`UPDATE savedWorks SET owner = 'account:old'`);

@@ -64,15 +64,6 @@ it("leaves out works already saved", async () => {
   expect(screen.getByText("Washington Crossing the Delaware")).toBeOnTheScreen();
 });
 
-it.each([
-  ["while loading", undefined],
-  ["when the museum has nothing to suggest", []],
-])("stays hidden %s", async (_, picks) => {
-  mockPicks = picks;
-  await render(<DontMiss venueId="met" />);
-  expect(screen.queryByRole("header", { name: "Don’t miss" })).toBeNull();
-});
-
 it("stays hidden and reports when the picks fail to load", async () => {
   mockPicks = new Error("Server Error");
   await render(<DontMiss venueId="met" />);

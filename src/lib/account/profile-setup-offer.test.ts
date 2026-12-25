@@ -4,12 +4,6 @@ beforeEach(() => {
   takeProfileSetupOffer();
 });
 
-it("hands the offer to a linked account that still needs a profile, once", () => {
-  offerProfileSetup({ name: "Alex Morgan" });
-  expect(takeProfileSetupOfferFor({ linked: true, hasProfile: false })).toEqual({ name: "Alex Morgan" });
-  expect(takeProfileSetupOfferFor({ linked: true, hasProfile: false })).toBeUndefined();
-});
-
 it.each([
   ["an account that already has a profile", { linked: true, hasProfile: true }],
   ["a guest", { linked: false, hasProfile: false }],

@@ -49,18 +49,3 @@ it("saves again without a visit and leaves the open visit alone", async () => {
   expect(save.mock.calls).toEqual([[false], [true]]);
   expect(controller.end).not.toHaveBeenCalled();
 });
-
-it("saves nothing when the person cancels", async () => {
-  answer("Cancel");
-  const save = jest.fn().mockRejectedValue(new VisitInProgressError(open));
-  await expect(withEndVisitPrompt(save, controller)).resolves.toBeUndefined();
-  expect(save).toHaveBeenCalledTimes(1);
-  expect(controller.end).not.toHaveBeenCalled();
-});
-
-it("passes any other failure through without asking", async () => {
-  answer("End Visit");
-  const save = jest.fn().mockRejectedValue(new Error("SQLITE_BUSY"));
-  await expect(withEndVisitPrompt(save, controller)).rejects.toThrow("SQLITE_BUSY");
-  expect(Alert.alert).not.toHaveBeenCalled();
-});

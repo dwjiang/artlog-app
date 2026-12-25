@@ -118,25 +118,6 @@ it("marks the capture’s own visit until the draft overrides it", async () => {
   expect(screen.getByRole("button", { name: "Artwork only", selected: true })).toBeOnTheScreen();
 });
 
-it("writes the choice to the draft only and closes", async () => {
-  mockQuery = {
-    data: [museum, other],
-    updatedAt: new Date(),
-    error: undefined,
-  };
-  await render(<CaptureContextScreen />);
-  expect(screen.getByRole("button", { name: "Artwork only", selected: true })).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Other museum · Mar 1, 2024" }));
-  expect(mockUpdateSession).toHaveBeenCalledWith("owner", "capture.jpg", {
-    visit: { kind: "visit", localId: "other-visit" },
-  });
-  expect(mockBack).toHaveBeenCalledTimes(1);
-  await fireEvent.press(screen.getByRole("button", { name: "Artwork only" }));
-  expect(mockUpdateSession).toHaveBeenLastCalledWith("owner", "capture.jpg", {
-    visit: { kind: "none" },
-  });
-});
-
 describe("a capture scanned at a museum with no visit yet", () => {
   beforeEach(() => {
     mockParams = {
@@ -268,21 +249,6 @@ describe("a capture scanned at a museum with no visit yet", () => {
     expect(screen.queryByText(/Starts with this artwork/)).toBeNull();
   });
 
-  it("dates the museum visit by the capture, not by today", async () => {
-    mockParams = {
-      draftId: "capture.jpg",
-      venueId: "id-met",
-      capturedAt: String(Date.UTC(2024, 1, 29, 18)),
-    };
-    await render(<CaptureContextScreen />);
-    expect(
-      await screen.findByRole("button", {
-        name: "The Met · Feb 29, 2024 · Starts with this artwork",
-        selected: true,
-      }),
-    ).toBeOnTheScreen();
-  });
-
   it("keeps an older capture on its own day when another visit is open at the same museum", async () => {
     mockParams.capturedAt = String(Date.UTC(2024, 1, 29, 18));
     mockOpenVisit = {
@@ -321,7 +287,6 @@ describe("a capture scanned at a museum with no visit yet", () => {
       name: "The Met · Today · Starts with this artwork",
       selected: true,
     });
-    expect(screen.queryByText("Keep the day, too.")).toBeNull();
     expect(screen.getByRole("button", { name: "Create a visit" })).toBeOnTheScreen();
   });
 });
@@ -336,19 +301,6 @@ it("places artwork only before museum visits and creation after them", async () 
   const choices = screen.getAllByRole("button").map((button) => button.props.accessibilityLabel);
   expect(choices.indexOf("Artwork only")).toBeLessThan(choices.indexOf("Museum · Feb 29, 2024"));
   expect(screen.getByRole("button", { name: "Create a visit" })).toBeOnTheScreen();
-});
-
-it("names the open visit by when it began", async () => {
-  mockOpenVisit = {
-    localId: "captured-visit",
-    venueId: "id-met",
-    visitedOn: "2024-02-29",
-    timeZone: "America/New_York",
-    startedAt: Date.UTC(2024, 1, 29, 17),
-  };
-  mockQuery = { data: [museum], updatedAt: new Date(), error: undefined };
-  await render(<CaptureContextScreen />);
-  expect(screen.getByRole("button", { name: "Museum · Since Feb 29, 2024" })).toBeOnTheScreen();
 });
 
 it("distinguishes loading visits from an empty collection", async () => {

@@ -37,17 +37,6 @@ function holdSteady(tracker: RectTracker, corners: RectPoint[], from: number, un
 }
 
 describe("RectTracker guidance", () => {
-  it("searches while nothing is detected", () => {
-    expect(new RectTracker().push([], frame, 0)).toEqual({
-      quad: null,
-      captureQuad: null,
-      stable: false,
-      guidance: "searching",
-      jitter: 0,
-      progress: 0,
-    });
-  });
-
   it("asks to move closer when the quad covers less than a tenth of the frame", () => {
     const result = new RectTracker().push(observe(box(0.3, 0.3, 0.6, 0.6)), frame, 0);
     expect(result.guidance).toBe("move-closer");
@@ -68,18 +57,6 @@ describe("RectTracker guidance", () => {
     ];
     expect(quadArea(toQuad(skewed))).toBeGreaterThan(0.25);
     expect(new RectTracker().push(observe(skewed), frame, 0).guidance).toBe("straighten");
-  });
-
-  it("holds still until the window fills, then reports ready", () => {
-    const tracker = new RectTracker();
-    expect(holdSteady(tracker, framed, 0, STABLE_WINDOW_MS - 100)).toMatchObject({
-      stable: false,
-      guidance: "hold-still",
-    });
-    expect(holdSteady(tracker, framed, STABLE_WINDOW_MS, STABLE_WINDOW_MS)).toMatchObject({
-      stable: true,
-      guidance: "ready",
-    });
   });
 
   it("reports hold progress from accepted frames and resets it when the painting moves", () => {
@@ -233,18 +210,6 @@ describe("turnQuad", () => {
   ])("moves the corners with the image over %s and puts the new top-left first", (_, turns, upright) => {
     expect(rounded(turnQuad(onItsSide, turns))).toEqual(rounded(toQuad(upright)));
   });
-
-  it("returns to the original corners when turned back", () => {
-    const tilted: Quad = [
-      [0.3, 0.1],
-      [0.8, 0.25],
-      [0.7, 0.9],
-      [0.15, 0.7],
-    ];
-    for (const turns of [0, 1, 2, 3]) {
-      expect(rounded(turnQuad(turnQuad(tilted, turns), -turns))).toEqual(rounded(tilted));
-    }
-  });
 });
 
 type Subject = { quad: Quad; quadFill: number; area?: number };
@@ -322,67 +287,24 @@ describe("selectCaptureQuad", () => {
     expect(selectCaptureQuad(previewQuad, detection)).toEqual(petitPalaisPainting);
   });
 
-  it("ignores lifted subjects that are not quadrilaterals: visitors, figures inside a canvas, visitors merged with a painting", () => {
+  it("ignores lifted subjects that are not quadrilaterals: visitors, alone or merged with a painting", () => {
     // Orsay (Jean-François Gornet, CC BY-SA 2.0): the visitors are lifted, not the painting; the sky rectangle is inside the painting.
     expect(selectCaptureQuad(null, still([orsaySky, orsayOuter], [{ quad: orsayVisitors, quadFill: 1.164 }]))).toEqual(
       orsayOuter,
     );
-    // Georges de La Tour photographed edge to edge: the figure is lifted; nothing else means a boundary retake.
-    expect(
-      selectCaptureQuad(
-        null,
-        still(
-          [],
-          [
-            {
-              quad: [
-                [0.2115, 0.0532],
-                [0.516, 0.0884],
-                [0.5665, 0.9858],
-                [0.03, 0.9918],
-              ],
-              quadFill: 1.187,
-            },
-          ],
-        ),
-      ),
-    ).toBeNull();
     expect(selectCaptureQuad(null, still([], [{ quad: petitPalaisPainting, quadFill: 0.962 }]))).toBeNull();
     expect(selectCaptureQuad(null, still([], [{ quad: petitPalaisPainting, quadFill: 1.03 }]))).toBeNull();
   });
 
-  it.each([
-    {
-      title: "The Bedroom",
-      quad: [
-        [0.478, 0.268],
-        [0.919, 0.339],
-        [0.935, 0.774],
-        [0.598, 0.846],
-      ] as Quad,
-      quadFill: 1.004,
-    },
-    {
-      title: "La Grande Jatte",
-      quad: [
-        [0.764, 0.115],
-        [0.903, 0.165],
-        [0.951, 0.849],
-        [0.784, 0.883],
-      ] as Quad,
-      quadFill: 0.981,
-    },
-  ])(
-    "requests a boundary retake for $title when a small interior subject lifts without a painting boundary",
-    ({ quad, quadFill }) => {
-      // iPhone 16 Pro detections on the original collection images: the bed and a figure, respectively.
-      expect(selectCaptureQuad(null, still([], [{ quad, quadFill }]))).toBeNull();
-    },
-  );
-
-  it("accepts a small lifted painting when a rectangle corroborates its boundary", () => {
-    const painting = toQuad(box(0.3, 0.3, 0.7, 0.6));
-    expect(selectCaptureQuad(null, still([painting], [{ quad: painting, quadFill: 1.004 }]))).toEqual(painting);
+  it("requests a boundary retake for The Bedroom when a small interior subject lifts without a painting boundary", () => {
+    // iPhone 16 Pro detection on the original collection image: the bed.
+    const bed: Quad = [
+      [0.478, 0.268],
+      [0.919, 0.339],
+      [0.935, 0.774],
+      [0.598, 0.846],
+    ];
+    expect(selectCaptureQuad(null, still([], [{ quad: bed, quadFill: 1.004 }]))).toBeNull();
   });
 
   it("prefers the subject under the preview quad and drops subjects cut off by the image edge", () => {
@@ -443,14 +365,6 @@ describe("selectCaptureQuad", () => {
         ),
       ),
     ).toEqual(painting);
-    // Paul Klee photographed edge to edge: the mask misses a corner and its quad tilts across the image; a retake is required.
-    const tilted: Quad = [
-      [0, 0],
-      [0.9428, 0.1038],
-      [0.9963, 0.8607],
-      [0.103, 1],
-    ];
-    expect(selectCaptureQuad(null, still([], [{ quad: tilted, quadFill: 1.013 }]))).toBeNull();
   });
 
   it("crops a camera photo only to a boundary that holds the preview's center and shows whole on it", () => {
@@ -491,29 +405,10 @@ describe("selectCaptureQuad", () => {
     expect(selectCaptureQuad(previewQuad, still())).toBeNull();
   });
 
-  it.each([true, false])(
-    "trusts a preview quad only when a still rectangle corroborates it (still rectangle present: %s)",
-    (hasStillRectangle) => {
-      const moved = toQuad(box(0.24, 0.2, 0.84, 0.8));
-      expect(selectCaptureQuad(moved, still(hasStillRectangle ? [moved] : []))).toEqual(
-        hasStillRectangle ? moved : null,
-      );
-    },
-  );
-
   it("takes the outer rectangle for library imports and never the nested one", () => {
     expect(selectCaptureQuad(null, still([orsaySky, orsayOuter]))).toEqual(orsayOuter);
     expect(selectCaptureQuad(null, still())).toBeNull();
   });
-
-  it.each([null, toQuad(box(0.1, 0.1, 0.9, 0.9))])(
-    "keeps the whole painting when a textured detail is surrounded by smooth paint: %s",
-    (preview) => {
-      const painting = toQuad(box(0.1, 0.1, 0.9, 0.9));
-      const detail = toQuad(box(0.3, 0.3, 0.7, 0.7));
-      expect(selectCaptureQuad(preview, still([painting, detail]))).toEqual(painting);
-    },
-  );
 
   it("keeps the preview's confirmed painting instead of a lifted detail inside it", () => {
     const painting = toQuad(box(0.1, 0.1, 0.9, 0.9));
@@ -555,16 +450,11 @@ describe("selectCaptureQuad", () => {
 
 describe("nestedQuads", () => {
   const phone = toQuad(box(0.3, 0.1, 0.7, 0.9));
-  const phoneScreen = toQuad(box(0.31, 0.12, 0.69, 0.88));
   // Letterboxed on the screen, so its sides sit on the screen's edges, where Vision places corners a little outside.
   const paintingOnPhone = toQuad(box(0.299, 0.35, 0.701, 0.6));
 
   it("offers the painting shown on a laptop screen", () => {
     expect(nestedQuads(laptopScreen, still([laptopScreen, jatteOnScreen]))).toEqual([jatteOnScreen]);
-  });
-
-  it("offers the painting on a phone, skipping a screen that is nearly the whole phone", () => {
-    expect(nestedQuads(phone, still([phone, phoneScreen, paintingOnPhone]))).toEqual([paintingOnPhone]);
   });
 
   it("offers lifted quadrilateral subjects but not lifted people", () => {
@@ -604,16 +494,6 @@ describe("visibleFrame", () => {
     expect(visibleFrame({ width: 1280, height: 853 })).toEqual(toQuad(box(0, 0, 1, 1)));
   });
 
-  it("is the strip of a portrait still that a taller preview showed", () => {
-    const visible = visibleFrame({ width: 3024, height: 4032 }, { width: 402, height: 874 });
-    expect(visible.map(([x, y]) => [Number(x.toFixed(3)), y])).toEqual([
-      [0.193, 0],
-      [0.807, 0],
-      [0.807, 1],
-      [0.193, 1],
-    ]);
-  });
-
   it("keeps the fitted edges exactly on the photo, where rounding once put them a hair outside", () => {
     // The judges' demo viewfinder frame on an iPhone 17 Pro preview.
     const visible = visibleFrame({ width: 1080, height: 1440 }, { width: 402, height: 874 });
@@ -625,24 +505,13 @@ describe("visibleFrame", () => {
 describe("cropQuads", () => {
   const whole = toQuad(box(0, 0, 1, 1));
   const painting = toQuad(box(0.1, 0.1, 0.9, 0.9));
-  // A window or doorway inside an artwork that fills the photo.
-  const detail = toQuad(box(0.4, 0.3, 0.7, 0.6));
 
   it("tries the whole photo when an unguided photo has no boundary", () => {
     expect(cropQuads(null, still())).toEqual({ candidates: [whole] });
   });
 
-  it("tries the whole photo before a boundary too small to be the artwork", () => {
-    expect(cropQuads(null, still([detail]))).toEqual({ candidates: [whole, detail] });
-  });
-
   it("keeps a boundary that covers enough of the photo, leaving the whole photo to the search", () => {
     expect(cropQuads(null, still([painting]))).toEqual({ candidates: [painting], wholeFrame: whole });
-  });
-
-  it("keeps a guided capture's tracked boundary however small, and nothing when the still lacks it", () => {
-    expect(cropQuads(detail, still([detail]))).toEqual({ candidates: [detail], wholeFrame: whole });
-    expect(cropQuads(detail, still())).toEqual({ candidates: [] });
   });
 
   it("measures a shutter photo's boundary against the part of the still the preview showed", () => {

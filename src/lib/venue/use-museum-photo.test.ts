@@ -2,19 +2,23 @@ import { act, renderHook } from "@testing-library/react-native";
 import type { RequestForQueries } from "convex/react";
 import { AppState, type AppStateStatus } from "react-native";
 
-import { useCurrentMuseumPhoto } from "./use-museum-photo";
+import { forgetMuseumPhotos, useCurrentMuseumPhoto, useMuseumPhoto } from "./use-museum-photo";
 import type { VenueView } from "./use-venue";
 
 const mockRequest = jest.fn();
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
-let mockResults: Record<string, { photo: unknown; checked: boolean }>;
+let mockResults: Record<string, { photo: unknown; checked: boolean } | Error>;
+// The museums each `useQueries` call subscribed to, newest last.
+let mockAsked: string[][];
 let mockVisit: VenueView["visit"];
 let mockReady: VenueView["ready"];
 jest.mock("convex/react", () => ({
-  useQueries: (queries: RequestForQueries) =>
-    Object.fromEntries(
+  useQueries: (queries: RequestForQueries) => {
+    mockAsked.push(Object.values(queries).map(({ args }) => (args as { venueId: string }).venueId));
+    return Object.fromEntries(
       Object.entries(queries).map(([key, { args }]) => [key, mockResults[(args as { venueId: string }).venueId]]),
-    ),
+    );
+  },
   useMutation: () => mockRequest,
 }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
@@ -25,6 +29,7 @@ const aic = { kind: "seeded", venueId: "id-aic" as never, name: "Art Institute o
 const photo = { imageUrl: "https://commons.wikimedia.org/wiki/Special:FilePath/AIC.jpg?width=1280", pageUrl: "p" };
 
 beforeEach(() => {
+  forgetMuseumPhotos();
   appStateListeners.clear();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
     appStateListeners.add(listener);
@@ -32,6 +37,7 @@ beforeEach(() => {
   });
   mockRequest.mockReset().mockResolvedValue(null);
   mockResults = {};
+  mockAsked = [];
   mockVisit = undefined;
   mockReady = { kind: "here", venue: aic };
 });
@@ -42,13 +48,6 @@ async function appStateChanged(state: AppStateStatus) {
     for (const listener of appStateListeners) listener(state);
   });
 }
-
-it("shows the photo of the museum the phone is at, asking nothing once it has been looked up", async () => {
-  mockResults["id-aic"] = { photo, checked: true };
-  const view = await renderHook(() => useCurrentMuseumPhoto());
-  expect(view.result.current).toEqual(photo);
-  expect(mockRequest).not.toHaveBeenCalled();
-});
 
 it("asks once for a lookup of a museum nobody has seen yet", async () => {
   mockResults["id-aic"] = { photo: null, checked: false };
@@ -113,4 +112,61 @@ it("follows the open visit's museum, even away from it, and has none while sever
   mockVisit = undefined;
   mockReady = { kind: "choose" };
   expect((await renderHook(() => useCurrentMuseumPhoto())).result.current).toBeUndefined();
+});
+
+it.each([photo, null])(
+  "asks nothing more once a lookup has finished with %p, even when shown again",
+  async (result) => {
+    const shown = { photo: result ?? undefined, settled: true };
+    mockResults["id-aic"] = { photo: result, checked: true };
+    const first = await renderHook(() => useMuseumPhoto("id-aic"));
+    expect(first.result.current).toEqual(shown);
+    expect(mockAsked.at(-1)).toEqual([]);
+    await first.unmount();
+
+    mockResults = {};
+    mockAsked = [];
+    const again = await renderHook(() => useMuseumPhoto("id-aic"));
+    expect(again.result.current).toEqual(shown);
+    expect(mockAsked.flat()).toEqual([]);
+  },
+);
+
+it.each([{ photo: null, checked: false }, new Error("offline")])("keeps asking after %p", async (unfinished) => {
+  mockResults["id-aic"] = unfinished;
+  const view = await renderHook(() => useMuseumPhoto("id-aic"));
+  expect(view.result.current).toEqual({ settled: true });
+  expect(mockAsked.at(-1)).toEqual(["id-aic"]);
+
+  mockResults["id-aic"] = { photo, checked: true };
+  await view.rerender({});
+  expect(view.result.current).toEqual({ photo, settled: true });
+});
+
+it("shares a finished lookup with everything already showing the museum", async () => {
+  const tile = await renderHook(() => useMuseumPhoto("id-aic"));
+  const page = await renderHook(() => useMuseumPhoto("id-aic"));
+  expect(page.result.current).toEqual({ settled: false });
+
+  mockResults["id-aic"] = { photo, checked: true };
+  await tile.rerender({});
+  expect(page.result.current).toEqual({ photo, settled: true });
+  expect(mockAsked.slice(-2)).toEqual([[], []]);
+});
+
+it("never shows one museum's photo for another", async () => {
+  mockResults["id-aic"] = { photo, checked: true };
+  const view = await renderHook(({ venueId }: { venueId: string }) => useMuseumPhoto(venueId), {
+    initialProps: { venueId: "id-aic" },
+  });
+  await view.rerender({ venueId: "id-met" });
+  expect(view.result.current).toEqual({ settled: false });
+
+  const metPhoto = { ...photo, pageUrl: "met", author: "Jane Doe", license: "CC BY-SA 4.0" };
+  mockResults["id-met"] = { photo: metPhoto, checked: true };
+  await view.rerender({ venueId: "id-met" });
+  expect(view.result.current.photo).toEqual(metPhoto);
+
+  await view.rerender({ venueId: "id-aic" });
+  expect(view.result.current.photo).toEqual(photo);
 });

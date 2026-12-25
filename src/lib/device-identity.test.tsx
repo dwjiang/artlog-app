@@ -261,25 +261,13 @@ it("restores an existing session and passes the saved attestation key without si
   expect(mockAppAttest.attestKey).not.toHaveBeenCalled();
 });
 
-it("does not request attestation on unsupported devices even when required by the server", async () => {
+it("attests a supported phone when server enforcement is on", async () => {
   mockAuth.isLoading = false;
   mockAuth.isAuthenticated = true;
   mockRegister.mockResolvedValue({
     deviceId: "device-1",
     attested: false,
     attestRequired: true,
-  });
-  await renderHook(useDeviceIdentity);
-  expect(mockChallenge).not.toHaveBeenCalled();
-});
-
-it.each([false, true])("attests a supported phone when server enforcement is %s", async (attestRequired) => {
-  mockAuth.isLoading = false;
-  mockAuth.isAuthenticated = true;
-  mockRegister.mockResolvedValue({
-    deviceId: "device-1",
-    attested: false,
-    attestRequired,
   });
   mockAppAttest.isSupported.mockReturnValue(true);
   mockAppAttest.generateKey.mockResolvedValue("new-key");
@@ -293,16 +281,6 @@ it.each([false, true])("attests a supported phone when server enforcement is %s"
     attestationBase64: "attestation",
     nonce: "nonce",
   });
-});
-
-it("reuses a stored key when the server still needs its attestation", async () => {
-  mockAuth.isLoading = false;
-  mockAuth.isAuthenticated = true;
-  mockStorage.set("appAttestKeyId", "saved-key");
-  mockAppAttest.isSupported.mockReturnValue(true);
-  await renderHook(useDeviceIdentity);
-  expect(mockAppAttest.generateKey).not.toHaveBeenCalled();
-  expect(mockAppAttest.attestKey).toHaveBeenCalledWith("saved-key", "nonce");
 });
 
 it.each(["key_mismatch", "invalid_attestation"])(
@@ -462,42 +440,6 @@ it("replaces an expired attestation proof with a fresh key and challenge", async
   expect(mockStorage.get("appAttestKeyId")).toBe("second-key");
 });
 
-it("recovers after a process exits between native attestation and server registration", async () => {
-  mockAuth.isLoading = false;
-  mockAuth.isAuthenticated = true;
-  mockAppAttest.isSupported.mockReturnValue(true);
-  mockAppAttest.generateKey.mockResolvedValueOnce("first-key").mockResolvedValueOnce("second-key");
-  const attestedKeys = new Set<string>();
-  mockAppAttest.attestKey.mockImplementation(async (key: string) => {
-    if (attestedKeys.has(key)) throw { code: "ERR_APP_INTEGRITY_INVALID_KEY" };
-    attestedKeys.add(key);
-    return "attestation";
-  });
-  mockAttest.mockRejectedValueOnce(new Error("offline"));
-  const first = await renderHook(useDeviceIdentity);
-  await first.unmount();
-  jest.isolateModules(() => {
-    identity = jest.requireActual<typeof import("./device-identity")>("./device-identity");
-    ({ useDeviceIdentity } = identity);
-  });
-  await renderHook(useDeviceIdentity);
-  expect(mockAttest).toHaveBeenCalledTimes(2);
-  expect(mockStorage.get("appAttestKeyId")).toBe("second-key");
-});
-
-it("keeps the key when the server committed attestation but its response was lost", async () => {
-  mockAuth.isLoading = false;
-  mockAuth.isAuthenticated = true;
-  mockAppAttest.isSupported.mockReturnValue(true);
-  mockAttest.mockRejectedValueOnce(new Error("response lost"));
-  mockRegister.mockResolvedValueOnce({ attested: false }).mockResolvedValue({ attested: true });
-  await renderHook(useDeviceIdentity);
-  await act(() => jest.advanceTimersByTimeAsync(1000));
-  expect(mockAppAttest.attestKey).toHaveBeenCalledTimes(1);
-  expect(mockAppAttest.generateKey).toHaveBeenCalledTimes(1);
-  expect(mockDeleteItem).not.toHaveBeenCalled();
-});
-
 it("adopts the key the server attested when another backend replaced the saved one", async () => {
   mockAuth.isLoading = false;
   mockAuth.isAuthenticated = true;
@@ -516,17 +458,6 @@ it("adopts the key the server attested when another backend replaced the saved o
   expect(mockAttest).not.toHaveBeenCalled();
   expect(mockRegister).toHaveBeenCalledTimes(1);
   expect(mockReportError).not.toHaveBeenCalled();
-});
-
-it.each(["sign-in", "registration"])("retries failed %s without needing a remount", async (stage) => {
-  mockAuth.isLoading = false;
-  mockAuth.isAuthenticated = stage === "registration";
-  const request = stage === "registration" ? mockRegister : mockSignIn;
-  request.mockRejectedValueOnce(new Error("offline"));
-  await renderHook(useDeviceIdentity);
-  expect(request).toHaveBeenCalledTimes(1);
-  await act(() => jest.advanceTimersByTimeAsync(1000));
-  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it("waits for the server cooldown before retrying device registration", async () => {

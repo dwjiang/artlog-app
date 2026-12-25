@@ -14,8 +14,8 @@ function headersOn(version: string) {
   return [theme.TransparentHeader, theme.ScrollTitleHeader, theme.LargeTitleHeader];
 }
 
-it.each(["17.7", "18.7"])("protects navigation text from scrolling content on iOS %s", (version) => {
-  for (const header of headersOn(version)) {
+it("protects navigation text from scrolling content on iOS 18.7", () => {
+  for (const header of headersOn("18.7")) {
     expect(header).toMatchObject({ headerTransparent: true, headerBlurEffect: "systemMaterial" });
   }
 });

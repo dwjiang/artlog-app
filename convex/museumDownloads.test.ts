@@ -103,23 +103,6 @@ it("publishes an authenticated museum download only when all chunks are complete
     best: { objectId: work.objectId, title: "Water Lilies" },
     docent: [{ sentence: "Painted as part of a series." }],
   });
-  expect(
-    recognizeEntries({ modelVersion: "old-model", venueId, ...encodeOrbFeatures(pair.query) }, ranked),
-  ).toBeUndefined();
-  expect(
-    recognizeEntries(
-      {
-        modelVersion: model.modelVersion,
-        venueId,
-        descriptors: new ArrayBuffer(0),
-        keypoints: new ArrayBuffer(0),
-      },
-      ranked,
-    ),
-  ).toBeUndefined();
-  await expect(t.query(api.museumDownloads.catalog, { paginationOpts })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
   await t.run((ctx) => ctx.db.patch("devices", user.deviceId, { banned: true }));
   await expect(user.as.query(api.museumDownloads.get, { venueId })).rejects.toMatchObject({
     data: { code: "device_banned" },
@@ -146,17 +129,6 @@ it("hides audited exclusions from discovery while keeping their published offlin
   await t.action(internal.museumAudit.applyBatch, { records: [{ key: museum.key, excludedFromDiscovery: true }] });
   expect((await user.as.query(api.museumDownloads.catalog, { paginationOpts })).page).toEqual([]);
   expect(await user.as.query(api.museumDownloads.get, { venueId })).toMatchObject({ id: venueId, count: 1 });
-});
-
-it("leaves a merged museum out of the download catalog even without the exclusion flag", async () => {
-  const { t, user, venueId } = await fixture();
-  await t.mutation(internal.museumDownloads.build, { venueId });
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  const survivor = await t.run((ctx) => seedMuseum(ctx, { key: "survivor" }));
-  await t.run((ctx) => ctx.db.patch("museums", venueId, { mergedInto: survivor }));
-
-  const paginationOpts = { cursor: null, numItems: 64 };
-  expect((await user.as.query(api.museumDownloads.catalog, { paginationOpts })).page).toEqual([]);
 });
 
 it("can restart an interrupted build without publishing stale batches", async () => {

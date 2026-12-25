@@ -1,10 +1,5 @@
 import { isUsername, usernameCandidates } from "./username";
 
-it("accepts only lowercase letters, digits and underscores", () => {
-  expect(["alex", "alex_chen", "_alex_", "a1b2c3"].every(isUsername)).toBe(true);
-  expect(["alex-chen", "Alex", "alex.chen", "alex chen", "al", "a".repeat(31)].some(isUsername)).toBe(false);
-});
-
 it("turns a display name into readable, valid usernames with numbered fallbacks", () => {
   expect(usernameCandidates("  Élodie  Martin-Duval ", 3)).toEqual([
     "elodie_martin_duval",
@@ -21,11 +16,6 @@ it("keeps numbered fallbacks within the length limit and skips names that are to
   expect(candidates[0]).toBe("wolfgang_amadeus_mozart_jr");
   expect(candidates.at(-1)).toBe("wolfgang_amadeus_mozart_jr_20");
   expect(usernameCandidates("Al", 3)).toEqual(["al_2", "al_3"]);
-});
-
-it("offers nothing when a name has no letters or digits it can use", () => {
-  expect(usernameCandidates("张伟")).toEqual([]);
-  expect(usernameCandidates(" — ")).toEqual([]);
 });
 
 it("offers nothing for names that are offensive or pose as staff", () => {

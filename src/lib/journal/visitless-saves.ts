@@ -22,6 +22,9 @@ import type { Id } from "../../../convex/_generated/dataModel";
 
 type Save = Pick<SavedWork, "localId" | "savedAt" | "venueId" | "venueName">;
 
+/** Longer than a calendar day gets in any time zone, so a save further than this from now was not made today. */
+const MAX_DAY_MS = 48 * 60 * 60 * 1000;
+
 /** Today's saves, in the phone's time zone, that are in no visit and were not marked "Not a visit"; newest first. */
 export function visitlessToday<T extends Save>(
   works: readonly T[],
@@ -34,7 +37,10 @@ export function visitlessToday<T extends Save>(
   const inVisit = new Set(encounters.map((encounter) => encounter.savedLocalId));
   return works.filter(
     (work) =>
-      !inVisit.has(work.localId) && !dismissed.includes(work.localId) && calendarDate(work.savedAt, timeZone) === today,
+      Math.abs(now - work.savedAt) < MAX_DAY_MS
+      && !inVisit.has(work.localId)
+      && !dismissed.includes(work.localId)
+      && calendarDate(work.savedAt, timeZone) === today,
   );
 }
 

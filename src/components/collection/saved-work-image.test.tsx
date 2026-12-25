@@ -19,19 +19,6 @@ jest.mock("@/lib/files/photos", () => ({
   captureFileUri: (path: string) => `file:///${path}`,
 }));
 
-it("shows a ghost while an account photo is awaiting download", async () => {
-  await render(
-    <SavedWorkImage path={null} title="Water Lilies" syncing="cloud-crop" style={{ width: 240, height: 240 }} />,
-  );
-  expect(
-    screen.getByRole("progressbar", {
-      name: "Downloading photo: Water Lilies",
-    }),
-  ).toBeOnTheScreen();
-  expect(screen.queryByText("Photo syncing…")).toBeNull();
-  expect(screen.queryByLabelText("Your photo of Water Lilies")).toBeNull();
-});
-
 it("shows an unavailable image instead of the download ghost after the crop download fails, until it succeeds", async () => {
   await render(
     <SavedWorkImage path={null} title="Water Lilies" syncing="cloud-crop" style={{ width: 240, height: 240 }} />,

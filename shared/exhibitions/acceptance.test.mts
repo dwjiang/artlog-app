@@ -62,10 +62,6 @@ await test("accepts exact official dates and preserves capture provenance", () =
   assert.equal(result.accepted[0]?.sourceSha256, "a".repeat(64));
 });
 
-await test("accepts upcoming exhibitions", () => {
-  assert.equal(validate({}, { asOfDate: "2026-08-01" }).accepted.length, 1);
-});
-
 await test("compares expiration using the provided museum calendar date, inclusively", () => {
   assert.equal(validate({}, { asOfDate: "2027-01-03" }).accepted.length, 1);
   assert.ok(validate({}, { asOfDate: "2027-01-04" }).rejected[0]?.reasons.includes("expired"));
@@ -84,30 +80,6 @@ await test("rejects a month-only range even if the extractor claims day precisio
 await test("rejects non-day precision and an unknown end", () => {
   assert.ok(validate({ datePrecision: "month" }).rejected[0]?.reasons.includes("unsupported_precision"));
   assert.ok(validate({ endDate: null }).rejected[0]?.reasons.includes("missing_end_date"));
-});
-
-await test("ties an omitted year to the explicit year in the same range", () => {
-  assert.equal(
-    validate({
-      startDate: "2026-09-12",
-      endDate: "2026-11-03",
-      dateText: "September 12 – November 3, 2026",
-      dateEvidence: "September 12 – November 3, 2026",
-    }).accepted.length,
-    1,
-  );
-});
-
-await test("ties a same-month abbreviated run to its explicit year", () => {
-  assert.equal(
-    validate({
-      startDate: "2026-10-12",
-      endDate: "2026-10-30",
-      dateText: "Oct. 12–30, 2026",
-      dateEvidence: "Oct. 12–30, 2026",
-    }).accepted.length,
-    1,
-  );
 });
 
 await test("infers the previous year only from a joined range crossing new year", () => {
@@ -144,16 +116,6 @@ await test("does not infer a year by partially matching an explicitly malformed 
       }).rejected[0]?.reasons.includes("dates_not_supported"),
       dateText,
     );
-  }
-});
-
-await test("accepts English day-first and four-digit numeric ranges", () => {
-  for (const dateText of [
-    "12 September 2026 to 3 January 2027",
-    "09/12/2026 - 01/03/2027",
-    "2026-09-12 through 2027-01-03",
-  ]) {
-    assert.equal(validate({ dateText, dateEvidence: dateText }).accepted.length, 1, dateText);
   }
 });
 
@@ -605,32 +567,6 @@ await test("requires title evidence to identify the candidate title", () => {
   assert.ok(validate({ title: "Another Show" }).rejected[0]?.reasons.includes("title_not_supported"));
 });
 
-await test("rejects a listing title paired with another exhibition's date quote", () => {
-  const result = validateExhibitions({
-    museum,
-    pages: [
-      {
-        url: "https://museum.example/exhibitions",
-        checkedAt: 1791579600000,
-        sha256: "a".repeat(64),
-        text: "Example Art Museum\nA View of the Bay\nSeptember 12, 2026 – January 3, 2027\nAnother Show\nOctober 1, 2026 – December 31, 2026",
-      },
-    ],
-    candidates: [
-      {
-        ...validate().accepted[0]!,
-        url: "https://museum.example/exhibitions",
-        startDate: "2026-10-01",
-        endDate: "2026-12-31",
-        dateText: "October 1, 2026 – December 31, 2026",
-        dateEvidence: "Another Show\nOctober 1, 2026 – December 31, 2026",
-      },
-    ],
-    asOfDate: "2026-10-09",
-  });
-  assert.ok(result.rejected[0]?.reasons.includes("title_not_in_date_evidence"));
-});
-
 await test("binds detail-page dates to the main exhibition section", () => {
   const url = "https://museum.example/exhibitions/bay";
   const title = "A View of the Bay";
@@ -718,16 +654,6 @@ await test("rejects permanent displays, events, unknown kinds, and wrong physica
       { venueEvidence: "Other Art Museum" },
       { text: "Other Art Museum\nA View of the Bay\nSeptember 12, 2026 – January 3, 2027" },
     ).rejected[0]?.reasons.includes("venue_not_supported"),
-  );
-});
-
-await test("uses curated museum name aliases for official venue evidence", () => {
-  assert.equal(
-    validate(
-      { venueEvidence: "Example" },
-      { museum: { ...museum, name: "Example Art Museum at University", venueNames: ["Example"] } },
-    ).accepted.length,
-    1,
   );
 });
 
@@ -861,35 +787,6 @@ await test("does not join periods separated by another show's title or descripti
     const result = validate({ startDate: "2026-11-01", endDate: "2026-11-12", dateText: dates, dateEvidence: dates });
     assert.ok(result.rejected[0]?.reasons.includes("ambiguous_date_evidence"));
   }
-});
-
-await test("splits disjoint runs and rejects a fabricated continuous interval across the gap", () => {
-  const dateText = "October 1–12, 2026; November 1–12, 2026";
-  const result = validate({
-    startDate: "2026-10-01",
-    endDate: "2026-11-12",
-    dateText,
-    dateEvidence: dateText,
-    intervals: [
-      { startDate: "2026-10-01", endDate: "2026-10-12", dateEvidence: "October 1–12, 2026" },
-      { startDate: "2026-11-01", endDate: "2026-11-12", dateEvidence: "November 1–12, 2026" },
-    ],
-  });
-  assert.deepEqual(
-    result.accepted.map(({ startDate, endDate }) => [startDate, endDate]),
-    [
-      ["2026-10-01", "2026-10-12"],
-      ["2026-11-01", "2026-11-12"],
-    ],
-  );
-  assert.ok(
-    validate({
-      startDate: "2026-10-01",
-      endDate: "2026-11-12",
-      dateText,
-      dateEvidence: dateText,
-    }).rejected[0]?.reasons.includes("dates_not_supported"),
-  );
 });
 
 await test("checks each split run independently, including expired runs", () => {

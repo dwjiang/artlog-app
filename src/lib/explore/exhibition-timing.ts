@@ -1,3 +1,5 @@
+import { compareText } from "@/shared/compare-text";
+
 import type { Exhibition, ExploreFriend } from "./types";
 
 export type ExhibitionTiming = "now" | "opened" | "upcoming";
@@ -117,8 +119,8 @@ export const defaultTiming = (exhibitions: Exhibition[], today: string): Exhibit
   timingWithShows(exhibitions, today) ?? "now";
 
 // Only lists of shows with opening dates sort by them.
-const byStart = (a: Exhibition, b: Exhibition) => a.startsOn!.localeCompare(b.startsOn!);
-const byEnd = (a: Exhibition, b: Exhibition) => a.endsOn.localeCompare(b.endsOn);
+const byStart = (a: Exhibition, b: Exhibition) => compareText(a.startsOn!, b.startsOn!);
+const byEnd = (a: Exhibition, b: Exhibition) => compareText(a.endsOn, b.endsOn);
 
 /** "Maya", "Maya and Sam", "Maya, Priya and Sam", then "Maya, Jonah and 2 others". */
 export function friendNames(friends: ExploreFriend[]): string {

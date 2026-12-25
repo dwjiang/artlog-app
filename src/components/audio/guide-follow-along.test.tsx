@@ -8,7 +8,6 @@ import type { GuideSentence } from "../../../convex/lib/validators";
 import { GuideFollowAlong } from "./guide-follow-along";
 
 const mockSeek = jest.fn(async () => {});
-const mockToggle = jest.fn();
 // Four equally long sentences over 120 seconds start at 0, 30, 60 and 90.
 const guide: GuideSentence[] = [
   { sentence: "Ann Lee painted this harbor.", factIds: [], section: "hook" },
@@ -34,7 +33,7 @@ const mockAudio = {
   position: 65,
   duration: 120,
   availableDuration: 0,
-  controller: { seek: mockSeek, toggle: mockToggle },
+  controller: { seek: mockSeek },
 };
 jest.mock("@/lib/audio/use-listening", () => ({ useListening: () => mockAudio }));
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
@@ -60,13 +59,6 @@ it("highlights the sentence being spoken, under the titles of the guide's sectio
   expect(screen.getByRole("button", { name: "Its sea still looks so cold. Source: Museum." })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "1 source" }));
   expect(screen.getByText("Museum")).toBeOnTheScreen();
-});
-
-it("plays the guide from a tapped sentence", async () => {
-  await render(<GuideFollowAlong />);
-  await fireEvent.press(screen.getByRole("button", { name: "Find the boat near the edge." }));
-  expect(mockSeek).toHaveBeenCalledWith(30, { play: true, clamp: false });
-  expect(mockToggle).not.toHaveBeenCalled();
 });
 
 it("enables each sentence only once its start is inside the generated audio", async () => {

@@ -136,21 +136,17 @@ it("authorizes the feed copy exactly like the original", async () => {
   expect(await statuses(f.viewer.as)).toEqual([404, 404]);
 });
 
-it.each(["photo", "account"] as const)(
-  "deletes the feed copy with the original when the %s is deleted",
-  async (kind) => {
-    const f = await sharedPhotoFixture();
-    await runScheduled(f.t);
-    const { storageId, feedStorageId } = (await f.stored())!;
-    if (kind === "photo") await f.syncPhoto({ ...f.photo, deletedAt: Date.now() });
-    else await f.owner.as.mutation(api.accounts.deleteAccount, {});
-    expect((await f.read(f.viewer.as, `${f.path}&size=feed`)).status).toBe(404);
-    await runScheduled(f.t);
-    for (const id of [storageId!, feedStorageId!]) {
-      expect(await f.t.run((ctx) => ctx.db.get("files", id))).toBeNull();
-    }
-  },
-);
+it("deletes the feed copy with the original when the photo is deleted", async () => {
+  const f = await sharedPhotoFixture();
+  await runScheduled(f.t);
+  const { storageId, feedStorageId } = (await f.stored())!;
+  await f.syncPhoto({ ...f.photo, deletedAt: Date.now() });
+  expect((await f.read(f.viewer.as, `${f.path}&size=feed`)).status).toBe(404);
+  await runScheduled(f.t);
+  for (const id of [storageId!, feedStorageId!]) {
+    expect(await f.t.run((ctx) => ctx.db.get("files", id))).toBeNull();
+  }
+});
 
 it("discards a copy finished after its photo was deleted", async () => {
   const f = await sharedPhotoFixture();

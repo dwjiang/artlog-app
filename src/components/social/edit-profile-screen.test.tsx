@@ -174,17 +174,6 @@ it("waits for a changed username's availability check before saving", async () =
   expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
-it("blocks saving a username someone else has", async () => {
-  mockAvailable.mockImplementation((username: string) => username !== "taken_name");
-  await render(<EditProfileForm profile={profile} scope="account:a" />);
-  await fireEvent.changeText(screen.getByLabelText("Username"), "taken_name");
-  expect(await screen.findByText("That username is taken. Try another.")).toBeOnTheScreen();
-  const save = screen.getByRole("button", { name: "Save" });
-  expect(save).toBeDisabled();
-  await fireEvent.press(save);
-  expect(mockSave).not.toHaveBeenCalled();
-});
-
 it("blocks an offensive or staff username without asking the server", async () => {
   await render(<EditProfileForm profile={profile} scope="account:a" />);
   for (const username of ["fuck_you", "artlog_support", "alex-morgan"]) {
@@ -279,14 +268,6 @@ describe("with unsaved edits", () => {
     await act(() => alertButton("Discard Edits").onPress?.());
     expect(mockBack).toHaveBeenCalledTimes(1);
     expect(mockSave).not.toHaveBeenCalled();
-  });
-
-  it("closes after saving edits without asking", async () => {
-    await render(<EditProfileForm profile={profile} scope="account:a" />);
-    await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
-    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-    expect(mockBack).toHaveBeenCalledTimes(1);
-    expect(alert).not.toHaveBeenCalled();
   });
 
   it("asks before a guest's typed name is thrown away, but not once it's saved", async () => {

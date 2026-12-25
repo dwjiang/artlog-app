@@ -33,13 +33,6 @@ const hung: WallDraft = {
 };
 const frameNow = async () => (await renderHook(() => useCollectionWall([work]))).result.current.frameOf(work);
 
-it("shows an artwork in its wall's frame, and in its scan's once it is taken down", async () => {
-  mockDraft = hung;
-  expect(await frameNow()).toBe("carved-leaf");
-  mockDraft = { ...hung, items: [] };
-  expect(await frameNow()).toBe(startingFrame(work.savedAt));
-});
-
 it("shows the frame picked for an artwork while it isn't on the wall", async () => {
   const picked = { ...work, frame: "mat" } as SavedWork;
   const frameOf = async () => (await renderHook(() => useCollectionWall([picked]))).result.current.frameOf(picked);

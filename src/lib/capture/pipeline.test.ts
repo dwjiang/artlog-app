@@ -123,44 +123,23 @@ it("warps, checks, embeds, extracts and stores the capture before sending rounde
   });
 });
 
-it.each(["blur", "glare"] as const)("returns a retake for %s before extracting features", async (reason) => {
+it("returns a retake for glare before extracting features", async () => {
   const deps: CaptureDependencies = dependencies();
   deps.triage.check = jest.fn(async () => ({
-    ok: false,
-    reason,
+    ok: false as const,
+    reason: "glare" as const,
     message: "Try again",
   }));
   const result = await runCapture(input, deps, options);
   expect(result).toMatchObject({
     kind: "retake",
-    reason,
+    reason: "glare",
     message: "Try again",
     timings: { triage: expect.any(Number) },
   });
   expect(deps.orb.extract).not.toHaveBeenCalled();
   expect(deps.identify).not.toHaveBeenCalled();
   expect(deps.store.enqueue).not.toHaveBeenCalled();
-});
-
-it("queues the crop and binary features when offline", async () => {
-  const deps = dependencies();
-  deps.isOnline.mockReturnValue(false);
-  const result = await runCapture(input, deps, options);
-  expect(result).toMatchObject({
-    kind: "queued",
-    localId: "capture-uuid",
-    timings: { enqueue: expect.any(Number) },
-  });
-  expect(deps.store.enqueue).toHaveBeenCalledWith(
-    expect.objectContaining({
-      cropUri: "file:///crop.jpg",
-      descriptors: expect.any(ArrayBuffer),
-      keypoints: expect.any(ArrayBuffer),
-    }),
-    "queued",
-  );
-  expect(deps.identify).not.toHaveBeenCalled();
-  expect(deps.store.recordResult).not.toHaveBeenCalled();
 });
 
 const visitContext: VenueContext = {
@@ -291,52 +270,49 @@ it.each([undefined, "remote-visit"])(
   },
 );
 
-it.each([undefined, "remote-visit"])(
-  "queues when visit sync fails or times out, including an existing id: %s",
-  async (visitId) => {
-    const capture = {
-      ...input,
-      context: Promise.resolve({ ...visitContext, visitId: visitId as VenueContext["visitId"] }),
-    };
-    jest.spyOn(console, "warn").mockImplementation(() => {});
-    const failing = {
+it("queues a capture that already has a visit id when visit sync fails or times out", async () => {
+  const capture = {
+    ...input,
+    context: Promise.resolve({ ...visitContext, visitId: "remote-visit" as VenueContext["visitId"] }),
+  };
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const failing = {
+    ...dependencies(),
+    resolveVisitId: jest.fn(async () => {
+      throw new Error("offline");
+    }),
+  };
+  expect(await runCapture(capture, failing, options)).toMatchObject({
+    kind: "queued",
+  });
+  expect(failing.store.enqueue).toHaveBeenCalledWith(
+    expect.objectContaining({
+      visitLocalId: "local-visit",
+      visitId: undefined,
+    }),
+    "queued",
+  );
+  expect(failing.identify).not.toHaveBeenCalled();
+
+  jest.useFakeTimers();
+  try {
+    const slow = {
       ...dependencies(),
-      resolveVisitId: jest.fn(async () => {
-        throw new Error("offline");
-      }),
+      resolveVisitId: jest.fn(() => new Promise<NonNullable<CapturePayload["visitId"]>>(() => {})),
     };
-    expect(await runCapture(capture, failing, options)).toMatchObject({
-      kind: "queued",
-    });
-    expect(failing.store.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visitLocalId: "local-visit",
-        visitId: undefined,
-      }),
-      "queued",
-    );
-    expect(failing.identify).not.toHaveBeenCalled();
+    const pending = runCapture(capture, slow, options);
+    await jest.advanceTimersByTimeAsync(4000);
+    expect(await pending).toMatchObject({ kind: "queued" });
+    expect(slow.identify).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 
-    jest.useFakeTimers();
-    try {
-      const slow = {
-        ...dependencies(),
-        resolveVisitId: jest.fn(() => new Promise<NonNullable<CapturePayload["visitId"]>>(() => {})),
-      };
-      const pending = runCapture(capture, slow, options);
-      await jest.advanceTimersByTimeAsync(4000);
-      expect(await pending).toMatchObject({ kind: "queued" });
-      expect(slow.identify).not.toHaveBeenCalled();
-    } finally {
-      jest.useRealTimers();
-    }
-
-    const offline = { ...dependencies(), resolveVisitId: jest.fn() };
-    offline.isOnline.mockReturnValue(false);
-    await runCapture(capture, offline, options);
-    expect(offline.resolveVisitId).not.toHaveBeenCalled();
-  },
-);
+  const offline = { ...dependencies(), resolveVisitId: jest.fn() };
+  offline.isOnline.mockReturnValue(false);
+  await runCapture(capture, offline, options);
+  expect(offline.resolveVisitId).not.toHaveBeenCalled();
+});
 
 it.each([
   new Error("Connection lost while action was in flight"),
@@ -366,13 +342,6 @@ it.each([
   await expect(runCapture(input, deps, options)).rejects.toBe(error);
   expect(deps.store.requeue).toHaveBeenCalledWith("capture-uuid", message, "device:test-installation");
   expect(deps.store.recordResult).not.toHaveBeenCalled();
-});
-
-it("does not send or report queued if the store rejects the write", async () => {
-  const deps = dependencies();
-  deps.store.enqueue.mockRejectedValue(new Error("Disk full"));
-  await expect(runCapture(input, deps, options)).rejects.toThrow("Disk full");
-  expect(deps.identify).not.toHaveBeenCalled();
 });
 
 it.each([

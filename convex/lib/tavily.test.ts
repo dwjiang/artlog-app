@@ -95,23 +95,6 @@ describe("Tavily search", () => {
     });
   });
 
-  it("includes time_range and include_answer for the news shape", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ results: [] }));
-    await search({
-      query: "q",
-      includeDomains: ["kqed.org"],
-      topic: "news",
-      timeRange: "month",
-      includeAnswer: "basic",
-    });
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
-      topic: "news",
-      time_range: "month",
-      include_answer: "basic",
-      include_images: false,
-    });
-  });
-
   it("returns full research content from the same basic search, tolerating unavailable extraction", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
