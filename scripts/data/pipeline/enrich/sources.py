@@ -654,26 +654,27 @@ class SourceGatherer:
             try:
                 hosts = frozenset(owner_hosts)
                 response = self.http.get(page_url, allowed_hosts=hosts)
-                response.raise_for_status()
-                _, text, section, _ = read_page(response.text, html=True)
-                add(
-                    str(response.url),
-                    owner["name"],
-                    text,
-                    score=1.0,
-                    first_party=True,
-                    section=section,
-                )
-            except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
-                # Museum bot protection (403, or 429 at the Met) refuses our fetcher but not the
-                # extractor, which is asked once the search has had its chance to return the page.
-                if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (
-                    403,
-                    429,
+                # Museum bot protection (403, 429 at the Met, a 202 challenge or an empty page)
+                # refuses our fetcher but not the extractor, which is asked once the search has had
+                # its chance to return the page.
+                if response.status_code in (202, 403, 429) or (
+                    response.is_success and not response.text.strip()
                 ):
                     blocked_owner_page = page_url
+                    log.warning("Owner page blocked (%s): %s", response.status_code, page_url)
                 else:
-                    unavailable(error)
+                    response.raise_for_status()
+                    _, text, section, _ = read_page(response.text, html=True)
+                    add(
+                        str(response.url),
+                        owner["name"],
+                        text,
+                        score=1.0,
+                        first_party=True,
+                        section=section,
+                    )
+            except (httpx.HTTPError, RetryLater, RobotsDisallowed, ValueError, KeyError) as error:
+                unavailable(error)
                 log.warning("Owner page unavailable: %s", error)
         if qid:
             try:

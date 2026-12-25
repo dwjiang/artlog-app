@@ -351,8 +351,17 @@ def test_page_text_joins_inline_tags_keeps_blocks_and_drops_footnotes():
     )
 
 
-@pytest.mark.parametrize("status", [403, 429])
-def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(status):
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (403, ""),
+        (429, ""),
+        (202, "<title></title><script>challenge()</script>"),
+        (202, "<p>Verifying you are human. Enable JavaScript and reload.</p>"),
+        (200, " \n"),
+    ],
+)
+def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(status, body):
     text = "The painting shows the museum's garden pond in early summer light, painted outdoors."
     extract = Mock(
         return_value=[{"url": "https://www.metmuseum.org/art/1", "raw_content": f"**{text}**"}]
@@ -361,7 +370,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     with PoliteClient(
         user_agent="test",
         robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
     ) as http:
         sources = SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
             {"title": "Test", "artist": "Artist"},
@@ -380,7 +389,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     with PoliteClient(
         user_agent="test",
         robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
     ) as http:
         SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
             {"title": "Test", "artist": "Artist"},
