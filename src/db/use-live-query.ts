@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { db } from "./client";
 
 type LiveQuery = Pick<AnySQLiteSelect, "_" | "then" | "prepare" | "toSQL">;
+type Rows<T> = T extends readonly (infer Row)[] ? readonly Readonly<Row>[] : never;
 type LiveResult<T> = { data: T; error?: Error; updatedAt?: Date };
 type Listener = (result: LiveResult<unknown>) => void;
 type SharedRead = {
@@ -72,7 +73,10 @@ function onChange({ tableName }: { tableName: string }) {
 }
 
 let expressions = 0;
-/** Keys are equal only for queries that return the same objects: the same SQL can name or decode results differently. */
+/**
+ * The same SQL can name or decode its results differently, so the key holds the selected fields too. It cannot tell apart
+ * two plain `select()`s joined to subqueries that differ only in how they decode a field.
+ */
 function describe(query: LiveQuery): { key: string; sql: string } {
   const { sql: text, params } = query.toSQL();
   const key = JSON.stringify([text, params, query._.selectedFields], (_name, value: unknown) => {
@@ -108,12 +112,12 @@ function subscribe(query: LiveQuery, listener: Listener): () => void {
 }
 
 /**
- * The rows of a select, kept current. Mounted readers of the same query share one read, and one read covers every row a
- * transaction changed.
+ * The rows of a select, kept current. Mounted readers of the same query share one read, so nobody may change its rows, and
+ * one read covers every row a transaction changed.
  */
-export function useLiveQuery<T extends LiveQuery>(query: T, deps: unknown[]): LiveResult<Readonly<Awaited<T>>> {
+export function useLiveQuery<T extends LiveQuery>(query: T, deps: unknown[]): LiveResult<Rows<Awaited<T>>> {
   const [result, setResult] = useState(NOTHING_READ);
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => subscribe(query, setResult), deps);
-  return result as LiveResult<Readonly<Awaited<T>>>;
+  return result as LiveResult<Rows<Awaited<T>>>;
 }
