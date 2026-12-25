@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalQuery, type MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
+import { inOrder } from "./lib/inOrder";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { deletePinecone, pineconeHost, PINECONE_NAMESPACE, upsertPinecone, verifyPinecone } from "./lib/pinecone";
 import { embedding } from "./lib/validators";
@@ -121,13 +122,22 @@ export const drain = internalAction({
       const records = [];
       const unreadable = [];
       let readError: unknown;
-      for (const entry of batch) {
-        if (entry.row === null) continue;
-        try {
-          const values = await readVector(ctx, entry.row);
-          records.push({ id: entry.job.recordId, values, metadata: { partition: entry.row.partition } });
+      const reads = inOrder(
+        batch.flatMap((entry) => (entry.row ? [{ entry, row: entry.row }] : [])),
+        async ({ entry, row }) => {
+          try {
+            const values = await readVector(ctx, row);
+            return { entry, record: { id: entry.job.recordId, values, metadata: { partition: row.partition } } };
+          } catch (error) {
+            return { entry, error };
+          }
+        },
+      );
+      for await (const { entry, record, error } of reads) {
+        if (record) {
+          records.push(record);
           upserts.push(entry);
-        } catch (error) {
+        } else {
           readError ??= error;
           unreadable.push(entry);
         }

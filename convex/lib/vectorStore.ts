@@ -4,7 +4,9 @@ import model from "../../shared/model/model-version.json";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
+import { cosine } from "./cosine";
 import { fileHash, fileStorage } from "./fileStorage";
+import { inOrder } from "./inOrder";
 import { validateVector } from "./modelVersion";
 import type { EmbeddingArchive } from "./validators";
 import { queueVectorSync, searchRecordId } from "./vectorSyncQueue";
@@ -38,6 +40,11 @@ export async function readVector(ctx: Pick<ActionCtx, "runQuery">, row: Embeddin
   const vector = Array.from({ length: model.embeddingDim }, (_, i) => view.getFloat64(i * 8, true));
   validateVector(vector);
   return vector;
+}
+
+/** Yields how close each archived vector is to `vector`, in the order of `rows`. */
+export function archiveSimilarities(ctx: Pick<ActionCtx, "runQuery">, rows: EmbeddingArchive[], vector: number[]) {
+  return inOrder(rows, async (row) => cosine(await readVector(ctx, row), vector));
 }
 
 export async function retainVectorArchive(
@@ -124,20 +131,13 @@ export async function withVectorArchives<T>(
   const uploaded: Id<"files">[] = [];
   const archiveIds: Id<"files">[] = [];
   try {
-    for (let start = 0; start < vectors.length; start += 8) {
-      const results = await Promise.allSettled(
-        vectors.slice(start, start + 8).map(async ({ vector, archiveId }) => {
-          if (archiveId) return archiveId;
-          const id = await fileStorage.store(ctx, packVector(vector));
-          uploaded.push(id);
-          return id;
-        }),
-      );
-      for (const result of results) {
-        if (result.status === "rejected") throw result.reason;
-        archiveIds.push(result.value);
-      }
-    }
+    const stored = inOrder(vectors, async ({ vector, archiveId }) => {
+      if (archiveId) return archiveId;
+      const id = await fileStorage.store(ctx, packVector(vector));
+      uploaded.push(id);
+      return id;
+    });
+    for await (const id of stored) archiveIds.push(id);
     return await commit(archiveIds);
   } finally {
     // A commit response can be lost after success; never discard a referenced archive.

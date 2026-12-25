@@ -454,6 +454,37 @@ describe("multi-view chain lifecycle", () => {
     expect((await get(first))?.multiViewClosedReason).toBeUndefined();
   });
 
+  it("checks a view again later when one existing view cannot be fetched, instead of passing over it", async () => {
+    const { t, alice, bob, get, add, views, work, venueId } = await groupFixture();
+    for (const vector of [testVector(0.2), testVector(0.9), testVector(0.3)]) {
+      await t.run((ctx) =>
+        seedVector(ctx, {
+          objectId: work.objectId,
+          modelVersion: model.modelVersion,
+          source: "user_scan",
+          vector,
+          partition: JSON.stringify([model.modelVersion, "established"]),
+        }),
+      );
+    }
+    const { archiveId } = (await views())[1];
+    const read = vi.mocked(r2.get).getMockImplementation()!;
+    const repeat = await add(alice.deviceId, testVector(0.9));
+    await add(bob.deviceId, testVector(0.7));
+    await vi.mocked(r2.get).withImplementation(
+      async (key) => {
+        if (key === archiveId) throw new Error("R2 unavailable");
+        return read(key);
+      },
+      () => promoteGroup(t, work.objectId, venueId),
+    );
+    expect((await get(repeat))?.multiViewAt).toBeUndefined();
+    vi.advanceTimersByTime(31 * 60_000);
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    expect(await get(repeat)).toMatchObject({ multiViewDuplicateVectorId: expect.any(String) });
+    expect(await views()).toHaveLength(4);
+  });
+
   it("compares around a damaged existing view so the views resolved after it are still promoted", async () => {
     vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
     const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));

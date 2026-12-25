@@ -56,6 +56,12 @@ it("starts a signed-out wall empty and keeps saved layouts on this iPhone", asyn
 });
 
 it("drops placements whose artwork or photo the owner no longer has", async () => {
+  // Another owner on this iPhone still has both of the removed ones.
+  guest();
+  await insertSavedWork({ localId: "kept", savedAt: 1, title: "Kept", artist: "Artist" });
+  await insertSavedWork({ localId: "removed", savedAt: 2, title: "Removed", artist: "Artist" });
+  addArtworkPhoto({ localId: "deleted", savedLocalId: "kept", capturedAt: 1, kind: "detail", path: "deleted.jpg" });
+
   guest();
   await insertSavedWork({ localId: "kept", savedAt: 1, title: "Kept", artist: "Artist" });
   await insertSavedWork({ localId: "removed", savedAt: 2, title: "Removed", artist: "Artist" });
