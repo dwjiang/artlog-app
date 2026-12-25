@@ -27,7 +27,6 @@ export function useSymbolBounce(
   return reduced ? [] : [symbolEffect({ effect: "bounce", direction }, { value: trigger })];
 }
 
-/** Bounces a toggle's symbol up as it turns on and down as it turns off; `on` is undefined while it loads. */
 export function useToggleBounce(on: boolean | undefined) {
   return useSymbolBounce(on, on ? "up" : "down");
 }

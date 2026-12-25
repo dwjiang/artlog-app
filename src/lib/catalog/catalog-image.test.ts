@@ -6,7 +6,11 @@ describe("page-sized catalog pictures", () => {
     expect(pageSizedImage(`${picture}?width=330`)).toBe(`${picture}?width=1280`);
   });
 
-  it.each(["https://images.metmuseum.org/CRDImages/ep/web-large/DT1567.jpg", "not a url"])("leaves %s alone", (url) => {
+  it.each([
+    "https://images.metmuseum.org/CRDImages/ep/web-large/DT1567.jpg",
+    "https://images.example.org/picture.jpg?width=330",
+    "not a url",
+  ])("leaves %s alone", (url) => {
     expect(pageSizedImage(url)).toBe(url);
   });
 });

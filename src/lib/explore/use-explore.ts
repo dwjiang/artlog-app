@@ -188,7 +188,7 @@ export function useExhibitions(ids: readonly string[], { friends = true } = {}):
   const context = useCatalogContext({ friends });
   const batches = inBatches(ids as Id<"exhibitions">[], 100).map((exhibitionIds) => ({ exhibitionIds, asOf: 0 }));
   const result = useBatchedSocialQuery(api.exhibitions.byIds, batches, "explore");
-  const data = useMemo(() => result.data && mergeCatalogs(result.data), [result.data]);
+  const data = result.data && mergeCatalogs(result.data);
   return useCatalogView({ ...result, data }, context);
 }
 
@@ -200,7 +200,7 @@ export function useMuseums(ids: readonly string[]): ExploreView {
     asOf: context.asOf,
   }));
   const result = useBatchedSocialQuery(api.exhibitions.atMuseums, batches, "explore");
-  const data = useMemo(() => result.data && mergeCatalogs(result.data), [result.data]);
+  const data = result.data && mergeCatalogs(result.data);
   return useCatalogView({ ...result, data }, context);
 }
 

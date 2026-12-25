@@ -1,5 +1,3 @@
-import { useMemo } from "react";
-
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
@@ -11,11 +9,9 @@ export function useSavedCatalogWorks(): Map<string, SavedWork> {
   const owner = useLocalOwner();
   const { data, error } = useLiveQuery(listSavedWorks(owner), [owner]);
   useReportError(error, "catalog.saved_works");
-  return useMemo(() => {
-    const saved = new Map<string, SavedWork>();
-    for (const work of data) {
-      if (work.owner === owner && work.artworkId && !saved.has(work.artworkId)) saved.set(work.artworkId, work);
-    }
-    return saved;
-  }, [data, owner]);
+  const saved = new Map<string, SavedWork>();
+  for (const work of data) {
+    if (work.owner === owner && work.artworkId && !saved.has(work.artworkId)) saved.set(work.artworkId, work);
+  }
+  return saved;
 }

@@ -4,7 +4,6 @@ import { AccessibilityInfo } from "react-native";
 // iOS answers only asynchronously, so a surface mounted later starts from the last answer instead of as glass.
 let lastKnown = false;
 
-/** Whether Reduce Transparency is on, following changes while mounted. */
 export function useReduceTransparency(): boolean {
   const [reduceTransparency, setReduceTransparency] = useState(lastKnown);
   useEffect(() => {

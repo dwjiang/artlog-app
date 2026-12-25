@@ -10,7 +10,6 @@ import { useVenue, type LocationFailure, type VenueView } from "@/lib/venue/use-
 import type { ExploreData } from "./types";
 import { followPhoneWhenLocated } from "./use-explore";
 
-/** Tells the person why a tap on My location could not find the phone; Retry runs the same tap again. */
 export function showLocationFailure(failure: LocationFailure, retry: () => void) {
   if (failure === "denied") {
     showToast("Allow location in Settings to show where you are.", {
