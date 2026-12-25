@@ -938,6 +938,36 @@ def test_known_artwork_reference_reaches_review_as_plain_prose_without_expanding
     assert all("auction.example" not in c.args[1] for c in search.call_args_list)
 
 
+def test_references_that_differ_only_in_a_bare_query_are_both_read():
+    citations = [
+        "https://www.wga.hu/frames-e.html?/html/b/bruegel/carnival.html",
+        "https://www.wga.hu/frames-e.html?/html/c/cleve/carnival.html",
+    ]
+    entity = {
+        "id": "Q1",
+        "claims": {
+            "P170": [
+                {"references": [{"snaks": {"P854": [{"datavalue": {"value": url}}]}}]}
+                for url in citations
+            ]
+        },
+    }
+    extract = Mock(
+        side_effect=lambda urls: [
+            {"url": url, "raw_content": f"Catalogue entry at {url} for the painting. " * 3}
+            for url in urls
+        ]
+    )
+    with PoliteClient(user_agent="test", robots=False) as http:
+        gatherer = SourceGatherer(http, Mock(return_value=[]), extract=extract)
+        gatherer._wikidata = Mock(return_value=("", entity))
+        sources = gatherer.gather(
+            {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"}, {}
+        )
+    extract.assert_called_once_with(citations)
+    assert [s["url"] for s in sources] == citations
+
+
 @pytest.mark.parametrize("via", ["owner", "search"])
 def test_existing_sources_keep_citation_for_review_without_another_extraction(via):
     page = "https://museum.example/work/1"

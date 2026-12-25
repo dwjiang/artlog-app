@@ -85,7 +85,7 @@ def source_identity(url: str) -> str:
             return f"metmuseum.org/art/collection/search/{object_id}"
     query = [
         (k, v)
-        for k, v in parse_qsl(parts.query)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
         if not k.startswith("utm_") and k not in {"lang", "fbclid", "gclid"}
     ]
     path = unquote(parts.path).replace(" ", "_").rstrip("/")
