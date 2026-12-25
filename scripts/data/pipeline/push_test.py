@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from pipeline.convex_writer import UploadError
 from pipeline.features import file_hash, read_jsonl, write_jsonl
 from pipeline.model_version import EMBEDDING_DIM
 from pipeline.push import (
@@ -337,14 +338,17 @@ def test_rights_gate_runs_before_any_write(merged_corpus):
         Corpus(directory)
 
 
-def test_size_error_halves_persisted_batch_and_stops(merged_corpus):
+@pytest.mark.parametrize(
+    "error", [RuntimeError("BadJsonBody: length limit exceeded"), UploadError(413)]
+)
+def test_size_error_halves_persisted_batch_and_stops(merged_corpus, error):
     directory = merged_corpus()
     writer = Writer()
     original = writer.action
 
     def action(name, args):
         if name == "ingest:upsertVectors":
-            raise RuntimeError("BadJsonBody: length limit exceeded")
+            raise error
         return original(name, args)
 
     writer.action = action

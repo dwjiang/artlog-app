@@ -332,8 +332,15 @@ def test_on_batch_receives_each_batch_and_its_ids():
     ]
 
 
-def test_transient_errors_are_retried():
-    client = FakeClient(failures=[RuntimeError("websocket closed")])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "websocket closed",
+        "HTTPSConnectionPool(host='happy-cat-413.convex.cloud', port=443): Max retries exceeded",
+    ],
+)
+def test_transient_errors_are_retried(message):
+    client = FakeClient(failures=[RuntimeError(message)])
     ids = writer(client).upsert("ingest:upsertMuseums", rows(1))
     assert len(client.calls) == 2
     assert ids == {"k0": "id-k0"}
@@ -383,9 +390,16 @@ def test_requires_credentials_without_an_injected_client():
         ConvexWriter(Settings(_env_file=None, convex_url="", convex_deploy_key=""))
 
 
-def test_size_rejections_are_not_retried_as_transient_errors():
-    client = FakeClient(failures=[RuntimeError("BadJsonBody: length limit exceeded")])
-    with pytest.raises(RuntimeError, match="length limit exceeded"):
+@pytest.mark.parametrize(
+    "message",
+    [
+        "BadJsonBody: length limit exceeded",
+        "413 Client Error: Payload Too Large for url: https://happy-cat-256.convex.cloud/api/mutation",
+    ],
+)
+def test_size_rejections_are_not_retried_as_transient_errors(message):
+    client = FakeClient(failures=[RuntimeError(message)])
+    with pytest.raises(RuntimeError, match=message):
         writer(client).upsert("ingest:upsertArtworks", rows(1))
     assert len(client.calls) == 1
 
