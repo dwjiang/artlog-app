@@ -1,12 +1,16 @@
 import type { Embedder } from "@/lib/capture/stages";
 import { filePath } from "@/lib/file-uri";
 import { reportError } from "@/lib/observability";
+import { reportIfStalled } from "@/lib/stall-report";
 import model from "@/shared/model/model-version.json";
 
 import { getCoremlEmbed, type CoremlEmbed, type WarmUpResult } from "../../../modules/coreml-embed/src";
+import { beginLoadAhead, endLoadAhead } from "./load-ahead-marker";
+
+const LOAD_STALL_MS = 30_000;
 
 export type ModelEmbedder = Embedder & {
-  /** Loads the model before a scan needs it, trying once. Never rejects: a scan loads the model itself if this failed. */
+  /** Loads the model before a scan needs it, once per launch. Never rejects, and scans do not depend on it. */
   loadAhead(): Promise<void>;
   warmUp(): Promise<WarmUpResult>;
 };
@@ -19,7 +23,7 @@ export type ModelEmbedder = Embedder & {
 export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): ModelEmbedder {
   let checked: CoremlEmbed | undefined;
   let warming: Promise<WarmUpResult> | undefined;
-  let loading: Promise<void> | undefined;
+  let loadingAhead: Promise<void> | undefined;
 
   function nativeModule(): CoremlEmbed {
     if (checked) return checked;
@@ -36,16 +40,28 @@ export function createEmbedder(native: () => CoremlEmbed = getCoremlEmbed): Mode
     return candidate;
   }
 
+  async function loadAheadOnce() {
+    try {
+      const coreml = nativeModule();
+      if (!beginLoadAhead()) return;
+      try {
+        await reportIfStalled(coreml.loadAhead(), "embedding.load_ahead_stalled", LOAD_STALL_MS);
+      } finally {
+        endLoadAhead();
+      }
+    } catch (error) {
+      reportError(error, "embedding.load_ahead", { level: "warning" });
+    }
+  }
+
   return {
     get modelVersion() {
       nativeModule();
       return model.modelVersion;
     },
     loadAhead() {
-      loading ??= Promise.resolve()
-        .then(() => nativeModule().load())
-        .catch((error: unknown) => reportError(error, "embedding.load_ahead", { level: "warning" }));
-      return loading;
+      loadingAhead ??= loadAheadOnce();
+      return loadingAhead;
     },
     warmUp() {
       warming ??= Promise.resolve()

@@ -4,9 +4,46 @@ import model from "@/shared/model/model-version.json";
 import type { CoremlEmbed } from "../../../modules/coreml-embed/src";
 import { createEmbedder } from "./embedder";
 
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
+const mockFiles = new Map<string, string>();
+const mockWrite = jest.fn((uri: string, text: string) => void mockFiles.set(uri, text));
+let mockBuild = "40";
 
-beforeEach(() => jest.mocked(reportError).mockClear());
+jest.mock("@/lib/observability", () => ({ addBreadcrumb: jest.fn(), reportError: jest.fn() }));
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: {
+    get platform() {
+      return { ios: { buildNumber: mockBuild } };
+    },
+  },
+}));
+jest.mock("expo-file-system", () => ({
+  Paths: { document: "documents" },
+  File: class {
+    uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+    get exists() {
+      return mockFiles.has(this.uri);
+    }
+    textSync() {
+      return mockFiles.get(this.uri);
+    }
+    writeSync(text: string) {
+      mockWrite(this.uri, text);
+    }
+    delete() {
+      mockFiles.delete(this.uri);
+    }
+  },
+}));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFiles.clear();
+  mockBuild = "40";
+});
 
 function fakeNative(overrides: Partial<CoremlEmbed> = {}) {
   return {
@@ -14,7 +51,7 @@ function fakeNative(overrides: Partial<CoremlEmbed> = {}) {
     inputSize: model.inputSize,
     embeddingDim: model.embeddingDim,
     weightsSha256: "weights",
-    load: jest.fn().mockResolvedValue(undefined),
+    loadAhead: jest.fn().mockResolvedValue(undefined),
     warmUp: jest.fn().mockResolvedValue({ loadMs: 4100, predictMs: 66, alreadyLoaded: false }),
     embed: jest.fn().mockResolvedValue(Array.from({ length: model.embeddingDim }, (_, i) => (i === 0 ? 1 : 0))),
     ...overrides,
@@ -83,51 +120,83 @@ it("warms up once for concurrent callers and again after a failure", async () =>
   expect(warmUp).toHaveBeenCalledTimes(2);
 });
 
-it("loads the model ahead once, however often the camera starts", async () => {
-  const native = fakeNative();
-  const embedder = createEmbedder(() => native);
-  await Promise.all([embedder.loadAhead(), embedder.loadAhead()]);
-  await embedder.loadAhead();
-  expect(native.load).toHaveBeenCalledTimes(1);
-  expect(native.warmUp).not.toHaveBeenCalled();
-});
+describe("loading the model ahead", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
 
-it("hands a scan to the native module while the model still loads instead of holding it back", async () => {
-  let finishLoading = () => {};
-  const load = jest.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finishLoading = resolve;
-      }),
-  );
-  const native = fakeNative({ load });
-  const embedder = createEmbedder(() => native);
-  const loading = embedder.loadAhead();
-  await Promise.resolve();
-  expect(load).toHaveBeenCalledTimes(1);
-  await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
-  finishLoading();
-  await loading;
-});
+  /** Each launch is a new process: only the files stay. */
+  async function launch(loadAhead: CoremlEmbed["loadAhead"] = async () => {}) {
+    const native = fakeNative({ loadAhead: jest.fn(loadAhead) });
+    const embedder = createEmbedder(() => native);
+    const loading = embedder.loadAhead();
+    await Promise.resolve();
+    return { native, embedder, loading };
+  }
+  const neverReturns = () => new Promise<void>(() => {});
 
-it("reports a failed load ahead once, does not repeat it at the next camera start, and leaves scans working", async () => {
-  const native = fakeNative({ load: jest.fn().mockRejectedValue(new Error("Core ML load failed")) });
-  const embedder = createEmbedder(() => native);
-  await embedder.loadAhead();
-  await embedder.loadAhead();
-  expect(native.load).toHaveBeenCalledTimes(1);
-  expect(reportError).toHaveBeenCalledTimes(1);
-  expect(reportError).toHaveBeenCalledWith(expect.any(Error), "embedding.load_ahead", { level: "warning" });
-  await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
-});
+  it("happens once per launch, however often the camera starts", async () => {
+    const { native, embedder, loading } = await launch();
+    await Promise.all([loading, embedder.loadAhead()]);
+    await embedder.loadAhead();
+    expect(native.loadAhead).toHaveBeenCalledTimes(1);
+    expect(native.warmUp).not.toHaveBeenCalled();
+    expect((await launch()).native.loadAhead).toHaveBeenCalledTimes(1);
+    expect(reportError).not.toHaveBeenCalled();
+  });
 
-it("rejects a scan whose own load fails after a failed load ahead, as it does without one", async () => {
-  const failure = new Error("Core ML load failed");
-  const embedder = createEmbedder(() =>
-    fakeNative({ load: jest.fn().mockRejectedValue(failure), embed: jest.fn().mockRejectedValue(failure) }),
-  );
-  await embedder.loadAhead();
-  await expect(embedder.embed("file:///tmp/crop.jpg")).rejects.toBe(failure);
+  it("never holds a scan back, not even when it does not return", async () => {
+    const { native, embedder } = await launch(neverReturns);
+    await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
+    expect(native.embed).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failure once, does not repeat it in this launch, and leaves scans working", async () => {
+    const { native, embedder, loading } = await launch(() => Promise.reject(new Error("Core ML load failed")));
+    await loading;
+    await embedder.loadAhead();
+    expect(native.loadAhead).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), "embedding.load_ahead", { level: "warning" });
+    await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
+    expect((await launch()).native.loadAhead).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops for this app build once the app ended during a load, and says so once", async () => {
+    await launch(neverReturns);
+    expect(reportError).not.toHaveBeenCalled();
+
+    const { native, embedder } = await launch();
+    expect(native.loadAhead).not.toHaveBeenCalled();
+    await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
+    expect((await launch()).native.loadAhead).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), "embedding.load_ahead_unfinished", {
+      level: "warning",
+    });
+
+    mockBuild = "41";
+    expect((await launch()).native.loadAhead).toHaveBeenCalledTimes(1);
+  });
+
+  it("is on record before the native call starts, and does not start without the record", async () => {
+    let recorded = 0;
+    await launch(async () => void (recorded = mockFiles.size));
+    expect(recorded).toBe(1);
+
+    mockWrite.mockImplementationOnce(() => {
+      throw new Error("The disk is full");
+    });
+    const { native, embedder } = await launch();
+    expect(native.loadAhead).not.toHaveBeenCalled();
+    await expect(embedder.embed("file:///tmp/crop.jpg")).resolves.toHaveLength(model.embeddingDim);
+  });
+
+  it("reports a load that hangs while the app is open", async () => {
+    await launch(neverReturns);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), "embedding.load_ahead_stalled", expect.anything());
+  });
 });
 
 it("rejects an embedding of the wrong length", async () => {

@@ -60,6 +60,8 @@ final class Embedder {
   private let modelURL: URL
   private let lock = NSLock()
   private var model: MLModel?
+  /// Whether `model` was loaded ahead and no crop has used it yet.
+  private var isUnused = false
 
   init(modelURL: URL, manifest: ModelManifest) {
     self.modelURL = modelURL
@@ -76,12 +78,26 @@ final class Embedder {
     self.init(modelURL: modelsDirectory.appendingPathComponent("\(manifest.modelName).mlmodelc"), manifest: manifest)
   }
 
-  /// Reads the model without holding the lock, so if this never returns, `embed` can still load the model itself.
+  /// Reads the model without holding the lock, so `embed` never waits for a load that hangs here. An `embed` that comes
+  /// meanwhile reads the model too; Core ML compiles a model once and gives both the result.
   /// The first prediction after a load is no slower than later ones, so loading is all a scan needs done ahead.
   func loadAhead() throws {
     guard lock.withLock({ model == nil }) else { return }
     let loaded = try readModel()
-    lock.withLock { model = model ?? loaded }
+    lock.withLock {
+      guard model == nil else { return }
+      model = loaded
+      isUnused = true
+    }
+  }
+
+  /// Gives back the memory of a model that was loaded ahead for nothing. The next `embed` loads it again.
+  func releaseUnused() {
+    lock.withLock {
+      guard isUnused else { return }
+      model = nil
+      isUnused = false
+    }
   }
 
   func warmUp() throws -> WarmUpResult {
@@ -106,6 +122,7 @@ final class Embedder {
   private func loadedModel() throws -> (MLModel, Bool) {
     lock.lock()
     defer { lock.unlock() }
+    isUnused = false
     if let model { return (model, true) }
     let model = try readModel()
     self.model = model

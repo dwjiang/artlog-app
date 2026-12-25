@@ -8,7 +8,7 @@ import { embedder } from "@/lib/embed/embedder";
 
 const mockWarmUp = jest.fn().mockResolvedValue({ loadMs: 4000, predictMs: 60, alreadyLoaded: false });
 const mockEmbed = jest.fn();
-const mockLoad = jest.fn();
+const mockLoadAhead = jest.fn();
 
 jest.mock("@/lib/audio/listening-provider", () => ({
   ListeningProvider: ({ children }: { children: import("react").ReactNode }) => children,
@@ -45,7 +45,7 @@ jest.mock("../../modules/coreml-embed/src", () => ({
     modelVersion: jest.requireActual("@/shared/model/model-version.json").modelVersion,
     warmUp: mockWarmUp,
     embed: mockEmbed,
-    load: mockLoad,
+    loadAhead: mockLoadAhead,
   }),
 }));
 jest.mock("@/lib/queue/use-queue", () => ({ QueueFlusher: () => null }));
@@ -99,5 +99,5 @@ it.each([
   expect(embedder.warmUp).not.toHaveBeenCalled();
   expect(mockWarmUp).not.toHaveBeenCalled();
   expect(mockEmbed).not.toHaveBeenCalled();
-  expect(mockLoad).not.toHaveBeenCalled();
+  expect(mockLoadAhead).not.toHaveBeenCalled();
 });

@@ -85,6 +85,7 @@ const mockCopyForImport = jest.fn();
 const mockCameraRender = jest.fn();
 const mockLoadAhead = jest.fn();
 let mockTotalMemory: number | null;
+let mockFeatureOff = false;
 
 jest.mock("@shopify/react-native-skia", () => {
   const { View } = jest.requireActual("react-native");
@@ -200,6 +201,9 @@ jest.mock("@/lib/capture/use-capture", () => ({
   },
 }));
 jest.mock("@/lib/embed/embedder", () => ({ embedder: { loadAhead: () => mockLoadAhead() } }));
+jest.mock("@/lib/feature-switch", () => ({
+  isFeatureOff: (name: string) => name === "modelLoadAhead" && mockFeatureOff,
+}));
 jest.mock("expo-device", () => ({
   get totalMemory() {
     return mockTotalMemory;
@@ -730,6 +734,7 @@ describe("loading the recognition model ahead", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockTotalMemory = 8 * 1024 ** 3;
+    mockFeatureOff = false;
   });
   afterEach(() => jest.useRealTimers());
   const settle = () => act(() => jest.advanceTimersByTime(CAMERA_SETTLE_MS));
@@ -772,6 +777,14 @@ describe("loading the recognition model ahead", () => {
     await act(() => mockCameraProps.onStarted());
     await settle();
     expect(mockLoadAhead).toHaveBeenCalledTimes(loads);
+  });
+
+  it("does not start while the server has it switched off", async () => {
+    mockFeatureOff = true;
+    await render(<ScanScreen />);
+    await act(() => mockCameraProps.onStarted());
+    await settle();
+    expect(mockLoadAhead).not.toHaveBeenCalled();
   });
 
   it("does not start for a Scan tab that is only mounted, or without camera access", async () => {

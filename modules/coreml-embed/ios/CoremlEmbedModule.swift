@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import UIKit
 
 enum ModelBundle {
   /// The pod is a static framework, so CocoaPods copies the model into the app bundle; keep the
@@ -26,6 +27,7 @@ public final class CoremlEmbedModule: Module {
   private let inferenceQueue = DispatchQueue(label: "app.artlog.coreml-embed", qos: .userInitiated)
   // Its own queue, so an early load that never returns does not block the scans behind it.
   private let loadAheadQueue = DispatchQueue(label: "app.artlog.coreml-embed.load-ahead", qos: .userInitiated)
+  private var memoryWarning: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("CoremlEmbed")
@@ -38,6 +40,19 @@ public final class CoremlEmbedModule: Module {
         "embeddingDim": manifest?.embeddingDim,
         "weightsSha256": manifest?.weightsSha256,
       ]
+    }
+
+    OnCreate {
+      self.memoryWarning = NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+      ) { [embedder, loadAheadQueue] _ in
+        // Queued behind a load that is still running, which cannot be stopped.
+        loadAheadQueue.async { try? embedder.get().releaseUnused() }
+      }
+    }
+
+    OnDestroy {
+      if let memoryWarning = self.memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
     }
 
     AsyncFunction("loadAhead") {

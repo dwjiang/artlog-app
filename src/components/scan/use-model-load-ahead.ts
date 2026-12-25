@@ -2,6 +2,7 @@ import * as Device from "expo-device";
 import { useEffect } from "react";
 
 import { embedder } from "@/lib/embed/embedder";
+import { isFeatureOff } from "@/lib/feature-switch";
 
 /** The preview shows its first frames, and a quick pass over Scan ends, before the load starts. */
 export const CAMERA_SETTLE_MS = 500;
@@ -18,7 +19,9 @@ const MIN_MEMORY_BYTES = 5e9;
 export function useModelLoadAhead(cameraRunning: boolean): void {
   useEffect(() => {
     if (!cameraRunning || (Device.totalMemory ?? 0) < MIN_MEMORY_BYTES) return;
-    const timer = setTimeout(() => void embedder.loadAhead(), CAMERA_SETTLE_MS);
+    const timer = setTimeout(() => {
+      if (!isFeatureOff("modelLoadAhead")) void embedder.loadAhead();
+    }, CAMERA_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [cameraRunning]);
 }
