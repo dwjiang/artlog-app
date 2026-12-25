@@ -25,19 +25,26 @@ export function useCollectionData() {
       ...removedIds,
     ]),
   ];
-  const rows = worksQuery.data.filter((row) => row.owner === owner && !hiddenIds.includes(row.localId));
+  const hidden = new Set(hiddenIds);
+  const rows = worksQuery.data.filter((row) => row.owner === owner && !hidden.has(row.localId));
   const visits = visitsQuery.data.filter((row) => row.owner === owner);
   const { metadata, ready } = useVenueMetadata(
     [...visits.map((row) => row.venueId), ...rows.flatMap((row) => (row.venueId ? [row.venueId] : []))],
     owner,
   );
   const visitTerms = linkedVisitSearchTerms(owner, encounters.data, visits, metadata);
+  const photosBySave = Map.groupBy(
+    photos.data.filter((photo) => photo.owner === owner),
+    (photo) => photo.savedLocalId,
+  );
+  const encountersBySave = Map.groupBy(
+    encounters.data.filter((encounter) => encounter.owner === owner),
+    (encounter) => encounter.savedLocalId,
+  );
   const works = rows.map((row) => ({
     ...row,
-    photoCount: photos.data.filter((photo) => photo.owner === owner && photo.savedLocalId === row.localId).length,
-    visitCount: encounters.data.filter(
-      (encounter) => encounter.owner === owner && encounter.savedLocalId === row.localId,
-    ).length,
+    photoCount: photosBySave.get(row.localId)?.length ?? 0,
+    visitCount: encountersBySave.get(row.localId)?.length ?? 0,
     city: row.venueId ? metadata.get(row.venueId)?.city : undefined,
     visitSearchTerms: visitTerms.get(row.localId),
   }));
