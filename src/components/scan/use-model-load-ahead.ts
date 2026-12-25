@@ -14,7 +14,8 @@ const MIN_MEMORY_BYTES = 5e9;
 
 /**
  * Loads the recognition model while the person aims, so the first scan after an install or update waits less for it.
- * Only a running camera starts it: a load at launch showed up in startup hang reports.
+ * Only a running camera starts it, because a load at every launch showed up in startup hang reports. A launch straight
+ * into Scan, as from the Live Activity, still starts it early.
  */
 export function useModelLoadAhead(cameraRunning: boolean): void {
   useEffect(() => {
