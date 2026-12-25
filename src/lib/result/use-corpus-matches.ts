@@ -1,8 +1,8 @@
 import { useQueries, type RequestForQueries } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 
+import { useReportError } from "@/hooks/use-report-error";
 import { toConfirmedFields, type LabelFormState } from "@/lib/label/fields";
-import { reportError } from "@/lib/observability";
 import { useDeviceReady } from "@/lib/use-device-ready";
 
 import { api } from "../../../convex/_generated/api";
@@ -41,8 +41,6 @@ export function useCorpusMatches(scanId: Id<"scans"> | undefined, form: LabelFor
     [ready, scanId, fields],
   );
   const { matches }: { matches?: ResultCandidate[] | Error } = useQueries(query);
-  useEffect(() => {
-    if (matches instanceof Error) reportError(matches, "result.corpus_matches");
-  }, [matches]);
+  useReportError(matches instanceof Error ? matches : undefined, "result.corpus_matches");
   return { matches: Array.isArray(matches) ? matches : [], fields };
 }

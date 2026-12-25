@@ -3,9 +3,9 @@ import { useEffect } from "react";
 
 import { pendingScansQuery, type RecentScan } from "@/db/repos/pending-scans";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { startPendingShareFlusher } from "@/lib/label/share-saved-label";
-import { reportError } from "@/lib/observability";
 
 import { startQueueFlusher } from "./queue";
 
@@ -20,9 +20,7 @@ export type QueueState = {
 export function useQueue(): QueueState {
   const owner = useLocalOwner();
   const { data: rows, updatedAt, error } = useLiveQuery(pendingScansQuery(owner), [owner]);
-  useEffect(() => {
-    if (error) reportError(error, "queue.load");
-  }, [error]);
+  useReportError(error, "queue.load");
   const data = rows.filter((row) => row.owner === owner);
   return {
     pending: data.filter((row) => row.status === "queued" || row.status === "identifying").length,

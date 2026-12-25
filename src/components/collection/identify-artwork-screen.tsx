@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from "expo-router";
 import { CommonActions, StackActions, type ParamListBase } from "expo-router/react-navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, View } from "react-native";
 
 import { ListSkeleton } from "@/components/loading-skeleton";
@@ -14,6 +14,7 @@ import { editSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 import { matchesSearch } from "@/lib/journal/query";
@@ -40,9 +41,7 @@ export function IdentifyArtworkScreen() {
 }
 function ArtworkQuery({ owner, savedId, onRetry }: { owner: string; savedId: string; onRetry: () => void }) {
   const { data, error, updatedAt } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
-  useEffect(() => {
-    if (error) reportError(error, "collection.artwork.load");
-  }, [error]);
+  useReportError(error, "collection.artwork.load");
   const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
   return work ? (
     <Editor key={`${owner}:${savedId}`} work={work} />
@@ -78,11 +77,7 @@ function Editor({ work }: { work: SavedWork }) {
   const merging = mergingInto !== undefined;
   const busy = merging || recognizing;
   const works = useLiveQuery(listSavedWorks(work.owner), [work.owner]);
-  useEffect(() => {
-    if (works.error) {
-      reportError(works.error, "collection.merge-destinations.load");
-    }
-  }, [works.error]);
+  useReportError(works.error, "collection.merge-destinations.load");
   const query = normalizeSearch(search);
   const matches = works.data.filter(
     (target) =>

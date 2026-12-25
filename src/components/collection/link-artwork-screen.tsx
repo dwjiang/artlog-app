@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -17,6 +17,7 @@ import { linkArtworkVisits, linkArtworksVisit, selectArtworkEncounters } from "@
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { formatVisitDate } from "@/lib/journal/history";
@@ -72,9 +73,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
   const visits = useLiveQuery(listVisits(owner), [owner]);
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
   const queryError = works.error ?? visits.error ?? encounters.error;
-  useEffect(() => {
-    if (queryError) reportError(queryError, "collection.link-options.load");
-  }, [queryError]);
+  useReportError(queryError, "collection.link-options.load");
   const [search, setSearch] = useState("");
   const { bottom } = useSafeAreaInsets();
   const footerPadding = useHorizontalSafeAreaPadding(styles.footer);

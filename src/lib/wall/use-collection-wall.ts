@@ -5,6 +5,7 @@ import { Image } from "react-native";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useLocalOwner, useOwnerGeneration, useServerScope } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
 import { convexErrorCode } from "@/lib/network-error";
@@ -143,9 +144,7 @@ export function useCollectionWall(works: readonly SavedWork[]) {
   const frameOf = useArtworkFrames(owner, (state.layoutDraft ?? state.acknowledged)?.items);
 
   const albumPhotos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
-  useEffect(() => {
-    if (albumPhotos.error) reportError(albumPhotos.error, "wall.photos.load");
-  }, [albumPhotos.error]);
+  useReportError(albumPhotos.error, "wall.photos.load");
   const albumPhoto = (saveLocalId: string, photoLocalId?: string | null) =>
     photoLocalId
       ? albumPhotos.data.find(

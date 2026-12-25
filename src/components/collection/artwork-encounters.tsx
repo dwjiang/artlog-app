@@ -1,5 +1,5 @@
 import { router, useNavigation } from "expo-router";
-import { useEffect, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { ListIcon, ListRow, ListSection } from "@/components/list-row";
@@ -10,6 +10,7 @@ import { selectArtworkEncounters, selectArtworkPhotos, unlinkArtworkVisit } from
 import { listVisits } from "@/db/repos/visits";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { formatVisitDate } from "@/lib/journal/history";
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
@@ -21,9 +22,7 @@ export function useArtworkEncounters(work: SavedWork) {
   const visits = useLiveQuery(listVisits(work.owner), [work.owner]);
   const photos = useLiveQuery(selectArtworkPhotos(work.localId, work.owner), [work.localId, work.owner]);
   const queryError = encounters.error ?? visits.error ?? photos.error;
-  useEffect(() => {
-    if (queryError) reportError(queryError, "collection.encounters.load");
-  }, [queryError]);
+  useReportError(queryError, "collection.encounters.load");
   const rows = visits.data
     .filter((visit) => visit.owner === work.owner)
     .flatMap((visit) => {

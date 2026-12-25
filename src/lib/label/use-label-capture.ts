@@ -1,15 +1,11 @@
-import { useEffect } from "react";
-
 import { captureQuery } from "@/db/repos/pending-scans";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { reportError } from "@/lib/observability";
 
 export function useLabelCapture(scanId: string) {
   const owner = useLocalOwner();
   const { data, error } = useLiveQuery(captureQuery(scanId, owner), [scanId, owner]);
-  useEffect(() => {
-    if (error) reportError(error, "label.load_capture");
-  }, [error]);
+  useReportError(error, "label.load_capture");
   return data.find((row) => row.owner === owner);
 }

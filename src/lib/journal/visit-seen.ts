@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
-import { useEffect } from "react";
 
 import { db } from "@/db/client";
 import { settings, type Visit } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { reportError } from "@/lib/observability";
 
 export const seenVisitsKey = (owner: string) => `seenVisits:${owner}`;
@@ -28,9 +28,7 @@ export function selectSeenVisits(owner: string) {
 /** Visits opened since they closed; a closed visit outside this set is shown as new. */
 export function useSeenVisits(owner: string): Set<string> {
   const rows = useLiveQuery(selectSeenVisits(owner), [owner]);
-  useEffect(() => {
-    if (rows.error) reportError(rows.error, "journal.seen-visits.load");
-  }, [rows.error]);
+  useReportError(rows.error, "journal.seen-visits.load");
   return new Set(parseSeenVisits(rows.data[0]?.value));
 }
 

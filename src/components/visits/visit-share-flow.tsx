@@ -23,6 +23,7 @@ import type { ArtworkPhoto } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useReportError } from "@/hooks/use-report-error";
 import { useOwnerGeneration } from "@/lib/account/owner-store";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { photoSourceExists, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
@@ -257,9 +258,7 @@ export function VisitShareScreen() {
     }
     return bySave;
   }, [photos.data, visit.owner, visit.localId, worksById]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.share-photos.load");
-  }, [photos.error]);
+  useReportError(photos.error, "visit.share-photos.load");
   const { controller, draft, acknowledged } = sharing;
   const session = useSocialSession();
   const wall = useSocialQuery(

@@ -1,11 +1,9 @@
-import { useEffect } from "react";
-
 import { selectArtworkEncounters } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";
-import { reportError } from "@/lib/observability";
 
 /** Artworks saved on one visit, newest first, for overlays that need a count and thumbnails without the whole journal. */
 export function useVisitWorks(visitLocalId: string | undefined, owner: string) {
@@ -13,9 +11,7 @@ export function useVisitWorks(visitLocalId: string | undefined, owner: string) {
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
   const works = useLiveQuery(listSavedWorks(owner), [owner]);
   const error = encounters.error ?? works.error;
-  useEffect(() => {
-    if (error) reportError(error, "journal.visit-artworks.load");
-  }, [error]);
+  useReportError(error, "journal.visit-artworks.load");
   const loading = !!visitLocalId && !error && (!encounters.updatedAt || !works.updatedAt);
   const linked = new Set(
     encounters.data

@@ -12,6 +12,7 @@ import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants
 import { markFailed, selectCaptureForScan } from "@/db/repos/pending-scans";
 import { useLiveQuery } from "@/db/use-live-query";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
+import { useReportError } from "@/hooks/use-report-error";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
@@ -92,9 +93,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   // The capture brings the photo, the visit and what a save keeps.
   const scan = useAnsweredScan(scanId, !!captureUpdatedAt || !!captureError);
   const identifyStalled = useIdentifyStalled(scan);
-  useEffect(() => {
-    if (captureError) reportError(captureError, "result.load_capture");
-  }, [captureError]);
+  useReportError(captureError, "result.load_capture");
   const capture = captures.find((row) => row.owner === owner);
   const loaded = scan && !(scan instanceof Error) ? scan : undefined;
   // A label-only capture opens on its label until the owner confirms the details it read or links their work.

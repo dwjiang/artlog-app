@@ -6,9 +6,9 @@ import {
   type FunctionReference,
   type FunctionReturnType,
 } from "convex/server";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
-import { reportError } from "@/lib/observability";
+import { useReportError } from "@/hooks/use-report-error";
 
 import { CURSOR_PAGE_SIZE, readCursorPages, type CursorPage } from "./cursor-pages";
 import { useQueryBatchRefresh, useQueryRefresh } from "./use-query-refresh";
@@ -52,9 +52,7 @@ export function useBatchedSocialQuery<Q extends Query>(query: Q, args: FunctionA
   if (stale) setHeld(undefined);
   const holding = held && !stale ? held : undefined;
   const result = answer ?? (enabled && !holding ? retry.error : undefined);
-  useEffect(() => {
-    if (result instanceof Error) reportError(result, `social.query.${name}`);
-  }, [result, name]);
+  useReportError(result instanceof Error ? result : undefined, `social.query.${name}`);
   const data = args.length === 0 ? [] : result instanceof Error ? undefined : result;
   return {
     data: holding ? holding.data : data,
@@ -128,9 +126,7 @@ export function useCursorPages<Q extends Query, T>(
   }
   const pages = holding ? { ...live, items: holding.items, first: holding.first } : live;
   const refreshing = retry.refreshing || holding !== undefined;
-  useEffect(() => {
-    if (pages.error && report) reportError(pages.error, `social.query.${name}`);
-  }, [pages.error, name, report]);
+  useReportError(report ? pages.error : undefined, `social.query.${name}`);
   return {
     ...pages,
     requestedPages: current.requestedPages,

@@ -2,7 +2,7 @@ import { Host, Switch } from "@expo/ui";
 import { randomUUID } from "expo-crypto";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ListenActions } from "@/components/audio/listen-actions";
@@ -15,10 +15,10 @@ import { firstWallPhotoId } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
-import { reportError } from "@/lib/observability";
 import { canHangArtwork } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
@@ -62,9 +62,7 @@ function SavedWorkQuery({
   onRetry,
 }: SavedWorkScreenProps & { owner: string; onRetry: () => void }) {
   const { data, error, updatedAt } = useLiveQuery(listSavedWorks(owner), [owner]);
-  useEffect(() => {
-    if (error) reportError(error, "collection.artwork.load");
-  }, [error]);
+  useReportError(error, "collection.artwork.load");
   const work = data.find((row) => row.owner === owner && row.localId === savedId);
   return work ? (
     <SavedArtwork

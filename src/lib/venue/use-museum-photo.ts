@@ -3,6 +3,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
+import { useReportError } from "@/hooks/use-report-error";
 import { isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { useDeviceStatus } from "@/lib/use-device-ready";
@@ -56,9 +57,7 @@ export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPho
   const loaded = kept ?? (result instanceof Error ? undefined : result);
   const request = useMutation(api.museumPhotos.request);
   const unchecked = !!loaded && !loaded.checked;
-  useEffect(() => {
-    if (result instanceof Error) reportError(result, "venue.photo.load");
-  }, [result]);
+  useReportError(result instanceof Error ? result : undefined, "venue.photo.load");
   useEffect(() => {
     if (venueId && loaded?.checked) keep(venueId, loaded);
   }, [venueId, loaded]);

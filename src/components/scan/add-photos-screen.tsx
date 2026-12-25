@@ -21,6 +21,7 @@ import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { getVisit } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
 import { extractCaptureMeta } from "@/lib/capture/exif";
@@ -112,9 +113,7 @@ function PhotoSession({
   const [photos, setPhotos] = useState(() => readPhotoDraft(owner, draftId));
   useEffect(() => onPhotoDraftChange(owner, draftId, setPhotos), [owner, draftId]);
   const album = useLiveQuery(selectArtworkPhotos(savedId ?? "", owner), [savedId, owner]);
-  useEffect(() => {
-    if (album.error) reportError(album.error, "capture.load_album");
-  }, [album.error]);
+  useReportError(album.error, "capture.load_album");
   // An artwork holds 100 photos, and a new one starts with its scan. A photo just saved is in the album and the draft.
   const unstored = photos.filter((photo) => !album.data.some((stored) => stored.localId === photo.localId));
   const room = 100 - (savedId ? album.data.length : 1) - unstored.length;

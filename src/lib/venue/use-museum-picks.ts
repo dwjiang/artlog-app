@@ -5,9 +5,9 @@ import { AppState } from "react-native";
 
 import { listSavedArtworkIds } from "@/db/repos/saved-works";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { nextLocalMidnight } from "@/lib/journal/visit-date";
-import { reportError } from "@/lib/observability";
 import { useDeviceReady } from "@/lib/use-device-ready";
 import { calendarDate } from "@/shared/journal/limits";
 
@@ -56,9 +56,7 @@ function usePicksQuery(venueId: string | undefined, artworkId?: string) {
     [ready, venueId, day, artworkId],
   );
   const { picks }: { picks?: MuseumPick[] | Error } = useQueries(queries);
-  useEffect(() => {
-    if (picks instanceof Error) reportError(picks, "venue.picks.load");
-  }, [picks]);
+  useReportError(picks instanceof Error ? picks : undefined, "venue.picks.load");
   return {
     picks: Array.isArray(picks) ? picks : [],
     loading: !!venueId && picks === undefined,
@@ -71,9 +69,7 @@ export function useMuseumPicks(venueId: string | undefined): MuseumPick[] {
   const owner = useLocalOwner();
   const { picks } = usePicksQuery(venueId);
   const saved = useLiveQuery(listSavedArtworkIds(owner), [owner]);
-  useEffect(() => {
-    if (saved.error) reportError(saved.error, "venue.picks.saved");
-  }, [saved.error]);
+  useReportError(saved.error, "venue.picks.saved");
   const kept = new Set(saved.data.map((row) => row.artworkId));
   return picks.filter((pick) => !kept.has(pick.artworkId));
 }

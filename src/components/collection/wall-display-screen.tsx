@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { EmptyActions, EmptyState } from "@/components/empty-state";
@@ -12,9 +12,9 @@ import { Gallery, Spacing } from "@/constants/theme";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { reportError } from "@/lib/observability";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallSave } from "@/lib/wall/use-wall-save";
@@ -45,9 +45,7 @@ export function WallDisplayScreen({ savedId }: { savedId: string }) {
 
 function WallDisplayQuery({ owner, savedId, onRetry }: { owner: string; savedId: string; onRetry: () => void }) {
   const { data, error, updatedAt } = useLiveQuery(listSavedWorks(owner), [owner]);
-  useEffect(() => {
-    if (error) reportError(error, "collection.artwork.load");
-  }, [error]);
+  useReportError(error, "collection.artwork.load");
   const work = data.find((row) => row.owner === owner && row.localId === savedId);
   return work ? (
     <WallDisplay work={work} works={data} />

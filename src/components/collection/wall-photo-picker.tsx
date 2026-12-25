@@ -1,5 +1,4 @@
 import { Image } from "expo-image";
-import { useEffect } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 
 import { LoadingImage } from "@/components/loading-image";
@@ -10,10 +9,10 @@ import { Gallery } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { listVisits } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
 import { formatVisitDate } from "@/lib/journal/history";
-import { reportError } from "@/lib/observability";
 
 const OPTION_PADDING = 4;
 const OPTION_BORDER = 2;
@@ -34,9 +33,7 @@ export function WallPhotoPicker({
   const { data, updatedAt, error } = useLiveQuery(selectArtworkPhotos(savedId, owner), [savedId, owner]);
   const visits = useLiveQuery(listVisits(owner), [owner]);
   const queryError = error ?? visits.error;
-  useEffect(() => {
-    if (queryError) reportError(queryError, "wall.photo-picker.load");
-  }, [queryError]);
+  useReportError(queryError, "wall.photo-picker.load");
   const photos = data.filter((photo) => photo.owner === owner);
   const selected = photos.find((photo) => photo.localId === selectedId);
   const selectedVisit = visits.data.find((visit) => visit.owner === owner && visit.localId === selected?.visitLocalId);

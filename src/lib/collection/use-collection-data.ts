@@ -1,13 +1,11 @@
-import { useEffect } from "react";
-
 import { selectArtworkEncounters, selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import { listDeletedSaveIds, listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useVenueMetadata } from "@/lib/journal/use-venue-metadata";
 import { visitSummaries } from "@/lib/journal/visit-summaries";
-import { reportError } from "@/lib/observability";
 
 import { useRemovedWorkIds } from "./pending-removals";
 import { linkedVisitSearchTerms } from "./search";
@@ -46,9 +44,7 @@ export function useCollectionData() {
     visitSearchTerms: visitTerms.get(row.localId),
   }));
   const error = worksQuery.error ?? deletedQuery.error ?? visitsQuery.error ?? encounters.error ?? photos.error;
-  useEffect(() => {
-    if (error) reportError(error, "collection.load");
-  }, [error]);
+  useReportError(error, "collection.load");
   return {
     owner,
     works,

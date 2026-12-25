@@ -2,7 +2,7 @@ import { useConvexAuth, useQueries, type RequestForQueries } from "convex/react"
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { reportError } from "@/lib/observability";
+import { useReportError } from "@/hooks/use-report-error";
 
 import { api } from "../../convex/_generated/api";
 
@@ -37,9 +37,7 @@ export function useDeviceStatus(): { status: DeviceStatus; error?: Error; retry:
     [isAuthenticated, resubscribing],
   );
   const { device }: { device?: FunctionReturnType<typeof api.devices.me> | Error } = useQueries(deviceQuery);
-  useEffect(() => {
-    if (device instanceof Error) reportError(device, "auth.device_status");
-  }, [device]);
+  useReportError(device instanceof Error ? device : undefined, "auth.device_status");
   useEffect(() => {
     if (resubscribing) setDropped(false);
   }, [resubscribing]);

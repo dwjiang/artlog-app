@@ -1,12 +1,11 @@
 import { and, eq } from "drizzle-orm";
-import { useEffect } from "react";
 
 import { db } from "@/db/client";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { getVisit } from "@/db/repos/visits";
 import { settings, visits } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
-import { reportError } from "@/lib/observability";
+import { useReportError } from "@/hooks/use-report-error";
 
 /** One pending review per owner; a newer closed visit replaces an older unreviewed one. */
 const wrapUpKey = (owner: string) => `wrapUpVisit:${owner}`;
@@ -44,9 +43,7 @@ export function usePendingWrapUp(owner: string): string | undefined {
     [owner, localId],
   );
   const error = pointer.error ?? visit.error;
-  useEffect(() => {
-    if (error) reportError(error, "visit.wrap-up.load", { level: "warning" });
-  }, [error]);
+  useReportError(error, "visit.wrap-up.load", { level: "warning" });
   const closed = visit.data.some((row) => row.localId === localId && row.endedAt !== null && row.deletedAt === null);
   return closed ? localId : undefined;
 }

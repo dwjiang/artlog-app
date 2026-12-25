@@ -15,6 +15,7 @@ import { patchVisit } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
@@ -152,9 +153,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const columns = gridColumns(2, width, fontScale);
   const artworkWidth = (galleryWidth - Spacing.compact * (columns - 1)) / columns;
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.photos.load");
-  }, [photos.error]);
+  useReportError(photos.error, "visit.photos.load");
   const matches = useMemo(() => {
     const term = normalizeSearch(search);
     return visit.works.filter((work) => matchesSearch([work.title, work.artist], term));

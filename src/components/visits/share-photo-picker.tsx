@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -10,9 +10,9 @@ import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
 import { captureFileUri } from "@/lib/files/photos";
-import { reportError } from "@/lib/observability";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -61,9 +61,7 @@ export function SharePhotoPicker({
     visitId,
     work.owner,
   ]);
-  useEffect(() => {
-    if (error) reportError(error, "visit.share-photos.load");
-  }, [error]);
+  useReportError(error, "visit.share-photos.load");
   const photos = useMemo(
     () => data.filter((row) => row.owner === work.owner && !photoUnrecoverable(row, work.cropStorageId)),
     [data, work.owner, work.cropStorageId],

@@ -8,6 +8,7 @@ import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { settings as settingsTable } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { getLocalOwner, subscribeOwnerSwitch, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
@@ -147,9 +148,7 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
       }),
     [publisher],
   );
-  useEffect(() => {
-    if (queryError) reportError(queryError, "widget.publish", { level: "warning", data: { stage: "query" } });
-  }, [queryError]);
+  useReportError(queryError, "widget.publish", { level: "warning", data: { stage: "query" } });
   useEffect(() => {
     if (loading || queryError) return;
     let cancelled = false;

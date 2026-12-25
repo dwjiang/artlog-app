@@ -13,6 +13,7 @@ import { ThemedText } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { listVisits } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { readPhotoSession, updatePhotoSession, type CaptureVisitChoice } from "@/lib/capture/photo-draft";
 import { captureVisitChoice } from "@/lib/capture/visit-choice";
@@ -74,9 +75,7 @@ function CaptureContext({
   capturedAt?: number;
 }) {
   const visits = useLiveQuery(listVisits(owner), [owner]);
-  useEffect(() => {
-    if (visits.error) reportError(visits.error, "capture.load_visits");
-  }, [visits.error]);
+  useReportError(visits.error, "capture.load_visits");
   const { visit: open } = useVenue();
   const [openedAt] = useState(Date.now);
   const captureTime = capturedAt ?? openedAt;

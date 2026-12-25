@@ -11,6 +11,7 @@ import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
 import { selectPendingScan } from "@/db/repos/pending-scans";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
@@ -40,16 +41,12 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
   const router = useRouter();
   const isActive = useScreenActive();
   const { data, updatedAt, error: loadError } = useLiveQuery(selectPendingScan(localId, owner), [localId, owner]);
-  useEffect(() => {
-    if (loadError) reportError(loadError, "result.load_local_scan");
-  }, [loadError]);
+  useReportError(loadError, "result.load_local_scan");
   const { data: offlineResults, error: offlineError } = useLiveQuery(offlineResultQuery(localId, owner), [
     localId,
     owner,
   ]);
-  useEffect(() => {
-    if (offlineError) reportError(offlineError, "result.load_offline_result", { level: "warning" });
-  }, [offlineError]);
+  useReportError(offlineError, "result.load_offline_result", { level: "warning" });
   const offlineResult = offlineResults?.find((result) => result.owner === owner)?.result;
   const row = data.find((row) => row.owner === owner);
   const labelOnly = !!row?.photoPath && isLabelCapture(row);
