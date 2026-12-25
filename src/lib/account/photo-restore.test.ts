@@ -170,15 +170,20 @@ it("keeps restoring past pictures that are gone, reports them and tries them aga
   expect(mockDownload).toHaveBeenCalledTimes(24);
 });
 
-it.each([401, 503])(
-  "soon stops asking a server that answers %s, then restores everything once it recovers",
-  async (status) => {
+it.each([
+  ["crop", 401],
+  ["crop", 503],
+  ["full", 503],
+])(
+  "soon stops asking a server that answers every %s download with %s, then restores everything once it recovers",
+  async (kind, status) => {
     for (let i = 0; i < 30; i++) remoteWork(String(i), i);
-    serverFails({ has: () => true }, status);
+    serverFails({ has: (storageId) => storageId.startsWith(kind) }, status);
+    const asked = () => requested().filter((storageId) => storageId.startsWith(kind)).length;
     await expect(restore()).rejects.toThrow(`status ${status}`);
-    expect(mockDownload.mock.calls.length).toBeLessThan(8);
+    expect(asked()).toBeLessThan(12);
     await expect(restore()).rejects.toThrow(`status ${status}`);
-    expect(mockDownload.mock.calls.length).toBeLessThan(24);
+    expect(asked()).toBeLessThan(34);
     serverFails(new Set(), status);
     await restore();
     expect(missing()).toEqual([]);
@@ -188,7 +193,7 @@ it.each([401, 503])(
 it.each([
   ["one picture", 1, 1, 1],
   ["pictures spread over the collection", 6, 5, 1],
-  ["the 12 newest pictures", 12, 1, 4],
+  ["the 12 newest pictures", 12, 1, 2],
 ])("gets the rest past %s the server always fails on", async (_name, broken, apart, runs) => {
   for (let i = 0; i < 30; i++) remoteWork(String(i), i);
   const failing = new Set(Array.from({ length: broken }, (_, i) => `crop-${29 - i * apart}`));

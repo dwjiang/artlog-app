@@ -143,19 +143,25 @@ it("removes the files of deleted album photos unless a live row still uses them"
   );
 });
 
-it("announces each stored page, so its pictures can download before the next one arrives", async () => {
-  const page = (localId: string, checkpoint: number, hasMore: boolean) => ({
-    photos: [{ ...photo(localId, { storageId: `cloud-${localId}` }), updatedAt: 1, changeVersion: checkpoint }],
+it("announces each page of stored rows, but not an empty one, which says nothing about progress", async () => {
+  const page = (checkpoint: number, rows: Record<string, unknown[]>) => ({
+    photos: [],
     encounters: [],
     saves: [],
     visits: [],
     checkpoint,
-    hasMore,
+    hasMore: true,
+    ...rows,
   });
-  mockMutation.mockResolvedValueOnce(page("first", 1, true)).mockResolvedValueOnce(page("second", 2, false));
+  const change = { updatedAt: 1, changeVersion: 1 };
+  mockMutation
+    .mockResolvedValueOnce(page(1, { photos: [{ ...photo("first", { storageId: "cloud" }), ...change }] }))
+    .mockResolvedValueOnce(page(2, { encounters: [{ savedLocalId: "work", visitLocalId: "visit", ...change }] }));
   const stored: number[] = [];
-  const onRows = () => stored.push(selectArtworkPhotos("work").all().length);
+  const onRows = () =>
+    stored.push(db.select().from(artworkPhotos).all().length + db.select().from(artworkEncounters).all().length);
   await syncArtworkAlbums(context, "token", () => true, onRows);
+  expect(mockMutation).toHaveBeenCalledTimes(3);
   expect(stored).toEqual([1, 2]);
 });
 

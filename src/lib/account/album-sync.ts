@@ -72,7 +72,7 @@ export async function syncArtworkAlbums(
     since = result.checkpoint;
     await setSetting(key, String(since));
     if (!isCurrent()) return;
-    onRows?.();
+    if (result.photos.length > 0 || result.encounters.length > 0) onRows?.();
     if (recovering && !result.hasMore) {
       recoverLegacyAlbumPhotos(context.owner);
       recovering = false;

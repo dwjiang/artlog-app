@@ -292,6 +292,7 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   mockPending = false;
   mockJournalPending = true;
   mockPhotos.mockRejectedValue(new Error("Photo upload failed with HTTP 500"));
+  mockRestore.mockRejectedValue(new Error("Unable to download a file: response has status 503"));
   let attempts = mockPhotos.mock.calls.length;
   // Retries scheduled from a timer can land a millisecond late, so those checks pass a wider window.
   const expectRetryAfter = async (wait: number, window = 1) => {
@@ -308,7 +309,6 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   expect(mockSync).toHaveBeenCalledTimes(3);
   await expectRetryAfter(60_000 - 500);
   for (const wait of [120_000, 240_000, 480_000, 900_000]) await expectRetryAfter(wait);
-  mockRestore.mockRejectedValue(new Error("Unable to download a file: response has status 503"));
   await expectRetryAfter(900_000);
   const restores = mockRestore.mock.calls.length;
   mockNetwork({ isConnected: true });
@@ -569,6 +569,16 @@ it("reports persistent server failures after transport failures, once until reco
   await retry(9);
   expect(stuckReports()).toHaveLength(1);
   await retry(1);
+  expect(stuckReports()).toHaveLength(2);
+
+  // A large restore is refused again and again, but stores a page each time in between.
+  mockSync.mockResolvedValueOnce(undefined);
+  await flushJournal();
+  mockSync.mockImplementation(async (journal: { setCheckpoint: (value: string) => Promise<void> }) => {
+    await journal.setCheckpoint("1");
+    throw new ConvexError({ code: "rate_limited", name: "sync", retryAfter: 1 });
+  });
+  await retry(12);
   expect(stuckReports()).toHaveLength(2);
 });
 

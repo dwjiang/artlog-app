@@ -200,7 +200,6 @@ const transfers: Queue = {
     let photosFailed = false;
     transfers.stage = "albums";
     const onRows = () => {
-      // A large restore is refused many times on its way; it is stuck only if no rows arrive in between.
       transfers.stuck.reset();
       schedule(restore, 0);
     };
@@ -299,7 +298,11 @@ const sync: Queue = {
           ...savedWorks,
           ...createJournalRepository(context.owner, isCurrent),
           getCheckpoint: () => getSetting(`journalSync:${context.owner}`),
-          setCheckpoint: (value) => setSetting(`journalSync:${context.owner}`, value),
+          setCheckpoint: async (value) => {
+            await setSetting(`journalSync:${context.owner}`, value);
+            // A large restore is refused many times on its way; it is stuck only if no page is stored in between.
+            sync.stuck.reset();
+          },
           sync: (args) => convex.mutation(api.sync.syncJournal, args),
           removeUnreferencedPhotos,
         },

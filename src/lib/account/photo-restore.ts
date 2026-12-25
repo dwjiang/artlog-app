@@ -22,7 +22,7 @@ const ROUND = 20;
 const PARALLEL_DOWNLOADS = 4;
 const MIN_FREE_BYTES = 10 * 1024 ** 2;
 // This many failures in a row look like the server's fault, so asking for the rest would only add to its trouble.
-const FAILURES_IN_A_ROW = 4;
+const FAILURES_IN_A_ROW = 8;
 
 // Files the server failed to send in an earlier run. Failing again says nothing new about the server, so a few broken
 // ones cannot end every run before the rest arrive.
