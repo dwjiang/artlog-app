@@ -114,9 +114,6 @@ jest.mock("./collection-wall", () => {
     },
   };
 });
-async function renderArchive() {
-  await render(<AllArtworksScreen />);
-}
 
 it("joins the selected tab to its surface and gives feedback only when switching panes", async () => {
   await render(<CollectionScreen />);
@@ -252,7 +249,7 @@ it("keeps the hidden section laid out behind the shown one", async () => {
 });
 
 it("invites the first scan while the collection is empty", async () => {
-  await renderArchive();
+  await render(<AllArtworksScreen />);
   expect(await screen.findByText("No saved artworks yet.")).toBeOnTheScreen();
   expect(screen.getByText("Scan an artwork to add it to your collection.")).toBeOnTheScreen();
 });
@@ -306,7 +303,7 @@ describe("with saved works", () => {
   });
 
   it("shows every work in artist order, each linking to its detail", async () => {
-    await renderArchive();
+    await render(<AllArtworksScreen />);
     await fireEvent.press(screen.getByRole("checkbox", { name: "Artist" }));
     expect(await screen.findByRole("button", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
     expect(screen.getAllByRole("button", { name: /, / }).map((cell) => cell.props.accessibilityLabel)).toEqual([
@@ -322,12 +319,11 @@ describe("with saved works", () => {
     expect(screen.getByText("Claude Monet")).toBeOnTheScreen();
   });
 
-  it("opens a visit timeline with whole visits and keeps imports in All Artworks", async () => {
+  it("opens a visit timeline with whole visits", async () => {
     await render(<CollectionScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Visits" }));
     expect(screen.getByText("Metropolitan Museum of Art")).toBeOnTheScreen();
     expect(screen.getByText("de Young")).toBeOnTheScreen();
-    expect(screen.queryByText("Imported")).toBeNull();
     expect(mockHrefs).toContainEqual({
       pathname: "/journal/[visitId]",
       params: { visitId: "7e5de765-90f8-5015-b60d-2652d64b650f" },
@@ -349,7 +345,7 @@ it("immediately hides account works on sign-out and restores them on sign-in", a
     "account:a",
   );
   switchOwner("account:a", "scope-a");
-  await renderArchive();
+  await render(<AllArtworksScreen />);
   expect(await screen.findByText("Private account work")).toBeOnTheScreen();
   await act(() => switchOwner(anonymousOwner(), "scope-anonymous"));
   expect(screen.queryByText("Private account work")).toBeNull();

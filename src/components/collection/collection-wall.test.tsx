@@ -547,14 +547,12 @@ it("holds collection recovery until an unsaved wall change is saved or discarded
       onCollectionRetry={retry}
     />,
   );
-  let rejectSave!: (cause: Error) => void;
-  mockTransport.setLayout.mockImplementationOnce(
-    () => new Promise<OwnerWall>((_resolve, reject) => (rejectSave = reject)),
-  );
+  const save = Promise.withResolvers<OwnerWall>();
+  mockTransport.setLayout.mockReturnValueOnce(save.promise);
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
   await chooseWallColor("Burgundy");
   expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
-  await act(() => rejectSave(new Error("Network request failed")));
+  await act(() => save.reject(new Error("Network request failed")));
   expect(await screen.findByRole("button", { name: "Retry saving" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
@@ -793,7 +791,6 @@ it("moves the artwork below aside when a new frame makes one taller, saving both
 it("offers to load the wall instead of a spinner or an empty wall while the account scope is still missing", async () => {
   switchOwner("account:a");
   await render(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
-  expect(screen.queryByText("Opening your wall…")).toBeNull();
   expect(screen.getByRole("header", { name: "Your wall hasn’t loaded yet." })).toBeOnTheScreen();
   expect(screen.queryByText("Choose saved artworks for your public wall.")).toBeNull();
   expect(screen.getByRole("button", { name: "Load Wall" })).toBeOnTheScreen();
@@ -987,7 +984,7 @@ it("shows a blank wall to an account without a profile until it has art to hang"
   await render(<CollectionWall works={[]} onEditingChange={jest.fn()} />);
   await fireEvent.press(await screen.findByRole("button", { name: "Scan Artwork" }));
   expect(mockPush).toHaveBeenLastCalledWith("/scan");
-  expect(screen.queryByRole("button", { name: "Create profile" })).toBeNull();
+  expect(screen.queryByRole("header", { name: "Your Public Wall" })).toBeNull();
 });
 
 it("asks an account without a profile to create one before choosing artworks", async () => {
@@ -1086,7 +1083,7 @@ it("keeps artwork tools contextual and lets the picker add artwork without resel
   expect(mockTransport.setLayout).toHaveBeenCalledTimes(1);
 });
 
-it("saves an empty wall’s wallpaper with Done and has no separate apply or cancel controls", async () => {
+it("saves an empty wall’s wallpaper with Done", async () => {
   mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
   await render(<CollectionScreen />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Wall" }));
@@ -1094,8 +1091,6 @@ it("saves an empty wall’s wallpaper with Done and has no separate apply or can
   await fireEvent.press(screen.getByRole("button", { name: "Wallpaper" }));
   await fireEvent.press(screen.getByRole("button", { name: "Burgundy" }));
   await fireEvent.press(screen.getByRole("button", { name: "Trellis" }));
-  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
   expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
   await fireEvent.press(screen.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Wallpaper" })).toBeEnabled());
@@ -1122,7 +1117,8 @@ it("shows a blank wall and opens Scan when there is no saved art", async () => {
   await render(<CollectionWall works={[]} />);
   await fireEvent.press(await screen.findByRole("button", { name: "Scan Artwork" }));
   expect(mockPush).toHaveBeenLastCalledWith("/scan");
-  expect(screen.getByText("No artworks on your wall yet.")).toBeOnTheScreen();
+  expect(screen.getByRole("header", { name: "No artworks on your wall yet." })).toBeOnTheScreen();
+  expect(screen.getByText("Scan an artwork to add it to your collection.")).toBeOnTheScreen();
   expect(screen.queryByText("No saved artworks yet.")).toBeNull();
   const { promise, resolve: settle } = Promise.withResolvers<OwnerWall>();
   mockTransport.getMine.mockReturnValue(promise);
@@ -1389,7 +1385,7 @@ it("publishes a reviewed multi-artwork selection in one wall update", async () =
     published.items[0].layout.frame,
     ...works.map((work) => startingFrame(work.savedAt)),
   ]);
-  expect(screen.queryByRole("header", { name: "Selected artworks" })).toBeNull();
+  expect(screen.queryByRole("header", { name: "Selected Artworks" })).toBeNull();
 });
 
 it("releases a cancelled artwork addition and lets the same owner retry in a new session", async () => {

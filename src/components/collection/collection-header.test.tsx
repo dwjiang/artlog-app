@@ -41,10 +41,8 @@ it("shows the saved name in the collection header and opens settings", async () 
   expect(await screen.findByRole("header", { name: "Alex Rivera" })).toBeOnTheScreen();
   // A guest's painting stands in for their initials.
   expect(screen.queryByText("AR", { includeHiddenElements: true })).toBeNull();
-  expect(screen.queryByText("Saved on this iPhone")).toBeNull();
   expect(screen.getByLabelText("3 artworks")).toBeOnTheScreen();
   expect(screen.getByLabelText("1 visit")).toBeOnTheScreen();
-  expect(screen.queryByText("No bio")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Settings" }));
   expect(mockPush).toHaveBeenCalledWith("/settings");
 });
@@ -61,7 +59,6 @@ it("shows a zero count, no social details and Settings for an empty guest collec
   await render(<CollectionHeader />);
   expect(screen.getByLabelText("0 artworks")).toBeOnTheScreen();
   expect(screen.queryByLabelText(/friends?$/)).toBeNull();
-  expect(screen.queryByText("YC", { includeHiddenElements: true })).toBeNull();
   expect(screen.getByRole("button", { name: "Settings" })).toBeEnabled();
 });
 

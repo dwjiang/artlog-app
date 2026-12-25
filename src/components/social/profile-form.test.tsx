@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { ConvexError } from "convex/values";
 
 import { switchOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
@@ -102,14 +103,20 @@ it("retries a failed photo upload without creating the profile twice", async () 
   expect(onCreated).toHaveBeenCalledTimes(1);
 });
 
+it("keeps entered profile details when a username is taken", async () => {
+  mockCreate.mockRejectedValueOnce(new ConvexError({ code: "username_taken" }));
+  const onCreated = await prepare();
+  await fireEvent.press(screen.getByRole("button", { name: "Create public profile" }));
+  expect(screen.getByText("That username is already taken.")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Name")).toHaveDisplayValue(" Alex ");
+  expect(screen.getByLabelText("Username")).toHaveDisplayValue("alex");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(onCreated).not.toHaveBeenCalled();
+});
+
 it("does not create or upload into another account after preparing the photo", async () => {
-  let finish!: (bytes: ArrayBuffer) => void;
-  jest.mocked(profilePhotoBytes).mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<ArrayBuffer>();
+  jest.mocked(profilePhotoBytes).mockReturnValue(promise);
   const onCreated = await prepare();
   await fireEvent.press(screen.getByRole("button", { name: "Create public profile" }));
   await act(() => switchOwner("account:b", "scope-b"));

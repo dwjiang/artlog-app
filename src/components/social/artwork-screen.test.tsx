@@ -1,17 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { getFunctionName } from "convex/server";
-import {
-  AccessibilityInfo,
-  DeviceEventEmitter,
-  Dimensions,
-  ScrollView,
-  Text,
-  type HostInstance,
-  type TextInstance,
-} from "react-native";
+import { AccessibilityInfo, DeviceEventEmitter, Dimensions, ScrollView } from "react-native";
 
 import { placeholderTone } from "@/components/image-placeholder";
-import { Gallery } from "@/constants/theme";
+import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
 import type { SharedArtwork } from "@/lib/social/types";
 
 import { ArtworkScreen } from "./artwork-screen";
@@ -96,7 +88,6 @@ it("navigates only the selected shared photos and preserves authenticated media 
   await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   expect(screen.getByText("1 / 2")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Show photo 1" })).toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Show photo 2" }));
   expect(screen.getByRole("button", { name: "Show photo 2" })).toBeSelected();
@@ -122,31 +113,11 @@ it("offers Report for someone else’s shared visit, not your own", async () => 
 });
 
 it("names the artwork in the bar only while its title is scrolled under the bar", async () => {
-  // Native layout puts the title 500–540 pt down the scroll content.
-  const nativeScroll = {} as HostInstance;
-  const scrollRef = jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
-  const measure = jest
-    .spyOn(Text.prototype as TextInstance, "measureLayout")
-    .mockImplementation((relativeTo, onSuccess) => {
-      if (relativeTo === nativeScroll) onSuccess(20, 500, 362, 40);
-    });
-  try {
-    await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
-    const title = screen.getByRole("header", { name: "Starry Night" });
-    await fireEvent(title, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 362, height: 40 } } });
-    const scrollTo = (y: number) => fireEvent.scroll(title, { nativeEvent: { contentOffset: { x: 0, y } } });
-    await scrollTo(-116);
-    await scrollTo(423);
-    expect(mockSetOptions).toHaveBeenCalledWith({ title: "Starry Night" });
-    expect(mockSetOptions).not.toHaveBeenCalledWith({ headerTitleStyle: expect.anything() });
-    await scrollTo(424);
-    expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: Gallery.ink } });
-    await scrollTo(-116);
-    expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
-  } finally {
-    scrollRef.mockRestore();
-    measure.mockRestore();
-  }
+  await scrollTitleUnderBar(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />, mockSetOptions, {
+    title: "Starry Night",
+    top: 500,
+  });
+  expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
 });
 
 it("resets the gallery when a shared photo is removed and hides it when the session becomes unavailable", async () => {

@@ -85,6 +85,11 @@ it.each([
   },
 );
 
+it("keeps the saved artwork's header actions in place, disabled, while it loads", async () => {
+  await render(<SavedWorkScreen savedId="artwork" />);
+  expect(screen.getByRole("button", { name: "Share artwork" })).toBeDisabled();
+});
+
 it("does not show a photo from a stale account or a different artwork", async () => {
   mockQuery = {
     data: [

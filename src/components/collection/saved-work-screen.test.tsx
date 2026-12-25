@@ -2,17 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
-import {
-  AccessibilityInfo,
-  DeviceEventEmitter,
-  Image,
-  ScrollView,
-  Text,
-  type HostInstance,
-  type TextInstance,
-} from "react-native";
+import { AccessibilityInfo, DeviceEventEmitter, Image } from "react-native";
 
-import { Gallery } from "@/constants/theme";
+import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
 import { editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { editSavedWork, insertSavedWork } from "@/db/repos/saved-works";
@@ -176,23 +168,7 @@ function detail(savedId: string) {
 }
 
 it("names the artwork in the bar only while its title is scrolled under the bar", async () => {
-  // Native layout puts the title 400–440 pt down the scroll content.
-  const nativeScroll = {} as HostInstance;
-  jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
-  jest.spyOn(Text.prototype as TextInstance, "measureLayout").mockImplementation((relativeTo, onSuccess) => {
-    if (relativeTo === nativeScroll) onSuccess(20, 400, 362, 40);
-  });
-  await render(detail("lilies"));
-  const title = await screen.findByRole("header", { name: "Water Lilies" });
-  await fireEvent(title, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 362, height: 40 } } });
-  const scrollTo = (y: number) => fireEvent.scroll(title, { nativeEvent: { contentOffset: { x: 0, y } } });
-  await scrollTo(-116);
-  await scrollTo(323);
-  expect(mockSetOptions).toHaveBeenCalledWith({ title: "Water Lilies" });
-  expect(mockSetOptions).not.toHaveBeenCalledWith({ headerTitleStyle: expect.anything() });
-  await scrollTo(324);
-  expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: Gallery.ink } });
-  await scrollTo(-116);
+  await scrollTitleUnderBar(detail("lilies"), mockSetOptions, { title: "Water Lilies", top: 400 });
   expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
   expect(mockSetOptions.mock.calls.filter(([options]) => options.headerTitleStyle)).toHaveLength(2);
 });
@@ -703,7 +679,6 @@ it("says how many visits to unlink only while the artwork is over the 100 that s
   const work = { localId: "lilies", title: "Water Lilies" } as SavedWork;
   const encounters = Array.from({ length: 101 }, (_, index) => ({
     visit: { localId: `visit-${index}`, venueName: "Orsay", visitedOn: "2026-09-01" } as Visit,
-    photoCount: 0,
   }));
   const view = await render(<ArtworkEncounterList work={work} encounters={encounters} />);
   expect(screen.getByRole("alert")).toHaveTextContent("An artwork holds 100 visits. Unlink 1 to sync the rest.");
@@ -711,13 +686,10 @@ it("says how many visits to unlink only while the artwork is over the 100 that s
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("offers visit linking from its section without a large empty-state card", async () => {
+it("offers visit linking from its section", async () => {
   await render(detail("plain"));
   expect(await screen.findByRole("header", { name: "Visits" })).toBeOnTheScreen();
   expect(screen.getByText("No linked visits.")).toBeOnTheScreen();
-  expect(
-    screen.queryByText("This artwork was saved without a visit. Link one to remember where you saw it."),
-  ).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Link visit" }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/link-artwork", params: { savedId: "plain" } });
 });

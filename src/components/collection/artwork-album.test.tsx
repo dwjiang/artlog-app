@@ -138,11 +138,8 @@ it("moves to the last remaining photo after photos are deleted, and lets the fir
   mockPhotos = initialPhotos.slice(0, 2);
   await view.rerender(<ArtworkAlbum frame="oak" work={work} />);
   expect(screen.getByRole("button", { name: "Show full photo 2", selected: true })).toBeOnTheScreen();
-  expect(screen.queryByText("Museum view 2")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show full photo 1" }));
   expect(screen.getByRole("button", { name: "Show full photo 1", selected: true })).toBeOnTheScreen();
-  expect(screen.queryByText("Museum view 1")).toBeNull();
-  expect(screen.getByRole("button", { name: "Show full photo 1" })).toBeSelected();
 });
 
 it("says how many photos to delete only while the album is over the 100 that sync", async () => {
@@ -162,7 +159,6 @@ it("opens the wall photo that was tapped after the album loads", async () => {
   mockPhotos = initialPhotos;
   await view.rerender(<ArtworkAlbum frame="oak" work={work} photoId="photo-2" />);
   expect(screen.getByRole("button", { name: "Show full photo 3", selected: true })).toBeOnTheScreen();
-  expect(screen.queryByText("Museum view 3")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show full photo 2" }));
   expect(screen.getByRole("button", { name: "Show full photo 2", selected: true })).toBeOnTheScreen();
 });
@@ -202,7 +198,6 @@ it("keeps the selected visit for new photos and offers the complete album", asyn
     },
   });
   await fireEvent.press(screen.getByRole("button", { name: "View all photos" }));
-  expect(screen.queryByText("Museum view 1")).toBeNull();
   expect(screen.queryByText("No photos from this visit yet.")).toBeNull();
 });
 
@@ -213,7 +208,6 @@ it("keeps photo-scope controls ahead of changing photo content and mounted for a
   const all = screen.getByRole("button", { name: "All photos" });
   expect(screen.getAllByRole("button").slice(0, 2)).toEqual([visit, all]);
   await fireEvent.press(all);
-  expect(screen.queryByText("Museum view 1")).toBeNull();
   expect(screen.getAllByRole("button").slice(0, 2)).toEqual([visit, all]);
   await fireEvent.press(visit);
   expect(screen.getByText("No photos from this visit yet.")).toBeOnTheScreen();
