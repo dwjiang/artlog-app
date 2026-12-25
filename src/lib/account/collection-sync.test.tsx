@@ -572,14 +572,18 @@ it("reports persistent server failures after transport failures, once until reco
   expect(stuckReports()).toHaveLength(2);
 
   // A large restore is refused again and again, but stores a page each time in between.
+  const tooManyCalls = new ConvexError({ code: "rate_limited", name: "sync", retryAfter: 1 });
   mockSync.mockResolvedValueOnce(undefined);
   await flushJournal();
   mockSync.mockImplementation(async (journal: { setCheckpoint: (value: string) => Promise<void> }) => {
     await journal.setCheckpoint("1");
-    throw new ConvexError({ code: "rate_limited", name: "sync", retryAfter: 1 });
+    throw tooManyCalls;
   });
   await retry(12);
   expect(stuckReports()).toHaveLength(2);
+  mockSync.mockReset().mockRejectedValue(tooManyCalls);
+  await retry(10);
+  expect(stuckReports()).toHaveLength(3);
 });
 
 it.each([

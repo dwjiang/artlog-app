@@ -191,13 +191,14 @@ it.each([
 );
 
 it.each([
-  ["one picture", 1, 1, 1],
-  ["pictures spread over the collection", 6, 5, 1],
-  ["the 16 newest pictures", 16, 1, 1],
-  ["the 24 newest pictures", 24, 1, 2],
-])("gets the rest past %s the server always fails on", async (_name, broken, apart, runs) => {
+  ["one picture", (age: number) => age === 0, 1],
+  ["two of every three pictures", (age: number) => age % 3 > 0, 1],
+  ["the 16 newest pictures", (age: number) => age < 16, 1],
+  ["the 24 newest pictures", (age: number) => age < 24, 2],
+])("gets the rest past %s the server always fails on", async (_name, broken, runs) => {
   for (let i = 0; i < 30; i++) remoteWork(String(i), i);
-  const failing = new Set(Array.from({ length: broken }, (_, i) => `crop-${29 - i * apart}`));
+  const newestFirst = Array.from({ length: 30 }, (_, age) => `crop-${29 - age}`);
+  const failing = new Set(newestFirst.filter((_, age) => broken(age)));
   serverFails(failing, 500);
   for (let run = 0; run < runs; run++) await expect(restore()).rejects.toThrow("status 500");
   expect(new Set(missing())).toEqual(failing);
