@@ -1,6 +1,12 @@
 import { ConvexError, v } from "convex/values";
 
-import { albumEncounter, albumPhoto, validateAlbumEncounter, validateAlbumPhoto } from "../shared/collection/album";
+import {
+  albumEncounter,
+  albumPhoto,
+  type RefusedAlbumRows,
+  validateAlbumEncounter,
+  validateAlbumPhoto,
+} from "../shared/collection/album";
 import { isRevision, LIMITS, utf8Bytes } from "../shared/journal/limits";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -18,6 +24,11 @@ import schema from "./schema";
 async function mergeSurvivor(ctx: MutationCtx, save: Doc<"collections">): Promise<Doc<"collections">> {
   const target = save.mergedInto && (await ctx.db.get("collections", save.mergedInto));
   return target ? mergeSurvivor(ctx, target) : save;
+}
+
+// A phone can list a row ahead of the deletion that makes room for it.
+function deletionsFirst<Row extends { deletedAt?: number }>(rows: Row[]): Row[] {
+  return rows.toSorted((a, b) => Number(a.deletedAt === undefined) - Number(b.deletedAt === undefined));
 }
 
 export const sync = mutation({
@@ -45,7 +56,8 @@ export const sync = mutation({
     ) {
       throw new ConvexError({ code: "invalid_sync" });
     }
-    for (const input of args.photos) {
+    const refused: RefusedAlbumRows = { photos: [], encounters: [] };
+    for (const input of deletionsFirst(args.photos)) {
       validateAlbumPhoto(input);
       const named = await findOwnedSave(ctx, owner, input.savedLocalId);
       if (!named) throw new ConvexError({ code: "not_found" });
@@ -87,7 +99,8 @@ export const sync = mutation({
             .take(100)
         ).length >= 100
       ) {
-        throw new ConvexError({ code: "album_full" });
+        refused.photos.push(input.localId);
+        continue;
       }
       const fields = {
         ...input,
@@ -111,6 +124,7 @@ export const sync = mutation({
         await ctx.db.insert("artworkPhotos", fields);
       }
     }
+    const links = [];
     for (const { note: _note, ...input } of args.encounters) {
       validateAlbumEncounter(input);
       const named = await findOwnedSave(ctx, owner, input.savedLocalId);
@@ -121,11 +135,13 @@ export const sync = mutation({
       const removedAt = input.deletedAt === named.deletedAt ? undefined : input.deletedAt;
       // Removing the merged-away save from a visit does not remove the survivor, which may be there in its own right.
       if (save._id !== named._id && removedAt !== undefined) continue;
+      links.push({ input, save, visit, deletedAt: save.deletedAt ?? visit.deletedAt ?? removedAt });
+    }
+    for (const { input, save, visit, deletedAt } of deletionsFirst(links)) {
       const existing = await ctx.db
         .query("artworkEncounters")
         .withIndex("by_save_visit", (q) => q.eq("saveId", save._id).eq("visitId", visit._id))
         .unique();
-      const deletedAt = save.deletedAt ?? visit.deletedAt ?? removedAt;
       if (existing && existing.deletedAt === deletedAt) {
         continue;
       }
@@ -139,7 +155,9 @@ export const sync = mutation({
             .take(100)
         ).length >= 100
       ) {
-        throw new ConvexError({ code: "album_full" });
+        // Named as the phone sent it: a full merge survivor is not the save its row is filed under.
+        refused.encounters.push({ savedLocalId: input.savedLocalId, visitLocalId: input.visitLocalId });
+        continue;
       }
       const fields = {
         ...input,
@@ -171,6 +189,10 @@ export const sync = mutation({
           await advancePublicationRevision(ctx, publication);
         }
       }
+    }
+    // Older builds mark a whole answered batch as synced, so a partly refused batch has to fail as a whole.
+    if (refused.photos.length + refused.encounters.length > 0) {
+      throw new ConvexError({ code: "album_full", ...refused });
     }
     const photos = await ctx.db
       .query("artworkPhotos")

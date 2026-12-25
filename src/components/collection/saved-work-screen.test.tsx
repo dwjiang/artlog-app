@@ -17,7 +17,7 @@ import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit } from "@/db/repos/
 import { editSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { upsertVisit } from "@/db/repos/visits";
-import type { SavedWork } from "@/db/schema";
+import type { SavedWork, Visit } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { privateWallKey } from "@/lib/wall/local-wall-repository";
 import type { WallDraft } from "@/lib/wall/wall-layout";
@@ -26,6 +26,7 @@ import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import { ArtworkEncounterList } from "./artwork-encounters";
 import { SavedWorkScreen } from "./saved-work-screen";
 
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isConnected: true, isInternetReachable: true }) }));
@@ -682,6 +683,18 @@ it("keeps encounter photos specific to the selected visit and opens other encoun
     </ConvexProvider>,
   );
   expect(await screen.findByRole("button", { name: "Unlink from this visit" })).toBeOnTheScreen();
+});
+
+it("says how many visits to unlink only while the artwork is over the 100 that sync", async () => {
+  const work = { localId: "lilies", title: "Water Lilies" } as SavedWork;
+  const encounters = Array.from({ length: 101 }, (_, index) => ({
+    visit: { localId: `visit-${index}`, venueName: "Orsay", visitedOn: "2026-09-01" } as Visit,
+    photoCount: 0,
+  }));
+  const view = await render(<ArtworkEncounterList work={work} encounters={encounters} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("An artwork holds 100 visits. Unlink 1 to sync the rest.");
+  await view.rerender(<ArtworkEncounterList work={work} encounters={encounters.slice(1)} />);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("offers visit linking from its section without a large empty-state card", async () => {

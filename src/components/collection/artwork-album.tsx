@@ -56,12 +56,8 @@ export function ArtworkAlbum({
   const [photoSizes, setPhotoSizes] = useState<Record<string, { width: number; height: number }>>({});
   // The viewer keeps its photo while it fades out after closing.
   const [viewer, setViewer] = useState<{ photoId: string; open: boolean }>();
-  const rows = photos.data.filter(
-    (row) =>
-      row.owner === work.owner
-      && row.savedLocalId === work.localId
-      && (scope === "all" || row.visitLocalId === visitId),
-  );
+  const albumPhotos = photos.data.filter((row) => row.owner === work.owner && row.savedLocalId === work.localId);
+  const rows = albumPhotos.filter((row) => scope === "all" || row.visitLocalId === visitId);
   const lastPage = Math.max(0, rows.length - 1);
   if (requestedPhoto && (photos.updatedAt || rows.length > 0)) {
     setPage(
@@ -216,6 +212,12 @@ export function ArtworkAlbum({
             )
           }
         />
+      )}
+      {/* Another device's photos can fill the album first; the ones past the limit then stay on this iPhone. */}
+      {albumPhotos.length > 100 && (
+        <Text accessibilityRole="alert" style={styles.secondary}>
+          {`An artwork holds 100 photos. Delete ${albumPhotos.length - 100} to sync the rest.`}
+        </Text>
       )}
       {viewed?.path && (
         <PhotoViewer

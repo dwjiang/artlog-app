@@ -183,10 +183,10 @@ it.each([false, true])(
     expect(mockReportError.mock.calls).toEqual(
       cropFails
         ? [
-            [failure, "sync.photos", { data: { stage: "albums" } }],
-            [cropFailure, "sync.photos", { data: { stage: "photos", failures: 1 }, alwaysReport: undefined }],
+            [failure, "sync.photos", { data: { stage: "albums" }, alwaysReport: ["album_full"] }],
+            [cropFailure, "sync.photos", { data: { stage: "photos", failures: 1 }, alwaysReport: ["album_full"] }],
           ]
-        : [[failure, "sync.photos", { data: { stage: "albums", failures: 1 }, alwaysReport: undefined }]],
+        : [[failure, "sync.photos", { data: { stage: "albums", failures: 1 }, alwaysReport: ["album_full"] }]],
     );
     await act(() => jest.advanceTimersByTimeAsync(30_000));
     expect(mockAlbums).toHaveBeenCalledTimes(2);
@@ -221,8 +221,8 @@ it.each([
       failure,
       "sync.photos",
       cropFails
-        ? { data: { stage: "albums", freeStorage: bucket } }
-        : { data: { stage: "albums", failures: 1, freeStorage: bucket }, alwaysReport: undefined },
+        ? { data: { stage: "albums", freeStorage: bucket }, alwaysReport: ["album_full"] }
+        : { data: { stage: "albums", failures: 1, freeStorage: bucket }, alwaysReport: ["album_full"] },
     ]);
     expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
     expect(mockPhotos).toHaveBeenCalledTimes(1);
@@ -242,7 +242,7 @@ it("does not probe storage for album failures with another error code", async ()
   await tick();
   expect(mockReportError).toHaveBeenCalledWith(failure, "sync.photos", {
     data: { stage: "albums", failures: 1 },
-    alwaysReport: undefined,
+    alwaysReport: ["album_full"],
   });
   expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
 });

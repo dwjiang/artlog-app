@@ -194,6 +194,7 @@ const transfers: Queue = {
   stage: "albums",
   reportedFailures: new Set(),
   stuck: createStuckRetryTracker(),
+  rejections: ["album_full"],
   run: async (context, token, isCurrent) => {
     unreadableCropPaths.clear();
     let failure: unknown;
@@ -239,6 +240,7 @@ const transfers: Queue = {
         const freeStorage = sqliteOpenFailureStorage(failure);
         reportError(failure, "sync.photos", {
           data: { stage: "albums", ...(freeStorage ? { freeStorage } : {}) },
+          alwaysReport: transfers.rejections,
         });
       }
       failure = error;
