@@ -10,7 +10,7 @@ import {
 } from "../../shared/exhibitions/acceptance";
 import { isExhibitionCategory, CATEGORY_ANSWERS, type ExhibitionCategory } from "../../shared/exhibitions/category";
 import { exhibitionDescription } from "../../shared/exhibitions/description";
-import { decodeEntities, visibleText } from "./pageExtract";
+import { decodeEntities, metaTags, tagAttributes, visibleText } from "./pageExtract";
 
 export const EXHIBITION_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
@@ -85,12 +85,12 @@ export type PageLink = { url: string; text: string };
 /** The web links in a page's main region with their text; an image link and a title link to one page share it. */
 export function listingLinks(html: string, pageUrl: string): PageLink[] {
   const links = new Map<string, string>();
-  for (const [, href, inner] of contentRegion(html).matchAll(
-    /<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-  )) {
+  for (const [, attributes, inner] of contentRegion(html).matchAll(/<a\b([^>]*\bhref\s*=[^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = tagAttributes(attributes!).get("href");
+    if (!href) continue;
     let url: URL;
     try {
-      url = new URL(decodeEntities(href!), pageUrl);
+      url = new URL(href, pageUrl);
     } catch {
       continue;
     }
@@ -124,12 +124,10 @@ export function documentTitle(html: string): string {
 
 /** The name a site gives itself, from `og:site_name` or the last part of "Exhibitions | Museum". */
 export function siteName(html: string): string | undefined {
-  const meta =
-    /<meta\b[^>]*property\s*=\s*["']og:site_name["'][^>]*content\s*=\s*["']([^"']+)["']/i.exec(html)?.[1]
-    ?? /<meta\b[^>]*content\s*=\s*["']([^"']+)["'][^>]*property\s*=\s*["']og:site_name["']/i.exec(html)?.[1];
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  const value = meta ?? title?.split(/\s+[|–—-]\s+/).at(-1);
-  const name = value && decodeEntities(value).replaceAll(/\s+/g, " ").trim();
+  const titleEnd = documentTitle(html)
+    .split(/\s+[|–—-]\s+/)
+    .at(-1);
+  const name = (metaTags(html).get("og:site_name") ?? titleEnd)?.replaceAll(/\s+/g, " ").trim();
   return name && name.length >= 3 && name.length <= 120 ? name : undefined;
 }
 
@@ -147,7 +145,7 @@ export async function capturePages(pages: ListingPage[], checkedAt: number): Pro
 // Version extraction semantics as well as inputs, so parser changes can retry previously cached misses.
 export function listingHash(pages: CapturedPage[], links: PageLink[] = []): Promise<string> {
   const entries = pages.map((page) => `${page.url} ${page.sha256}`);
-  return sha256(JSON.stringify({ version: 1, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
+  return sha256(JSON.stringify({ version: 3, pages: entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), links }));
 }
 
 const candidateFields = {

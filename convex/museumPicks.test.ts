@@ -143,7 +143,7 @@ it("keeps a museum's picks from every page its placements span", async () => {
   expect(titles.toSorted()).toEqual(["First page", "Second page"]);
 });
 
-it("puts works people saved at the museum recently ahead of the guesses, ignoring demo accounts", async () => {
+it("puts works people saved at the museum recently ahead of the guesses, ignoring demo and App Review accounts", async () => {
   const t = harness();
   const { as, deviceId } = await seedDevice(t);
   const other = await seedDevice(t);
@@ -153,12 +153,12 @@ it("puts works people saved at the museum recently ahead of the guesses, ignorin
   const demoPick = await seedWork(t, venueId, "Demo pick", { wikidataId: "Q78655559" });
   await rebuild(t);
   await t.run(async (ctx) => {
-    const demo = await ctx.db.insert("accounts", { provider: "apple", providerUserId: "demo:mayachen" });
     await save(ctx, venueId, loved, { kind: "device", deviceId }, deviceId);
     await save(ctx, venueId, loved, { kind: "device", deviceId: other.deviceId }, other.deviceId);
     await save(ctx, venueId, loved, { kind: "device", deviceId }, deviceId);
-    for (let index = 0; index < 3; index++) {
-      await save(ctx, venueId, demoPick, { kind: "account", accountId: demo }, deviceId);
+    for (const providerUserId of ["demo:mayachen", "demo:leahgoldberg", "review:testfriend"]) {
+      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId });
+      await save(ctx, venueId, demoPick, { kind: "account", accountId }, deviceId);
     }
   });
 

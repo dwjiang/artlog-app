@@ -576,7 +576,9 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       await reportBackendError(error, "docent.commonsReferences");
     }
   }
-  const selected = boundedReferences(references).filter((reference) => {
+  // Drop sites that never count as evidence before the page cap, so they cannot take a usable citation's place.
+  const citable = references.filter((reference) => webPageScore(reference.url) !== null);
+  const selected = boundedReferences(citable).filter((reference) => {
     const existing = sources.filter((source) => sourceIdentity(source.url) === sourceIdentity(reference.url));
     for (const source of existing) source.referenceUrl = reference.referenceUrl;
     return existing.length === 0;
@@ -594,7 +596,7 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       sources.push({
         ...reference,
         label: bareHost(result.url),
-        // A citation vouches for identity, not for quality: a cited auction listing keeps its own low score.
+        // A page below the admission threshold keeps the citation's score; a scored page never rises above its own.
         score: Math.min(wikidataScore(), sourceScore(result.url, ownerHosts) ?? wikidataScore()),
         ...page,
       });

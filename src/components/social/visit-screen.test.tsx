@@ -194,7 +194,9 @@ it("shows the shared original without a frame on crop failure and tries the next
   mockVisit = { data: framedVisit(7) };
   const view = await render(<VisitScreen postId="post-a" />);
   const image = () => screen.getByRole("image", { name: "Water Lilies" });
-  await fireEvent(image(), "error", { error: "404" });
+  await fireEvent(image(), "error", {
+    error: "Download marked as failed because of invalid response status code 404",
+  });
   expect(screen.queryByTestId("frame-gilt")).toBeNull();
   const original = new URL(image().props.source.uri);
   expect(original.searchParams.get("variant")).toBeNull();

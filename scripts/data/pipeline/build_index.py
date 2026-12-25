@@ -39,6 +39,7 @@ from .drift_check import (
 )
 from .embed import BATCH_SIZE, WORKERS, embed_shard, update_manifest
 from .model import DEFAULT_FAKEQUANT, load_embedder, sha256_of
+from .model_version import MODEL_FIELDS
 from .polite_http import PoliteClient
 from .push import DEFAULT_CORPUS_LIMIT, checkpoint_name
 
@@ -135,12 +136,13 @@ def run(
             "before starting this run"
         )
     if "drift" in stages or "embed" in stages:
-        weights_sha256 = sha256_of(fakequant)
+        model = {**MODEL_FIELDS, "fakequantSha256": sha256_of(fakequant)}
         has_features = bool(manifest.get("shards") or checkpoint.done_keys("embed"))
-        if has_features and manifest.get("fakequantSha256") != weights_sha256:
+        if has_features and any(manifest.get(name) != value for name, value in model.items()):
             raise RuntimeError(
-                f"{features_dir}: completed features have different or unverified weights; "
-                "use the original --fakequant file or start a fresh build in a new SCRATCH_DIR"
+                f"{features_dir}: completed features have a different or unverified model version "
+                "or weights; use the original model version and --fakequant file or start a fresh "
+                "build in a new SCRATCH_DIR"
             )
     if sharded:
         update_manifest(features_dir, run=shard_plan)
@@ -153,7 +155,7 @@ def run(
         print(format_report(drift_result) if "mean" in drift_result else drift_result)
         update_manifest(
             features_dir,
-            run={"driftCheck": drift_result, "fakequantSha256": weights_sha256},
+            run={"driftCheck": drift_result, **model},
         )
         if not drift_result["passed"]:
             raise DriftCheckFailed("drift check failed; the build must not embed")

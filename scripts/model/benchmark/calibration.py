@@ -104,6 +104,7 @@ def prepare(size):
     for url in urls:
         path = cache_image(url, downloader)
         if sha256(path.read_bytes()).hexdigest() != hashes[url]:
+            path.unlink()
             raise ValueError(f"Image hash mismatch: {url}")
     destination = ARTIFACTS / f"calibration-{size}"
     destination.mkdir(parents=True, exist_ok=True)

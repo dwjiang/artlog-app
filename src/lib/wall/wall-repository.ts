@@ -28,6 +28,11 @@ const empty = (): State => ({
   pending: false,
 });
 
+/** Every return to a screen reads the wall again. Keeping the wall it already shows, when nothing changed, redraws nothing. */
+export function sameWall(read: unknown, shown: unknown) {
+  return JSON.stringify(read) === JSON.stringify(shown);
+}
+
 export function createWallRepository(deps: Dependencies) {
   let state = empty();
   let disposed = false;
@@ -87,7 +92,7 @@ export function createWallRepository(deps: Dependencies) {
       if (acknowledged.scope !== current.scope) {
         throw new Error("Wall account changed");
       }
-      if (read === reading) update({ acknowledged });
+      if (read === reading && !sameWall(acknowledged, state.acknowledged)) update({ acknowledged });
     } catch (error) {
       current.check();
       throw error;
