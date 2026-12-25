@@ -14,7 +14,7 @@ jest.mock("drizzle-orm/expo-sqlite", () => ({
 jest.mock("@/db/repos/saved-works", () => ({ listSavedWorks: () => undefined }));
 const mockEnqueue = jest.fn();
 jest.mock("@/lib/audio/use-listening", () => ({
-  useListening: () => ({ queue: [], controller: { enqueue: mockEnqueue } }),
+  useListeningTracks: () => ({ queue: [], controller: { enqueue: mockEnqueue } }),
 }));
 jest.mock("@/lib/ui/haptics");
 

@@ -9,7 +9,7 @@ import { Gallery } from "@/constants/theme";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { useListening } from "@/lib/audio/use-listening";
+import { useListeningTracks } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
 import { playLightHaptic } from "@/lib/ui/haptics";
@@ -26,7 +26,7 @@ export function AddSavedWorks() {
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
   const works = data.filter((work) => work.owner === owner && !work.deletedAt);
   const client = useConvex();
-  const audio = useListening();
+  const audio = useListeningTracks();
   const [request, setRequest] = useState<AddRequest>({ status: "idle" });
   const pending = request.status === "pending" ? request.localId : undefined;
   const add = async (work: SavedWork) => {

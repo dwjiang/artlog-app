@@ -19,3 +19,14 @@ export function useHasListeningTrack() {
   const loaded = () => !!controller.snapshot().current;
   return useSyncExternalStore(controller.subscribe, loaded, loaded);
 }
+// A list of works only changes with the current and queued tracks.
+export function useListeningTracks() {
+  const controller = useController();
+  const current = () => controller.snapshot().current;
+  const queue = () => controller.snapshot().queue;
+  return {
+    controller,
+    current: useSyncExternalStore(controller.subscribe, current, current),
+    queue: useSyncExternalStore(controller.subscribe, queue, queue),
+  };
+}
