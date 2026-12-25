@@ -159,9 +159,6 @@ jest.mock("@/lib/social/use-social-query", () => ({
     return { data: [], refresh: jest.fn() };
   },
 }));
-jest.mock("@/components/settings/account-section", () => ({
-  AccountSection: () => null,
-}));
 jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: mockPhotos }),
 }));
@@ -229,8 +226,6 @@ jest.mock("expo-router", () => {
     },
     useLocalSearchParams: () => ({ visitId: "visit", saveId: "save", audience: mockAudience }),
     useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-    useSegments: () => ["visit-share", "[visitId]"],
-    useNavigation: () => ({ getState: () => undefined }),
     Stack: Object.assign(
       () => {
         const screens = jest.requireActual("./visit-share-flow");
