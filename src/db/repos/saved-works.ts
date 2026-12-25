@@ -12,7 +12,8 @@ import {
 } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
-import { photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
+import { nextPhotoTransfers, photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
+import { readStoredFiles } from "@/lib/files/stored-files";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLiveCapturePhoto, saveArtworkSession, selectArtworkPhotos, tombstoneEncounters } from "./artwork-album";
@@ -272,8 +273,13 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
 
 /** Crops of saves the server has accepted, even with an edit pending; the rest wait for their journal sync. */
 export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?: string) {
-  return db
-    .select()
+  const stored = readStoredFiles();
+  const works = db
+    .select({
+      localId: savedWorks.localId,
+      cropPath: savedWorks.cropPath,
+      cropStorageId: savedWorks.cropStorageId,
+    })
     .from(savedWorks)
     .where(
       and(
@@ -285,9 +291,8 @@ export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?:
       ),
     )
     .orderBy(savedWorks.localId)
-    .all()
-    .filter((work) => photoTransferNeeded(work.cropPath, work.cropStorageId, "crop"))
-    .slice(0, 20);
+    .all();
+  return nextPhotoTransfers(works, (work) => photoTransferNeeded(work.cropPath, work.cropStorageId, "crop", stored));
 }
 
 export async function updatePhotoTransfer(
