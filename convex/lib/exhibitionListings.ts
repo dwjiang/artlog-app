@@ -10,7 +10,7 @@ import {
 } from "../../shared/exhibitions/acceptance";
 import { isExhibitionCategory, CATEGORY_ANSWERS, type ExhibitionCategory } from "../../shared/exhibitions/category";
 import { exhibitionDescription } from "../../shared/exhibitions/description";
-import { decodeEntities, tagAttributes, visibleText } from "./pageExtract";
+import { decodeEntities, metaTags, tagAttributes, visibleText } from "./pageExtract";
 
 export const EXHIBITION_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
@@ -124,12 +124,10 @@ export function documentTitle(html: string): string {
 
 /** The name a site gives itself, from `og:site_name` or the last part of "Exhibitions | Museum". */
 export function siteName(html: string): string | undefined {
-  const meta =
-    /<meta\b[^>]*property\s*=\s*["']og:site_name["'][^>]*content\s*=\s*["']([^"']+)["']/i.exec(html)?.[1]
-    ?? /<meta\b[^>]*content\s*=\s*["']([^"']+)["'][^>]*property\s*=\s*["']og:site_name["']/i.exec(html)?.[1];
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  const value = meta ?? title?.split(/\s+[|–—-]\s+/).at(-1);
-  const name = value && decodeEntities(value).replaceAll(/\s+/g, " ").trim();
+  const titleEnd = documentTitle(html)
+    .split(/\s+[|–—-]\s+/)
+    .at(-1);
+  const name = (metaTags(html).get("og:site_name") ?? titleEnd)?.replaceAll(/\s+/g, " ").trim();
   return name && name.length >= 3 && name.length <= 120 ? name : undefined;
 }
 
