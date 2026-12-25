@@ -79,8 +79,8 @@ function MediaImage({
     return askWhenConnected(() => {
       setRetrying(true);
       setState("loading");
-    });
-  }, [state]);
+    }, retrying);
+  }, [state, retrying]);
   const validDimensions =
     Number.isFinite(media.width) && Number.isFinite(media.height) && media.width > 0 && media.height > 0;
   const missing = !uri || state === "failed" || !validDimensions;
@@ -118,6 +118,7 @@ function MediaImage({
           recyclingKey={uri}
           onLoad={() => {
             if (retrying) connectionWorks();
+            setRetrying(false);
             setState("loaded");
           }}
           onError={(event) => {

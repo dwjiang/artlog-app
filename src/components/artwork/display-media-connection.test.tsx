@@ -25,26 +25,21 @@ jest.mock("expo-network", () => ({
   },
 }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
-// Like the native view, an image asks for its picture when it mounts and again on every prop change until it has it.
+// Like the native view, an image asks for its picture when it mounts and again on every prop change.
 jest.mock("expo-image", () => {
-  const { useEffect, useState } = jest.requireActual("react");
+  const { useEffect } = jest.requireActual("react");
   const { View } = jest.requireActual("react-native");
   const testing = jest.requireActual("@testing-library/react-native");
   return {
     Image: ({ source, onLoad, onError, ...props }: MockImage) => {
-      const [loaded, setLoaded] = useState(false);
       const nativeProps = JSON.stringify({ source, ...props });
       const ask = () => {
-        if (typeof source === "string" || loaded) return;
+        if (typeof source === "string") return;
         mockRequests.push({
           uri: source.uri,
           token: source.headers?.Authorization,
           answer: (result) =>
-            testing.act(async () => {
-              if (result !== "picture") return onError({ error: mockResults[result] });
-              setLoaded(true);
-              onLoad({});
-            }),
+            testing.act(async () => (result === "picture" ? onLoad({}) : onError({ error: mockResults[result] }))),
         });
       };
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- only native props make the view load
@@ -61,10 +56,19 @@ const photo = (name: string, variant?: "crop") => ({
   height: 400,
   reference: { kind: "sharedVisit" as const, postId: "post", itemId: name as never, photoLocalId: "photo", variant },
 });
-const pictures = (names = NAMES, token = "first") =>
-  names.map((name) => <DisplayMedia key={name} media={photo(name)} label={name} width={90} token={token} />);
+const pictures = (names = NAMES, token = "first", fit?: "cover") =>
+  names.map((name) => <DisplayMedia key={name} media={photo(name)} label={name} width={90} token={token} fit={fit} />);
 const take = () => mockRequests.splice(0);
 const pass = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
+const asked = ({ uri }: (typeof mockRequests)[number]) => new URL(uri).searchParams.get("itemId");
+const online = () => act(async () => mockOnNetwork?.({ isConnected: true, isInternetReachable: true }));
+const loseEverythingFor = async (seconds: number) => {
+  for (let second = 0; second <= seconds; second += 1) {
+    for (const request of take()) await request.answer("lost");
+    await pass(1_000);
+  }
+  for (const request of take()) await request.answer("lost");
+};
 const blank = () => screen.queryAllByRole("image", { name: /: image unavailable$/ }).length;
 
 beforeAll(() => {
@@ -92,6 +96,8 @@ it.each([
   await pass(2_000);
   const [first, ...early] = take();
   expect(early).toHaveLength(0);
+  // The placeholder stays while the picture is asked for again.
+  expect(blank()).toBe(3);
   await first!.answer("picture");
   const rest = take();
   expect(rest).toHaveLength(2);
@@ -136,7 +142,7 @@ it("asks as quickly again when the connection drops a second time", async () => 
     await pass(1_000);
     for (const request of take()) await request.answer("lost");
   }
-  await act(async () => mockOnNetwork?.({ isConnected: true, isInternetReachable: true }));
+  await online();
   for (let requests = take(); requests.length > 0; requests = take()) {
     for (const request of requests) await request.answer("picture");
   }
@@ -147,12 +153,105 @@ it("asks as quickly again when the connection drops a second time", async () => 
   expect(take()).toHaveLength(1);
 });
 
+it("asks soon again after a long outage when a picture is lost for the first time", async () => {
+  const view = await render(<>{pictures(["Irises", "The Bridge"])}</>);
+  await loseEverythingFor(100);
+  await view.rerender(<>{pictures(["Irises", "The Bridge", "Sunflowers"])}</>);
+  for (const request of take()) await request.answer("lost");
+  await pass(2_000);
+  expect(take()).toHaveLength(1);
+});
+
+it("asks soon again when the phone is back online but the first picture still fails", async () => {
+  await render(<>{pictures()}</>);
+  await loseEverythingFor(100);
+  await online();
+  for (const request of take()) await request.answer("lost");
+  await pass(3_000);
+  expect(take()).toHaveLength(1);
+});
+
+it("asks at most once every two seconds while the phone keeps switching between online and offline", async () => {
+  await render(<>{pictures()}</>);
+  await loseEverythingFor(100);
+  let count = 0;
+  for (let step = 0; step < 100; step += 1) {
+    await act(async () => mockOnNetwork?.({ isConnected: false, isInternetReachable: false }));
+    await online();
+    const requests = take();
+    count += requests.length;
+    for (const request of requests) await request.answer("lost");
+    await pass(100);
+  }
+  expect(count).toBeGreaterThanOrEqual(3);
+  expect(count).toBeLessThanOrEqual(6);
+});
+
+it("asks soon again when a long outage ends for one picture only", async () => {
+  const names = Array.from({ length: 8 }, (_, index) => `Study ${index}`);
+  await render(<>{pictures(names)}</>);
+  await loseEverythingFor(100);
+  let [first] = take();
+  while (!first) {
+    await pass(1_000);
+    [first] = take();
+  }
+  await first.answer("picture");
+  for (const request of take()) await request.answer("lost");
+  await pass(2_000);
+  expect(take()).toHaveLength(1);
+});
+
+it("still asks for the last picture when the ones before it left the screen", async () => {
+  const names = Array.from({ length: 8 }, (_, index) => `Study ${index}`);
+  const view = await render(<>{pictures(names)}</>);
+  for (const request of take()) await request.answer("lost");
+  await pass(2_000);
+  await take()[0]!.answer("picture");
+  expect(take()).toHaveLength(6);
+  await view.rerender(<>{pictures(["Study 7"])}</>);
+  await pass(2_000);
+  expect(take().map(asked)).toEqual(["Study 7"]);
+});
+
+it("lets a connection that drops after every single picture cost only a few requests", async () => {
+  const names = Array.from({ length: 40 }, (_, index) => `Study ${index}`);
+  await render(<>{pictures(names)}</>);
+  for (const request of take()) await request.answer("lost");
+  let count = 0;
+  while (blank() > 0) {
+    await pass(1_000);
+    const [first, ...rest] = take();
+    if (!first) continue;
+    await first.answer("picture");
+    const next = [...rest, ...take()];
+    for (const request of next) await request.answer("lost");
+    count += 1 + next.length;
+  }
+  expect(count).toBeLessThanOrEqual(7 * names.length);
+});
+
+it("keeps the others waiting when a picture loads that was not lost in this outage", async () => {
+  const view = await render(<>{pictures(["Irises"])}</>);
+  await take()[0]!.answer("lost");
+  await pass(2_000);
+  await take()[0]!.answer("picture");
+  // Another outage. Pictures the phone still has keep loading.
+  await view.rerender(<>{pictures(["Irises", "The Bridge", "Sunflowers"])}</>);
+  for (const request of take()) await request.answer("lost");
+  await view.rerender(<>{pictures(["Irises", "The Bridge", "Sunflowers", "Water Lilies"], "first", "cover")}</>);
+  const cached = take();
+  expect(cached.map(asked)).toEqual(["Irises", "Water Lilies"]);
+  for (const request of cached) await request.answer("picture");
+  expect(take()).toHaveLength(0);
+});
+
 it("asks at once when the phone comes back online", async () => {
   await render(<>{pictures()}</>);
   for (const request of take()) await request.answer("lost");
   await act(async () => mockOnNetwork?.({ isConnected: false, isInternetReachable: false }));
   expect(take()).toHaveLength(0);
-  await act(async () => mockOnNetwork?.({ isConnected: true, isInternetReachable: true }));
+  await online();
   await take()[0]!.answer("picture");
   for (const request of take()) await request.answer("picture");
   expect(blank()).toBe(0);
@@ -163,7 +262,7 @@ it("never asks again for a picture the server refuses, and reports it once", asy
   await render(<DisplayMedia media={photo("Irises")} label="Irises" width={90} token="first" onError={onError} />);
   await take()[0]!.answer("refused");
   await pass(120_000);
-  await act(async () => mockOnNetwork?.({ isConnected: true, isInternetReachable: true }));
+  await online();
   expect(take()).toHaveLength(0);
   expect(blank()).toBe(1);
   expect(reportError).toHaveBeenCalledTimes(1);
@@ -205,7 +304,7 @@ it("stops asking for pictures that left the screen, and asks for the ones that s
   await view.rerender(<>{pictures(["The Bridge"])}</>);
   await pass(5_000);
   const requests = take();
-  expect(requests.map(({ uri }) => new URL(uri).searchParams.get("itemId"))).toEqual(["The Bridge"]);
+  expect(requests.map(asked)).toEqual(["The Bridge"]);
   await requests[0]!.answer("picture");
   await view.unmount();
   await pass(120_000);
