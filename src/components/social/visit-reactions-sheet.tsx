@@ -294,6 +294,7 @@ function Comments({
               commentId: item.commentId,
             });
           } catch (cause) {
+            reportError(cause, "social.comment.delete");
             setError(socialErrorMessage(cause) ?? "Couldn’t delete your comment. Try again.");
           } finally {
             setWrite({ kind: "idle" });

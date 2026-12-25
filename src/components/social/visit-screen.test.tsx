@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/react-native";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 import type { ReactNode } from "react";
@@ -345,7 +346,7 @@ it("names the friends who came along, each opening their profile", async () => {
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "jonah" } });
 });
 
-it("lets a companion remove themselves from the visit", async () => {
+it("lets a companion remove themselves from the visit, and reports a failure to do so", async () => {
   mockVisit = { data: { ...visit, companions: [companion("viewer", "Sam Lee")] } };
   mockLeave.mockResolvedValue(null);
   const sheet = jest.spyOn(ActionSheetIOS, "showActionSheetWithOptions").mockImplementation((options, choose) => {
@@ -364,6 +365,16 @@ it("lets a companion remove themselves from the visit", async () => {
   ]);
   expect(mockLeave).toHaveBeenCalledWith({ postId: "post-a" });
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Removed from this visit."));
+
+  mockLeave.mockRejectedValueOnce(new Error("[CONVEX M(visitCompanions:leave)] Server Error"));
+  await fireEvent.press(screen.getByRole("button", { name: "More options" }));
+  await waitFor(() =>
+    expect(mockToast).toHaveBeenCalledWith("Couldn’t remove you from this visit.", expect.any(Function)),
+  );
+  expect(Sentry.captureException).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tags: { operation: "social.visit.leave" } }),
+  );
 });
 
 it("opens the comments a notification asked for once, not again when the session changes", async () => {
