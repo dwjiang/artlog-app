@@ -141,13 +141,8 @@ it("keeps the typed bio and picked photo through a connection drop and saves the
 });
 
 it("reports a save the connection dropped under and retries it even if the new username was already saved", async () => {
-  let fail!: (cause: Error) => void;
-  mockSave.mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockSave.mockReturnValueOnce(promise);
   const view = await render(<EditProfileScreen />);
   await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
   await screen.findByText("Username available");
@@ -344,8 +339,8 @@ describe("speaking a username's result", () => {
     { save: "after hearing the result", heard: ["Username available"] },
     { save: "before the result is spoken", heard: [] },
   ])("does not follow a save that fails $save with that result", async ({ heard }) => {
-    let fail!: (cause: Error) => void;
-    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const { promise, reject: fail } = Promise.withResolvers<never>();
+    mockSave.mockReturnValue(promise);
     await render(<EditProfileForm profile={profile} scope="account:a" />);
     await type("monet");
     await wait(300);
@@ -359,8 +354,8 @@ describe("speaking a username's result", () => {
   });
 
   it("speaks up when someone else takes the username during a save that then fails", async () => {
-    let fail!: (cause: Error) => void;
-    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const { promise, reject: fail } = Promise.withResolvers<never>();
+    mockSave.mockReturnValue(promise);
     await render(<EditProfileForm profile={profile} scope="account:a" />);
     await type("monet");
     await pause();
@@ -372,8 +367,8 @@ describe("speaking a username's result", () => {
   });
 
   it("does not call a new username taken once this profile's own save claims it", async () => {
-    let finish!: (saved: typeof profile) => void;
-    mockSave.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { promise, resolve: finish } = Promise.withResolvers<typeof profile>();
+    mockSave.mockReturnValue(promise);
     const view = await render(<EditProfileForm profile={profile} scope="account:a" />);
     await type("monet_fan");
     await pause();
@@ -414,13 +409,8 @@ it("swaps the photo for a painting and keeps the choice after a save failure", a
 
 it("does not upload a selected photo into a different account after preparation", async () => {
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///draft.jpg");
-  let finish!: (bytes: ArrayBuffer) => void;
-  jest.mocked(profilePhotoBytes).mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<ArrayBuffer>();
+  jest.mocked(profilePhotoBytes).mockReturnValue(promise);
   await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
   await fireEvent.press(screen.getByRole("button", { name: "Choose photo" }));

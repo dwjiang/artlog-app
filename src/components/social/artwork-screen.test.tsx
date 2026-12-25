@@ -4,18 +4,14 @@ import { AccessibilityInfo, DeviceEventEmitter, Dimensions, ScrollView } from "r
 
 import { placeholderTone } from "@/components/image-placeholder";
 import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SharedArtwork } from "@/lib/social/types";
+import type { SocialSession } from "@/lib/social/use-social-session";
 
 import { ArtworkScreen } from "./artwork-screen";
 
 const mockQuery = jest.fn();
-let mockSession = {
-  key: "viewer",
-  status: "ready",
-  offline: false,
-  token: "private-token",
-  profileId: "viewer",
-};
+let mockSession: SocialSession;
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => mockSession,
 }));
@@ -59,13 +55,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockResearch.mockResolvedValue(true);
   process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
-  mockSession = {
-    key: "viewer",
-    status: "ready",
-    offline: false,
-    token: "private-token",
-    profileId: "viewer",
-  };
+  mockSession = readySession({ token: "private-token" });
   artwork = {
     itemId: "art-a" as never,
     profileId: "author" as never,
@@ -107,7 +97,7 @@ it("navigates only the selected shared photos and preserves authenticated media 
 it("offers Report for someone else’s shared visit, not your own", async () => {
   const view = await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   expect(screen.getByText("Report sharedVisit post-a")).toBeOnTheScreen();
-  mockSession = { ...mockSession, profileId: "author" };
+  mockSession = { ...mockSession, profileId: "author" as never };
   await view.rerender(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   expect(screen.queryByText(/^Report sharedVisit/)).toBeNull();
 });

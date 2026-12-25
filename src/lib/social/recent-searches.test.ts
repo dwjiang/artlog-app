@@ -31,13 +31,8 @@ it("forgets mounted history on erasure and never saves the erased entries again"
 });
 
 it("ignores a history read that finishes after the installation was erased", async () => {
-  let finishRead!: (stored: string) => void;
-  jest.spyOn(settings, "getSetting").mockImplementationOnce(
-    () =>
-      new Promise<string>((resolve) => {
-        finishRead = resolve;
-      }),
-  );
+  const { promise, resolve: finishRead } = Promise.withResolvers<string>();
+  jest.spyOn(settings, "getSetting").mockReturnValueOnce(promise);
   const { result } = await renderHook(useRecentSearches);
   await act(() => {
     deleteAllLocalData();
@@ -57,13 +52,8 @@ it("keeps this installation's history when signing in and out", async () => {
 });
 
 const deferRead = () => {
-  const read: { finish?: (stored: string) => void } = {};
-  jest.spyOn(settings, "getSetting").mockImplementation(
-    () =>
-      new Promise<string>((resolve) => {
-        read.finish = resolve;
-      }),
-  );
+  const read = Promise.withResolvers<string>();
+  jest.spyOn(settings, "getSetting").mockReturnValue(read.promise);
   return read;
 };
 
@@ -74,7 +64,7 @@ it("adds a search opened before the history has loaded to the stored history", a
   const { result } = await renderHook(useRecentSearches);
   await act(() => result.current.remember({ kind: "tag", tag: "renoir" }));
   expect(save).not.toHaveBeenCalled();
-  await act(() => read.finish!(JSON.stringify([{ kind: "tag", tag: "monet" }])));
+  await act(() => read.resolve(JSON.stringify([{ kind: "tag", tag: "monet" }])));
   const merged = [
     { kind: "tag", tag: "renoir" },
     { kind: "tag", tag: "monet" },
@@ -91,7 +81,7 @@ it("keeps a search saved on one screen when another screen mounts mid-save", asy
   const seeAll = await renderHook(useRecentSearches);
   await act(() => search.result.current.remember({ kind: "tag", tag: "renoir" }));
   // A read that started before the save answers with the older list.
-  await act(() => read.finish?.(JSON.stringify([{ kind: "tag", tag: "monet" }])));
+  await act(() => read.resolve(JSON.stringify([{ kind: "tag", tag: "monet" }])));
   jest.restoreAllMocks();
   await act(() => seeAll.result.current.remember({ kind: "tag", tag: "cassatt" }));
   const expected = [

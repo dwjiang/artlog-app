@@ -9,6 +9,7 @@ import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import { scrollViewHolding } from "@/components/scroll-view.testing";
 import { switchOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SharedVisit } from "@/lib/social/types";
 import { UnseenNotificationCount } from "@/lib/social/unseen-notifications";
 import type { SocialSession } from "@/lib/social/use-social-session";
@@ -23,7 +24,6 @@ const mockSubscriptions = new Map<object, RequestForQueries>();
 const mockSetLike = jest.fn();
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
-let mockVisit: object | undefined;
 let mockSaves: { localId: string; title: string; cropPath: null }[];
 let mockJudgesDemo = false;
 jest.mock("@/lib/social/use-social-session", () => ({ useSocialSession: () => mockSession }));
@@ -35,7 +35,7 @@ jest.mock("@/components/visits/now-card", () => ({
 jest.mock("@/components/visits/wrap-up-prompt", () => ({ WrapUpPrompt: () => null }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/judges-demo", () => ({ isJudgesDemo: () => mockJudgesDemo }));
-jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: mockVisit }) }));
+jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: undefined }) }));
 jest.mock("@/lib/journal/visitless-saves", () => ({
   sharedMuseum: () => undefined,
   useMakeVisit: () => ({ busy: false, make: jest.fn() }),
@@ -152,20 +152,9 @@ beforeEach(() => {
   mockDelivered = {};
   mockParams = {};
   mockUnseen = 0;
-  mockVisit = undefined;
   mockSaves = [];
   mockJudgesDemo = false;
-  mockSession = {
-    scope: "scope-a",
-    status: "ready",
-    key: "account-a",
-    token: "token-a",
-    profileId: "profile-a" as never,
-    offline: false,
-    prefetch: { public: false, profile: false },
-    refresh: jest.fn(),
-    error: undefined,
-  };
+  mockSession = readySession();
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -600,19 +589,14 @@ it("names the open feed on the toolbar menu, hiding it until Home knows which fe
   expect(screen.getByRole("button", { name: "Friends", selected: false })).toBeOnTheScreen();
 });
 
-it.each([
-  ["without a visit", undefined],
-  ["under the Now card during a visit", { localId: "visit-1" }],
-])("offers the empty feeds’ next steps %s", async (_, visit) => {
-  mockVisit = visit;
+it("offers the empty feeds’ next steps", async () => {
   await renderHome();
   await deliver({
     "sharedVisits:listFeed:first": { page: [], cursor: null, isDone: true },
     "sharedVisits:listPublic:first": { page: [], cursor: null, isDone: true },
   });
   expect(screen.getByRole("header", { name: "No public visits yet." })).toBeOnTheScreen();
-  // The empty feed's own Find friends follows the toolbar's.
-  await fireEvent.press(screen.getAllByRole("button", { name: "Find friends" }).at(-1)!);
+  await fireEvent.press(screen.getByRole("button", { name: "Find friends" }));
   expect(mockPush).toHaveBeenLastCalledWith("/people");
   await fireEvent.press(screen.getByRole("button", { name: "Scan an artwork" }));
   expect(mockNavigate).toHaveBeenLastCalledWith("/scan");

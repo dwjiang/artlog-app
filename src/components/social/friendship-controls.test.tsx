@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AccessibilityInfo, Alert } from "react-native";
 
-import type { SocialSession } from "@/lib/social/use-social-session";
+import { readySession } from "@/lib/social/social-session.testing";
 
 import { CompactFriendshipControls, FriendshipControls } from "./friendship-controls";
 
@@ -20,17 +20,14 @@ jest.mock("@/lib/social/use-friendship", () => ({
     return { act: mockAct, state: mockState, pending: mockPending, confirmations: 0 };
   },
 }));
-const guest: SocialSession = {
+const guest = readySession({
   scope: undefined,
   status: "signed-out",
   key: "guest",
   token: null,
   profileId: undefined,
-  prefetch: { public: false, profile: false },
-  offline: false,
-  error: undefined,
-  refresh: jest.fn(),
-};
+});
+const ready = readySession({ profileId: "me" as never });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -55,7 +52,6 @@ it("continues to profile setup after sign-in without sending a request automatic
     <FriendshipControls
       onUnblock={mockUnblock}
       profileId={"friend" as never}
-
       session={{ ...guest, status: "profile-required" }}
     />,
   );
@@ -69,7 +65,6 @@ it("keeps friendship actions unavailable while offline", async () => {
     <FriendshipControls
       onUnblock={mockUnblock}
       profileId={"friend" as never}
-
       session={{ ...guest, status: "offline", offline: true }}
     />,
   );
@@ -79,14 +74,7 @@ it("keeps friendship actions unavailable while offline", async () => {
 it("requires confirmation before removing an existing friend", async () => {
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   mockState = { state: "accepted", blocked: false };
-  await render(
-    <FriendshipControls
-      onUnblock={mockUnblock}
-      profileId={"friend" as never}
-
-      session={{ ...guest, status: "ready", profileId: "me" as never }}
-    />,
-  );
+  await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   await fireEvent.press(screen.getByRole("button", { name: "Remove Friend…" }));
   expect(mockAct).not.toHaveBeenCalled();
   const confirm = alert.mock.calls.at(-1)?.[2]?.find((button) => button.style === "destructive");
@@ -98,14 +86,7 @@ it("requires confirmation before removing an existing friend", async () => {
 
 it("unsends a sent friend request from the sent button", async () => {
   mockState = { state: "pending", requesterId: "me", blocked: false, revision: 1 };
-  await render(
-    <FriendshipControls
-      onUnblock={mockUnblock}
-      profileId={"friend" as never}
-
-      session={{ ...guest, status: "ready", profileId: "me" as never }}
-    />,
-  );
+  await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   expect(screen.getAllByRole("button")).toHaveLength(1);
   await fireEvent.press(screen.getByRole("button", { name: "Friend Request Sent" }));
   expect(mockAct).toHaveBeenCalledWith("cancel");
@@ -113,14 +94,7 @@ it("unsends a sent friend request from the sent button", async () => {
 
 it("labels the answers to a received request as accepting or ignoring a friend", async () => {
   mockState = { state: "pending", requesterId: "friend", blocked: false, revision: 1 };
-  await render(
-    <FriendshipControls
-      onUnblock={mockUnblock}
-      profileId={"friend" as never}
-
-      session={{ ...guest, status: "ready", profileId: "me" as never }}
-    />,
-  );
+  await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   await fireEvent.press(screen.getByRole("button", { name: "Ignore" }));
   expect(mockAct).toHaveBeenCalledWith("decline");
   await fireEvent.press(screen.getByRole("button", { name: "Accept Friend" }));
@@ -131,13 +105,7 @@ it("shows progress inside the answer being sent", async () => {
   const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
   mockState = { state: "pending", requesterId: "friend", blocked: false, revision: 1 };
   mockPending = "accept";
-  await render(
-    <FriendshipControls
-      onUnblock={mockUnblock}
-      profileId={"friend" as never}
-      session={{ ...guest, status: "ready", profileId: "me" as never }}
-    />,
-  );
+  await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   expect(screen.getByRole("button", { name: "Accept Friend" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Ignore" })).toBeDisabled();
   expect(announce).toHaveBeenCalledWith("Accept Friend. In progress.");
@@ -147,7 +115,6 @@ it("shows progress inside the answer being sent", async () => {
 });
 
 it("holds a loading action until the friendship loads, and offers Unblock while blocked", async () => {
-  const ready = { ...guest, status: "ready" as const, profileId: "me" as never };
   const view = await render(
     <FriendshipControls
       onUnblock={mockUnblock}
@@ -168,11 +135,6 @@ it("holds a loading action until the friendship loads, and offers Unblock while 
 
 it("labels your own and a known friend’s rows without a relationship query and lets a stranger be added", async () => {
   mockState = { state: "none", blocked: false, revision: 0 };
-  const ready = {
-    ...guest,
-    status: "ready" as const,
-    profileId: "me" as never,
-  };
   await render(
     <>
       <CompactFriendshipControls profileId={"me" as never} session={ready} />
@@ -189,7 +151,6 @@ it("labels your own and a known friend’s rows without a relationship query and
 });
 
 it("offers no row action for a blocked person and answers a received request with Accept or Ignore", async () => {
-  const ready = { ...guest, status: "ready" as const, profileId: "me" as never };
   mockState = { state: "none", requesterId: null, blocked: true, revision: 1, blockRevision: 1 };
   const view = await render(<CompactFriendshipControls profileId={"blocked" as never} session={ready} declinable />);
   expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
@@ -210,13 +171,7 @@ it("refreshes friend lists only after accepting a request succeeds", async () =>
     revision: 0,
   };
   mockAct.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  await render(
-    <CompactFriendshipControls
-      profileId={"friend" as never}
-      session={{ ...guest, status: "ready", profileId: "me" as never }}
-      onChanged={changed}
-    />,
-  );
+  await render(<CompactFriendshipControls profileId={"friend" as never} session={ready} onChanged={changed} />);
   await fireEvent.press(screen.getByRole("button", { name: "Accept" }));
   expect(changed).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Accept" }));

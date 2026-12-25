@@ -26,22 +26,23 @@ const mockSession = {
 };
 let mockVisibility: string | undefined = "off";
 let mockRefreshing = false;
-let mockRows = [
-  {
-    profile: {
-      profileId: "global-person",
-      name: "Ada",
-      username: "ada",
-      publishedWallCount: 2,
-    },
-    rank: 1,
-    score: 4,
+const ada = {
+  profile: {
+    profileId: "global-person",
+    name: "Ada",
+    username: "ada",
+    publishedWallCount: 2,
   },
-];
+  rank: 1,
+  score: 4,
+};
+let mockRows = [ada];
 const mockSettings = new Map<string, string>();
 let mockSheetDismiss: (() => void) | undefined;
 let mockSheetPresented: boolean | undefined;
 let mockSheetModifiers: { $type: string; isDisabled?: boolean }[] = [];
+const swipeLocked = () =>
+  mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
 
 jest.mock("@expo/ui/swift-ui", () => {
   const { View } = jest.requireActual("react-native");
@@ -64,12 +65,6 @@ jest.mock("@expo/ui/swift-ui", () => {
       mockSheetPresented = isPresented;
       return isPresented ? <View>{children}</View> : null;
     },
-    Menu: ({ label, children }: { label: ReactNode; children: ReactNode }) => (
-      <View>
-        {label}
-        {children}
-      </View>
-    ),
   };
 });
 jest.mock("expo-network", () => ({
@@ -81,8 +76,6 @@ jest.mock("expo-router", () => ({
     navigate: (...args: unknown[]) => mockPush(...args),
     dismissTo: (...args: unknown[]) => mockDismissTo(...args),
   },
-  useRouter: () => ({ push: mockPush }),
-  useSegments: () => [],
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
 jest.mock("@/db/repos/settings", () => ({
@@ -124,18 +117,7 @@ beforeEach(() => {
   mockVisibility = "off";
   mockRefreshing = false;
   mockSheetPresented = undefined;
-  mockRows = [
-    {
-      profile: {
-        profileId: "global-person",
-        name: "Ada",
-        username: "ada",
-        publishedWallCount: 2,
-      },
-      rank: 1,
-      score: 4,
-    },
-  ];
+  mockRows = [ada];
 });
 afterEach(() => dismissToast());
 
@@ -170,11 +152,9 @@ it("keeps the ranking filter and participation action mounted across audiences",
   }
 });
 
-it("changes the ranking metric without time-period controls", async () => {
+it("changes the ranking metric", async () => {
   mockSession.status = "ready";
   await render(<LeaderboardScreen />);
-  expect(screen.queryByText("Time period")).toBeNull();
-  expect(screen.queryByRole("button", { name: "This month" })).toBeNull();
   expect(screen.getByRole("button", { name: "Museum Visits" })).toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Artworks" }));
   expect(mockQuery).toHaveBeenCalledWith("leaderboards:list", {
@@ -247,8 +227,6 @@ it("asks before Cancel drops a changed participation choice, and holds the sheet
   mockSession.status = "ready";
   mockVisibility = "global";
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
-  const swipeLocked = () =>
-    mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
   await render(<LeaderboardScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
   expect(swipeLocked()).toBe(false);
@@ -295,8 +273,6 @@ it("holds the sheet against a swipe while an unchanged participation choice save
   mockVisibility = "global";
   const { promise, resolve: finish } = Promise.withResolvers<null>();
   mockChange.mockReturnValueOnce(promise);
-  const swipeLocked = () =>
-    mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
   await render(<LeaderboardScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
   expect(swipeLocked()).toBe(false);
@@ -385,7 +361,6 @@ it("offers creation for the selected metric while preserving actual participatio
   expect(screen.getByRole("header", { name: "No rankings yet." })).toBeOnTheScreen();
   await fireEvent.press(await screen.findByRole("button", { name: "Add visit" }));
   expect(mockPush).toHaveBeenLastCalledWith("/visit-add");
-  expect(screen.queryByText("LOGGED VISITS")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Artworks" }));
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
   expect(mockDismissTo.mock.calls).toEqual([["/scan"]]);

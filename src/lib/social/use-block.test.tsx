@@ -8,6 +8,7 @@ import { switchOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 
+import { readySession } from "./social-session.testing";
 import { useBlock } from "./use-block";
 import type { SocialSession } from "./use-social-session";
 
@@ -23,17 +24,7 @@ jest.mock("convex/browser", () => ({
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
-const session: SocialSession = {
-  key: "scope-a",
-  scope: "scope-a",
-  token: "token-a",
-  profileId: "viewer" as never,
-  status: "ready",
-  offline: false,
-  prefetch: { public: false, profile: false },
-  error: undefined,
-  refresh: jest.fn(),
-};
+const session = readySession();
 const jamie = { profileId: "jamie" as never, name: "Jamie Chen" };
 const alert = jest.spyOn(Alert, "alert");
 const choose = async (label: string) => {

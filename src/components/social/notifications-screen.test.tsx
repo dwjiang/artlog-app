@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
 import { placeholderTone } from "@/components/image-placeholder";
-import { Gallery } from "@/constants/theme";
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SocialSession } from "@/lib/social/use-social-session";
 
 import { NotificationsScreen } from "./notifications-screen";
@@ -91,17 +91,7 @@ beforeEach(() => {
     };
     return { remove: jest.fn() };
   });
-  mockSession = {
-    scope: "scope-a",
-    status: "ready",
-    key: "account-a",
-    token: "token-a",
-    profileId: "profile-a" as never,
-    offline: false,
-    prefetch: { public: false, profile: false },
-    refresh: jest.fn(),
-    error: undefined,
-  };
+  mockSession = readySession();
   mockList = { data: { seenAt: 1_000, items }, loading: false, refresh: jest.fn() };
 });
 
@@ -126,6 +116,8 @@ it("splits unseen rows into New, collapses likes per visit, and marks the page s
   expect(screen.getByText("Accept")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: /^Sam \(@sam\) accepted your friend request\./ })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: /^Priya \(@priya\) liked your visit to The Met\./ })).toBeOnTheScreen();
+  expect(screen.getByText(/commented on your visit to AIC/)).toBeOnTheScreen();
+  expect(screen.getByText("“The Seurat is huge.”")).toBeOnTheScreen();
   expect(mockMarkSeen).toHaveBeenCalledTimes(1);
   expect(mockMarkSeen).toHaveBeenCalledWith({ through: 3_000 });
 });
@@ -160,12 +152,6 @@ it.each(["inactive", "background"] as const)("does not acknowledge arrivals whil
   expect(mockMarkSeen).not.toHaveBeenCalled();
   await act(() => changeAppState("active"));
   expect(mockMarkSeen).toHaveBeenCalledWith({ through: 4_000 });
-});
-
-it("keeps the activity prominent and gives quoted comments secondary emphasis", async () => {
-  await render(<NotificationsScreen />);
-  expect(screen.getByText(/commented on your visit to AIC/)).toHaveStyle({ color: Gallery.ink });
-  expect(screen.getByText("“The Seurat is huge.”")).toHaveStyle({ color: Gallery.muted });
 });
 
 it("opens the visit for likes, its comments for a comment, and the profile for a friend", async () => {

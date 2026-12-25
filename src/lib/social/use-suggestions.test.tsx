@@ -4,8 +4,8 @@ import type { getFunctionName } from "convex/server";
 import { switchOwner } from "@/lib/account/owner-store";
 import { dismissToast, useToast } from "@/lib/ui/toast";
 
+import { readySession } from "./social-session.testing";
 import type { Suggestion } from "./types";
-import type { SocialSession } from "./use-social-session";
 import { useSuggestions } from "./use-suggestions";
 
 const mockMutations: Record<string, jest.Mock> = {};
@@ -37,14 +37,7 @@ jest.mock("./use-social-query", () => ({
   },
 }));
 
-const session = {
-  status: "ready",
-  key: "a",
-  scope: "scope-a",
-  token: "token-a",
-  profileId: "viewer-a",
-  offline: false,
-} as SocialSession;
+const session = readySession();
 const person = (name: string): Suggestion => ({
   profile: {
     profileId: name as never,
