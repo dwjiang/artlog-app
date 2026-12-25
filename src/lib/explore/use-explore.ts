@@ -1,4 +1,3 @@
-import type { FunctionReturnType } from "convex/server";
 import { useNetworkState } from "expo-network";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
@@ -11,7 +10,7 @@ import { useBatchedSocialQuery, useSocialQuery } from "@/lib/social/use-social-q
 import { useDeviceReady } from "@/lib/use-device-ready";
 import type { Coordinate } from "@/lib/venue/resolve";
 import { useVenue, type Located } from "@/lib/venue/use-venue";
-import { museumsNear, onVenueMetadataChange, regionAt } from "@/lib/venue/venue-db";
+import { regionAt } from "@/lib/venue/venue-db";
 import { regionName } from "@/lib/venue/venue-location";
 import { calendarDate } from "@/shared/journal/limits";
 
@@ -23,16 +22,17 @@ import {
   defaultCity,
   exploreCities,
   exploreData,
+  mergeCatalogs,
   namedRegions,
   withFriends,
   type FriendSaves,
+  type RegionCatalog,
 } from "./catalog";
 import { exploreView, type ExploreRead, type ExploreView } from "./explore-view";
 import { inBatches } from "./in-batches";
 import type { ExploreCatalog, ExploreData } from "./types";
 import { useCityMuseums } from "./use-city-museums";
-
-type Catalog = FunctionReturnType<typeof api.exhibitions.inRegion>;
+import { MUSEUM_BATCH, useNeighborCatalog } from "./use-neighbor-catalog";
 
 // The browsing city selection lasts for the app session. `choices` counts every choice, so a follow that waited for
 // location can tell when the person chose again meanwhile.
@@ -110,52 +110,6 @@ function useHomeRegion(fix: Coordinate | undefined): string | null | undefined {
   return fix ? region : null;
 }
 
-// Museums this close to the phone join its own region's lists whatever their region, so a metro's edge or a border
-// doesn't hide the museum next door.
-const NEARBY_RADIUS_M = 100_000;
-// `exhibitions.atMuseums` reads at most this many museums at a time.
-const MUSEUM_BATCH = 20;
-
-/**
- * While Explore browses the phone's own region, the discoverable museums of other regions within reach of the phone,
- * with their current shows. Undefined until first read; after a move the last ones stay until the new ones arrive.
- */
-function useNeighborCatalog(home: string | undefined, fix: Coordinate | undefined, asOf: number) {
-  const [read, setRead] = useState<{ home: string; ids: Id<"museums">[] }>();
-  useEffect(() => {
-    if (!home || !fix) return;
-    let current = true;
-    const refresh = () => {
-      museumsNear(fix, NEARBY_RADIUS_M).then(
-        (museums) => {
-          // Sorted so the batches, and their subscriptions, stay put until a museum enters or leaves the radius.
-          const ids = museums.filter((museum) => museum.region !== home).map((museum) => museum.id);
-          if (current) setRead({ home, ids: ids.sort() });
-        },
-        (cause: unknown) => {
-          reportError(cause, "explore.nearby.museums");
-          if (current) setRead({ home, ids: [] });
-        },
-      );
-    };
-    refresh();
-    const unsubscribe = onVenueMetadataChange(refresh);
-    return () => {
-      current = false;
-      unsubscribe();
-    };
-  }, [home, fix]);
-  const ids = home && read?.home === home ? read.ids : undefined;
-  const batches = inBatches(ids ?? [], MUSEUM_BATCH).map((museumIds) => ({ museumIds, asOf }));
-  const result = useBatchedSocialQuery(api.exhibitions.atMuseums, batches, "explore");
-  const fresh = ids && result.data ? mergeCatalogs(result.data) : undefined;
-  const key = JSON.stringify([home, fresh]);
-  const [held, setHeld] = useState<{ home: string; key: string; catalog: Catalog }>();
-  if (home && fresh && held?.key !== key) setHeld({ home, key, catalog: fresh });
-  // `fresh` is a new object on every render, and Explore rebuilds its lists whenever this one changes.
-  return { ...result, data: held && held.home === home ? held.catalog : undefined };
-}
-
 /**
  * Browse the chosen city, else the phone's own, else the nearest city with shows to the phone or, without a location
  * fix, to its time zone, measured from today on this device. Every catalog read follows the city list, so none
@@ -220,7 +174,7 @@ export function useExplore({ enabled = true } = {}): ExploreView<ExploreData> {
 }
 
 function useCatalogView(
-  result: ExploreRead & { data?: Catalog },
+  result: ExploreRead & { data?: RegionCatalog },
   { today, offline, fix, units, friendSaves }: ReturnType<typeof useCatalogContext>,
 ): ExploreView {
   const data = useMemo(
@@ -252,18 +206,6 @@ export function useMuseums(ids: readonly string[]): ExploreView {
   const result = useBatchedSocialQuery(api.exhibitions.atMuseums, batches, "explore");
   const data = useMemo(() => result.data && mergeCatalogs(result.data), [result.data]);
   return useCatalogView({ ...result, data }, context);
-}
-
-/** One catalog from several reads, listing a museum or show that more than one returns once. */
-function mergeCatalogs(batches: Catalog[]): Catalog {
-  return {
-    museums: [
-      ...new Map(batches.flatMap((batch) => batch.museums).map((museum) => [museum.museumId, museum])).values(),
-    ],
-    exhibitions: [
-      ...new Map(batches.flatMap((batch) => batch.exhibitions).map((show) => [show.exhibitionId, show])).values(),
-    ],
-  };
 }
 
 export function useMuseum(museumId: string): ExploreView {

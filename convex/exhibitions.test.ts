@@ -867,19 +867,33 @@ describe("Explore region catalog", () => {
     // A table that has caught up still never learns of the opt-out.
     const { checkpoint } = await t.query(api.venueChanges.list, { since: table.checkpoint });
     expect(await unlisted(REGION, checkpoint)).toEqual([ids["opted out"]]);
+    expect(await unlisted("london", checkpoint)).toEqual([]);
     expect(await unlisted(REGION, checkpoint + 1)).toBeNull();
     await expect(unlisted("", 0)).rejects.toThrow("exhibition_metadata");
   });
 
-  it("leaves a table too far behind to the phone's own check", async () => {
+  it("leaves a table too far behind, or more opt-outs than one read takes, to the phone's own check", async () => {
     const { t, museumId } = await fixture({ region: REGION });
     await t.run(async (ctx) => {
       for (let changeVersion = 1; changeVersion <= 501; changeVersion++) {
         await ctx.db.insert("venueChanges", { venueId: museumId, changeVersion });
       }
     });
-    expect(await t.query(api.exhibitions.unlistedMuseumIds, { region: REGION, since: 0 })).toBeNull();
-    expect(await t.query(api.exhibitions.unlistedMuseumIds, { region: REGION, since: 1 })).toEqual([]);
+    const unlisted = (since: number) => t.query(api.exhibitions.unlistedMuseumIds, { region: REGION, since });
+    expect(await unlisted(0)).toBeNull();
+    expect(await unlisted(1)).toEqual([]);
+
+    const optOut = (count: number) =>
+      t.run(async (ctx) => {
+        const target = { kind: "venue", venueId: museumId } as const;
+        for (let i = 0; i < count; i++) {
+          await ctx.db.insert("optOuts", { target, requester: "museum", receivedAt: NOW });
+        }
+      });
+    await optOut(500);
+    expect(await unlisted(1)).toEqual([museumId]);
+    await optOut(1);
+    expect(await unlisted(1)).toBeNull();
   });
 
   it("reads saved museums in the order asked, with their current shows, leaving out hidden ones", async () => {

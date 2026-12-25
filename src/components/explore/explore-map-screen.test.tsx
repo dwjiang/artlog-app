@@ -26,6 +26,7 @@ jest.mock("@/lib/settings/use-measurement-units", () => ({
 }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => false }));
 let mockCityMuseums: VenueRow[] = [];
+jest.mock("@/lib/venue/refresh", () => ({ refreshVenueTableInBackground: jest.fn() }));
 jest.mock("@/lib/venue/venue-db", () => ({
   regionAt: async () => undefined,
   museumsInRegion: async () => mockCityMuseums,

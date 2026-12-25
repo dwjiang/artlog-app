@@ -420,21 +420,22 @@ export const discoverableMuseumIds = query({
 
 /**
  * The museums a phone must leave out of `region` although its table, current to change `since`, lists them: any hidden,
- * moved or removed since, and any opted out, which the table never learns. Null for a table too far behind to tell in
- * one read, or ahead of this log; the phone then asks about each museum with `discoverableMuseumIds`.
+ * moved or removed since, and any opted out there, which the table never learns. Null for a table too far behind to
+ * tell in one read, or ahead of this log; the phone then asks about each museum with `discoverableMuseumIds`.
  */
 export const unlistedMuseumIds = query({
   args: { region: v.string(), since: v.number() },
   returns: v.union(v.array(v.id("museums")), v.null()),
   handler: async (ctx, { region, since }) => {
     if (!region || region.length > 100 || !Number.isSafeInteger(since)) invalidMetadata();
-    if (since > (await latestChangeVersion(ctx))) return null;
     const changes = await ctx.db
       .query("venueChanges")
       .withIndex("by_changeVersion", (q) => q.gt("changeVersion", since))
       .take(MAX_LISTING_CHANGES + 1);
     const optOuts = await ctx.db.query("optOuts").take(MAX_LISTING_CHANGES + 1);
     if (changes.length > MAX_LISTING_CHANGES || optOuts.length > MAX_LISTING_CHANGES) return null;
+    // Reading the log's end depends on every later change, so a table that is behind, and may stay so, never does.
+    if (changes.length === 0 && since > (await latestChangeVersion(ctx))) return null;
     const changed = await Promise.all(
       changes.map(async ({ venueId }) => {
         const museum = await ctx.db.get("museums", venueId);
@@ -442,7 +443,13 @@ export const unlistedMuseumIds = query({
         return listed ? [] : [venueId];
       }),
     );
-    return [...new Set([...changed.flat(), ...optOuts.map(({ target }) => target.venueId)])];
+    const optedOut = await Promise.all(
+      optOuts.map(async ({ target: { venueId } }) => {
+        const museum = await ctx.db.get("museums", venueId);
+        return museum?.region === region ? [venueId] : [];
+      }),
+    );
+    return [...new Set([...changed, ...optedOut].flat())];
   },
 });
 

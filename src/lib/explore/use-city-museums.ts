@@ -2,59 +2,86 @@ import { useEffect, useState } from "react";
 
 import { reportError } from "@/lib/observability";
 import { useBatchedSocialQuery, useSocialQuery } from "@/lib/social/use-social-query";
+import { refreshVenueTableInBackground } from "@/lib/venue/refresh";
 import { museumsInRegion, onVenueMetadataChange, type RegionMuseum } from "@/lib/venue/venue-db";
 
 import { api } from "../../../convex/_generated/api";
 import { inBatches } from "./in-batches";
+
+type TableRead = { cityId: string; museums: RegionMuseum[] };
 
 const NO_MUSEUMS: RegionMuseum[] = [];
 // `exhibitions.discoverableMuseumIds` checks at most this many museums at a time.
 const CHECK_BATCH = 100;
 
 /**
- * The museums the phone's table lists in the region, once the server has said which of them it may show. A region that
- * fits one check is asked about museum by museum. For a larger one the server names the museums the table's version
- * wrongly lists, and only those the journal wrote, which that version says nothing about, are asked about one by one.
+ * The museums of one table read that the server says Explore may show. A region that fits one check is asked about
+ * museum by museum. For a larger one the server names the museums the table's version wrongly lists, and only those the
+ * journal wrote, which that version says nothing about, are asked about one by one.
  */
-export function useCityMuseums(cityId: string | undefined) {
-  const [read, setRead] = useState<{ cityId: string; museums: RegionMuseum[] }>();
-  useEffect(() => {
-    if (!cityId) return;
-    let current = true;
-    const refresh = () => {
-      museumsInRegion(cityId).then(
-        (museums) => {
-          if (current) setRead({ cityId, museums });
-        },
-        (cause: unknown) => reportError(cause, "explore.city.museums"),
-      );
-    };
-    refresh();
-    const unsubscribe = onVenueMetadataChange(refresh);
-    return () => {
-      current = false;
-      unsubscribe();
-    };
-  }, [cityId]);
-  const candidates = read && read.cityId === cityId ? read.museums : NO_MUSEUMS;
+function useListedMuseums(read: TableRead | undefined) {
+  const candidates = read?.museums ?? NO_MUSEUMS;
+  const large = candidates.length > CHECK_BATCH;
   const changes = useSocialQuery(
     api.exhibitions.unlistedMuseumIds,
-    cityId && candidates.length > CHECK_BATCH ? { region: cityId, since: candidates[0].tableVersion } : "skip",
+    read && large ? { region: read.cityId, since: candidates[0].tableVersion } : "skip",
     "explore",
   );
   // The server can't always tell from the version: the table may be too old, or the server older than this app.
-  const checkAll = candidates.length <= CHECK_BATCH || changes.data === null || !!changes.error;
+  const checkAll = !large || changes.data === null || !!changes.error;
   const checked = checkAll ? candidates : candidates.filter((museum) => museum.fromJournal);
-  const batches = cityId
-    ? inBatches(checked, CHECK_BATCH).map((batch) => ({ region: cityId, museumIds: batch.map((museum) => museum.id) }))
+  const batches = read
+    ? inBatches(checked, CHECK_BATCH).map((batch) => ({ region: read.cityId, museumIds: batch.map(({ id }) => id) }))
     : [];
   const visibility = useBatchedSocialQuery(api.exhibitions.discoverableMuseumIds, batches, "explore");
   const allowed = new Set(visibility.data?.flat());
   const unlisted = changes.data && new Set(changes.data);
   return {
     ...visibility,
+    answered: visibility.data !== undefined && (checkAll || changes.data !== undefined),
+    behind: changes.data === null ? candidates[0].tableVersion : undefined,
     museums: candidates.filter((museum) =>
       unlisted && !museum.fromJournal ? !unlisted.has(museum.id) : allowed.has(museum.id),
     ),
   };
+}
+
+/** The museums the phone's table lists in the city's region, once the server has said which of them Explore may show. */
+export function useCityMuseums(cityId: string | undefined) {
+  const [reads, setReads] = useState<{ shown: TableRead; newer?: TableRead }>();
+  useEffect(() => {
+    if (!cityId) return;
+    let current = true;
+    const refresh = () => {
+      museumsInRegion(cityId).then(
+        (museums) => {
+          const read = { cityId, museums };
+          if (current) {
+            setReads((last) => (last?.shown.cityId === cityId ? { shown: last.shown, newer: read } : { shown: read }));
+          }
+        },
+        (cause: unknown) => reportError(cause, "explore.city.museums"),
+      );
+    };
+    refresh();
+    // Every read of a changed table asks the server again, so a refresh is read once, after its last page.
+    const unsubscribe = onVenueMetadataChange((more) => {
+      if (!more) refresh();
+    });
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [cityId]);
+  const own = reads?.shown.cityId === cityId ? reads : undefined;
+  const shown = useListedMuseums(own?.shown);
+  const newer = useListedMuseums(own?.newer);
+  // Until the server has answered for a newer table, the last list stays, with its own answers still live.
+  if (own?.newer && newer.answered) setReads({ shown: own.newer });
+  const { behind } = shown;
+  useEffect(() => {
+    // Once for each version, so a refresh that fails waits for the next launch or the next time a region opens.
+    if (behind !== undefined) refreshVenueTableInBackground({ behind: true });
+  }, [behind]);
+  return shown;
 }

@@ -92,6 +92,7 @@ jest.mock("expo-location", () => {
     }),
   };
 });
+jest.mock("@/lib/venue/refresh", () => ({ refreshVenueTableInBackground: jest.fn() }));
 jest.mock("@/lib/venue/venue-db", () => ({
   regionAt: async () => mockHome,
   museumsInRegion: async (region: string) => mockCityMuseums[region] ?? [],
