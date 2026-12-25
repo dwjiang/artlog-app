@@ -13,10 +13,11 @@ export type ModerationResult = {
   calls: number;
 };
 
-// Personal-information shapes a wall label never carries; accession numbers and years do not match.
+// Personal-information shapes a wall label rarely carries. A phone number starts neither inside a longer number nor
+// with a year, so accession numbers like 1978.412.1254 do not match.
 const PII_PATTERNS = [
   /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/,
-  /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/,
+  /(?<!\d[.-]?)(?!(?:1[89]|20)\d{2}[\s.-])(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/,
   /\b(?:\d{4}[\s-]?){3}\d{4}\b/,
   /\b\d{3}-\d{2}-\d{4}\b/,
 ];
@@ -29,7 +30,12 @@ export function blocklistTerms(): string[] {
 }
 
 export function blocklistFlags(text: string): boolean {
-  return PII_PATTERNS.some((pattern) => pattern.test(text)) || blocklistTerms().some((term) => mentions(text, term));
+  // Fields are joined by line breaks, and the numbers of two fields together can look like a phone or card number.
+  const lines = text.split("\n");
+  return (
+    lines.some((line) => PII_PATTERNS.some((pattern) => pattern.test(line)))
+    || blocklistTerms().some((term) => mentions(text, term))
+  );
 }
 
 export async function checkText(values: (string | null | undefined)[]): Promise<ModerationResult> {
