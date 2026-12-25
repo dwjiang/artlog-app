@@ -142,7 +142,7 @@ describe("while the server ranks", () => {
         ready: Promise.reject(new Error("Journal owner changed")),
       }),
     ).rejects.toThrow("Journal owner changed");
-    expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
+    expect(mockRemove.mock.calls).toEqual([[phone.cropUri], [painting.cropUri]]);
     await new Promise((done) => setTimeout(done, 5));
     expect(mockReportError).not.toHaveBeenCalled();
   });
@@ -206,8 +206,8 @@ it("reports an unexpected ranking failure and keeps the likeliest boundary", asy
   expect(mockReportError).toHaveBeenCalledWith(failure, "capture.rank_crops", { level: "warning" });
 });
 
-it("keeps only the likeliest crop's file when embedding fails", async () => {
+it("deletes every crop's file when embedding fails", async () => {
   embedder.embed.mockRejectedValueOnce(new Error("model missing"));
   await expect(chooseCrop({ candidates: [phone, painting] }, stages, async () => 1)).rejects.toThrow("model missing");
-  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
+  expect(mockRemove.mock.calls).toEqual([[phone.cropUri], [painting.cropUri]]);
 });
