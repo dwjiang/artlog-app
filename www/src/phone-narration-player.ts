@@ -63,6 +63,9 @@ export function followPhone(audio: HTMLAudioElement, apiRoot: string) {
       player.loadSource(url);
       player.attachMedia(audio);
     } else if (live) {
+      // Without hls.js the browser plays the stream itself, and it gives up on a failed source too.
+      pending = new AbortController();
+      audio.addEventListener("error", () => (src = undefined), { signal: pending.signal });
       audio.src = url;
     } else {
       // A whole file can seek anywhere; this origin serves it without byte ranges.
