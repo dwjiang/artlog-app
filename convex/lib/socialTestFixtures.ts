@@ -1,8 +1,10 @@
 import type { VisitVisibility } from "../../shared/journal/contracts";
 import { api } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
 import type { Harness } from "../test.helpers";
 import { fileStorage } from "./fileStorage";
+import { canonicalPair } from "./friendships";
 import { findPublication } from "./publicationAccess";
 import { seedContribution, seedDevice, seedJournalVisit, seedMuseum, seedSave, seedScan } from "./testFactories";
 
@@ -35,6 +37,54 @@ export async function socialUser(t: Harness, name = `user${++users}`): Promise<S
     profileId: profile.profileId,
     scope: `account:${accountId}:0`,
   };
+}
+/** Only the rows of a signed-in person, for tests that seed hundreds of them in one transaction. */
+export async function seedProfile(
+  ctx: MutationCtx,
+  username: string,
+  leaderboardVisibility: Doc<"profiles">["leaderboardVisibility"] = "global",
+) {
+  const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: username });
+  const profileId = await ctx.db.insert("profiles", {
+    accountId,
+    username,
+    name: "Reader",
+    searchText: username,
+    active: true,
+    publishedWallCount: 0,
+    leaderboardVisibility,
+    updatedAt: 1,
+  });
+  return { accountId, profileId };
+}
+export function seedFriendship(ctx: MutationCtx, requesterId: Id<"profiles">, profileId: Id<"profiles">) {
+  const [firstProfileId, secondProfileId] = canonicalPair(requesterId, profileId);
+  return ctx.db.insert("friendships", {
+    firstProfileId,
+    secondProfileId,
+    requesterId,
+    state: "accepted",
+    revision: 2,
+    updatedAt: 1,
+  });
+}
+/** A post's row, for tests that need many posts at once or one in a state publishing never leaves. */
+export function seedPublication(
+  ctx: MutationCtx,
+  fields: Pick<Doc<"sharedVisits">, "profileId" | "visitId" | "visitLocalId">
+    & Partial<Omit<Doc<"sharedVisits">, "_id" | "_creationTime">>,
+) {
+  return ctx.db.insert("sharedVisits", {
+    postId: crypto.randomUUID(),
+    audience: "public",
+    status: "active",
+    visitedOn: "2026-09-01",
+    reflection: "",
+    publishedAt: 1,
+    updatedAt: 1,
+    publicationRevision: 1,
+    ...fields,
+  });
 }
 export async function socialVisit(
   t: Harness,

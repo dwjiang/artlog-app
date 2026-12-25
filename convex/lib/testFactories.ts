@@ -1,5 +1,6 @@
 import model from "../../shared/model/model-version.json";
 import { encodeOrbFeatures, type OrbFeatures } from "../../shared/orb/features";
+import { api } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
 import { insertEmbedding, requireEmbedding } from "../scanEmbeddings";
@@ -104,6 +105,33 @@ export async function seedDevice(t: Harness): Promise<SignedIn & { deviceId: Id<
     }),
   );
   return { ...user, deviceId, scope: `device:${deviceId}:0` };
+}
+
+/** Links a device to the Apple account whose sign-in it has just proved, leaving its journal unclaimed. */
+export async function linkAppleAccount(t: Harness, device: Awaited<ReturnType<typeof seedDevice>>, sub: string) {
+  await t.run((ctx) =>
+    ctx.db.patch("devices", device.deviceId, {
+      accountLinkProof: { provider: "apple", sub, expiresAt: Date.now() + 10000 },
+    }),
+  );
+  const { nonce } = await device.as.mutation(api.devices.createChallenge, { purpose: "assert" });
+  return device.as.mutation(api.accounts.linkAccount, {
+    provider: "apple",
+    providerUserId: sub,
+    nonce,
+    assertionBase64: "",
+  });
+}
+
+/** A device signed in to its own Apple account, which has no profile yet. */
+export async function linkedAccount(t: Harness, sub: string) {
+  const device = await seedDevice(t);
+  const accountId = await linkAppleAccount(t, device, sub);
+  const { scope } = await device.as.query(api.accounts.me, {});
+  while (!(await device.as.mutation(api.journalClaims.resume, { scope })).complete) {
+    /* Finish the fixture's claim. */
+  }
+  return { ...device, accountId, scope };
 }
 
 export async function seedMuseum(

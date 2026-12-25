@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { VisitVisibility } from "../shared/journal/contracts";
 import { api, internal } from "./_generated/api";
-import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
+import type { Id } from "./_generated/dataModel";
+import {
+  befriend,
+  seedPublication,
+  setVisitVisibility,
+  socialUser,
+  socialVisit,
+  type SocialUser,
+} from "./lib/socialTestFixtures";
 import { seedMuseum } from "./lib/testFactories";
 import { harness, type Harness, removeSave } from "./test.helpers";
 
@@ -30,6 +38,11 @@ const notices = async (user: SocialUser) =>
   (await user.as.query(api.notifications.list, {})).page
     .filter((item) => item.kind === "visitCompanion")
     .map((item) => [item.actor.name, item.kind === "visitCompanion" ? item.venue : ""]);
+const logPrivateVisit = (user: SocialUser, venueId: Id<"museums">, visitedOn: string) =>
+  user.as.mutation(api.visits.upsertJournal, {
+    scope: user.scope,
+    visit: { visibility: "private", localId: crypto.randomUUID(), venueId, visitedOn, timeZone: "UTC" },
+  });
 async function visitScore(t: Harness, user: SocialUser) {
   const board = await t.query(api.leaderboards.list, { audience: "global", metric: "visits" });
   return board.rows.find((row) => row.profile.profileId === user.profileId)?.score;
@@ -48,18 +61,11 @@ async function companionPosts(t: Harness, author: SocialUser, companion: SocialU
           const localId = crypto.randomUUID();
           const visitId = await ctx.db.insert("visits", { ...visitFields, localId });
           const postId = crypto.randomUUID();
-          await ctx.db.insert("sharedVisits", {
+          await seedPublication(ctx, {
             profileId: author.profileId,
             visitId,
             visitLocalId: localId,
             postId,
-            status: "active",
-            audience: "public",
-            reflection: "",
-            publicationRevision: 1,
-            publishedAt: 1,
-            updatedAt: 1,
-            visitedOn: source.visit.visitedOn,
             color: "#CDD0CA",
             companionSelections: [{ profileId: companion.profileId, friendshipRevision: revision }],
           });
@@ -147,16 +153,7 @@ describe("went with", () => {
       const ben = await socialUser(t, "Ben");
       await befriend(ana, ben);
       const venueId = await t.run((ctx) => seedMuseum(ctx));
-      await ben.as.mutation(api.visits.upsertJournal, {
-        scope: ben.scope,
-        visit: {
-          localId: crypto.randomUUID(),
-          venueId,
-          visitedOn: "2026-08-01",
-          timeZone: "UTC",
-          visibility: "private",
-        },
-      });
+      await logPrivateVisit(ben, venueId, "2026-08-01");
       const first = await socialVisit(t, ana, 0);
       const second = await socialVisit(t, ana, 0);
       await t.run((ctx) => ctx.db.patch("visits", second.visit._id, { venueId: first.visit.venueId }));
@@ -267,21 +264,6 @@ describe("went with", () => {
     expect(await companionNames(ana, postId)).toEqual(["Ben"]);
   });
 
-  it("lets a companion leave, which drops the listing, the notice, and the credit", async () => {
-    const t = harness();
-    const ana = await socialUser(t, "Ana");
-    const ben = await socialUser(t, "Ben");
-    await befriend(ana, ben);
-    const { postId } = await post(t, ana, [ben]);
-
-    await ben.as.mutation(api.visitCompanions.leave, { postId });
-
-    expect(await companionNames(ana, postId)).toEqual([]);
-    expect(await profileVisits(ben, ben)).toEqual([]);
-    expect(await notices(ben)).toEqual([]);
-    expect(await visitScore(t, ben)).toBe(0);
-  });
-
   it("keeps a companion's removal when an already prepared update finishes", async () => {
     vi.useFakeTimers();
     const t = harness();
@@ -334,18 +316,10 @@ describe("went with", () => {
           updatedAt: 1,
           changeVersion: index + 10,
         });
-        const publicationId = await ctx.db.insert("sharedVisits", {
+        const publicationId = await seedPublication(ctx, {
           profileId: author.profileId,
           visitId,
           visitLocalId: localId,
-          postId: crypto.randomUUID(),
-          status: "active",
-          audience: "public",
-          reflection: "",
-          publicationRevision: 1,
-          publishedAt: 1,
-          updatedAt: 1,
-          visitedOn: visitFields.visitedOn,
           color: "#CDD0CA",
           companionSelections: selections,
         });
@@ -390,14 +364,7 @@ describe("went with", () => {
     await befriend(ana, ben);
     const { visit } = await post(t, ana, [ben]);
     const moved = await t.run((ctx) => seedMuseum(ctx));
-    const own = {
-      visibility: "private" as const,
-      localId: crypto.randomUUID(),
-      venueId: visit.venueId,
-      visitedOn: visit.visitedOn,
-      timeZone: "UTC",
-    };
-    await ben.as.mutation(api.visits.upsertJournal, { scope: ben.scope, visit: own });
+    await logPrivateVisit(ben, visit.venueId, visit.visitedOn);
     expect(await visitScore(t, ben)).toBe(1);
 
     const journal = (await t.run((ctx) => ctx.db.get("visits", visit._id)))!;

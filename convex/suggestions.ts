@@ -4,10 +4,10 @@ import { inCommon, suggestion, type suggestionReason } from "../shared/social/co
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { acceptedRelationships, otherSide, relationshipSnapshot } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, otherSide, relationshipSnapshot } from "./lib/friendships";
 import { activeProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
-import { publicWallItem, readablePublication } from "./lib/publicationAccess";
+import { readablePublication } from "./lib/publicationAccess";
 import { activeWallItems, findWall, publicWallProjection } from "./lib/publicWall";
 import { limitKey } from "./lib/rateLimits";
 import { isReviewFriend } from "./lib/reviewFriend";
@@ -88,17 +88,8 @@ async function friendsOfFriends(ctx: QueryCtx, friends: Doc<"profiles">[]) {
     friends.map(async (profile) => {
       if (await isReviewFriend(ctx, profile)) return [];
       const friend = profile._id;
-      const [first, second] = await Promise.all([
-        ctx.db
-          .query("friendships")
-          .withIndex("by_first_state", (q) => q.eq("firstProfileId", friend).eq("state", "accepted"))
-          .take(SAMPLE.friendEdges),
-        ctx.db
-          .query("friendships")
-          .withIndex("by_second_state", (q) => q.eq("secondProfileId", friend).eq("state", "accepted"))
-          .take(SAMPLE.friendEdges),
-      ]);
-      return [...first, ...second].map((theirs) => ({ id: otherSide(theirs, friend), friend }));
+      const accepted = await acceptedRelationships(ctx, friend, SAMPLE.friendEdges);
+      return accepted.map((theirs) => ({ id: otherSide(theirs, friend), friend }));
     }),
   );
   return found.flat();
@@ -124,7 +115,7 @@ async function saversOfTheSame(ctx: QueryCtx, accountId: Id<"accounts">) {
             .query("wallItems")
             .withIndex("by_save_active", (q) => q.eq("saveId", save._id).eq("active", true))
             .first();
-          return item && (await publicWallItem(ctx, item._id)) ? [item] : [];
+          return item ? [item] : [];
         }),
       );
     }),
@@ -236,7 +227,7 @@ export const list = query({
   },
 });
 
-/** The person as a suggestion, or none when they are dismissed, blocked, gone, or already a friend or asked. */
+/** The person as a suggestion, or none when they are dismissed, blocked, gone, or already asked. */
 async function suggest(
   ctx: QueryCtx,
   viewer: Doc<"profiles">,
@@ -251,7 +242,6 @@ async function suggest(
     || (await isReviewFriend(ctx, person))
     || block?.active
     || reverseBlock?.active
-    || edge?.state === "accepted"
     || (edge?.state === "pending" && (edge.requesterId !== viewer._id || edge.suggestionExpiresAt === undefined))
   ) {
     return [];
@@ -267,8 +257,7 @@ export const inCommonWith = query({
     const { profile: viewer, accountId } = await requireProfile(ctx);
     const none = { artworks: [], museums: [] };
     if (profileId === viewer._id || !(await activeProfile(ctx, profileId))) return none;
-    const { block, reverseBlock } = await relationshipSnapshot(ctx, viewer._id, profileId);
-    if (block?.active || reverseBlock?.active) return none;
+    if (await blockedEitherWay(ctx, viewer._id, profileId)) return none;
     const owner = { kind: "account" as const, accountId };
 
     const wall = await findWall(ctx, profileId);

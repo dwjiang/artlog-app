@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { publicationOf, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { publicationOf, seedProfile, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
-import { harness } from "./test.helpers";
+import { harness, stubModeration } from "./test.helpers";
 
 async function fixture() {
   const t = harness();
@@ -22,9 +22,7 @@ describe("visit reactions", () => {
     const { t, visitor, postId } = await fixture();
     const sibling = await seedDevice(t);
     await t.run((ctx) => ctx.db.patch("devices", sibling.deviceId, { accountId: visitor.accountId }));
-    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const moderation = stubModeration(flagged);
     const input = { postId, body: "A beautiful work", requestId: crypto.randomUUID() };
     for (let i = 0; i < 20; i++) {
       const pending = visitor.as.action(api.visitReactions.addComment, {
@@ -37,8 +35,8 @@ describe("visit reactions", () => {
       );
       expect(outcome).toBe(flagged ? "comment_not_allowed" : "saved");
     }
-    expect(fetchMock).toHaveBeenCalledTimes(20);
-    fetchMock.mockClear();
+    expect(moderation).toHaveBeenCalledTimes(20);
+    moderation.mockClear();
     for (let i = 0; i < 3; i++) {
       await expect(
         sibling.as.action(api.visitReactions.addComment, { ...input, requestId: crypto.randomUUID() }),
@@ -49,14 +47,12 @@ describe("visit reactions", () => {
       (error: ConvexError<{ code: string }>) => error.data.code,
     );
     expect(retry).toBe(flagged ? "rate_limited" : "saved");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(moderation).not.toHaveBeenCalled();
   });
 
   it("rejects invalid comment text and request IDs before moderation", async () => {
     const { visitor, postId } = await fixture();
-    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const moderation = stubModeration();
     for (const input of [
       { body: " ", requestId: crypto.randomUUID() },
       { body: "x".repeat(1001), requestId: crypto.randomUUID() },
@@ -66,7 +62,7 @@ describe("visit reactions", () => {
         data: { code: "invalid_comment" },
       });
     }
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(moderation).not.toHaveBeenCalled();
   });
 
   it("keeps likes unique and makes repeated like/unlike requests safe", async () => {
@@ -246,11 +242,9 @@ describe("visit reactions", () => {
   it("checks comments whatever the account's safety-checks answer", async () => {
     const { t, visitor, postId } = await fixture();
     await visitor.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
-    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const moderation = stubModeration();
     await visitor.as.action(api.visitReactions.addComment, { postId, body: "Lovely", requestId: crypto.randomUUID() });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(moderation).toHaveBeenCalledTimes(1);
     expect((await t.query(api.visitReactions.listComments, { postId })).page.map((c) => c.body)).toEqual(["Lovely"]);
   });
 
@@ -388,19 +382,7 @@ describe("visit reactions", () => {
       const likers = await t.run(async (ctx) => {
         const ids = [];
         for (let i = 0; i < 110; i++) {
-          const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `liker-${i}` });
-          ids.push(
-            await ctx.db.insert("profiles", {
-              accountId,
-              username: `liker_${i}`,
-              name: `Liker ${i}`,
-              searchText: `liker ${i}`,
-              active: true,
-              leaderboardVisibility: "off",
-              publishedWallCount: 0,
-              updatedAt: Date.now(),
-            }),
-          );
+          ids.push((await seedProfile(ctx, `liker_${i}`, "off")).profileId);
         }
         return ids;
       });

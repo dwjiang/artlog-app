@@ -95,6 +95,14 @@ export function stubSentry() {
   return sentry;
 }
 
+/** Turns text moderation on and answers every check with `flagged`; returns the fetch mock that receives them. */
+export function stubModeration(flagged = false) {
+  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+  const moderation = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged }] }));
+  vi.stubGlobal("fetch", moderation);
+  return moderation;
+}
+
 // Runs the promotion pass a runner-up resolution queues for its work and venue. Needs fake timers.
 export async function promoteGroup(t: Harness, objectId: Id<"objects">, venueId: Id<"museums">): Promise<void> {
   await t.mutation(internal.promotion.findGroupAgreement, { objectId, venueId, cursor: null, witnesses: [] });

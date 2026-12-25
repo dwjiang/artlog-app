@@ -2,7 +2,6 @@ import { ConvexError, v, type Infer } from "convex/values";
 
 import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { LIMITS, normalizeSearch } from "../shared/journal/limits";
-import { isAvatarId } from "../shared/social/avatars";
 import {
   browsedProfile,
   profilePage,
@@ -66,9 +65,6 @@ export const insert = internalMutation({
   handler: async (ctx, input) => {
     const { accountId } = await requireAccount(ctx);
     const fields = validateProfile(input);
-    if (input.avatar !== undefined && !isAvatarId(input.avatar)) {
-      throw new ConvexError({ code: "invalid_profile" });
-    }
     const existing = await findProfile(ctx, accountId);
     if (existing) {
       if (!isUsableProfile(existing)) {

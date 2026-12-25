@@ -1,11 +1,10 @@
 import { ConvexError, v } from "convex/values";
 
 import { normalizeSearch } from "../shared/journal/limits";
-import { isAvatarId } from "../shared/social/avatars";
 import { publicProfile, validateProfile } from "../shared/social/contracts";
 import { internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { fileStorage, retainFile } from "./lib/fileStorage";
+import { retainFile } from "./lib/fileStorage";
 import { resolveMentions } from "./lib/mentions";
 import { findProfileByUsername, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
@@ -35,9 +34,6 @@ export const save = internalMutation({
       throw new ConvexError({ code: "sync_scope_changed" });
     }
     const fields = validateProfile(input);
-    if (input.avatar !== undefined && !isAvatarId(input.avatar)) {
-      throw new ConvexError({ code: "invalid_profile" });
-    }
     const avatar = input.avatar ?? profile.avatar;
     const username = input.username ?? profile.username;
     if (username !== profile.username && (await findProfileByUsername(ctx, username))) {
@@ -58,9 +54,6 @@ export const save = internalMutation({
       searchText: normalizeSearch(`${username} ${fields.name}`),
       updatedAt: Date.now(),
     });
-    if (profile.photoStorageId && profile.photoStorageId !== photoStorageId) {
-      await fileStorage.delete(ctx, profile.photoStorageId);
-    }
     return projectProfile(ctx, { ...profile, ...fields, bio, username, photoStorageId, avatar });
   },
 });

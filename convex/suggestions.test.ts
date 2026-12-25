@@ -3,8 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { VisitVisibility } from "../shared/journal/contracts";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { befriend, publicationOf, type SocialUser, socialUser } from "./lib/socialTestFixtures";
-import { seedArtworkWithObject, seedDevice, seedMuseum, seedSave } from "./lib/testFactories";
+import { befriend, publicationOf, seedProfile, type SocialUser, socialUser } from "./lib/socialTestFixtures";
+import { seedArtworkWithObject, seedDevice, seedJournalVisit, seedMuseum, seedSave } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
@@ -49,17 +49,12 @@ async function visitAt(
 ) {
   const localId = crypto.randomUUID();
   const id = await t.run(async (ctx) =>
-    ctx.db.insert("visits", {
+    seedJournalVisit(ctx, user.deviceId, venueId, {
       owner: { kind: "account", accountId: user.accountId },
       localId,
       visibility,
-      venueId,
       venueName: (await ctx.db.get("museums", venueId))!.name,
       visitedOn,
-      timeZone: "UTC",
-      updatedAt: 1,
-      updatedBy: user.deviceId,
-      changeVersion: 1,
     }),
   );
   return { id, localId, venueId, visibility };
@@ -193,17 +188,7 @@ it("keeps dismissed likers within a 250-query budget and rechecks access when re
 
   for (let index = 1; index < 60; index++) {
     await t.run(async (ctx) => {
-      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `liker-${index}` });
-      const profileId = await ctx.db.insert("profiles", {
-        accountId,
-        name: `Liker ${index}`,
-        username: `liker_${index}`,
-        searchText: `liker ${index}`,
-        active: true,
-        publishedWallCount: 0,
-        leaderboardVisibility: "off",
-        updatedAt: 1,
-      });
+      const { profileId } = await seedProfile(ctx, `liker_${index}`, "off");
       await ctx.db.insert("visitLikes", { publicationId: publications[Math.floor(index / 20)]._id, profileId });
       await ctx.db.insert("suggestionDismissals", { profileId: viewer.profileId, dismissedId: profileId });
     });
@@ -302,17 +287,7 @@ it.each(["forward", "reverse"] as const)(
     for (let start = 0; start < 210; start += 10) {
       await t.run(async (ctx) => {
         for (let i = start; i < start + 10; i++) {
-          const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `history-${i}` });
-          const profileId = await ctx.db.insert("profiles", {
-            accountId,
-            name: "Historical profile",
-            username: `history_${i}`,
-            searchText: "historical profile",
-            active: true,
-            publishedWallCount: 0,
-            leaderboardVisibility: "global",
-            updatedAt: 1,
-          });
+          const { profileId } = await seedProfile(ctx, `history_${i}`);
           await ctx.db.insert("blocks", {
             blockerId: direction === "forward" ? viewer.profileId : profileId,
             blockedId: direction === "forward" ? profileId : viewer.profileId,
@@ -405,7 +380,6 @@ it("lists public-wall artworks and readable museums in common, and nothing acros
 });
 
 it("purges dismissals in both directions when an account is deleted", async () => {
-  vi.useFakeTimers();
   const t = harness();
   const viewer = await socialUser(t, "viewer");
   const other = await socialUser(t, "other");
