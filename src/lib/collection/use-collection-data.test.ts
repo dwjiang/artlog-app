@@ -92,6 +92,15 @@ it("does work in step with the size of the collection", async () => {
   expect(await rowReads(400)).toBeLessThan(6 * (await rowReads(100)));
 });
 
+it("hides saves deleted on another device", async () => {
+  mockReads.deleted.data = [
+    { owner: "account:a", localId: "gone" },
+    { owner: "account:b", localId: "not-mine" },
+  ];
+  const { result } = await renderHook(useCollectionData);
+  expect(result.current.hiddenIds).toEqual(["gone"]);
+});
+
 it("keeps a removed artwork hidden after Undo expires while the live query catches up", async () => {
   jest.useFakeTimers();
   try {
