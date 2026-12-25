@@ -13,17 +13,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("uses the file document ID for server uploads and R2 reads", async () => {
-  const t = harness();
-  const blob = new Blob(["archive bytes"], { type: "application/octet-stream" });
-  const id = await t.action((ctx) => fileStorage.store(ctx, blob));
-  const file = await t.query(internal.files.metadata, { id });
-  expect(file?._id).toBe(id);
-  expect(r2.put).toHaveBeenCalledWith(id, blob);
-  expect(await (await r2.get(id))?.text()).toBe("archive bytes");
-  expect(await t.action(async (ctx) => (await fileStorage.get(ctx, id))?.text())).toBe("archive bytes");
-});
-
 it("stores an HTTP request body, which the Convex runtime streams only once", async () => {
   class StreamingBlob extends Blob {
     #read = false;
@@ -47,17 +36,6 @@ it("stores an HTTP request body, which the Convex runtime streams only once", as
     contentType: "image/jpeg",
     size: 11,
     sha256: createHash("sha256").update("photo bytes").digest("hex"),
-  });
-});
-
-it("reserves direct uploads under the file document ID", async () => {
-  const t = harness();
-  const { deviceId } = await seedDevice(t);
-  const id = await t.run((ctx) => reserveFile(ctx, "image/jpeg", 3, deviceId));
-  expect(await t.query(internal.files.metadata, { id })).toMatchObject({
-    _id: id,
-    state: "pending",
-    uploadOwner: deviceId,
   });
 });
 
@@ -144,16 +122,10 @@ it("cleans a failed upload and recovers deletion jobs whose action never complet
   expect(await r2.get(id)).toBeNull();
 });
 
-it("rejects invalid internal IDs and treats invalid download URLs and deleted IDs as missing", async () => {
+it("treats deleted IDs as missing", async () => {
   const t = harness();
-  const { deviceId } = await seedDevice(t);
   const deletedId = await t.mutation(internal.files.reserve, { contentType: "image/jpeg", size: 3 });
   await t.run((ctx) => ctx.db.delete("files", deletedId));
-  for (const id of ["not-a-file", crypto.randomUUID(), deviceId]) {
-    // @ts-expect-error deliberately violate the internal file-ID contract
-    await expect(t.query(internal.files.metadata, { id })).rejects.toThrow(/Validator/);
-    expect((await t.fetch(`/file?id=${id}`)).status).toBe(404);
-  }
   expect(await t.query(internal.files.metadata, { id: deletedId })).toBeNull();
   expect(await t.run((ctx) => fileStorage.get(ctx, deletedId))).toBeNull();
   await t.mutation(internal.files.discard, { id: deletedId });

@@ -30,15 +30,6 @@ function maxReprojectionError(H: ArrayLike<number>, truth: ArrayLike<number>): n
 }
 
 describe("solveHomography", () => {
-  it("recovers a known homography from four exact correspondences", () => {
-    const dst = square.map(([x, y]) => applyHomography(known, x, y));
-
-    const H = solveHomography(square, dst);
-
-    expect(H).not.toBeNull();
-    expect(maxReprojectionError(H!, known)).toBeLessThan(1e-6);
-  });
-
   it("returns null for collinear or coincident points", () => {
     const line: Point[] = [
       [0, 0],

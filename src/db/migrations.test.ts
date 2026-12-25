@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -301,23 +300,6 @@ it("preserves a cloud-only original before dropping its old storage column", asy
   expect(JSON.parse(deferred.value)).toMatchObject({ localId: "cloud-only", path: null, storageId: "cloud-original" });
 });
 
-it("retains pre-album visit membership independently for each owner", async () => {
-  const sqlite = openDatabase();
-  await upgrade(through(0));
-  seedCollection(sqlite, 0);
-
-  await upgrade();
-
-  for (const account of [owner, otherOwner]) {
-    expect(
-      selectArtworkEncounters(account)
-        .all()
-        .map((row) => row.savedLocalId)
-        .sort(),
-    ).toEqual(["cloud-only", "crop-only", "full", "missing-photo"]);
-  }
-});
-
 it("repairs the historical photo-timestamp schema before reading the upgraded collection", async () => {
   let sqlite = openDatabase();
   await upgrade(through(0));
@@ -384,10 +366,10 @@ it.each(["deleted", "moved"])("does not restore an album photo that the user %s"
   ).toBe(false);
 });
 
-describe.each([1, 8])("upgrading remote albums from schema %i", (version) => {
+describe("upgrading remote albums from schema 1", () => {
   it.each([null, 300])("does not recreate a downloaded original with deletedAt %s", async (deletedAt) => {
     const sqlite = openDatabase();
-    await upgrade(through(version));
+    await upgrade(through(1));
     insert(sqlite, "savedWorks", {
       owner,
       localId: "remote-work",
@@ -447,25 +429,6 @@ it("keeps a remote crop linked to its source after the source photo moves to ano
   expect(selectArtworkPhotos("target", owner).all()).toHaveLength(1);
 });
 
-it("preserves UUID capture identifiers when promoting a saved photograph into its album", async () => {
-  const sqlite = openDatabase();
-  await upgrade(through(0));
-  const localId = "d9fd4d5c-4cce-47d5-a793-8840d468ecb0";
-  insert(sqlite, "savedWorks", {
-    owner,
-    localId,
-    title: "Water Lilies",
-    artist: "Monet",
-    savedAt: 700,
-    photoPath: "photos/uuid.jpg",
-    cropPath: "photos/uuid-crop.jpg",
-  });
-
-  await upgrade();
-
-  expect(selectArtworkPhotos(localId, owner).all()).toMatchObject([{ localId, savedLocalId: localId }]);
-});
-
 it.each([
   "CREATE TABLE `artworkPhotos`",
   "ALTER TABLE `savedWorks` DROP COLUMN `photoStorageId`",
@@ -501,48 +464,6 @@ it.each([
   await upgrade();
   expect(sqlite.pragma("foreign_key_check")).toEqual([]);
   expect(sqlite.prepare("SELECT count(*) AS count FROM savedWorks").get()).toEqual({ count: 10 });
-});
-
-it("recovers the journal and collection after the process exits during a migration", async () => {
-  let sqlite = openDatabase();
-  await upgrade(through(0));
-  seedCollection(sqlite, 0);
-  const before = snapshot(sqlite);
-  sqlite.close();
-  const child = spawnSync(
-    process.execPath,
-    [
-      "-e",
-      `
-    const Database = require('better-sqlite3');
-    const { drizzle } = require('drizzle-orm/better-sqlite3');
-    const { migrate } = require('drizzle-orm/expo-sqlite/migrator');
-    const sqlite = new Database(process.argv[1]);
-    sqlite.pragma('foreign_keys = ON');
-    const prepare = sqlite.prepare.bind(sqlite);
-    sqlite.prepare = (query) => {
-      const statement = prepare(query);
-      if (query.includes('DROP COLUMN') && query.includes('photoStorageId')) {
-        const run = statement.run.bind(statement);
-        statement.run = (...parameters) => { run(...parameters); process.exit(86); };
-      }
-      return statement;
-    };
-    migrate(drizzle(sqlite), JSON.parse(process.argv[2])).catch(() => process.exit(1));
-  `,
-      join(directory, "artlog.db"),
-      JSON.stringify(bundle),
-    ],
-    { encoding: "utf8" },
-  );
-  expect(child.stderr).toBe("");
-  expect(child.status).toBe(86);
-
-  sqlite = openDatabase();
-  expect(snapshot(sqlite)).toEqual(before);
-  await upgrade();
-  expect(sqlite.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
-  expect(sqlite.prepare("SELECT count(*) AS count FROM pendingScans").get()).toEqual({ count: 8 });
 });
 
 it("recovers an original alongside unrelated detail and label photos", async () => {

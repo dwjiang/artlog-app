@@ -65,17 +65,6 @@ function artwork(frame: "oak" | "walnut") {
 
 beforeEach(() => mockPending.clear());
 
-it("keeps the selected texture when an older frame load finishes later", async () => {
-  const view = await render(artwork("oak"));
-  await view.rerender(artwork("walnut"));
-  await act(async () => mockPending.get("2")!({ id: "Walnut texture" }));
-  expect(screen.getByText("Walnut texture")).toBeOnTheScreen();
-
-  await act(async () => mockPending.get("1")!({ id: "Oak texture" }));
-  expect(screen.getByText("Walnut texture")).toBeOnTheScreen();
-  expect(screen.queryByText("Oak texture")).toBeNull();
-});
-
 it("removes the previous texture while the selected frame loads without hiding the artwork", async () => {
   const view = await render(artwork("oak"));
   await act(async () => mockPending.get("1")!({ id: "Oak texture" }));

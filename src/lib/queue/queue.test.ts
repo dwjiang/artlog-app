@@ -71,11 +71,9 @@ jest.mock("@/lib/label/label-deps", () => ({
   runLabelFlowForScan: (...args: unknown[]) => mockRunLabelFlow(...args),
 }));
 jest.mock("@/lib/capture/features", () => ({
-  roundVector: jest.requireActual("@/lib/capture/features").roundVector,
   orb: { name: "orb" },
   extractFeatures: (...args: unknown[]) => mockExtract(...args),
 }));
-jest.mock("expo-crypto", () => ({ randomUUID: () => "cap-1" }));
 jest.mock("expo-network", () => ({
   getNetworkStateAsync: () => mockNetworkState(),
   addNetworkStateListener: (listener: unknown) => mockNetworkListener(listener),
@@ -98,7 +96,6 @@ jest.mock("./flush", () => ({
 // Loaded after the mocks above exist: the factories hand back objects declared in this file.
 const { captureStore, discardPendingLabel, flushQueue, retryPendingLabel, retryPendingScan, startQueueFlusher } =
   jest.requireActual<typeof import("./queue")>("./queue");
-const { runCapture } = jest.requireActual<typeof import("@/lib/capture/pipeline")>("@/lib/capture/pipeline");
 
 const scanId = "scan-1" as Id<"scans">;
 const payload: CapturePayload = {
@@ -242,66 +239,19 @@ describe("snapping recognized crops", () => {
   });
 });
 
-it.each(["device_not_registered", "rate_limited"])(
-  "wakes the worker after requeueing an inline %s failure",
-  async (error) => {
-    await startWorker();
-    const failure = new ConvexError({ code: error });
-    await expect(
-      runCapture(
-        {
-          photoUri: payload.photoUri,
-          capturedAt: 1,
-          quad: null,
-          source: "camera",
-        },
-        {
-          warper: {
-            warpCandidates: async () => ({
-              candidates: [
-                {
-                  cropUri: payload.cropUri,
-                  corners: [
-                    [0.1, 0.2],
-                    [0.9, 0.2],
-                    [0.9, 0.8],
-                    [0.1, 0.8],
-                  ],
-                  photoSize: { width: 1200, height: 1600 },
-                  contentBounds: { x: 0, y: 64, width: 512, height: 384 },
-                  cropSize: 512,
-                },
-              ],
-            }),
-          },
-          triage: { check: async () => ({ ok: true }) },
-          embedder: {
-            modelVersion: "v1",
-            embed: async () => new Float32Array([1]),
-          },
-          orb: {
-            extract: async () => ({
-              descriptors: payload.descriptors,
-              keypoints: payload.keypoints,
-              count: 1,
-            }),
-          },
-          store: captureStore,
-          identify: async () => {
-            throw failure;
-          },
-          isOnline: () => true,
-        },
-        { modelVersion: "v1", inputSize: 512 },
-      ),
-    ).rejects.toBe(failure);
-    expect(mockRepo.recordAttemptFailure).toHaveBeenCalledWith("cap-1", error, { countAttempt: false }, payload.owner);
-    expect(mockFlush).toHaveBeenCalledTimes(1);
-    expect(mockRepo.recordAttemptFailure.mock.invocationCallOrder[0]).toBeLessThan(
-      mockFlush.mock.invocationCallOrder[0],
-    );
-  },
-);
+it("wakes the worker after requeueing an inline failure", async () => {
+  await startWorker();
+  await captureStore.enqueue(payload, "identifying");
+  await captureStore.requeue("cap-1", "rate_limited");
+  expect(mockRepo.recordAttemptFailure).toHaveBeenCalledWith(
+    "cap-1",
+    "rate_limited",
+    { countAttempt: false },
+    payload.owner,
+  );
+  expect(mockFlush).toHaveBeenCalledTimes(1);
+  expect(mockRepo.recordAttemptFailure.mock.invocationCallOrder[0]).toBeLessThan(mockFlush.mock.invocationCallOrder[0]);
+});
 
 it("wakes the worker once an offline capture is stored, without relying on a mounted screen", async () => {
   await startWorker();

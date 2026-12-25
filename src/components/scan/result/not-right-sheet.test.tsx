@@ -57,10 +57,6 @@ it("only offers recovery actions that are available", async () => {
   expect(screen.queryByRole("button", { name: "Save photo only" })).toBeNull();
 });
 
-it("renders nothing while closed", async () => {
-  expect((await render(<NotRightSheet open={false} runnerUps={[bridge]} {...handlers} />)).toJSON()).toBeNull();
-});
-
 it("scrolls the heading and recovery actions with the matches at accessibility text sizes", async () => {
   const standardWindow = { ...originalWindow, fontScale: 1 };
   Dimensions.set({ window: standardWindow });

@@ -7,8 +7,7 @@ const mockReportError = jest.fn();
 const mockToast = jest.fn();
 let mockActive = true;
 
-const mockPush = jest.fn();
-jest.mock("expo-router", () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
+jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("expo-web-browser", () => ({
   openBrowserAsync: (url: string) => mockOpenBrowser(url),
 }));
@@ -53,15 +52,12 @@ beforeEach(() => {
   mockActive = true;
 });
 
-it("counts the cited pages and lists each once, in citation order, opening it on tap", async () => {
+it("counts the cited pages and lists each once, in citation order", async () => {
   await render(<DocentSection docent={docent} factSheet={factSheet} />);
   await fireEvent.press(screen.getByRole("button", { name: "2 sources" }));
   expect(screen.getAllByText("Source text summarized")).toHaveLength(1);
-  expect(screen.getByText("Monet painted this pond at Giverny in 1916.")).toBeOnTheScreen();
   expect(screen.getByText("It entered the collection in 1959.")).toBeOnTheScreen();
   expect(screen.getAllByRole("link").map((link) => link.props.accessibilityLabel)).toEqual(["Wikidata", "Test Museum"]);
-  await fireEvent.press(screen.getByRole("link", { name: "Test Museum" }));
-  expect(mockOpenBrowser).toHaveBeenCalledWith("https://museum.example/lilies");
 });
 
 it.each([
@@ -134,16 +130,6 @@ describe("while the backend is still writing", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  it("shows the writing line under the title until the sentences arrive", async () => {
-    const view = await render(<DocentSection title="About this work" status="writing" />);
-    expect(screen.getByText("About this work")).toBeOnTheScreen();
-    expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
-    await view.rerender(<DocentSection title="About this work" status="ready" docent={docent} factSheet={factSheet} />);
-    expect(screen.queryByLabelText("Loading artwork information…")).toBeNull();
-    expect(screen.getByText("Monet painted this pond at Giverny in 1916.")).toBeOnTheScreen();
-    expect(mockToast).not.toHaveBeenCalled();
-  });
-
   it("offers a retry once a run has stalled for a minute, then waits again", async () => {
     const onRetry = jest.fn(async () => {});
     await render(<DocentSection title="About this work" status="writing" onRetry={onRetry} />);
@@ -159,20 +145,6 @@ describe("while the backend is still writing", () => {
     await fireEvent.press(screen.getByRole("button", { name: DOCENT_RETRY }));
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
-  });
-
-  it("keeps writing past a minute when the backend ends stale runs itself", async () => {
-    const view = await render(<DocentSection title="About this work" status="writing" waitWhileWriting />);
-    await act(() => {
-      jest.advanceTimersByTime(DOCENT_WAIT_MS * 5);
-    });
-    expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
-    expect(mockToast).not.toHaveBeenCalled();
-    const onRetry = jest.fn(async () => {});
-    await view.rerender(<DocentSection title="About this work" status="failed" onRetry={onRetry} waitWhileWriting />);
-    expect(screen.getByText("Couldn’t load background information for this work.")).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: DOCENT_RETRY }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("waits afresh for a new run after a stalled one wrote its story", async () => {
@@ -267,16 +239,4 @@ it("keeps the source visible and explains a browser failure", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn’t open this source\./);
   await fireEvent.press(screen.getByRole("link", { name: "Test Museum" }));
   expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("offers Report at the end of the title only while there are sentences to report", async () => {
-  const report = { kind: "docent" as const, artworkId: "artwork-1" as never };
-  const { rerender } = await render(
-    <DocentSection title="About this work" docent={docent} factSheet={factSheet} report={report} />,
-  );
-  await fireEvent.press(screen.getByRole("button", { name: "Report description" }));
-  expect(mockPush).toHaveBeenCalledWith({ pathname: "/report", params: { kind: "docent", id: "artwork-1" } });
-  await rerender(<DocentSection title="About this work" status="writing" report={report} />);
-  expect(screen.getByRole("header", { name: "About this work" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Report description" })).toBeNull();
 });

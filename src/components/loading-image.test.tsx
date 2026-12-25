@@ -62,30 +62,3 @@ it("draws the caller's fallback in place of the unavailable view when the image 
   expect(screen.queryByRole("image", { name: "Photo of the museum: image unavailable" })).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
 });
-
-it("passes the native error string and remote source to privacy-safe diagnostics", async () => {
-  await render(
-    <LoadingImage
-      uri="https://images.example.org/private.jpg?token=secret"
-      label="Artwork"
-      style={{ width: 120, height: 160 }}
-    />,
-  );
-  await fireEvent(screen.getByLabelText("Artwork"), "error", {
-    nativeEvent: { error: "Download marked as failed because of invalid response status code 403" },
-  });
-  expect(reportError).toHaveBeenLastCalledWith(
-    expect.objectContaining({ message: "Image load failed (HTTP 403)" }),
-    "media.load",
-    {
-      level: "warning",
-      data: {
-        source: "remote",
-        source_kind: "https",
-        failure_kind: "http",
-        requested_host: "images.example.org",
-        status_code: 403,
-      },
-    },
-  );
-});

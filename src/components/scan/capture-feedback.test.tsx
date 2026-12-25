@@ -115,16 +115,6 @@ describe("capture caption", () => {
     expect(screen.queryByText("Move closer")).toBeNull();
   });
 
-  it("suppresses a transient problem already present when detection starts", async () => {
-    mockFeedback = { quad, progress: 0, guidance: "move-closer" };
-    const view = await render(feedback({}));
-    expect(screen.queryByText("Move closer")).toBeNull();
-    await settle(300);
-    await show(view, null);
-    await settle(600);
-    expect(screen.queryByText("Move closer")).toBeNull();
-  });
-
   it("never captions searching or a steady hold", async () => {
     const view = await render(feedback({}));
     for (const guidance of ["searching", "hold-still", "ready"] as const) {

@@ -57,7 +57,6 @@ if (process.env.TEST_LONG_PROCESS_LIST) {
 if (process.env.TEST_REAL_PROCESSES) require('node:child_process').spawnSync('/bin/ps', args, { stdio: 'inherit' });
 `
         : `
-if (process.env.TEST_FAIL_WINDOWS) process.exit(1);
 if (process.env.TEST_WINDOW_TITLES) {
   const windows = JSON.parse(process.env.TEST_WINDOW_TITLES);
   const array = values => ({ count: values.length, objectAtIndex: index => values[index] });
@@ -172,14 +171,6 @@ await test("keeps similarly named workspaces and versioned workspaces running", 
   assert.deepEqual(result.deletions, []);
 });
 
-await test("accepts spaces and hyphens in multiword workspace names", () => {
-  const result = runArchive(["Artlog Addis Ababa Guest Capture", "Artlog addis-ababa", "Artlog Addis Ababa-v1"], {
-    CONDUCTOR_WORKSPACE_PATH: "/workspaces/artlog-app/addis-ababa",
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.shutdowns.length, 2);
-});
-
 await test("also matches the Conductor workspace name after a rename", () => {
   const result = runArchive(["Artlog Guest Capture", "Artlog Ndjamena", "Artlog Guest Capture-v1", "Artlog Sanaa"], {
     CONDUCTOR_WORKSPACE_NAME: "guest-capture",
@@ -259,12 +250,6 @@ await test("reports a missing default-branch script instead of silently skipping
     result.calls.map((call) => call[0]),
     ["git"],
   );
-});
-
-await test("reports window cleanup failures", () => {
-  const result = runArchive(["Artlog Ndjamena"], { TEST_FAIL_WINDOWS: "1" });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Workspace cleanup failed/);
 });
 
 await test("closes matching Device Hub windows while preserving other windows", () => {

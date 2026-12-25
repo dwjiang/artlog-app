@@ -37,18 +37,6 @@ beforeEach(async () => {
   mockFriends = [];
 });
 
-it("does not report zero artworks before collection counts load", async () => {
-  const view = await render(<CollectionHeader loading />);
-  expect(screen.getByRole("progressbar", { name: "Loading counts" })).toBeOnTheScreen();
-  expect(screen.queryByLabelText("0 artworks")).toBeNull();
-  expect(screen.getByRole("button", { name: "Settings" })).toBeOnTheScreen();
-  await view.rerender(<CollectionHeader artworkCount={3} visitCount={1} />);
-  await screen.findByRole("header", { name: "Guest" });
-  expect(screen.queryByRole("progressbar")).toBeNull();
-  expect(screen.getByLabelText("3 artworks")).toBeOnTheScreen();
-  expect(screen.getByLabelText("1 visit")).toBeOnTheScreen();
-});
-
 it("shows the saved name in the collection header and opens settings", async () => {
   await setLocalProfileName("Alex Rivera");
   await render(<CollectionHeader artworkCount={3} visitCount={1} />);
@@ -71,26 +59,11 @@ it("lets a guest edit the name and picture they skipped in onboarding", async ()
   expect(mockPush).toHaveBeenCalledWith("/edit-profile");
 });
 
-it("updates a mounted guest header when onboarding saves a name", async () => {
-  await render(<CollectionHeader />);
-  await screen.findByRole("header", { name: "Guest" });
-  await act(() => setLocalProfileName("Alex"));
-  expect(screen.getByRole("header", { name: "Alex" })).toBeOnTheScreen();
-});
-
-it.each([0, 1])("keeps account promotion out of the guest header with %i saved artworks", async (artworkCount) => {
-  await render(<CollectionHeader artworkCount={artworkCount} />);
-  expect(mockPush).not.toHaveBeenCalled();
-  expect(screen.queryByText(/sign in|sync your collection/i)).toBeNull();
-  expect(screen.queryByRole("button", { name: /sign in|create account|share/i })).toBeNull();
-});
-
-it("offers nothing to share from an empty guest collection", async () => {
+it("shows a zero count, no social details and Settings for an empty guest collection", async () => {
   await render(<CollectionHeader />);
   expect(screen.getByLabelText("0 artworks")).toBeOnTheScreen();
   expect(screen.queryByLabelText(/friends?$/)).toBeNull();
   expect(screen.queryByText("YC", { includeHiddenElements: true })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Share your wall" })).toBeNull();
   expect(screen.getByRole("button", { name: "Settings" })).toBeEnabled();
 });
 

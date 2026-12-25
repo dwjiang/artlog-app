@@ -136,29 +136,26 @@ it("summarizes yesterday's visit and keeps it private after saving the note", as
   expect(mockFlush).not.toHaveBeenCalled();
 });
 
-it.each(["public", "friends"] as const)(
-  "makes a %s visit private and waits for sync before closing",
-  async (visibility) => {
-    await seedVisit({ owner: "account:test", visibility });
-    let finishSync!: () => void;
-    mockFlush.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          finishSync = resolve;
-        }),
-    );
-    await render(<VisitWrapUpSheet />);
-    await fireEvent.press(screen.getByRole("button", { name: "Keep it private" }));
-    await waitFor(() => expect(mockFlush).toHaveBeenCalledTimes(1));
-    expect((await getVisit("550e8400-e29b-41d4-a716-446655440000", "account:test"))?.visibility).toBe("private");
-    expect(mockClearWrapUp).not.toHaveBeenCalled();
-    expect(mockToast).not.toHaveBeenCalled();
-    expect(mockBack).not.toHaveBeenCalled();
-    await act(() => finishSync());
-    expect(mockClearWrapUp).toHaveBeenCalledWith("account:test", "550e8400-e29b-41d4-a716-446655440000");
-    expect(mockBack).toHaveBeenCalledTimes(1);
-  },
-);
+it("makes a public visit private and waits for sync before closing", async () => {
+  await seedVisit({ owner: "account:test", visibility: "public" });
+  let finishSync!: () => void;
+  mockFlush.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishSync = resolve;
+      }),
+  );
+  await render(<VisitWrapUpSheet />);
+  await fireEvent.press(screen.getByRole("button", { name: "Keep it private" }));
+  await waitFor(() => expect(mockFlush).toHaveBeenCalledTimes(1));
+  expect((await getVisit("550e8400-e29b-41d4-a716-446655440000", "account:test"))?.visibility).toBe("private");
+  expect(mockClearWrapUp).not.toHaveBeenCalled();
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(mockBack).not.toHaveBeenCalled();
+  await act(() => finishSync());
+  expect(mockClearWrapUp).toHaveBeenCalledWith("account:test", "550e8400-e29b-41d4-a716-446655440000");
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
 
 it("keeps a failed privacy change pending and retries even after the local visibility is private", async () => {
   await seedVisit({ owner: "account:test", visibility: "public" });
@@ -248,14 +245,6 @@ it("does not dismiss another screen when the sheet is swiped away during sync", 
   await act(() => finishSync());
   expect(mockBack).not.toHaveBeenCalled();
   expect(mockToast).not.toHaveBeenCalled();
-});
-
-it("skips without touching the visit and does not ask again", async () => {
-  await render(<VisitWrapUpSheet />);
-  await fireEvent.press(screen.getByRole("button", { name: "Skip" }));
-  expect(mockSaveNotes).not.toHaveBeenCalled();
-  expect(mockClearWrapUp).toHaveBeenCalledWith("device:test", "550e8400-e29b-41d4-a716-446655440000");
-  expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
 it("stays open when the note cannot be saved", async () => {

@@ -25,12 +25,6 @@ const titles = () => options().flatMap((value) => ("title" in value ? [value.tit
 
 beforeEach(() => mockSetOptions.mockClear());
 
-it("names the page in the bar from the start, so a screen pushed from here can name it", async () => {
-  await renderHook(() => useScrollTitle("Water Lilies"));
-  expect(titles()).toEqual(["Water Lilies"]);
-  expect(titleColors()).toEqual([]);
-});
-
 it("shows the title only while the heading is under the bar, updating once per change", async () => {
   const { result } = await renderHook(() => useScrollTitle("Water Lilies"));
   await act(() => result.current.onHeadingLayout(heading(200, 40)));

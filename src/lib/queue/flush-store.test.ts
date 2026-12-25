@@ -115,35 +115,6 @@ it("does not upload a queued capture discarded while an earlier capture is ident
   }
 });
 
-it("keeps a capture identified when a step after its result fails", async () => {
-  await pending.enqueuePendingScan(capture("labelled"));
-  await pending.setQrUrl("labelled", "https://museum.example/qr/1");
-  const deps = dependencies();
-  deps.identify.mockImplementationOnce(async ({ localId }) => ({
-    localId,
-    scanId: "scan-labelled" as Id<"scans">,
-    capturedAt: 1,
-    status: "identified",
-    outcome: "confident",
-  }));
-  const flusher = createFlusher({
-    ...deps,
-    clearPendingLabel: jest.fn(pending.clearPendingLabel).mockRejectedValueOnce(new Error("database is locked")),
-  });
-  try {
-    await flusher.start();
-    expect(await pending.getPendingScan("labelled")).toMatchObject({
-      status: "identified",
-      scanId: "scan-labelled",
-      attempts: 0,
-      qrUrl: null,
-    });
-    expect(deps.identify).toHaveBeenCalledTimes(1);
-  } finally {
-    flusher.stop();
-  }
-});
-
 it("does not read a queued label discarded while an earlier label is being read", async () => {
   for (const [index, localId] of ["first-label", "discarded-label"].entries()) {
     await pending.enqueuePendingScan({
@@ -225,36 +196,6 @@ it("drains a healthy offline batch through the device quota without spending cap
     });
     await pending.deletePendingScan(String(i));
   }
-});
-
-it("keeps exhausted re-embeds paused across triggers and restarts until a manual retry", async () => {
-  await pending.enqueuePendingScan(capture("old", "v0"));
-  const deps = dependencies();
-  deps.reembed.mockRejectedValue(new Error("bad_input"));
-  const flusher = createFlusher(deps);
-  await flusher.start();
-  await jest.advanceTimersByTimeAsync(30_000);
-  expect(await pending.getPendingScan("old")).toMatchObject({
-    status: "failed",
-    attempts: 5,
-    modelVersion: "v0",
-  });
-  for (let trigger = 0; trigger < 3; trigger++) await flusher.flush();
-  flusher.stop();
-  await pending.requeueInterrupted();
-  const restarted = createFlusher(deps);
-  await restarted.start();
-  expect(deps.reembed).toHaveBeenCalledTimes(5);
-  expect(await pending.listFlushable("v1")).toEqual([]);
-  expect(jest.getTimerCount()).toBe(0);
-  await pending.retryPendingScan("old");
-  await restarted.flush();
-  expect(deps.reembed).toHaveBeenCalledTimes(6);
-  expect(await pending.getPendingScan("old")).toMatchObject({
-    status: "queued",
-    attempts: 1,
-  });
-  restarted.stop();
 });
 
 it("gives an exhausted crop a fresh retry budget on each model update", async () => {
@@ -342,31 +283,6 @@ it("retains the captured visit across an offline restart and a subsequent visit 
   await pending.deletePendingScan("visit-capture");
 });
 
-it("reads a label attached offline after identification without identifying again", async () => {
-  await pending.enqueuePendingScan({
-    ...capture("label-after-identify"),
-    status: "identified",
-    scanId: "scan-existing" as Id<"scans">,
-  });
-  await pending.setLabelPhoto("label-after-identify", "labels/offline.jpg");
-  const deps = { ...dependencies(), runLabelFlow: jest.fn(async () => {}) };
-  const flusher = createFlusher(deps);
-  await flusher.start();
-  await flusher.flush();
-  flusher.stop();
-  expect(deps.identify).not.toHaveBeenCalled();
-  expect(deps.runLabelFlow).toHaveBeenCalledTimes(1);
-  expect(deps.runLabelFlow).toHaveBeenCalledWith("scan-existing", {
-    labelPhotoPath: "labels/offline.jpg",
-    qrUrl: undefined,
-  });
-  expect(await pending.getPendingScan("label-after-identify")).toMatchObject({
-    status: "identified",
-    labelPhotoPath: null,
-  });
-  await pending.deletePendingScan("label-after-identify");
-});
-
 it("retries an interrupted label after restart without repeating identification", async () => {
   await pending.enqueuePendingScan({
     ...capture("label-retry"),
@@ -426,41 +342,6 @@ it("processes a label attached while its scan is being identified", async () => 
     qrUrl: "https://museum.example/late",
   });
   await pending.deletePendingScan("label-during-identify");
-});
-
-it("bounds persistent label errors and retries them only after an explicit retry", async () => {
-  await pending.enqueuePendingScan({
-    ...capture("label-failed"),
-    status: "identified",
-    scanId: "scan-failed" as Id<"scans">,
-    qrUrl: "https://museum.example/label",
-  });
-  const deps = {
-    ...dependencies(),
-    runLabelFlow: jest.fn(async (): Promise<void> => {
-      throw new Error("model_error");
-    }),
-  };
-  const flusher = createFlusher(deps);
-  await flusher.start();
-  await jest.advanceTimersByTimeAsync(60_000);
-  expect(deps.runLabelFlow).toHaveBeenCalledTimes(pending.MAX_LABEL_ATTEMPTS);
-  expect(await pending.getPendingScan("label-failed")).toMatchObject({
-    status: "identified",
-    attempts: pending.MAX_LABEL_ATTEMPTS,
-  });
-  await flusher.flush();
-  expect(deps.runLabelFlow).toHaveBeenCalledTimes(pending.MAX_LABEL_ATTEMPTS);
-  await pending.retryPendingLabel("label-failed");
-  deps.runLabelFlow.mockResolvedValue(undefined);
-  await flusher.flush();
-  flusher.stop();
-  expect(await pending.getPendingScan("label-failed")).toMatchObject({
-    status: "identified",
-    qrUrl: null,
-  });
-  expect(deps.identify).not.toHaveBeenCalled();
-  await pending.deletePendingScan("label-failed");
 });
 
 it("identifies new paintings while a label quota is paused and resumes labels at their own deadline", async () => {

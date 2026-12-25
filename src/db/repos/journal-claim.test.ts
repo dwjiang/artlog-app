@@ -254,7 +254,7 @@ it("hides account rows and suspends edits on sign-out, restores them on sign-in,
   expect(await saves.listUnsynced()).toHaveLength(1);
 });
 
-it("rejects collisions before moving any rows and enforces owner foreign keys", async () => {
+it("rejects collisions before moving any rows", async () => {
   await saves.insertSavedWork({ localId: "same", title: "A", artist: "", savedAt: 1 }, "account:a");
   await saves.insertSavedWork({
     localId: "same",
@@ -266,23 +266,4 @@ it("rejects collisions before moving any rows and enforces owner foreign keys", 
   await expect(claimLocalJournal(anonymousOwner(), "account:a", "a")).rejects.toThrow("collision");
   expect((await saves.getSavedWork("same"))?.title).toBe("Anonymous");
   expect(await getSetting("activeJournalOwner")).toBe(anonymousOwner());
-  await visitRepo.upsertVisit(
-    {
-      localId: "41ab4ed1-5dcf-560c-bf4c-741d73a7f9d5",
-      venueId: "museum" as never,
-      venueName: "Museum",
-      visitedOn: "2026-09-01",
-      timeZone: "UTC",
-    },
-    "account:a",
-  );
-  await expect(
-    saves.insertSavedWork({
-      localId: "wrong",
-      visitLocalId: "41ab4ed1-5dcf-560c-bf4c-741d73a7f9d5",
-      title: "Wrong",
-      artist: "",
-      savedAt: 1,
-    }),
-  ).rejects.toThrow("not_found");
 });

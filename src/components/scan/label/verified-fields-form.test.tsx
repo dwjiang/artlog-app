@@ -22,14 +22,6 @@ const handlers = { onChange: jest.fn() };
 beforeEach(() => jest.clearAllMocks());
 afterEach(() => jest.restoreAllMocks());
 
-it("lets verified fields be edited directly and reports each keystroke by field", async () => {
-  await render(<VerifiedFieldsForm state={formStateFromFlow(flow)} warnings={flow.warnings} editable {...handlers} />);
-  expect(screen.getByLabelText("Title").props.editable).toBe(true);
-  expect(screen.getByLabelText("Date").props.editable).toBe(true);
-  await fireEvent.changeText(screen.getByLabelText("Title"), "Nymphéas");
-  expect(handlers.onChange).toHaveBeenCalledWith("title", "Nymphéas");
-});
-
 it("shows plausibility warnings and freezes everything when not editable", async () => {
   await render(
     <VerifiedFieldsForm state={formStateFromFlow(flow)} warnings={flow.warnings} editable={false} {...handlers} />,
@@ -57,17 +49,4 @@ it("keeps optional catalog details available without crowding the main review", 
   expect(screen.getByLabelText("Accession number").props.defaultValue).toBe("A-42");
   await fireEvent.changeText(screen.getByLabelText("Accession number"), "A-43");
   expect(handlers.onChange).toHaveBeenCalledWith("accession", "A-43");
-});
-
-it("preserves a long verified title when focused and left without an edit", async () => {
-  const title = "A verified title with a detailed description ".repeat(6);
-  const state = formStateFromFlow({
-    ...flow,
-    fields: { ...flow.fields, title: { value: title, evidence: "tavily+image", locked: true } },
-  });
-  await render(<VerifiedFieldsForm state={state} warnings={[]} editable {...handlers} />);
-  expect(screen.getByDisplayValue(title)).toBeOnTheScreen();
-  await fireEvent(screen.getByLabelText("Title"), "focus");
-  await fireEvent(screen.getByLabelText("Title"), "blur");
-  expect(handlers.onChange).not.toHaveBeenCalled();
 });

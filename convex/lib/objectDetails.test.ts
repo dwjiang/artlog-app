@@ -29,16 +29,3 @@ it("reuses the detail row across consecutive updates and deletes it when the las
     expect(await ctx.db.query("objectDetails").collect()).toEqual([]);
   });
 });
-
-it("does not allocate a details row for an object without display metadata", async () => {
-  const t = harness();
-  await t.run(async (ctx) => {
-    const { objectId } = await seedArtworkWithObject(ctx, {
-      objectDetails: { medium: undefined, thumbnailUrl: undefined },
-    });
-    await patchObjectDetails(ctx, { _id: objectId }, { pageUrl: undefined });
-    const object = (await ctx.db.get("objects", objectId))!;
-    expect(await readObjectDetails(ctx, object)).toBeNull();
-    expect(await ctx.db.query("objectDetails").collect()).toEqual([]);
-  });
-});

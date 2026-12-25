@@ -18,6 +18,7 @@ import {
 import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
 import { eligibleObjectRecord } from "./lib/recognitionEligibility";
+import { thumbnailLink } from "./lib/thumbnailSource";
 
 // Live eligibility includes takedowns and up to seven proposal witnesses within the 4,096-read limit.
 const PAGE_SIZE = 200;
@@ -266,7 +267,7 @@ export const forVenue = query({
         artist: shown.artwork.artist,
         date: shown.artwork.date,
         medium: shown.details.medium,
-        thumbnailUrl: shown.details.thumbnailUrl,
+        thumbnailUrl: thumbnailLink(shown.details.thumbnailUrl),
         savers: candidate.savers,
       });
     }

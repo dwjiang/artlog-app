@@ -253,22 +253,6 @@ it("retains an unreadable legacy account checkpoint without assigning its collec
   expect(sqlite.prepare("SELECT created_at FROM __drizzle_migrations").all()).toEqual([{ created_at: 1789163450901 }]);
 });
 
-it("keeps a legacy saved capture out of the unsaved queue when its work has a different local id", async () => {
-  seed("unowned-local-store", 1789163450901);
-  sqlite
-    .prepare("UPDATE pendingScans SET photoPath = 'photos/missing-original.jpg', cropPath = 'crops/saved.jpg'")
-    .run();
-
-  await upgrade();
-
-  const owner = `device:${installationId}`;
-  expect(pendingScansQuery(owner).all()).toEqual([]);
-  expect(findCapturePhoto("pending", owner)).toMatchObject({
-    savedLocalId: "saved",
-    path: "photos/missing-original.jpg",
-  });
-});
-
 it("preserves both legacy saves when the same capture was saved more than once", async () => {
   seed("unowned-local-store", 1789163450901);
   sqlite

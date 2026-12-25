@@ -19,7 +19,7 @@ import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
 import { ownerForDevice, requireJournalOwner } from "./lib/ownership";
 import { eligibleObject } from "./lib/recognitionEligibility";
-import { thumbnailShowsReference } from "./lib/thumbnailSource";
+import { thumbnailLink, thumbnailShowsReference } from "./lib/thumbnailSource";
 import {
   confirmedDisplay,
   confirmedFields,
@@ -330,7 +330,7 @@ export async function joinCandidate(
       medium: details?.medium,
       institution: owner?.name,
       rightsStatus: artwork.rightsStatus,
-      ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      ...(thumbnailUrl ? { thumbnailUrl: thumbnailLink(thumbnailUrl) } : {}),
     },
   };
 }

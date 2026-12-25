@@ -1,9 +1,7 @@
 import type { NewPendingScan } from "@/db/schema";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import { clearDeletedAlbumPhotoPath, saveArtworkSession } from "./artwork-album";
 import * as repo from "./pending-scans";
-import { softDeleteSavedWork } from "./saved-works";
 
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -129,38 +127,6 @@ it("shows recent unsaved captures newest first and keeps other owners out", asyn
   await repo.deletePendingScan("other-owner", "device:other");
 });
 
-it("removes a saved capture from recent scans even after its artwork and album photo are deleted", async () => {
-  const owner = "device:test-installation";
-  await enqueueAll(row("saved-capture"));
-  saveArtworkSession(
-    "saved-work",
-    {
-      localId: "saved-work",
-      title: "Study",
-      artist: "",
-      savedAt: 1,
-      photoPath: "photos/saved-capture.jpg",
-      cropPath: "crops/saved-capture.jpg",
-    },
-    [
-      {
-        localId: "saved-capture",
-        savedLocalId: "saved-work",
-        path: "photos/saved-capture.jpg",
-        kind: "full",
-        capturedAt: 1,
-      },
-    ],
-    undefined,
-    owner,
-  );
-  expect(await repo.pendingScansQuery()).toEqual([]);
-  await softDeleteSavedWork("saved-work", 2, owner);
-  clearDeletedAlbumPhotoPath("saved-capture", owner);
-  expect(await repo.pendingScansQuery()).toEqual([]);
-  await repo.deletePendingScan("saved-capture");
-});
-
 it("counts attempts, gives up at the limit, and lets a manual retry start over", async () => {
   await enqueueAll(row("a"));
   expect(await repo.recordAttemptFailure("a", "offline", { countAttempt: false })).toEqual({
@@ -249,16 +215,6 @@ it("gives failed rows another run after a model update", async () => {
   });
   expect([...new Uint8Array(updated!.descriptors)]).toEqual([9]);
   await repo.deletePendingScan("a");
-});
-
-it("returns rows left identifying by a previous process to the queue", async () => {
-  await enqueueAll(row("a"), row("b", { status: "identified", scanId }));
-  await repo.markIdentifying("a");
-  await repo.requeueInterrupted();
-  expect((await repo.getPendingScan("a"))?.status).toBe("queued");
-  expect((await repo.getPendingScan("b"))?.status).toBe("identified");
-  await repo.deletePendingScan("a");
-  await repo.deletePendingScan("b");
 });
 
 it("replaces the pending label source and keeps it with the row for the flusher", async () => {

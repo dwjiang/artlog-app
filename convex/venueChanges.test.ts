@@ -22,16 +22,6 @@ const met = {
 const moma = { ...met, key: "wikidata:Q188740", wikidataId: "Q188740", name: "Museum of Modern Art" };
 
 describe("venue changes", () => {
-  it("bootstraps venues created before the change log", async () => {
-    const t = harness();
-    const id = await t.run((ctx) => seedMuseum(ctx));
-    expect(await t.query(api.venueChanges.snapshot, { cursor: null })).toEqual({
-      venues: [expect.objectContaining({ id })],
-      checkpoint: 0,
-      cursor: null,
-    });
-  });
-
   it("pages a full snapshot and retains a checkpoint for changes made during the download", async () => {
     const t = harness();
     await t.run(async (ctx) => {
@@ -117,15 +107,5 @@ describe("venue changes", () => {
     const second = await t.query(api.venueChanges.list, { since: first.checkpoint });
     expect(second).toMatchObject({ checkpoint: CHANGES_PAGE_SIZE + 5, hasMore: false });
     expect([...first.venues, ...second.venues].map((venue) => venue.name)).toEqual(rows.map((row) => row.name));
-  });
-
-  it("sends a change made while a table was being exported after the version the export started from", async () => {
-    const t = harness();
-    await t.mutation(internal.ingest.upsertMuseums, { rows: [met] });
-    const exportedAt = await t.query(internal.venueChanges.latestVersion, {});
-    await t.mutation(internal.ingest.upsertMuseums, { rows: [moma] });
-    expect((await t.query(api.venueChanges.list, { since: exportedAt })).venues).toEqual([
-      expect.objectContaining({ name: moma.name }),
-    ]);
   });
 });

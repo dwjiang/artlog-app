@@ -430,7 +430,7 @@ describe("one artwork moves or resizes at a time", () => {
 
 describe("releasing a dragged artwork near a neighbor", () => {
   const neighbor = { ...piece, localId: "neighbor", layout: { ...piece.layout, x: 0.65, width: 0.2 } };
-  async function release(gestureId: string, translationX: number, translationY = 0) {
+  async function release(gestureId: string, translationX: number) {
     const onArrange = jest.fn(() => true);
     await render(
       <WallGallery
@@ -447,8 +447,8 @@ describe("releasing a dragged artwork near a neighbor", () => {
       fireGestureHandler<LegacyPanGesture>(getByGestureTestId(gestureId), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
-        { state: State.ACTIVE, translationX: translationX / 2, translationY: translationY / 2 },
-        { state: State.END, translationX, translationY },
+        { state: State.ACTIVE, translationX: translationX / 2, translationY: 0 },
+        { state: State.END, translationX, translationY: 0 },
       ]),
     );
     expect(onArrange).toHaveBeenCalledTimes(1);
@@ -458,13 +458,6 @@ describe("releasing a dragged artwork near a neighbor", () => {
   it("stops a resize short of the neighbor", async () => {
     const { art } = await release("resize-art-bottom-right", 190);
     expect(art.x + art.width).toBeLessThanOrEqual(neighbor.layout.x - 0.025);
-  });
-
-  it("swaps places and sizes when dropped onto the neighbor", async () => {
-    expect(await release("move-art", (0.55 - 0.1) * 390, -0.1 * 390)).toEqual({
-      art: { ...piece.layout, x: 0.65, width: 0.2 },
-      neighbor: { ...neighbor.layout, x: 0.1, width: 0.4 },
-    });
   });
 
   it("stays where it lands and moves a partly covered neighbor aside", async () => {

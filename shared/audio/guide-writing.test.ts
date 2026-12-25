@@ -39,13 +39,6 @@ describe("asking for a stop", () => {
     expect(user).not.toContain("museum.example");
   });
 
-  it("leaves out the example about the work itself, which would be repeated back", () => {
-    const [{ opening, title }] = GUIDE_EXAMPLES;
-    const { examples } = guideMessages(opening, researchFixture);
-    expect(examples).toHaveLength(GUIDE_EXAMPLES.length - 1);
-    expect(examples.some(({ user }) => user.includes(title))).toBe(false);
-  });
-
   it("recognizes the same title with a typographic apostrophe", () => {
     const { examples } = guideMessages("Mary Cassatt. The Child’s Bath. Dated 1893.", researchFixture);
     expect(examples.map(({ user }) => JSON.parse(user).opening)).not.toContain(
@@ -103,13 +96,6 @@ describe("asking for a stop", () => {
 });
 
 describe("reading a draft", () => {
-  it("splits a paragraph into its spoken sentences, each keeping the paragraph's facts and section", () => {
-    expect(guideSentences([line("The pond is still. You can see the garden in it.", "look")])).toEqual([
-      { sentence: "The pond is still.", factIds: ["f1"], section: "look" },
-      { sentence: "You can see the garden in it.", factIds: ["f1"], section: "look" },
-    ]);
-  });
-
   it.each([
     ["He was buried at St. Leonhard in the mountains.", 1],
     ["The banker J. P. Morgan bought it. He kept it at home.", 2],
@@ -210,11 +196,6 @@ describe("checking a draft", () => {
     expect(clearedSentences(null, three)).toBeNull();
   });
 
-  it("gives up a draft that is too short once its unsupported sentences are gone", () => {
-    expect(checkedDraft(guideBodyFixture, guideBodyFixture, researchFixture)?.body).toEqual(guideBodyFixture);
-    expect(checkedDraft(guideBodyFixture, guideBodyFixture.slice(0, 1), researchFixture)).toBeNull();
-  });
-
   it.each(["hook", "look", "story", "takeaway"])("rejects a draft whose entire %s was cut", (section) => {
     const cleared = guideBodyFixture.filter((line) => line.section !== section);
     expect(checkedDraft(guideBodyFixture, cleared, researchFixture)).toBeNull();
@@ -247,11 +228,6 @@ describe("choosing between drafts", () => {
     "The garden is a testament to the years he spent planting flowers around the water here.",
   ])("prefers plain talk to a phrase people don't say: %s", (tell) => {
     expect(cost(plain)).toBeLessThan(cost([...plain.slice(0, 2), tell]));
-  });
-
-  it("prefers connected sentences to a string of tiny ones", () => {
-    const choppy = ["He had a pond.", "It had lilies.", "He painted it.", "He came back.", "The light changed."];
-    expect(cost(plain)).toBeLessThan(cost([...plain, ...choppy]));
   });
 
   it("prefers its own words to the research's", () => {

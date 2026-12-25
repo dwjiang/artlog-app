@@ -27,7 +27,6 @@ export function MuseumListScreen() {
       contentContainerStyle={listStyles.content}
       data={museums}
       keyExtractor={(museum) => museum.id}
-      windowSize={7}
       renderItem={({ item, index }) => (
         <MuseumRow data={data} museum={item} first={index === 0} last={index === museums.length - 1} />
       )}

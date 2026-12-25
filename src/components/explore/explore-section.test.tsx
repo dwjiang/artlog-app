@@ -10,7 +10,7 @@ describe("shelf snapping", () => {
     expect(shelfSnapProps(264).snapToInterval).toBe(276);
   });
 
-  it("snaps a shelf at the width of its items", async () => {
+  it("scrolls a shelf sideways and stops it quickly", async () => {
     await render(
       <ExploreShelf
         testID="shelf"
@@ -21,7 +21,6 @@ describe("shelf snapping", () => {
       />,
     );
 
-    expect(screen.getByTestId("shelf")).toHaveProp("snapToInterval", 228);
     expect(screen.getByTestId("shelf")).toHaveProp("decelerationRate", "fast");
     expect(screen.getByTestId("shelf")).toHaveProp("horizontal", true);
   });

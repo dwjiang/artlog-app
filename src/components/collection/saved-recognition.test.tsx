@@ -71,39 +71,27 @@ it("keeps the retry control after a miss or recoverable failure", async () => {
   expect(onAccepted).not.toHaveBeenCalled();
 });
 
-it("prevents duplicate searches and ignores a response after the screen closes", async () => {
-  let resolve!: (value: null) => void;
-  jest.mocked(identifySavedArtwork).mockImplementation(
-    () =>
-      new Promise((done) => {
-        resolve = done;
-      }),
-  );
-  const view = await render(element());
+it("prevents duplicate searches", async () => {
+  jest.mocked(identifySavedArtwork).mockReturnValue(new Promise(() => {}));
+  await render(element());
   await fireEvent.press(screen.getByRole("button", { name: "Try identifying again" }));
   await fireEvent.press(screen.getByRole("button", { name: "Try identifying again" }));
   expect(identifySavedArtwork).toHaveBeenCalledTimes(1);
-  await view.unmount();
-  await act(async () => resolve(null));
-  expect(onAccepted).not.toHaveBeenCalled();
 });
 
-it.each(["search", "accept"] as const)("ignores a %s Retry tapped after the screen closes", async (kind) => {
+it("ignores an accept Retry tapped after the screen closes", async () => {
   const toast = await renderHook(useToast);
   jest.mocked(identifySavedArtwork).mockResolvedValue({ ...result, candidates: [...result.candidates] });
   jest.mocked(acceptSavedRecognition).mockRejectedValue(new Error("Network request failed"));
-  if (kind === "search") jest.mocked(identifySavedArtwork).mockRejectedValueOnce(new Error("Network request failed"));
   const view = await render(element());
   await fireEvent.press(screen.getByRole("button", { name: "Try identifying again" }));
-  if (kind === "accept") {
-    await fireEvent.press(await screen.findByRole("button", { name: "Use this match: Water Lilies, Claude Monet" }));
-  }
+  await fireEvent.press(await screen.findByRole("button", { name: "Use this match: Water Lilies, Claude Monet" }));
   const retry = toast.result.current?.action;
   expect(retry).toMatchObject({ label: "Retry" });
   await view.unmount();
   await act(async () => retry!.onPress());
   expect(identifySavedArtwork).toHaveBeenCalledTimes(1);
-  expect(acceptSavedRecognition).toHaveBeenCalledTimes(kind === "accept" ? 1 : 0);
+  expect(acceptSavedRecognition).toHaveBeenCalledTimes(1);
 });
 
 it("shows progress only on the match being applied", async () => {

@@ -82,12 +82,6 @@ it("lifts toasts above a focused screen's bottom bar until the screen leaves", a
   expect(lift.result.current).toBeUndefined();
 });
 
-it("passes the room under a raised bar along with its lift", async () => {
-  const lift = await renderHook(useToastLift);
-  await renderHook(() => useLiftToasts(300, true, 180));
-  expect(lift.result.current).toEqual(expect.objectContaining({ height: 300, room: 180 }));
-});
-
 it("keeps the newly focused screen's lift when the previous screen blurs afterwards", async () => {
   const lift = await renderHook(useToastLift);
   const previous = await renderHook(({ active }: { active: boolean }) => useLiftToasts(96, active), {

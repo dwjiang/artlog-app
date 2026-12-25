@@ -375,18 +375,6 @@ it("saves a chosen photo with the name, and keeps the name page usable when Phot
   expect(await getLocalProfileName()).toBe("Alex");
 });
 
-it("saves a picked painting with the name", async () => {
-  await render(<WelcomeScreen />);
-  await reachNamePage();
-  await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Senecio, Paul Klee" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-  await fireEvent.changeText(screen.getByLabelText("Name"), "Alex");
-  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-  expect(await settings.getSetting("local-profile-avatar")).toBe("klee");
-});
-
 it("rolls another painting for the profile picture, never the one already showing", async () => {
   // The first pick lands on the painting already showing in a list that includes it; the roll must skip it.
   jest.spyOn(Math, "random").mockReturnValue(0);

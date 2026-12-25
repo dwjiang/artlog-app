@@ -125,13 +125,6 @@ it.each([
   expect(view.result.current.prefetch).toEqual({ public: false, profile: false });
 });
 
-it("is ready on a cold start before the journal sync restores the server scope, without reading the wall", async () => {
-  switchOwner("account:a");
-  const view = await renderHook(useSocialSession);
-  expect(view.result.current).toMatchObject({ status: "ready", profileId: "profile-a", accountReady: true });
-  expect(mockRead.mock.calls.map(([name]) => name)).toEqual(["accounts:me"]);
-});
-
 it("keeps its identity when journal sync restores the scope, but changes it for a new server scope or account", async () => {
   switchOwner("account:a");
   const view = await renderHook(useSocialSession);

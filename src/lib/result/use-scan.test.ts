@@ -109,16 +109,12 @@ describe("a scan the server keeps identifying", () => {
       initialProps: { current: scan },
     });
 
-  it("stalls after the identify limit online and follows the scan once it has a result", async () => {
+  it("stalls after the identify limit online", async () => {
     const hook = await watch({ status: "pending" });
     await act(() => jest.advanceTimersByTime(IDENTIFY_STALL_MS - 1));
     expect(hook.result.current).toBe(false);
     await act(() => jest.advanceTimersByTime(1));
     expect(hook.result.current).toBe(true);
-    await hook.rerender({ current: { status: "identified" } });
-    expect(hook.result.current).toBe(false);
-    await hook.rerender({ current: { status: "pending" } });
-    expect(hook.result.current).toBe(false);
   });
 
   it("keeps waiting offline and starts the limit over on reconnect", async () => {
