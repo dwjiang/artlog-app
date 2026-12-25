@@ -42,7 +42,7 @@ let mockCameraProps: {
   onStopped: () => void;
   onError: (error: Error) => void;
 };
-let appStateListener: (state: AppStateStatus) => void;
+let changeAppState: (state: AppStateStatus) => void;
 const mockRequest = jest.fn();
 const mockPhoto = jest.fn();
 const mockPhotoOutput: { capturePhotoToFile: typeof mockPhoto; outputOrientation?: string } = {
@@ -263,7 +263,10 @@ beforeEach(() => {
   mockDemoVideo = undefined;
   AppState.currentState = "active";
   jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
-    appStateListener = listener;
+    changeAppState = (state) => {
+      AppState.currentState = state;
+      listener(state);
+    };
     return { remove: jest.fn() };
   });
   mockPhoto.mockResolvedValue({ filePath: "/photo.jpg" });
@@ -302,10 +305,10 @@ it("prompts for late nearby options only while the camera is active and has no c
   const view = await render(<ScanScreen />);
   expect(mockVenueView.promptChooser).not.toHaveBeenCalled();
   mockParams = {};
-  await act(() => appStateListener("background"));
+  await act(() => changeAppState("background"));
   await view.rerender(<ScanScreen />);
   expect(mockVenueView.promptChooser).not.toHaveBeenCalled();
-  await act(() => appStateListener("active"));
+  await act(() => changeAppState("active"));
   (mockVenueView.promptChooser as jest.Mock).mockClear();
   mockVenueView = { ...mockVenueView, options: [mockVenueView.venue!] };
   await view.rerender(<ScanScreen />);
@@ -328,10 +331,10 @@ it("keeps the museum current only while the camera can scan in front", async () 
   mockFocused = true;
   await view.rerender(<ScanScreen />);
   expect(keepLocated).toHaveBeenCalledTimes(2);
-  await act(() => appStateListener("inactive"));
+  await act(() => changeAppState("inactive"));
   expect(stop).toHaveBeenCalledTimes(2);
   mockParams = { visitId: "chosen-visit" };
-  await act(() => appStateListener("active"));
+  await act(() => changeAppState("active"));
   expect(keepLocated).toHaveBeenCalledTimes(2);
   mockParams = {};
   mockGranted = false;
@@ -673,11 +676,11 @@ it("pauses and resumes the camera, detector, and orientation updates with screen
   mockFocused = true;
   await view.rerender(<ScanScreen />);
   expect(mockStartOrientationUpdates).toHaveBeenCalledTimes(2);
-  await act(() => appStateListener("background"));
+  await act(() => changeAppState("background"));
   expect(mockCameraProps.isActive).toBe(false);
   expect(mockDetectorActive.at(-1)).toBe(false);
   expect(mockStopOrientationUpdates).toHaveBeenCalledTimes(2);
-  await act(() => appStateListener("active"));
+  await act(() => changeAppState("active"));
   expect(mockCameraProps.isActive).toBe(true);
   expect(mockDetectorActive.at(-1)).toBe(true);
   expect(mockStartOrientationUpdates).toHaveBeenCalledTimes(3);

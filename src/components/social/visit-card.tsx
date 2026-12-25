@@ -53,8 +53,8 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
     api.sharedVisits.get,
     loadRest ? { postId: visit.postId } : "skip",
     session.key,
-    artworksPage,
     artworkId,
+    { select: artworksPage },
   );
   const first = new Set(visit.artworks.page.map(artworkId));
   const extra = loadRest ? rest.items.filter((item) => !first.has(item.itemId)) : [];

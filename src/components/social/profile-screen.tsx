@@ -40,7 +40,6 @@ import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 import { useWallBehindBar } from "./wall-behind-bar";
 
-const visitPage = (page: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => page;
 const visitId = (visit: SharedVisit) => visit.postId;
 const FILTERED_EMPTY: Record<VisitVisibility, string> = {
   private: "No private visits.",
@@ -108,7 +107,6 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
     api.sharedVisits.listByProfile,
     args !== "skip" && !blocked ? { ...args, ...(audience === "all" ? {} : { audience }) } : "skip",
     session.key,
-    visitPage,
     visitId,
   );
   const room = usePaneRoom(scrollRef, {

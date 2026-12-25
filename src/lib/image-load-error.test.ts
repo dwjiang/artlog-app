@@ -84,7 +84,6 @@ it.each([
   ["Download marked as failed because response is nil", "missing_response"],
   ["Session delegate is nil and invalid", "invalid_operation"],
   ["Task can't be initialized", "invalid_operation"],
-  [undefined, "missing"],
   ["", "missing"],
   ["Downloaded image decode failed https://private.example/secret", "other"],
   ["secret: Downloaded image decode failed", "other"],
@@ -107,7 +106,6 @@ it.each([
 });
 
 it.each([
-  undefined,
   "",
   "Download marked as failed because of invalid response status code 404",
   "Download marked as failed because of invalid response status code 503",

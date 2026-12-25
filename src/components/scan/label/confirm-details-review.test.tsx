@@ -279,15 +279,3 @@ it("lets a private save of typed details return to the camera without asking", a
   expect(mockGuard.prevented).toBe(false);
   expect(alert).not.toHaveBeenCalled();
 });
-
-it("counts edits from a new reading once it replaces the details", async () => {
-  const reread = setFieldValue(form, "title", "Water Lilies");
-  const reading = (state: typeof form, key: number) => (
-    <ConfirmDetailsReview scanId={scanId} sourceKind="label" form={state} formKey={key} onChange={jest.fn()} />
-  );
-  const view = await render(reading(form, 1));
-  await view.rerender(reading(reread, 2));
-  expect(mockGuard.prevented).toBe(false);
-  await view.rerender(reading(setFieldValue(reread, "date", "1906"), 2));
-  expect(mockGuard.prevented).toBe(true);
-});

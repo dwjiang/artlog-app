@@ -65,7 +65,6 @@ import {
 const HEADER_HEIGHT = Spacing.two + 44;
 /** The inset between the floating sheet and the screen's edges. */
 const SHEET_GUTTER = Spacing.two;
-const PILL = Radius.full;
 /** How long a page holds still under a second tap meant for the page before it: its slide, then a moment to look. */
 const ARRIVAL_MS = 700;
 
@@ -241,13 +240,7 @@ export function WelcomeScreen() {
           art={() => <WelcomeGallery active={index === 0} />}
           actions={
             <>
-              <GalleryButton
-                label="Get started"
-                fullWidth
-                variant="filled"
-                cornerRadius={PILL}
-                onPress={() => actOn(0, advance)}
-              />
+              <GalleryButton label="Get started" fullWidth variant="filled" onPress={() => actOn(0, advance)} />
               <LegalNotice />
             </>
           }
@@ -269,7 +262,6 @@ export function WelcomeScreen() {
               label="Continue"
               fullWidth
               variant="filled"
-              cornerRadius={PILL}
               busy={access.asking === key}
               busyLabel="Asking…"
               onPress={() => actOn(position + 1, () => void ask(key))}
@@ -295,13 +287,12 @@ export function WelcomeScreen() {
               />
             </View>,
             <>
-              <SignInActions state={account} cornerRadius={PILL} />
+              <SignInActions state={account} />
               <GalleryButton
                 label="Not Now"
                 fullWidth
                 variant="filled"
                 tone="neutral"
-                cornerRadius={PILL}
                 disabled={account.busy}
                 onPress={() => actOn(signInPage, advance)}
               />
@@ -318,7 +309,6 @@ export function WelcomeScreen() {
                 label="Continue"
                 fullWidth
                 variant="filled"
-                cornerRadius={PILL}
                 disabled={localProfile.loading || celebrating}
                 busy={saving}
                 busyLabel="Saving…"

@@ -11,7 +11,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { LeaderboardScreen } from "./leaderboard-screen";
 
 jest.mock("@/lib/account/use-account", () => ({
-  useAccount: () => ({ ready: true, available: false, busy: false }),
+  useAccount: () => ({ ready: true, busy: false }),
 }));
 
 const mockPush = jest.fn();

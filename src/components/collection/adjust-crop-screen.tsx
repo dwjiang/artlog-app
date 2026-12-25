@@ -37,7 +37,7 @@ function AdjustCrop({ owner, savedId, photoId, onRetry }: AdjustCropProps & { ow
   useReportError(queryError, "collection.crop-source.load");
   const work = works.data.find((row) => row.owner === owner && row.deletedAt === null);
   const album = photos.data.filter(
-    (row) => row.owner === owner && row.savedLocalId === savedId && row.deletedAt === null && row.kind !== "label",
+    (row) => row.owner === owner && row.savedLocalId === savedId && row.kind !== "label",
   );
   const photo = photoId
     ? album.find((row) => row.localId === photoId)

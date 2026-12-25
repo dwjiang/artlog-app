@@ -74,9 +74,7 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
           title={work.title}
           accessibilityLabel={`${work.title} by ${work.artist}`}
           unavailableText="No public-domain image"
-          onError={(message) =>
-            reportError(new Error(message ?? "Catalog image unavailable"), "catalog.load_image", { level: "warning" })
-          }
+          onError={(message) => reportError(new Error(message), "catalog.load_image", { level: "warning" })}
         />
       </View>
       <ArtworkIdentity

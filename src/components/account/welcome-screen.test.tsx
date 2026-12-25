@@ -22,7 +22,6 @@ let mockAccount = {
   account: { linked: false, accountId: "account-a", hasProfile: false } as
     | { linked: boolean; accountId: string; hasProfile: boolean }
     | undefined,
-  available: true,
   googleAvailable: true,
   busy: false,
   error: undefined as string | undefined,

@@ -14,7 +14,6 @@ let mockOwner = "device:guest";
 let mockOnline = true;
 let mockAccount = {
   account: { linked: false, accountId: "account-a", hasProfile: false },
-  available: true,
   googleAvailable: true,
   busy: false,
   error: undefined as string | undefined,
@@ -57,7 +56,6 @@ beforeEach(() => {
     busy: false,
     ready: true,
     deviceFailed: false,
-    available: true,
     googleAvailable: true,
     error: undefined,
   };
@@ -113,8 +111,7 @@ it("shows sign-in progress inside the chosen provider button", async () => {
   expect(screen.queryByText("Signing in…")).toBeNull();
 });
 
-it("starts Google independently of Apple availability", async () => {
-  mockAccount.available = false;
+it("starts Google sign-in from its own button", async () => {
   await render(<SignInScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Continue with Google" }));
   expect(mockGoogleSignIn).toHaveBeenCalledTimes(1);
@@ -162,13 +159,6 @@ it("replaces the connecting ring with the account error once the device check fa
   );
   expect(screen.getByRole("button", { name: "Continue with Apple" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Continue with Google" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Close sign-in" })).toBeEnabled();
-});
-
-it("explains unavailable sign-in without preventing dismissal", async () => {
-  mockAccount.available = false;
-  await render(<SignInScreen />);
-  expect(screen.getByText("Apple sign-in is unavailable on this device.")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Close sign-in" })).toBeEnabled();
 });
 

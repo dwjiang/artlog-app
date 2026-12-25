@@ -166,13 +166,11 @@ function Editor({ work }: { work: SavedWork }) {
           {choosing && (
             <View style={{ gap: 12 }}>
               <SearchField
-                variant="capsule"
                 label="Find saved artwork"
                 placeholder="Search your collection"
                 value={search}
                 editable={!busy}
                 onChange={setSearch}
-                onClear={() => setSearch("")}
               />
               {works.error ? (
                 <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>

@@ -57,7 +57,6 @@ export function FieldsForm({ inputRef, draft, editable, onChange, onFocus }: Fie
           key={field}
           ref={(input) => inputRef?.(field, input)}
           label={FIELD_LABELS[field]}
-          variant="row"
           last={index === fields.length - 1}
           defaultValue={draft[field] ?? ""}
           editable={editable}

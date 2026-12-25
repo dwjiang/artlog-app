@@ -35,7 +35,6 @@ jest.mock("convex/react", () => ({
   },
 }));
 const identify = (profile: PublicProfile) => profile.profileId;
-const select = (result: { page: PublicProfile[]; cursor: string | null; isDone: boolean }) => result;
 const page = (name: string, cursor: string | null, isDone = false) => ({
   page: [{ profileId: name, name, username: name, publishedWallCount: 0 }],
   cursor,
@@ -88,7 +87,7 @@ it("gates requests and clears content when the account changes or becomes unavai
   mockResults.first = page("alex", "next");
   const view = await renderHook(
     ({ scope, enabled }: { scope: string; enabled: boolean }) =>
-      useCursorPages(api.profiles.search, enabled ? { query: "alex" } : "skip", scope, select, identify),
+      useCursorPages(api.profiles.search, enabled ? { query: "alex" } : "skip", scope, identify),
     { initialProps: { scope: "account-a", enabled: true } },
   );
   expect(view.result.current.items[0].name).toBe("alex");
@@ -110,14 +109,7 @@ it("refreshes only the opening slice of a split page", async () => {
   mockResults.first = { page: [], cursor: "more", isDone: false };
   mockHttpQuery.mockResolvedValue(undefined);
   const view = await renderHook(() =>
-    useCursorPages(
-      api.sharedVisits.listPublic,
-      {},
-      "guest",
-      (result) => result,
-      (item) => item.postId,
-      { firstPageSize: 4 },
-    ),
+    useCursorPages(api.sharedVisits.listPublic, {}, "guest", (item) => item.postId, { firstPageSize: 4 }),
   );
   await act(() => view.result.current.loadMore());
   expect(view.result.current.requestedPages).toBe(2);
@@ -129,9 +121,7 @@ it("refreshes only the opening slice of a split page", async () => {
 
 it("keeps delivered pages on screen through a pull-to-refresh, then restarts from the first page", async () => {
   mockResults = { first: page("alex", "next"), next: page("bea", null, true) };
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   await act(() => view.result.current.loadMore());
   expect(view.result.current.items.map((profile) => profile.name)).toEqual(["alex", "bea"]);
   const { promise, resolve: finish } = Promise.withResolvers<void>();
@@ -165,9 +155,7 @@ it("keeps delivered pages on screen through a pull-to-refresh, then restarts fro
 it("drops held pages when the fresh subscription answers with an error", async () => {
   mockResults.first = page("alex", null, true);
   mockHttpQuery.mockResolvedValue(undefined);
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   mockResults.first = new ConvexError("Feed unavailable");
   await act(() => view.result.current.refresh());
   expect(view.result.current.items).toEqual([]);
@@ -178,9 +166,7 @@ it("drops held pages when the fresh subscription answers with an error", async (
 it("does not hold a failed read on screen while its retry is in flight", async () => {
   mockResults.first = new ConvexError("Feed unavailable");
   mockHttpQuery.mockImplementation(() => new Promise(() => {}));
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   expect(view.result.current.error).toBeDefined();
   await act(() => view.result.current.refresh());
   expect(view.result.current.error).toBeUndefined();
@@ -190,9 +176,7 @@ it("does not hold a failed read on screen while its retry is in flight", async (
 
 it("drops dependent subscriptions when reactive pagination cursors change", async () => {
   mockResults = { first: page("alex", "old"), old: page("stale", null, true) };
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   await act(() => view.result.current.loadMore());
   mockResults.first = page("new", "new-cursor");
   await view.rerender({});
@@ -266,9 +250,7 @@ it("keeps loaded rows visible while retrying a failed later page", async () => {
     first: page("alex", "next"),
     next: new TypeError("Network request failed"),
   };
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   await act(() => view.result.current.loadMore());
   expect(view.result.current.items.map((profile) => profile.name)).toEqual(["alex"]);
   expect(view.result.current.error).toBeDefined();
@@ -298,7 +280,7 @@ it("reports failed later pages without including the cursor or search text", asy
     "private-cursor": failure,
   };
   const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "private search text" }, "private-scope", select, identify),
+    useCursorPages(api.profiles.search, { query: "private search text" }, "private-scope", identify),
   );
   await act(() => view.result.current.loadMore());
   expect(view.result.current.error).toBe(failure);
@@ -310,7 +292,7 @@ it("reports a failed read started before the session allowed it only once it is 
   mockResults.first = failure;
   const view = await renderHook(
     ({ report }: { report: boolean }) =>
-      useCursorPages(api.profiles.search, { query: "alex" }, "account-a", select, identify, { report }),
+      useCursorPages(api.profiles.search, { query: "alex" }, "account-a", identify, { report }),
     { initialProps: { report: false } },
   );
   expect(view.result.current.error).toBe(failure);
@@ -341,9 +323,7 @@ it("keeps a delivered result on screen when the pull-to-refresh read fails, unti
 it("keeps delivered pages on screen when the pull-to-refresh read fails, until the first page answers", async () => {
   mockResults = { first: page("alex", "next"), next: page("bea", null, true) };
   mockHttpQuery.mockRejectedValue(new TypeError("Network request failed"));
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   await act(() => view.result.current.loadMore());
   mockResults = {};
   await act(() => view.result.current.refresh());
@@ -358,9 +338,7 @@ it("keeps delivered pages on screen when the pull-to-refresh read fails, until t
 
 it("shows a page requested after a failed refresh as loading, not as failed", async () => {
   mockHttpQuery.mockRejectedValue(new TypeError("Network request failed"));
-  const view = await renderHook(() =>
-    useCursorPages(api.profiles.search, { query: "art" }, "account-a", select, identify),
-  );
+  const view = await renderHook(() => useCursorPages(api.profiles.search, { query: "art" }, "account-a", identify));
   await act(() => view.result.current.refresh());
   expect(view.result.current.error).toBeInstanceOf(TypeError);
   mockResults = { first: page("alex", "next") };
@@ -393,6 +371,6 @@ it("finishes a refresh when the account changes under a scope shared by every ac
 });
 
 it("marks a pager without arguments as skipped", async () => {
-  const view = await renderHook(() => useCursorPages(api.profiles.search, "skip", "account-a", select, identify));
+  const view = await renderHook(() => useCursorPages(api.profiles.search, "skip", "account-a", identify));
   expect(view.result.current).toMatchObject({ skipped: true, loading: false, done: false, canLoadMore: false });
 });

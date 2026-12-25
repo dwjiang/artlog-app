@@ -54,7 +54,7 @@ export function ArtworkFrame({
   /** Hangs the picture in this frame, once its shape is known. */
   frame?: Frame;
   wrapPhoto?: WrapPhoto;
-  onError?: (message?: string) => void;
+  onError?: (message: string) => void;
   caption?: ReactNode;
   children?: ReactNode;
 }) {
@@ -79,7 +79,7 @@ export function ArtworkFrame({
         setLoaded({ uri, width, height });
       }}
       onError={(event) => {
-        onError?.(event?.error);
+        onError?.(event.error);
         setFailedUri(uri);
       }}
     />

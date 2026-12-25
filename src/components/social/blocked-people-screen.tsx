@@ -1,4 +1,3 @@
-import type { FunctionReturnType } from "convex/server";
 import { StyleSheet, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -16,7 +15,6 @@ import { ProfileRow } from "./profile-row";
 import { PageFooter, SocialGate, StateScreen } from "./social-state";
 import { socialStyles } from "./social-styles";
 
-const blockedPage = (result: FunctionReturnType<typeof api.friendships.listBlocked>) => result;
 const profileId = (person: PublicProfile) => person.profileId;
 
 export function BlockedPeopleScreen() {
@@ -26,7 +24,6 @@ export function BlockedPeopleScreen() {
     api.friendships.listBlocked,
     session.status === "ready" ? {} : "skip",
     session.key,
-    blockedPage,
     profileId,
   );
   if (session.status !== "ready") {

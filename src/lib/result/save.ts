@@ -79,11 +79,7 @@ export function savedCopyOf(
   const primary = view?.primary;
   if (view?.kind !== "confident" || !primary?.objectId) return undefined;
   return works.find(
-    (work) =>
-      work.deletedAt === null
-      && work.objectId === primary.objectId
-      && work.title === snapshot.title
-      && work.artist === snapshot.artist,
+    (work) => work.objectId === primary.objectId && work.title === snapshot.title && work.artist === snapshot.artist,
   );
 }
 

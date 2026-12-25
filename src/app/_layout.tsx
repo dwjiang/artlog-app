@@ -18,7 +18,7 @@ import { DemoWalkResponder } from "@/components/scan/demo-walk-responder";
 import { ToastLayer } from "@/components/toast";
 import { TabTitles } from "@/constants/tabs";
 import { Gallery, LargeTitleHeader, NavigationTheme, ScrollTitleHeader, TransparentHeader } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useStackScreenOptions } from "@/hooks/use-stack-screen-options";
 import { CollectionSync } from "@/lib/account/collection-sync";
 import { ListeningProvider } from "@/lib/audio/listening-provider";
 import { convex } from "@/lib/convex-client";
@@ -61,7 +61,7 @@ function RootLayout() {
 }
 
 function AppContent() {
-  const reduced = useReducedMotion();
+  const screenOptions = useStackScreenOptions();
   useEffect(limitImageCache, []);
   return (
     <DatabaseGate>
@@ -81,11 +81,7 @@ function AppContent() {
           <ThemeProvider value={navigationTheme}>
             <ListeningProvider>
               <Stack
-                screenOptions={{
-                  ...NavigationTheme,
-                  animation: reduced ? "fade" : "default",
-                  animationMatchesGesture: true,
-                }}
+                screenOptions={screenOptions}
                 screenLayout={({ route, options, children }) =>
                   options.presentation === "fullScreenModal" ? (
                     // UIKit takes the screens under a full-screen modal out of the window, so the root provider's

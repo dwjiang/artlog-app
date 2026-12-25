@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react-native";
+import { act, renderHook } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
 import { initializeOwner } from "./owner-store";
@@ -16,7 +16,6 @@ const mockCanAttest = jest.fn();
 const mockPause = jest.fn();
 const mockResume = jest.fn();
 const mockClaim = jest.fn();
-const mockAvailable = jest.fn();
 const mockReportError = jest.fn();
 const mockBreadcrumb = jest.fn();
 const mockClearImages = jest.fn();
@@ -39,7 +38,6 @@ jest.mock("@convex-dev/auth/react", () => ({
 }));
 jest.mock("convex/react", () => ({ useQuery: () => mockAccount }));
 jest.mock("expo-apple-authentication", () => ({
-  isAvailableAsync: () => mockAvailable(),
   signInAsync: (args: unknown) => mockApple(args),
   AppleAuthenticationScope: { FULL_NAME: 0, EMAIL: 1 },
   formatFullName: (name: { givenName: string | null; familyName: string | null }) =>
@@ -87,7 +85,6 @@ beforeEach(() => {
   takeProfileSetupOffer();
   initializeOwner("test-installation");
   mockAccount = { linked: false, deviceCount: 0 };
-  mockAvailable.mockResolvedValue(true);
   mockCanAttest.mockReturnValue(true);
   mockMutation.mockResolvedValue({ nonce: "apple-nonce" });
   mockApple.mockResolvedValue({
@@ -118,7 +115,6 @@ it("tells an account from a guest by the journal's owner until the server answer
 
 it("passes the challenge to native Apple sign-in and links after provider verification", async () => {
   const { result } = await renderHook(useAccount);
-  await waitFor(() => expect(result.current.available).toBe(true));
   await act(() => result.current.signInWithApple());
   expect(mockApple).toHaveBeenCalledWith({
     nonce: "apple-nonce",
@@ -253,27 +249,6 @@ it("asks to try again while this device's attestation isn't ready", async () => 
   await act(() => result.current.signInWithApple());
   expect(result.current.error).toBe("This device isn’t set up for Artlog yet. Try again in a moment.");
   expect(mockMutation).not.toHaveBeenCalledWith("accounts:linkAccount", expect.anything());
-});
-
-it("offers Apple sign-in unless the iPhone answers that it is unavailable", async () => {
-  let answer!: (available: boolean) => void;
-  mockAvailable.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
-  const { result } = await renderHook(useAccount);
-  expect(result.current.available).toBe(true);
-  await act(() => answer(false));
-  expect(result.current.available).toBe(false);
-});
-
-it("reports a native availability failure while keeping sign-in unavailable", async () => {
-  const failure = new Error("Native availability failed");
-  mockAvailable.mockRejectedValueOnce(failure);
-  const { result } = await renderHook(useAccount);
-  await waitFor(() =>
-    expect(mockReportError).toHaveBeenCalledWith(failure, "auth.apple_availability", {
-      level: "warning",
-    }),
-  );
-  expect(result.current.available).toBe(false);
 });
 
 it("unlinks, ends the session, and drops cached social photos before restoring the anonymous identity", async () => {

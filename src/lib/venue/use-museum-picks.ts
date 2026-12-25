@@ -1,13 +1,12 @@
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useMemo, useState } from "react";
-import { AppState } from "react-native";
+import { useMemo } from "react";
 
 import { listSavedArtworkIds } from "@/db/repos/saved-works";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useCurrentMinute } from "@/hooks/use-current-minute";
 import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { nextLocalMidnight } from "@/lib/journal/visit-date";
 import { useDeviceReady } from "@/lib/use-device-ready";
 import { calendarDate } from "@/shared/journal/limits";
 
@@ -16,33 +15,9 @@ import type { Id } from "../../../convex/_generated/dataModel";
 
 export type MuseumPick = FunctionReturnType<typeof api.museumPicks.forVenue>[number];
 
-const currentDay = () => calendarDate(Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone);
-
-function useCurrentDay() {
-  const [day, setDay] = useState(currentDay);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const refresh = () => {
-      clearTimeout(timer);
-      setDay(currentDay());
-      timer = setTimeout(refresh, Math.max(1, nextLocalMidnight(Date.now()) - Date.now()));
-    };
-    refresh();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") refresh();
-      else clearTimeout(timer);
-    });
-    return () => {
-      clearTimeout(timer);
-      subscription.remove();
-    };
-  }, []);
-  return day;
-}
-
 function usePicksQuery(venueId: string | undefined, artworkId?: string) {
   const ready = useDeviceReady();
-  const day = useCurrentDay();
+  const day = calendarDate(useCurrentMinute(), Intl.DateTimeFormat().resolvedOptions().timeZone);
   const queries = useMemo(
     (): RequestForQueries =>
       ready && venueId

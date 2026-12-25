@@ -66,14 +66,24 @@ export function useBatchedSocialQuery<Q extends Query>(query: Q, args: FunctionA
   };
 }
 
-export function useCursorPages<Q extends Query, T>(
+type PageItem<Q extends Query> = FunctionReturnType<Q> extends CursorPage<infer T> ? T : never;
+
+export function useCursorPages<Q extends Query, T = PageItem<Q>>(
   query: Q,
   args: Omit<FunctionArgs<Q>, "cursor" | "limit"> | "skip",
   scope: string,
-  select: (result: FunctionReturnType<Q>) => CursorPage<T>,
-  identify: (item: T) => string,
-  // A read started before the session allows it can fail because it was not allowed; it reports only once allowed.
-  { report = true, firstPageSize = CURSOR_PAGE_SIZE }: { report?: boolean; firstPageSize?: number } = {},
+  identify: (item: NoInfer<T>) => string,
+  {
+    report = true,
+    firstPageSize = CURSOR_PAGE_SIZE,
+    select,
+  }: {
+    /** A read started before the session allows it can fail because it was not allowed; it reports only once allowed. */
+    report?: boolean;
+    firstPageSize?: number;
+    /** Finds the page inside a result that is not one itself. */
+    select?: (result: FunctionReturnType<Q>) => CursorPage<T>;
+  } = {},
 ) {
   const name = getFunctionName(query);
   const serialized = JSON.stringify(args);
@@ -115,7 +125,8 @@ export function useCursorPages<Q extends Query, T>(
     current.cursors,
     // The refresh reads only the first page, so its failure stands in for that page alone.
     answers.map((answer, index) => (answer === undefined && index === 0 && enabled && !holding ? retry.error : answer)),
-    select,
+    // With `select ?? …` here the React Compiler would skip this hook.
+    (result) => (select ? select(result) : (result as CursorPage<T>)),
     identify,
   );
   if (enabled && live.validLength < current.cursors.length) {

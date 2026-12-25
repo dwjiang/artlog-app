@@ -2,9 +2,8 @@ import * as Sentry from "@sentry/react-native";
 import * as ImagePicker from "expo-image-picker";
 import { useNetworkState } from "expo-network";
 import { useRouter } from "expo-router";
-import { useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePhotoOutput } from "react-native-vision-camera";
 
@@ -18,6 +17,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Colors, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { MAX_LABEL_ATTEMPTS, setLabelPhoto, setQrUrl } from "@/db/repos/pending-scans";
+import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useQrScanner } from "@/lib/capture/use-qr-scanner";
 import { persistLabelPhoto } from "@/lib/files/photos";
@@ -76,11 +76,10 @@ export function LabelCaptureScreen({ scanId }: LabelCaptureScreenProps) {
 
 function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const router = useRouter();
-  const isFocused = useIsFocused();
+  const screenActive = useScreenActive();
   const network = useNetworkState();
   const { bottom } = useSafeAreaInsets();
   const overlayPadding = useHorizontalSafeAreaPadding(styles.cameraOverlay);
-  const [appState, setAppState] = useState(AppState.currentState);
   const camera = useCameraSession();
   const { ready: cameraReady, error: cameraError } = camera;
   const [phase, setPhase] = useState<Phase>({ kind: "capture" });
@@ -118,15 +117,13 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const offline = isOffline(network);
   const storeOnly = !remoteScanId || offline;
   const restoring = !!remoteScanId && !storeOnly && scan === undefined;
-  const active = isFocused && appState === "active" && phase.kind === "capture" && !restoring && !pendingLabel;
+  const active = screenActive && phase.kind === "capture" && !restoring && !pendingLabel;
   const photoOutput = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
 
   useEffect(() => {
     mounted.current = true;
-    const subscription = AppState.addEventListener("change", setAppState);
     return () => {
       mounted.current = false;
-      subscription.remove();
     };
   }, []);
 
@@ -482,7 +479,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   }
 
   if (phase.kind === "review" && form) {
-    const { sourceUrl, warnings, updatedAt } = phase.flow;
+    const { sourceUrl, warnings } = phase.flow;
     const webUrl = matchingWebUrl(phase.flow, toVerifyInput(form));
     return (
       <ConfirmDetailsReview
@@ -499,7 +496,6 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
               : undefined,
         }}
         warnings={warnings}
-        formKey={updatedAt}
         onChange={onChange}
       />
     );

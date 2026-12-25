@@ -232,7 +232,9 @@ it("shows shared photos at full size and their feed copies in the thumbnail stri
 it("keeps the artwork's color and distinct labels for a failed photo and thumbnail", async () => {
   await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   for (const label of ["Starry Night, photo 1", "Starry Night, thumbnail 1"]) {
-    await fireEvent(screen.getByRole("image", { name: label, includeHiddenElements: true }), "error");
+    await fireEvent(screen.getByRole("image", { name: label, includeHiddenElements: true }), "error", {
+      error: "Image data is nil",
+    });
     expect(screen.getByRole("image", { name: `${label}: image unavailable`, includeHiddenElements: true })).toHaveStyle(
       {
         backgroundColor: placeholderTone("Starry Night").ground,

@@ -111,7 +111,6 @@ export function CompanionPicker({
               variant="grouped"
               showLabel={false}
               onChange={setSearch}
-              onClear={() => setSearch("")}
             />
             {full && <Text style={{ color: Gallery.muted }}>{`You can add up to ${LIMITS.companions} people.`}</Text>}
           </View>

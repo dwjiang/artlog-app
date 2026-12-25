@@ -79,7 +79,6 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
   const footerPadding = useHorizontalSafeAreaPadding(styles.footer);
   const [selected, setSelected] = useState<string[]>([]);
   const destination = visits.data.find((visit) => visit.localId === visitId && visit.owner === owner);
-  const clearSearch = () => setSearch("");
   const rows = savedId
     ? visits.data
         .filter((row) => row.owner === owner)
@@ -166,7 +165,6 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
                 label={savedId ? "Search visits" : "Search artworks"}
                 showLabel={false}
                 onChange={setSearch}
-                onClear={clearSearch}
               />
             )}
             {rows.length > 0 && (
@@ -232,7 +230,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
             <SearchEmptyState
               title="No matches."
               detail={savedId ? "Try a museum or visit date." : "Try another title or artist."}
-              onClear={clearSearch}
+              onClear={() => setSearch("")}
             />
           ) : (
             <EmptyState

@@ -31,7 +31,6 @@ import { PageFooter, SocialGate, SocialState } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { SuggestionList } from "./suggested-people";
 
-const searchPage = (result: { page: BrowsedProfile[]; cursor: string | null; isDone: boolean }) => result;
 const profileId = (profile: PublicProfile) => profile.profileId;
 
 /** Friends filters the loaded friend list locally; only Explore with text searches every profile. */
@@ -52,21 +51,9 @@ export function PeopleScreen() {
   const debounced = useDebouncedValue(text, 300, "");
   const query = peopleSearch(debounced);
   const searching = mode === "explore-search" && text === debounced && !!query && !session.offline;
-  const results = useCursorPages(
-    api.profiles.search,
-    searching ? { query: query! } : "skip",
-    session.key,
-    searchPage,
-    profileId,
-  );
+  const results = useCursorPages(api.profiles.search, searching ? { query: query! } : "skip", session.key, profileId);
   // Stays subscribed through a search and the Friends filter, so returning to Explore keeps the pages already loaded.
-  const discovery = useCursorPages(
-    api.profiles.discover,
-    !session.offline ? {} : "skip",
-    session.key,
-    searchPage,
-    profileId,
-  );
+  const discovery = useCursorPages(api.profiles.discover, !session.offline ? {} : "skip", session.key, profileId);
   const emptyFriends =
     mode === "friends"
     && session.status === "ready"
@@ -173,7 +160,6 @@ export function PeopleScreen() {
                 label="Name or username"
                 value={text}
                 onChange={setText}
-                onClear={() => setText("")}
                 showLabel={false}
                 editable={searchable}
                 // The field keeps its place across filters, dimmed where Friends can't be searched yet.

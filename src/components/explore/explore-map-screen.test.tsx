@@ -104,6 +104,8 @@ jest.mock("expo-maps", () => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  // Already a mock in React Native's preset, so `restoreAllMocks` leaves its calls.
+  jest.mocked(AppState.addEventListener).mockClear();
   chooseCity(undefined);
   mockFix = undefined;
   mockCityMuseums = [];

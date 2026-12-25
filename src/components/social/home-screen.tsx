@@ -40,7 +40,6 @@ import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 
 const FIRST_FEED_PAGE = 4;
-const feedPage = (result: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => result;
 const visitId = (visit: SharedVisit) => visit.postId;
 const INVITATION_FACES = (["vermeer", "sunflowers", "klee"] as const).map((avatar) => ({ profileId: avatar, avatar }));
 
@@ -73,7 +72,6 @@ export function HomeScreen() {
     api.sharedVisits.listFeed,
     canBrowseFriends || session.prefetch.profile ? {} : "skip",
     session.key,
-    feedPage,
     visitId,
     { report: canBrowseFriends, firstPageSize: FIRST_FEED_PAGE },
   );
@@ -81,7 +79,6 @@ export function HomeScreen() {
     api.sharedVisits.listPublic,
     canBrowseGlobal || session.prefetch.public ? {} : "skip",
     session.key,
-    feedPage,
     visitId,
     { report: canBrowseGlobal, firstPageSize: FIRST_FEED_PAGE },
   );

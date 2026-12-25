@@ -30,6 +30,8 @@ export type DocentSectionProps = {
   onRetry?: () => Promise<unknown>;
   /** The backend ends a stale run itself, so `writing` holds for as long as it says instead of timing out. */
   waitWhileWriting?: boolean;
+  /** What VoiceOver reads while the sentences are being written. */
+  writingLabel?: string;
   /** Offered at the end of the title while there are sentences to report. */
   report?: ContentReportTarget;
 };
@@ -72,6 +74,7 @@ export function DocentSection({
   status,
   onRetry,
   waitWhileWriting,
+  writingLabel,
   report,
 }: DocentSectionProps) {
   // A retry restarts the wait and remounts the failed state, so each attempt gets its own toast.
@@ -108,7 +111,7 @@ export function DocentSection({
         // One instance for a stall and the server's later failure, so the toast shows once.
         <DocentFailed key={attempt} onRetry={retry} />
       ) : writing ? (
-        <ParagraphSkeleton />
+        <ParagraphSkeleton label={writingLabel} />
       ) : (
         <ThemedText themeColor="textSecondary">Background information isn’t available for this work.</ThemedText>
       )}

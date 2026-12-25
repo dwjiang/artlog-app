@@ -24,7 +24,6 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { type CatalogArtwork, useOpenCatalogArtwork } from "./catalog-rows";
 
-const worksPage = (result: { page: CatalogArtwork[]; cursor: string | null; isDone: boolean }) => result;
 const workId = (work: CatalogArtwork) => work.artworkId;
 const GAP = 14;
 // Tall pictures stop at this height-to-width ratio so one portrait doesn't stretch its row.
@@ -38,7 +37,6 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
     api.artists.works,
     catalog.ready && artist.data ? { artistId } : "skip",
     catalog.scope,
-    worksPage,
     workId,
   );
   const saved = useSavedCatalogWorks();

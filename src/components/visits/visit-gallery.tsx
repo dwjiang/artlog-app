@@ -17,7 +17,6 @@ export function VisitGallerySearch({ value, onChangeText }: { value: string; onC
       value={value}
       showLabel={false}
       onChange={onChangeText}
-      onClear={() => onChangeText("")}
       style={styles.search}
     />
   );

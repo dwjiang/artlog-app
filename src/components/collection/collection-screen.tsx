@@ -40,7 +40,6 @@ function CollectionSession() {
       router.setParams({ view: undefined });
     }, [view, showPane]),
   );
-  const [search, setSearch] = useState("");
   return (
     <>
       <CollectionDataReader key={attempt} onData={setData} />
@@ -51,8 +50,6 @@ function CollectionSession() {
           setMode={showPane}
           editing={editing}
           setEditing={setEditing}
-          search={search}
-          setSearch={setSearch}
           onRetry={() => setAttempt((value) => value + 1)}
         />
       )}
@@ -78,8 +75,6 @@ function OwnedCollection({
   setMode,
   editing,
   setEditing,
-  search,
-  setSearch,
   onRetry,
 }: {
   data: ReturnType<typeof useCollectionData>;
@@ -87,8 +82,6 @@ function OwnedCollection({
   setMode: (mode: "collection" | "visits") => void;
   editing: boolean;
   setEditing: (editing: boolean) => void;
-  search: string;
-  setSearch: (search: string) => void;
   onRetry: () => void;
 }) {
   const network = useNetworkState();
@@ -146,9 +139,6 @@ function OwnedCollection({
         header={header}
         collectionControls={<CollectionTabs surface="visits" onSwitch={switchPane} />}
         paneRef={visitsPane}
-        search={search}
-        onSearchChange={setSearch}
-        clearSearch={() => setSearch("")}
         onRetry={onRetry}
       />
     </CollectionSection>

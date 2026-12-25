@@ -29,13 +29,8 @@ jest.mock("@/lib/social/use-social-query", () => ({
 jest.mock("convex/react", () => ({ useMutation: () => mockMarkSeen }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush }),
-  useIsFocused: () => mockFocused,
-  useFocusEffect: (effect: () => (() => void) | undefined) => {
-    const { useEffect } = jest.requireActual<typeof import("react")>("react");
-    const focused = mockFocused;
-    useEffect(() => (focused ? effect() : undefined), [effect, focused]);
-  },
 }));
+jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("./friendship-controls", () => ({
   CompactFriendshipControls: ({ relationship }: { relationship: { data: { state: string } } }) => {
     const { Text } = jest.requireActual("react-native");
@@ -90,7 +85,10 @@ beforeEach(() => {
   mockCanLoadMore = false;
   AppState.currentState = "active";
   jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
-    changeAppState = listener;
+    changeAppState = (state) => {
+      AppState.currentState = state;
+      listener(state);
+    };
     return { remove: jest.fn() };
   });
   mockSession = {

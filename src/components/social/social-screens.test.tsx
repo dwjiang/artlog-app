@@ -27,7 +27,6 @@ jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => u
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => ({
     ready: true,
-    available: true,
     busy: false,
     signInWithApple: mockSignIn,
   }),
@@ -284,7 +283,7 @@ it("keeps artwork proportions, credentials, and the unavailable-image fallback o
   expect(image.props.source.headers).toEqual({
     Authorization: "Bearer private-token",
   });
-  await fireEvent(image, "error");
+  await fireEvent(image, "error", { error: "Image data is nil" });
   expect(screen.getByRole("image", { name: "Blue afternoon: image unavailable" })).toBeOnTheScreen();
 });
 

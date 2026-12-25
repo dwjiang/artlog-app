@@ -70,11 +70,8 @@ import { PageFooter } from "./social-state";
 import { profileHref, TaggedText, tagHref, TextLink } from "./tagged-text";
 import type { ReactionSummary, ReactionVisit } from "./visit-reactions";
 
-type CommentPage = FunctionReturnType<typeof api.visitReactions.listComments>;
-type Comment = CommentPage["page"][number];
-const commentsPage = (value: CommentPage) => value;
+type Comment = FunctionReturnType<typeof api.visitReactions.listComments>["page"][number];
 const commentId = (value: Comment) => value.commentId;
-const likesPage = (value: FunctionReturnType<typeof api.visitReactions.listLikes>) => value;
 const profileId = (value: PublicProfile) => value.profileId;
 type CommentAction = { name: string; label: string; destructive?: boolean; run: () => void };
 // The composer runs one write at a time: posting locks the draft, deleting dims the comment it removes.
@@ -188,7 +185,7 @@ export function VisitReactionsSheet({
 }
 
 function Likes({ postId, session, onDismiss }: { postId: string; session: SocialSession; onDismiss: () => void }) {
-  const likes = useCursorPages(api.visitReactions.listLikes, { postId }, session.key, likesPage, profileId);
+  const likes = useCursorPages(api.visitReactions.listLikes, { postId }, session.key, profileId);
   return (
     <SheetList
       items={likes.items}
@@ -229,13 +226,7 @@ function Comments({
   onLeave: (open: () => void) => void;
 }) {
   const router = useRouter();
-  const comments = useCursorPages(
-    api.visitReactions.listComments,
-    { postId: visit.postId },
-    session.key,
-    commentsPage,
-    commentId,
-  );
+  const comments = useCursorPages(api.visitReactions.listComments, { postId: visit.postId }, session.key, commentId);
   const deleteComment = useMutation(api.visitReactions.deleteComment);
   const setCommentLike = useMutation(api.visitReactions.setCommentLike);
   const canWrite = session.status === "ready";

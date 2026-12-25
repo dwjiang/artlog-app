@@ -314,8 +314,9 @@ beforeEach(() => {
   mockSetMuseum.mockClear();
   jest.mocked(offerNotifications).mockClear();
   jest.mocked(playToggleHaptic).mockClear();
-  // Already a mock in React Native's preset, so `restoreAllMocks` leaves its calls from earlier tests.
+  // Already mocks in React Native's preset, so `restoreAllMocks` leaves their calls from earlier tests.
   jest.mocked(Linking.openSettings).mockClear();
+  jest.mocked(AppState.addEventListener).mockClear();
   mockSaved = [];
   mockSavedMuseums = [];
   mockFriendSaves = [];

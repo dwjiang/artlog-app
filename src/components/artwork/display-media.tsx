@@ -122,12 +122,12 @@ function MediaImage({
             setState("loaded");
           }}
           onError={(event) => {
-            if (isImageConnectionError(event?.error)) {
+            if (isImageConnectionError(event.error)) {
               setState("disconnected");
               return;
             }
             if (retrying) connectionWorks();
-            reportError(new Error(event?.error || "Artwork image could not load"), "media.display", {
+            reportError(new Error(event.error || "Artwork image could not load"), "media.display", {
               level: "warning",
               data: { kind: media.kind },
             });

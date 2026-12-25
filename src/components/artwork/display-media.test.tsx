@@ -37,7 +37,7 @@ it("reveals the image when loaded and removes the ghost after failure", async ()
     <DisplayMedia media={{ ...catalog, url: "https://museum.example/new.jpg" }} label="Saved title" width={200} />,
   );
   expect(screen.getByRole("progressbar")).toBeOnTheScreen();
-  await fireEvent(screen.getByRole("image", { name: "Saved title" }), "error");
+  await fireEvent(screen.getByRole("image", { name: "Saved title" }), "error", { error: "Image data is nil" });
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
 });

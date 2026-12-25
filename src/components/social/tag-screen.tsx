@@ -19,7 +19,6 @@ import { VisitCard } from "./visit-card";
 import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 
-const feedPage = (result: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => result;
 const visitId = (visit: SharedVisit) => visit.postId;
 
 /** The posts whose notes use one tag, newest visit first, as the same cards as the Home feed. */
@@ -37,7 +36,6 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
     api.sharedVisits.listByTag,
     ready && !unavailable ? { tag } : "skip",
     session.key,
-    feedPage,
     visitId,
   );
   const pull = usePullToRefresh({

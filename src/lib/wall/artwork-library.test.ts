@@ -9,7 +9,6 @@ const work = (localId: string, title: string, artist: string, savedAt: number) =
     title,
     artist,
     savedAt,
-    deletedAt: null,
     syncedBy: "device",
     visitLocalId: null,
   }) as SavedWork;
@@ -23,11 +22,11 @@ it("orders the whole library by recency, title, or artist without changing the c
   expect(works.map((item) => item.localId)).toEqual(["a", "b", "c"]);
 });
 
-it("combines title and artist search with visit membership and excludes deleted or hung art", () => {
+it("combines title and artist search with visit membership and excludes hung art", () => {
   const visit = { localId: "visit", venueName: "Museum", visitedOn: "2026-09-20", works: [works[0], works[1]] };
   expect(libraryArtworks(works, { ...filter, search: "émile zin", visit })).toEqual([works[0]]);
   expect(
-    libraryArtworks([...works, { ...works[0], localId: "deleted", deletedAt: 1 }], {
+    libraryArtworks(works, {
       ...filter,
       visit,
       notOnWall: true,
@@ -40,7 +39,6 @@ it("allows local guest art and previously synced edits, but waits for a new acco
   expect(canHangArtwork({ ...works[0], syncedAt: null }, true)).toBe(true);
   expect(canHangArtwork({ ...works[0], syncedBy: null }, true)).toBe(false);
   expect(canHangArtwork({ ...works[0], syncedBy: null }, false)).toBe(true);
-  expect(canHangArtwork({ ...works[0], deletedAt: 1 }, false)).toBe(false);
 });
 
 const filed = (artist: string, localId = artist, extra: Partial<SavedWork> = {}) =>

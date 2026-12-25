@@ -103,9 +103,7 @@ function MatchPictures({ candidate, photoUri }: { candidate: ResultCandidate; ph
       maxHeight={photoUri && !landscape ? height * 0.23 : undefined}
       accessibilityLabel={`${source} of ${candidate.title}`}
       unavailableText={`${source} unavailable`}
-      onError={(message) =>
-        reportError(new Error(message ?? "Match image unavailable"), "result.load_match_image", { level: "warning" })
-      }
+      onError={(message) => reportError(new Error(message), "result.load_match_image", { level: "warning" })}
       caption={photoUri && <PictureLabel text={source} />}
     />
   );

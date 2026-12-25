@@ -44,7 +44,7 @@ export function CardHeader({
         )}
         onError={(message) => {
           setFailedUri(cropUri);
-          reportError(new Error(message ?? "Painting preview unavailable"), "result.load_preview", {
+          reportError(new Error(message), "result.load_preview", {
             level: "warning",
           });
         }}

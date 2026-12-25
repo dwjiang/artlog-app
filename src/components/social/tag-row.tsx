@@ -14,7 +14,7 @@ export function TagRow({
   onPress,
 }: {
   tag: string;
-  count?: number;
+  count: number;
   /** The typed part of the tag, highlighted in the title. */
   query?: string;
   first?: boolean;
@@ -23,7 +23,7 @@ export function TagRow({
   disabled?: boolean;
   onPress: () => void;
 }) {
-  const detail = count === undefined ? undefined : postCount(count);
+  const detail = postCount(count);
   return (
     <ListRow
       title={`#${tag}`}
@@ -31,7 +31,7 @@ export function TagRow({
       leading={<ListIcon name="number" />}
       detail={detail}
       accessory={chevron ? "chevron" : undefined}
-      accessibilityLabel={detail ? `#${tag}, ${detail}` : `#${tag}`}
+      accessibilityLabel={`#${tag}, ${detail}`}
       first={first}
       last={last}
       onPress={onPress}

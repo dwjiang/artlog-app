@@ -11,12 +11,12 @@ import {
   textSelection,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Sentry from "@sentry/react-native";
-import { useEffect, useState } from "react";
-import { AppState, useWindowDimensions } from "react-native";
+import { useWindowDimensions } from "react-native";
 
 import { NativeChoiceMenu } from "@/components/choice-menu";
 import { GroupedCard } from "@/components/grouped-list";
 import { Gallery, Spacing } from "@/constants/theme";
+import { useCurrentMinute } from "@/hooks/use-current-minute";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import type { VisitVisibility } from "@/shared/journal/contracts";
 import { calendarDate } from "@/shared/journal/limits";
@@ -42,26 +42,7 @@ export function VisitDetailsFields({
   onVisibility: (value: VisitVisibility) => void;
 }) {
   const { fontScale } = useWindowDimensions();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    function refresh() {
-      clearTimeout(timer);
-      const current = Date.now();
-      setNow(current);
-      // Align to minute boundaries so the museum's midnight is not delayed by mount time.
-      timer = setTimeout(refresh, 60_000 - (current % 60_000));
-    }
-    refresh();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") refresh();
-      else clearTimeout(timer);
-    });
-    return () => {
-      clearTimeout(timer);
-      subscription.remove();
-    };
-  }, []);
+  const now = useCurrentMinute();
   const stacked = fontScale > 1.4;
   const FieldLayout = stacked ? Column : Row;
   const symbol = (name: "building.columns" | "calendar" | (typeof VISIT_VISIBILITY)[VisitVisibility]["icon"]) => (

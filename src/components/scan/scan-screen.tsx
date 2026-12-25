@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { AppState, StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 import Animated, { Keyframe, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCameraPermission, useOrientation, usePhotoOutput } from "react-native-vision-camera";
@@ -19,6 +19,7 @@ import { useCameraPermission, useOrientation, usePhotoOutput } from "react-nativ
 import { MINI_PLAYER_HEIGHT } from "@/components/audio/mini-player";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { Gallery, Spacing } from "@/constants/theme";
+import { useScreenActive } from "@/hooks/use-screen-active";
 import { useHasListeningTrack } from "@/lib/audio/use-listening";
 import { canDetect, canStart } from "@/lib/capture/capture-controller";
 import { findDemoVideo } from "@/lib/capture/demo-viewfinder";
@@ -69,7 +70,6 @@ export function ScanScreen() {
   const isFocused = useIsFocused();
   const { visitId } = useLocalSearchParams<{ visitId?: string }>();
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
-  const [appState, setAppState] = useState(AppState.currentState);
   const camera = useCameraSession();
   const { ready: cameraReady, error: cameraError } = camera;
   // The judges' demo build has no camera the app can open, so a gallery video stands in for it; null until loaded.
@@ -92,7 +92,7 @@ export function ScanScreen() {
     [top, controlsBottom, controls],
   );
   useLiftToasts(controls.bottom ? controlsBottom + controls.bottom : undefined, isFocused);
-  const active = isFocused && appState === "active";
+  const active = useScreenActive();
   const photoOutput = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
   // The preview turns with the interface, which iOS 27 may rotate even though the app prefers portrait.
   const orientation = useOrientation("interface") ?? "up";
@@ -166,10 +166,6 @@ export function ScanScreen() {
     [navigation, endResultTransition],
   );
 
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", setAppState);
-    return () => subscription.remove();
-  }, []);
   // A chosen visit names the museum, and without a camera nothing can be scanned.
   const { hasPermission } = useCameraPermission();
   const usesLocation = active && !visitId && (hasPermission || !!demoVideo);

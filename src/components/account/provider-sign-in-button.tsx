@@ -18,14 +18,12 @@ export function ProviderSignInButton({
   disabled,
   busy,
   minHeight = SIGN_IN_BUTTON_HEIGHT,
-  cornerRadius = Radius.full,
   onPress,
 }: {
   provider: "apple" | "google";
   disabled: boolean;
   busy: boolean;
   minHeight?: number;
-  cornerRadius?: number;
   onPress: () => void;
 }) {
   const fontScale = Math.min(useWindowDimensions().fontScale, MAX_FONT_SCALE);
@@ -51,7 +49,7 @@ export function ProviderSignInButton({
       onPress={onPress}
       style={[
         styles.button,
-        { minHeight, borderRadius: cornerRadius },
+        { minHeight, borderRadius: Radius.full },
         apple && styles.appleButton,
         dimmed && styles.dimmed,
       ]}

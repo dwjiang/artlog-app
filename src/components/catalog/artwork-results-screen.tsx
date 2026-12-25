@@ -12,19 +12,12 @@ import { useCursorPages } from "@/lib/social/use-social-query";
 import { api } from "../../../convex/_generated/api";
 import { CatalogArtworkRow, type CatalogArtwork } from "./catalog-rows";
 
-const resultsPage = (result: { page: CatalogArtwork[]; cursor: string | null; isDone: boolean }) => result;
 const workId = (work: CatalogArtwork) => work.artworkId;
 
 /** Every catalog work matching a search, from Search's “See all”. */
 export function ArtworkResultsScreen({ query, onOpen }: { query: string; onOpen?: (work: CatalogArtwork) => void }) {
   const catalog = useCatalogReady();
-  const results = useCursorPages(
-    api.artworks.search,
-    catalog.ready ? { query } : "skip",
-    catalog.scope,
-    resultsPage,
-    workId,
-  );
+  const results = useCursorPages(api.artworks.search, catalog.ready ? { query } : "skip", catalog.scope, workId);
   const saved = useSavedCatalogWorks();
   const page = catalogPageState({ data: results.first, error: results.error }, catalog);
   const offline = page === "offline";

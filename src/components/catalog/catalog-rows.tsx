@@ -71,7 +71,7 @@ export function CatalogArtworkRow({
   query?: string;
   first: boolean;
   last: boolean;
-  onOpen?: () => void;
+  onOpen: () => void;
 }) {
   const open = useOpenCatalogArtwork();
   const details = artistLine(artwork.artist, artwork.date);
@@ -91,7 +91,7 @@ export function CatalogArtworkRow({
       first={first}
       last={last}
       onPress={() => {
-        onOpen?.();
+        onOpen();
         open(artwork.artworkId, saved);
       }}
     />
@@ -110,7 +110,7 @@ export function ArtistRow({
   query?: string;
   first: boolean;
   last: boolean;
-  onOpen?: () => void;
+  onOpen: () => void;
 }) {
   const router = useRouter();
   return (
@@ -124,7 +124,7 @@ export function ArtistRow({
       first={first}
       last={last}
       onPress={() => {
-        onOpen?.();
+        onOpen();
         router.push({ pathname: "/artist/[artistId]", params: { artistId: artist.artistId } });
       }}
     />
