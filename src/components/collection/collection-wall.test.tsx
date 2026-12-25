@@ -14,6 +14,7 @@ import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collectio
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
+import { LIMITS } from "@/shared/journal/limits";
 import { wallAspect, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
@@ -417,6 +418,46 @@ it("reserves an artwork's spot when another piece is added during its Undo windo
   const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
   expect(input.items[0]).toMatchObject({ saveLocalId: "save-a", layout });
   expect(input.items[1].layout.x).toBeGreaterThanOrEqual(layout.x + layout.width);
+});
+
+it("gives a removed artwork’s place on a full wall to another only once Undo has expired", async () => {
+  const items = Array.from({ length: LIMITS.wallItems }, (_, index) => ({
+    ...published.items[0],
+    itemId: `full-${index}` as never,
+    placementId: `full-${index}`,
+    saveLocalId: `full-${index}`,
+    layout: { ...published.items[0].layout, y: index / 2, layer: index },
+    artwork: { ...published.items[0].artwork, title: `Work ${index}` },
+  }));
+  mockTransport.getMine.mockResolvedValue({ ...published, items });
+  function RemovalAwareWall() {
+    return <CollectionWall works={libraryWorks} hiddenIds={useRemovedWorkIds("account:a")} />;
+  }
+  await render(<RemovalAwareWall />);
+  await fireEvent(screen.getByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  await screen.findByRole("button", { name: "Work 0" });
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  jest.useFakeTimers();
+  try {
+    await act(() => scheduleRemoval({ owner: "account:a", localId: "full-0", title: "Work 0" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+    expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeDisabled();
+    expect(screen.getByText(`Your wall holds up to ${LIMITS.wallItems} artworks.`)).toBeOnTheScreen();
+    await act(() => jest.advanceTimersByTimeAsync(6000));
+  } finally {
+    jest.useRealTimers();
+  }
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
+  expect(await screen.findByRole("button", { name: "Sunflowers" })).toBeOnTheScreen();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
+  expect(input.items.map((item) => item.saveLocalId)).toEqual([
+    ...items.slice(1).map((item) => item.saveLocalId),
+    "save-b",
+  ]);
 });
 
 it("normalizes placement layers while saving with an artwork hidden for deletion", async () => {

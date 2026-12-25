@@ -152,6 +152,9 @@ export function CollectionWallContent({
   };
   const { color } = wallpaper;
   const count = wall.draft?.items.filter((item) => !hidden.has(item.saveLocalId)).length ?? 0;
+  // A pending removal keeps its spot until it can no longer be undone.
+  const keepsPlacement = (localId: string) => !hidden.has(localId) || isRemovalPending({ owner, localId });
+  const takenSpots = wall.draft?.items.filter((item) => keepsPlacement(item.saveLocalId)).length ?? 0;
   const opening = wall.loading && !wall.draft && !wall.error;
   const blank = !wall.draft?.items.length && !editing && !opening && !wall.error;
   const room = usePaneRoom(scroll, { handle: paneRef, empty: blank });
@@ -206,10 +209,6 @@ export function CollectionWallContent({
     wall.repository.discardDrafts();
     setError(undefined);
     setFocus(undefined);
-  }
-  // A pending removal keeps its spot until it can no longer be undone.
-  function keepsPlacement(localId: string) {
-    return !hidden.has(localId) || isRemovalPending({ owner, localId });
   }
   async function publish() {
     const snapshot = wall.repository.getSnapshot();
@@ -293,7 +292,7 @@ export function CollectionWallContent({
     const aspects = await Promise.all(choices.map(cropAspect));
     if (!session.isCurrent()) return;
     const nextPieces = wall.pieces.filter((piece) => keepsPlacement(piece.saveLocalId ?? piece.localId));
-    const items = [...draft.items];
+    const items = draft.items.filter((item) => keepsPlacement(item.saveLocalId));
     let firstPlacement: string | undefined;
     for (const [index, selection] of choices.entries()) {
       const { localId } = selection;
@@ -555,7 +554,7 @@ export function CollectionWallContent({
           visits={visits}
           pieces={pieces}
           selectedIds={picker}
-          count={count}
+          count={takenSpots}
           signedIn={wall.signedIn}
           disabled={blocked}
           loading={collectionLoading}
