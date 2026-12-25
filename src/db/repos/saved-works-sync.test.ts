@@ -338,3 +338,26 @@ it("takes the frame that arrives with the acknowledgement of an edit, and ignore
   await repo.upsertFromRemote([remote]);
   expect(await repo.getSavedWork("work")).toMatchObject({ frame: "carved-leaf", title: "Renamed", syncedAt: 20 });
 });
+
+it("takes remote pages and acknowledgements into the syncing owner's copy only", async () => {
+  const other = "account:other";
+  const files = { photoPath: "photo.jpg", cropPath: "crop.jpg" };
+  await repo.insertSavedWork({ localId: "work", title: "Theirs", artist: "Artist", savedAt: 1, ...files }, other);
+  const theirs = await repo.getSavedWork("work", other);
+
+  await repo.upsertFromRemote([remote]);
+  const crop = { cropStorageId: "crop" as Id<"files">, photoUpdatedAt: 1 };
+  await repo.upsertFromRemote([{ ...remote, ...crop, updatedAt: 20, frame: "mat", venueName: "Museum" }]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ ...crop, title: "Water Lilies", syncedAt: 20, frame: "mat" });
+  expect(await repo.getSavedWork("work", other)).toEqual(theirs);
+
+  await repo.markSynced([{ localId: "work", revision: 0, updatedAt: 30, updatedBy: deviceId, deletedAt: 30 }]);
+  expect(await repo.getSavedWork("work")).toMatchObject({ syncedAt: 30, deletedAt: 30 });
+  expect(await repo.getSavedWork("work", other)).toEqual(theirs);
+
+  await repo.upsertFromRemote([{ ...remote, localId: "removed" }]);
+  await repo.insertSavedWork({ localId: "removed", title: "Kept", artist: "Artist", savedAt: 1 }, other);
+  await repo.upsertFromRemote([{ ...remote, localId: "removed", updatedAt: 40, deletedAt: 40 }]);
+  expect(await repo.getSavedWork("removed")).toMatchObject({ deletedAt: 40 });
+  expect(await repo.getSavedWork("removed", other)).toMatchObject({ deletedAt: null, syncedAt: null });
+});

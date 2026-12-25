@@ -1,5 +1,6 @@
 import { db } from "@/db/client";
 import { pendingScans, type NewPendingScan } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import * as repo from "./pending-scans";
@@ -117,6 +118,27 @@ it("shows recent unsaved captures newest first and keeps other owners out", asyn
   await enqueueAll(row("recent-old"), row("recent-new", { capturedAt: 200, status: "identified", scanId }));
   await repo.enqueuePendingScan(row("other-owner", { capturedAt: 300 }), "device:other");
   expect((await repo.pendingScansQuery()).map((entry) => entry.localId)).toEqual(["recent-new", "recent-old"]);
+});
+
+it("opens only the asked owner's capture when two owners hold the same scan", async () => {
+  const other = "account:other";
+  await repo.enqueuePendingScan(row("capture", { photoPath: "photos/theirs.jpg", scanId }), other);
+  const photos = async (owner: string) =>
+    (
+      await Promise.all([
+        repo.selectPendingScan("capture", owner),
+        repo.selectCaptureForScan(scanId, owner),
+        repo.captureQuery("local-capture", owner),
+        repo.captureQuery(scanId, owner),
+      ])
+    ).map((rows) => rows.map((entry) => entry.photoPath));
+  expect(await photos(getLocalOwner())).toEqual([[], [], [], []]);
+  expect(await repo.getPendingScan("capture")).toBeUndefined();
+  expect(await repo.getCaptureForScan(scanId)).toBeUndefined();
+
+  await enqueueAll(row("capture", { photoPath: "photos/ours.jpg", scanId }));
+  expect(await photos(getLocalOwner())).toEqual(Array(4).fill(["photos/ours.jpg"]));
+  expect(await photos(other)).toEqual(Array(4).fill(["photos/theirs.jpg"]));
 });
 
 it("counts attempts, gives up at the limit, and lets a manual retry start over", async () => {
