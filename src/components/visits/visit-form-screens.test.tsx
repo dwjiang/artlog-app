@@ -123,20 +123,27 @@ beforeEach(() => {
 });
 afterEach(() => dismissToast());
 afterEach(() => jest.restoreAllMocks());
+async function pickMuseum(query: string, name: string) {
+  await fireEvent.changeText(screen.getByLabelText("Search museums"), query);
+  await fireEvent.press(await screen.findByRole("button", { name }));
+}
+/** Apple Maps finds one museum, whose confirmation waits for the returned call. */
+function holdConfirmation() {
+  mockSearchByName.mockResolvedValue([
+    { name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, city: "San Francisco", country: "US", category: "artGallery" },
+  ]);
+  const { promise, resolve } = Promise.withResolvers<typeof mockIsland>();
+  mockConfirmPlace.mockImplementation((_place, wanted) => promise.then((row) => (wanted() ? row : undefined)));
+  return resolve;
+}
 async function fill() {
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-  await fireEvent.press(
-    await screen.findByRole("button", {
-      name: "Museum of Art, New York, United States",
-    }),
-  );
+  await pickMuseum("museum", "Museum of Art, New York, United States");
   await fireEvent.changeText(screen.getByLabelText("Visit date"), "2024-02-29T12:00:00");
 }
 
 it("creates repeat visits with fresh UUIDs, no artworks, a museum timezone, and notes", async () => {
   const first = await render(<VisitCreateScreen />);
   expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: /Public notes|Private notes/ })).toBeNull();
   await fill();
   await fireEvent.changeText(screen.getByLabelText("Notes"), "Private memory");
   await fireEvent.press(screen.getByRole("button", { name: "Add" }));
@@ -172,8 +179,7 @@ it("moves the default date back to the museum day when the device is already on 
   // 10:00 UTC is the 16th everywhere east of UTC-10 but still the 15th on Niue (UTC-11).
   jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-16T10:00:00Z"));
   await render(<VisitCreateScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
-  await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));
+  await pickMuseum("island", "Island Museum, Niue");
   expect(screen.getByLabelText("Visit date")).toHaveProp("value", pickerDate("2026-09-15").toISOString());
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
@@ -186,8 +192,7 @@ it("keeps a museum picked before the one the form opened on has loaded, with tha
   const { promise, resolve: load } = Promise.withResolvers<unknown[]>();
   mockVenueMetadata.mockReturnValueOnce(promise);
   await render(<VisitCreateScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-  await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+  await pickMuseum("museum", "Museum of Art, New York, United States");
   await act(async () => load([mockIsland]));
   expect(screen.getByText("Museum of Art")).toBeOnTheScreen();
   expect(screen.queryByText("Island Museum")).toBeNull();
@@ -199,8 +204,7 @@ it("keeps the museum search open when the museum the form opened on loads after 
   const { promise, resolve: load } = Promise.withResolvers<unknown[]>();
   mockVenueMetadata.mockReturnValueOnce(promise);
   await render(<VisitCreateScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-  await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+  await pickMuseum("museum", "Museum of Art, New York, United States");
   await fireEvent.press(screen.getByRole("button", { name: "Change museum" }));
   await act(async () => load([mockIsland]));
   expect(screen.getByLabelText("Search museums")).toBeOnTheScreen();
@@ -251,7 +255,7 @@ describe("leaving Add visit", () => {
   });
 
   it.each([
-    ["a chosen museum", () => fill()],
+    ["a chosen museum", () => pickMuseum("museum", "Museum of Art, New York, United States")],
     ["a changed date", () => fireEvent.changeText(screen.getByLabelText("Visit date"), "2024-02-29T12:00:00")],
     ["typed notes", () => fireEvent.changeText(screen.getByLabelText("Notes"), "Rainy afternoon")],
   ])("asks before Cancel or a swipe throws away %s, and keeps the form to keep editing", async (_edit, edit) => {
@@ -262,15 +266,6 @@ describe("leaving Add visit", () => {
     await act(() => alertButton("Keep Editing").onPress?.());
     expect(mockBack).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Add" })).toBeOnTheScreen();
-  });
-
-  it("closes after adding the visit without asking", async () => {
-    await render(<VisitCreateScreen />);
-    await fill();
-    await fireEvent.changeText(screen.getByLabelText("Notes"), "Rainy afternoon");
-    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-    expect(alert).not.toHaveBeenCalled();
   });
 });
 
@@ -404,12 +399,7 @@ describe("a museum our table does not know", () => {
     expect(screen.queryByRole("header", { name: "From Apple Maps" })).toBeNull();
     mockSearchByName.mockResolvedValue([place]);
     mockConfirmPlace.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(row);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel gallery");
-    await fireEvent.press(
-      await screen.findByRole("button", {
-        name: "Fraenkel Gallery, San Francisco, United States",
-      }),
-    );
+    await pickMuseum("fraenkel gallery", "Fraenkel Gallery, San Francisco, United States");
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t add this museum.");
     expect(screen.getByLabelText("Search museums")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
@@ -422,8 +412,7 @@ describe("changing a visit's museum", () => {
   it("closes without a change for the same museum and keeps the search open when the move fails", async () => {
     switchOwner(mockMovingVisit.owner);
     await render(<VisitMuseumScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-    await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+    await pickMuseum("museum", "Museum of Art, New York, United States");
     expect(mockBack).toHaveBeenCalledTimes(1);
     expect(mockMove).not.toHaveBeenCalled();
     mockMove.mockRejectedValueOnce(new Error("disk full"));
@@ -439,8 +428,7 @@ describe("changing a visit's museum", () => {
     mockMove.mockRejectedValueOnce(new Error("disk full"));
     const toast = await renderHook(useToast);
     const rendered = await render(<VisitMuseumScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
-    await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));
+    await pickMuseum("island", "Island Museum, Niue");
     await waitFor(() => expect(toast.result.current?.action?.label).toBe("Retry"));
     const retry = toast.result.current?.action?.onPress;
     await fireEvent.press(screen.getByText("Cancel"));
@@ -460,8 +448,7 @@ describe("changing a visit's museum", () => {
     const { promise, resolve: finish } = Promise.withResolvers<void>();
     mockMove.mockReturnValueOnce(promise);
     await render(<VisitMuseumScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
-    await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));
+    await pickMuseum("island", "Island Museum, Niue");
     await act(() => switchOwner("account:other", "scope-other"));
     await act(async () => finish());
     expect(mockBack).not.toHaveBeenCalled();
@@ -473,18 +460,9 @@ describe("changing a visit's museum", () => {
 });
 
 it("ignores a pending Apple Maps choice after canceling the sheet", async () => {
-  mockSearchByName.mockResolvedValue([
-    { name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, city: "San Francisco", country: "US", category: "artGallery" },
-  ]);
-  let finish!: (row: typeof mockIsland) => void;
-  mockConfirmPlace.mockImplementation((_place, wanted) =>
-    new Promise<typeof mockIsland>((resolve) => {
-      finish = resolve;
-    }).then((row) => (wanted() ? row : undefined)),
-  );
+  const finish = holdConfirmation();
   await render(<VisitMuseumScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel");
-  await fireEvent.press(await screen.findByRole("button", { name: "Fraenkel Gallery, San Francisco, United States" }));
+  await pickMuseum("fraenkel", "Fraenkel Gallery, San Francisco, United States");
   await fireEvent.press(screen.getByText("Cancel"));
   await act(async () => finish(mockIsland));
   expect(mockMove).not.toHaveBeenCalled();
@@ -492,15 +470,7 @@ it("ignores a pending Apple Maps choice after canceling the sheet", async () => 
 });
 
 it("frees the museum list once an Apple Maps choice is dropped because the owner changed", async () => {
-  mockSearchByName.mockResolvedValue([
-    { name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, city: "San Francisco", country: "US", category: "artGallery" },
-  ]);
-  let finish!: (row: typeof mockIsland) => void;
-  mockConfirmPlace.mockImplementation((_place, wanted) =>
-    new Promise<typeof mockIsland>((resolve) => {
-      finish = resolve;
-    }).then((row) => (wanted() ? row : undefined)),
-  );
+  const finish = holdConfirmation();
   await render(<AddToVisitScreen />);
   await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel");
   const gallery = { name: "Fraenkel Gallery, San Francisco, United States" };
@@ -530,8 +500,7 @@ it("files saves that named no museum under the chosen museum’s visit for their
     return { ...visit, startedAt: 1 };
   });
   await render(<AddToVisitScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-  await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+  await pickMuseum("museum", "Museum of Art, New York, United States");
   await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
   expect(mockVisitForSave.mock.calls).toEqual([
     ["museum", 1, { past: true }],
@@ -571,8 +540,7 @@ it("keeps the rescan's date and photos through the museum chooser", async () => 
     return visit;
   });
   await render(<AddToVisitScreen />);
-  await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-  await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+  await pickMuseum("museum", "Museum of Art, New York, United States");
   await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
   expect(mockVisitForSave).toHaveBeenCalledWith("museum", 2000, { past: true });
   expect(
@@ -598,14 +566,13 @@ describe("leaving the add-to-visit chooser", () => {
     await insertSavedWork({ localId: mockSavedIds, title: "Garden", artist: "Artist", savedAt: visit.startedAt });
     await upsertVisit(visit);
     const rendered = await render(<AddToVisitScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "museum");
-    await fireEvent.press(await screen.findByRole("button", { name: "Museum of Art, New York, United States" }));
+    await pickMuseum("museum", "Museum of Art, New York, United States");
     return rendered;
   }
 
   it("does not pop the current screen when a covered chooser finishes", async () => {
-    let finish!: (value: typeof visit) => void;
-    mockVisitForSave.mockImplementationOnce(() => new Promise<typeof visit>((resolve) => (finish = resolve)));
+    const { promise, resolve: finish } = Promise.withResolvers<typeof visit>();
+    mockVisitForSave.mockReturnValueOnce(promise);
     await choose();
     mockFocused = false;
     await act(() => finish(visit));

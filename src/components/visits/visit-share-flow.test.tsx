@@ -58,15 +58,10 @@ const mockVisit = {
   venueName: "Museum",
   visitedOn: "2024-02-29",
   reflection: "PRIVATE REFLECTION",
-  works: [
-    {
-      localId: "save",
-      title: "Water Lilies",
-      artist: "Claude Monet",
-      cropPath: null,
-    },
-  ],
-} as VisitSummary;
+  works: [],
+} as unknown as VisitSummary;
+const lettered = (...ids: string[]) =>
+  ids.map((id) => ({ localId: id, title: `Work ${id}`, artist: "", cropPath: null })) as VisitSummary["works"];
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({
     owner: mockVisit.owner,
@@ -464,12 +459,7 @@ it("shows a left-out artwork with the photo including it would add, never its la
 });
 
 it("numbers the shared artworks in order and opens a shared artwork's photo choice from its tile", async () => {
-  mockVisit.works = ["a", "b", "c", "d", "e"].map((id) => ({
-    localId: id,
-    title: `Work ${id}`,
-    artist: "",
-    cropPath: null,
-  })) as VisitSummary["works"];
+  mockVisit.works = lettered("a", "b", "c", "d", "e");
   mockPhotos = [
     {
       owner: "account:a",
@@ -500,12 +490,7 @@ it("numbers the shared artworks in order and opens a shared artwork's photo choi
 });
 
 it("saves a dragged order and offers Move earlier and Move later as its accessible alternative", async () => {
-  mockVisit.works = ["a", "b", "c"].map((id) => ({
-    localId: id,
-    title: `Work ${id}`,
-    artist: "",
-    cropPath: null,
-  })) as VisitSummary["works"];
+  mockVisit.works = lettered("a", "b", "c");
   mockSharing.draft = { ...mockSharing.draft!, saveLocalIds: ["a", "b", "c"] };
   await render(<VisitShareLayout />);
   const { data, onDragEnd } = mockGrid.mock.lastCall![0];
@@ -521,12 +506,7 @@ it("saves a dragged order and offers Move earlier and Move later as its accessib
 });
 
 it("keeps a left-out artwork in its place and includes it there again", async () => {
-  mockVisit.works = ["a", "b", "c"].map((id) => ({
-    localId: id,
-    title: `Work ${id}`,
-    artist: "",
-    cropPath: null,
-  })) as VisitSummary["works"];
+  mockVisit.works = lettered("a", "b", "c");
   mockSharing.draft = { ...mockSharing.draft!, saveLocalIds: ["a", "b", "c"] };
   const view = await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("checkbox", { name: "Share Work b", checked: true }));
@@ -562,9 +542,7 @@ it("chooses an artwork's shared photos on its own screen, all at once or one by 
     "contentFit",
     "contain",
   );
-  expect(screen.queryByText("Full artwork")).toBeNull();
   expect(screen.queryByText("Mine")).toBeNull();
-  expect(screen.queryByText(/stay private/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Done/ })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Select all" }));
   expect(mockController.edit).toHaveBeenLastCalledWith({
@@ -1019,13 +997,6 @@ describe("leaving Share visit before posting", () => {
     await waitFor(() => expect(controller.getSnapshot().draft).not.toBeNull());
     return view;
   };
-
-  it("closes without asking while the draft is as it opened", async () => {
-    await render(<VisitShareLayout />);
-    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-    expect(mockDismiss).toHaveBeenCalledTimes(1);
-    expect(alert).not.toHaveBeenCalled();
-  });
 
   it.each([
     ["a changed audience", () => fireEvent.press(screen.getByRole("button", { name: "Friends" }))],

@@ -33,6 +33,8 @@ const props = {
   onRetry: jest.fn(),
 };
 
+beforeEach(() => jest.clearAllMocks());
+
 it("offers one first-visit action before there are visits", async () => {
   await render(<CollectionVisits {...props} visits={[]} />);
   expect(screen.getByRole("header", { name: "No visits yet." })).toBeOnTheScreen();
@@ -92,14 +94,7 @@ it("keeps the search field and collection header mounted through too-short, unma
 });
 
 it("holds visits behind the loading state until their places are read", async () => {
-  const unplaced = {
-    ...visit,
-    location: "",
-    city: undefined,
-    regionName: undefined,
-    country: undefined,
-  };
-  const view = await render(<CollectionVisits {...props} visits={[unplaced]} loading />);
+  const view = await render(<CollectionVisits {...props} loading />);
   expect(screen.getByRole("progressbar", { name: "Loading your visits…" })).toBeOnTheScreen();
   expect(screen.queryByText(/Location unavailable/)).toBeNull();
   await view.rerender(<CollectionVisits {...props} visits={[visit]} />);

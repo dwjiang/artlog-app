@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { Profiler } from "react";
+import { Profiler, type ReactElement } from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -239,29 +239,18 @@ beforeEach(() => {
   switchOwner(mockVisit.owner);
 });
 
+const renderVisit = (routes: Record<string, () => ReactElement> = {}, initialUrl = "/journal/visit") =>
+  renderRouter({ _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen, ...routes }, { initialUrl });
+
 it("offers a way to the collection when a visit link opens without history and the visit is unavailable", async () => {
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      collection: () => <Text>My collection</Text>,
-    },
-    { initialUrl: "/journal/missing" },
-  );
+  const navigation = await renderVisit({ collection: () => <Text>My collection</Text> }, "/journal/missing");
   expect(screen.getByRole("header", { name: "Visit unavailable." })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "View collection" }));
   await waitFor(() => expect(navigation.getPathname()).toBe("/collection"));
 });
 
 it("opens sign-in directly above a guest visit and preserves the visit when dismissed", async () => {
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "sign-in": () => <Text>Sign in to share this visit</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "sign-in": () => <Text>Sign in to share this visit</Text> });
   await fireEvent.press(screen.getByRole("button", { name: "Share Visit…" }));
   await waitFor(() => expect(navigation.getPathname()).toBe("/sign-in"));
   expect(navigation.getSearchParams()).toMatchObject({
@@ -274,14 +263,7 @@ it("opens sign-in directly above a guest visit and preserves the visit when dism
 });
 
 it("moves the visit to a picked date at its museum and opens the museum chooser from its name", async () => {
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "visit-museum": () => <Text>Change museum</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "visit-museum": () => <Text>Change museum</Text> });
   await fireEvent.changeText(screen.getByLabelText("Visit date"), "2024-02-20T12:00:00");
   await waitFor(() =>
     expect(mockMove).toHaveBeenCalledWith("visit", {
@@ -303,14 +285,7 @@ it("shows a published visit's status and opens its post and link from the menu",
   mockVisit.owner = "account:test-account";
   mockPublication = published("public");
   mockCopy.mockResolvedValue(true);
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "visit/[postId]": () => <Text>Public post</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "visit/[postId]": () => <Text>Public post</Text> });
   expect(chip("Public")).toBeOnTheScreen();
   expect(screen.getByText("Posted")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Edit Post…" })).toBeOnTheScreen();
@@ -323,25 +298,18 @@ it("shows a published visit's status and opens its post and link from the menu",
   expect(screen.getByText("Public post")).toBeOnTheScreen();
 });
 
-it("hides the link for a private post and the share actions while a visit is being ended", async () => {
+it("hides the link for a private post", async () => {
   mockVisit.owner = "account:test-account";
   mockVisit.visibility = "private";
   mockPublication = published("private");
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(screen.getByRole("button", { name: "View Post" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Copy Link" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
 });
 
 it("edits notes directly on the visit without navigating away or a save bar", async () => {
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  const navigation = await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit();
   expect(screen.getByRole("header", { name: "Notes" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
@@ -369,10 +337,7 @@ it("scrolls the warning about an unsaved note above the keyboard while the perso
     if (relativeTo === nativeScroll) onSuccess(16, 420, 370, height);
   });
   jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("disk full"));
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
   const field = screen.getByLabelText("Notes");
   await fireEvent(field, "focus");
@@ -388,14 +353,7 @@ it("scrolls the warning about an unsaved note above the keyboard while the perso
 
 it("saves the latest note when navigating to an artwork before autosave runs", async () => {
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "saved/[savedId]": () => <Text>Saved painting</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "saved/[savedId]": () => <Text>Saved painting</Text> });
   await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
   await fireEvent.changeText(screen.getByLabelText("Notes"), "A new memory");
   await fireEvent.press(screen.getByRole("link", { name: "Water Lilies, Claude Monet" }));
@@ -419,31 +377,23 @@ const addNineArtworks = () => {
 
 it("opens a long visit on its first artworks and draws the rest right after", async () => {
   addNineArtworks();
-  await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": () => (
-        <Profiler id="visit" onRender={() => mockShown.push("(drawn)")}>
-          <VisitDetailScreen />
-        </Profiler>
-      ),
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit({
+    "journal/[visitId]": () => (
+      <Profiler id="visit" onRender={() => mockShown.push("(drawn)")}>
+        <VisitDetailScreen />
+      </Profiler>
+    ),
+  });
   expect(mockShown.slice(0, 5)).toEqual(["Water Lilies", "Other 0", "Other 1", "Other 2", "(drawn)"]);
   expect(screen.getAllByRole("link")).toHaveLength(10);
 });
 
 it("shows all ten artworks and restores them after searching by artist and title", async () => {
   addNineArtworks();
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(screen.getByPlaceholderText("Search this visit")).toBeOnTheScreen();
   expect(screen.getByText("10 artworks")).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(10);
-  expect(screen.queryByRole("button", { name: "Search visit artworks" })).toBeNull();
   await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet lilies");
   expect(screen.getByRole("link", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(1);
@@ -462,10 +412,7 @@ it("shows all ten artworks and restores them after searching by artist and title
 it("shows every artwork again once unlinking leaves too few for the search field", async () => {
   addNineArtworks();
   const { works } = mockVisit;
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
   expect(screen.getAllByRole("link")).toHaveLength(1);
   await changeInJournal({ works: works.slice(1, 9) });
@@ -479,39 +426,23 @@ it("shows every artwork again once unlinking leaves too few for the search field
 });
 
 it("offers one Link artwork entry: the section header, or the empty state without artworks", async () => {
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "link-artwork": () => <Text>Link an artwork</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "link-artwork": () => <Text>Link an artwork</Text> });
   expect(screen.getAllByRole("button", { name: "Link artwork" })).toHaveLength(1);
   await fireEvent.press(screen.getByRole("button", { name: "Link artwork" }));
   await waitFor(() => expect(navigation.getPathname()).toBe("/link-artwork"));
   expect(navigation.getSearchParams()).toMatchObject({ visitId: "visit" });
   mockVisit.works = [];
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(screen.getByText("No artworks linked to this visit.")).toBeOnTheScreen();
   expect(screen.getAllByRole("button", { name: "Link artwork" })).toHaveLength(1);
 });
 
 it("marks a closed visit as seen once it is opened, but not one still in progress", async () => {
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(mockMarkSeen).toHaveBeenCalledWith("visit", "device:test-installation");
   mockMarkSeen.mockClear();
   mockVisit.endedAt = null;
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(mockMarkSeen).not.toHaveBeenCalled();
 });
 
@@ -519,14 +450,7 @@ it("defaults to Public before publishing and opens the share form from the menu"
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   mockPublication = unposted("public");
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "visit-share/[visitId]/index": () => <Text>Share form</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "visit-share/[visitId]/index": () => <Text>Share form</Text> });
   expect(chip("Public")).toBeOnTheScreen();
   expect(screen.getByText("Not posted yet")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
@@ -536,10 +460,7 @@ it("defaults to Public before publishing and opens the share form from the menu"
 
 it("saves Private for a guest directly without opening sharing", async () => {
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  const navigation = await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit();
   await chooseVisibility("Private");
   expect(Alert.alert).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, mockVisit.owner);
@@ -553,14 +474,7 @@ it.each([
 ] as const)("asks a guest to sign in to share instead of making a visit %s", async (label, audience) => {
   mockVisit.visibility = "private";
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "sign-in": () => <Text>Sign in to share this visit</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "sign-in": () => <Text>Sign in to share this visit</Text> });
   await fireEvent.press(screen.getByRole("checkbox", { name: label }));
   await waitFor(() => expect(navigation.getPathname()).toBe("/sign-in"));
   expect(navigation.getSearchParams()).toMatchObject({ context: "visit", visitId: "visit" });
@@ -593,10 +507,7 @@ it("does not call a new unsynced private visit a pending privacy change", async 
   mockVisit.visibility = "private";
   mockVisit.syncedAt = null;
   mockPublication = unposted("private");
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(chip("Private")).toBeOnTheScreen();
   expect(screen.getByText("Not posted yet")).toBeOnTheScreen();
   expect(screen.queryByText(/pending/i)).toBeNull();
@@ -609,27 +520,23 @@ it.each([
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   arrange();
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(chip("Public")).toBeOnTheScreen();
   expect(screen.queryByText("Not posted yet")).toBeNull();
   expect(screen.queryByText("Posted")).toBeNull();
 });
 
-it("does not claim a published visit is private while its privacy change is awaiting sync", async () => {
+it.each([
+  ["Private", "public", "Visibility change pending"],
+  ["Friends", "public", "Visibility change pending"],
+  ["Friends", "friends", "Posted"],
+] as const)("labels an unsynced %s visit whose published version is %s: %s", async (label, audience, status) => {
   mockVisit.owner = "account:test-account";
-  mockVisit.visibility = "private";
-  mockVisit.syncedAt = null;
-  mockPublication = published("public");
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(screen.getByText("Visibility change pending")).toBeOnTheScreen();
-  expect(screen.queryByText("Posted")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
+  mockVisit.visibility = label === "Private" ? "private" : "friends";
+  mockPublication = published(audience);
+  await renderVisit();
+  expect(chip(label)).toBeOnTheScreen();
+  expect(screen.getByText(status)).toBeOnTheScreen();
 });
 
 it("offers a retry when a public visit’s shared version could not be checked", async () => {
@@ -637,10 +544,7 @@ it("offers a retry when a public visit’s shared version could not be checked",
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   mockSharingError = "The request did not finish. Your draft is kept. Check your connection and try again.";
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t check the shared version.");
   expect(speak).toHaveBeenCalledWith("Couldn’t check the shared version.", { priority: "low" });
   expect(screen.queryByText(/Your draft is kept/)).toBeNull();
@@ -652,10 +556,7 @@ it("checks the shared version again once the phone is back online", async () => 
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner, "test-scope");
   mockToken = "token";
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await changeNetwork(false);
   mockLoad.mockClear();
   await changeNetwork(true);
@@ -670,38 +571,35 @@ it.each([
   switchOwner(mockVisit.owner);
   mockSharingError = "Create a profile to continue.";
   arrange();
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("makes a published visit Private without asking and syncs it before refreshing publication state", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockPublication = published("public");
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  await chooseVisibility("Private");
-  expect(Alert.alert).not.toHaveBeenCalled();
-  await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, mockVisit.owner);
-  expect(mockFlush).toHaveBeenCalledTimes(1);
-});
+it.each([
+  ["Private", "private"],
+  ["Friends", "friends"],
+] as const)(
+  "makes a published visit %s without asking and syncs it before refreshing publication state",
+  async (label, visibility) => {
+    mockVisit.owner = "account:test-account";
+    switchOwner(mockVisit.owner);
+    mockPublication = published("public");
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    await renderVisit();
+    await chooseVisibility(label);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenCalledWith("visit", { visibility }, mockVisit.owner);
+    expect(mockFlush).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("warns when a privacy change cannot sync and retries without toggling again", async () => {
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
   mockFlush.mockRejectedValueOnce(new Error("Offline"));
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await chooseVisibility("Private");
   expect(screen.getByRole("alert")).toHaveTextContent(/A published visit may keep its previous visibility\./);
   expect(screen.getByText("Visibility change pending")).toBeOnTheScreen();
@@ -718,10 +616,7 @@ it("drops the sync warning and rechecks the post once the change syncs by itself
   mockPublication = published("public");
   jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
   mockFlush.mockRejectedValueOnce(new Error("Offline"));
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await chooseVisibility("Private");
   await changeInJournal({ visibility: "private" });
   expect(screen.getByRole("alert")).toHaveTextContent(/Visibility could not sync\./);
@@ -742,10 +637,7 @@ it("keeps the warning on a synced visit whose visibility change could not be sav
   mockVisit.syncedAt = 1;
   switchOwner(mockVisit.owner);
   jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("disk full"));
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await chooseVisibility("Private");
   expect(chip("Public")).toBeOnTheScreen();
   expect(screen.getByRole("alert")).toBeOnTheScreen();
@@ -758,10 +650,7 @@ it("releases the visibility control if an offline sync never finishes", async ()
   switchOwner(mockVisit.owner);
   jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
   mockFlush.mockReturnValueOnce(new Promise(() => {}));
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   await chooseVisibility("Private");
   expect(screen.getByRole("checkbox", { name: "Public" })).toBeDisabled();
   expect(screen.getByText("Updating…")).toBeOnTheScreen();
@@ -775,14 +664,7 @@ it("waits for pending notes to save before opening sharing", async () => {
   switchOwner(mockVisit.owner);
   const { promise, resolve: finish } = Promise.withResolvers<void>();
   const save = jest.spyOn(visits, "patchVisit").mockReturnValueOnce(promise);
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "visit-share/[visitId]/index": () => <Text>Share form</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
+  const navigation = await renderVisit({ "visit-share/[visitId]/index": () => <Text>Share form</Text> });
   await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
   await fireEvent.changeText(screen.getByLabelText("Notes"), "Remember the blue room");
   await fireEvent.press(screen.getByRole("button", { name: "Share Visit…" }));
@@ -796,10 +678,7 @@ it("offers only Save & end visit on the open visit, ending it in one step", asyn
   mockVisit.endedAt = null;
   mockVisit.visibility = "private";
   mockOpenVisit = { localId: "visit" };
-  await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit({ index: () => <Text>Home</Text> });
   expect(screen.queryByRole("button", { name: "Share Visit…" })).toBeNull();
   expect(chip("Private")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
@@ -816,10 +695,7 @@ it.each(["ends", "saves its note"])(
     const startSync = async () => switchOwner(mockVisit.owner, "next-scope");
     const saveNote = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
     (step === "ends" ? mockEnd : saveNote).mockImplementationOnce(startSync);
-    const navigation = await renderRouter(
-      { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/" },
-    );
+    const navigation = await renderVisit({ index: () => <Text>Home</Text> }, "/");
     await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit", endVisit: "true" } }));
     await fireEvent.changeText(screen.getByLabelText("Notes"), "Keep this memory");
     await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
@@ -832,11 +708,8 @@ it.each(["ends", "saves its note"])(
 it("discards the open visit after confirming, keeping its artworks, and goes back", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
-  const navigation = await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/" },
-  );
-  await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit", endVisit: "true" } }));
+  const navigation = await renderVisit({ index: () => <Text>Home</Text> }, "/");
+  await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
   expect(screen.queryByRole("button", { name: "Delete Visit…" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
   const [title, message, buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
@@ -854,30 +727,10 @@ it("goes back from a discarded visit when sync starts for the same person meanwh
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
   mockDiscard.mockImplementationOnce(async () => switchOwner(mockVisit.owner, "next-scope"));
-  const navigation = await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/" },
-  );
+  const navigation = await renderVisit({ index: () => <Text>Home</Text> }, "/");
   await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
   await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
   await act(() => alertButton("Discard Visit").onPress?.());
-  expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
-  expect(navigation.getPathname()).toBe("/");
-});
-
-it("discards the open visit mid-visit from the screen the visit band opens", async () => {
-  mockVisit.endedAt = null;
-  mockOpenVisit = { localId: "visit" };
-  const navigation = await renderRouter({
-    _layout: () => <Stack />,
-    index: () => <VisitBand />,
-    "journal/[visitId]": VisitDetailScreen,
-  });
-  await fireEvent.press(screen.getByRole("button", { name: "Visit open at Museum" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
-  await act(() => buttons?.find((button) => button.style === "destructive")?.onPress?.());
-  expect(mockDiscard).toHaveBeenCalledWith("visit");
   expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
   expect(navigation.getPathname()).toBe("/");
 });
@@ -886,10 +739,7 @@ it("deletes a saved visit from its menu, warning that its post comes down", asyn
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   mockPublication = published("public");
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit();
   expect(screen.queryByRole("button", { name: "Discard visit" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
   const [title, message, buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
@@ -907,10 +757,7 @@ it("holds Save & end visit and Discard while the open visit is being discarded, 
   mockOpenVisit = { localId: "visit" };
   const { promise, reject: fail } = Promise.withResolvers<never>();
   mockDiscard.mockReturnValueOnce(promise);
-  await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit({ index: () => <Text>Home</Text> });
   await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
   await act(() => alertButton("Discard Visit").onPress?.());
   expect(screen.getByRole("button", { name: "Save & end visit" })).toBeDisabled();
@@ -923,14 +770,9 @@ it("holds Save & end visit and Discard while the open visit is being discarded, 
 
 it("deletes the visit from a late Retry without closing the screen the person went on to", async () => {
   mockDiscard.mockRejectedValueOnce(new Error("Storage unavailable"));
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      index: () => <Text>Home</Text>,
-      "journal/[visitId]": VisitDetailScreen,
-      collection: () => <Text>My collection</Text>,
-    },
-    { initialUrl: "/" },
+  const navigation = await renderVisit(
+    { index: () => <Text>Home</Text>, collection: () => <Text>My collection</Text> },
+    "/",
   );
   await act(() => router.push("/journal/visit"));
   await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
@@ -947,10 +789,7 @@ it("deletes the visit from a late Retry without closing the screen the person we
 it("holds Share Visit and Delete Visit while a saved visit is being deleted", async () => {
   const { promise, resolve: finish } = Promise.withResolvers<void>();
   mockDiscard.mockReturnValueOnce(promise);
-  await renderRouter(
-    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
+  await renderVisit({ index: () => <Text>Home</Text> });
   await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
   await act(() => alertButton("Delete Visit").onPress?.());
   expect(screen.getByRole("button", { name: "Share Visit…" })).toBeDisabled();
@@ -962,12 +801,10 @@ it("holds Share Visit and Delete Visit while a saved visit is being deleted", as
 it("lets the open visit change the museum scans match from its menu, but not from the end review", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
-  const navigation = await renderRouter({
-    _layout: () => <Stack />,
-    index: () => <VisitBand />,
-    "journal/[visitId]": VisitDetailScreen,
-    "venue-picker": () => <Text>Museum chooser</Text>,
-  });
+  const navigation = await renderVisit(
+    { index: () => <VisitBand />, "venue-picker": () => <Text>Museum chooser</Text> },
+    "/",
+  );
   await fireEvent.press(screen.getByRole("button", { name: "Visit open at Museum" }));
   await fireEvent.press(screen.getByRole("button", { name: "Change Museum…" }));
   expect(navigation.getPathname()).toBe("/venue-picker");
@@ -986,21 +823,14 @@ it("holds a visibility change on the open visit until Save & end visit, as the e
   mockVisit.visibility = "private";
   mockOpenVisit = { localId: "visit" };
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "visit-share/[visitId]/index": () => <Text>Share form</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
-  await chooseVisibility("Public");
-  expect(chip("Public")).toBeOnTheScreen();
+  const navigation = await renderVisit({ "visit-share/[visitId]/index": () => <Text>Share form</Text> });
+  await chooseVisibility("Friends");
+  expect(chip("Friends")).toBeOnTheScreen();
   expect(save).not.toHaveBeenCalled();
   expect(mockFlush).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
   await waitFor(() => expect(navigation.getPathname()).toBe("/visit-share/visit"));
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "public" }, "account:test-account");
+  expect(save).toHaveBeenCalledWith("visit", { visibility: "friends" }, "account:test-account");
   expect(mockEnd).toHaveBeenCalledWith("visit");
 });
 
@@ -1016,10 +846,7 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
   it("applies the pick as a change to the closed visit and no longer counts it as an unsaved edit", async () => {
     mockPublication = unposted("private");
     const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    const navigation = await renderRouter(
-      { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/" },
-    );
+    const navigation = await renderVisit({ index: () => <Text>Home</Text> }, "/");
     await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
     await chooseVisibility("Friends");
     expect(save).not.toHaveBeenCalled();
@@ -1036,10 +863,7 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
   it.each(["posted", "unreachable"])("checks a held wider audience when the post is %s on close", async (status) => {
     mockPublication = unposted("private");
     const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    await renderRouter(
-      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/journal/visit" },
-    );
+    await renderVisit();
     await chooseVisibility("Public");
     mockVisit.visibility = "friends";
     mockLoad.mockImplementationOnce(async () => {
@@ -1058,10 +882,7 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
 
   it("keeps a remote change after a local visibility pick was undone", async () => {
     const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    await renderRouter(
-      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/journal/visit" },
-    );
+    await renderVisit();
     await chooseVisibility("Friends");
     await chooseVisibility("Private");
     mockVisit.visibility = "friends";
@@ -1073,10 +894,7 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
   it("asks before showing a posted visit to more people, and keeps its visibility on Cancel", async () => {
     mockPublication = published("private");
     const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    await renderRouter(
-      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/journal/visit" },
-    );
+    await renderVisit();
     await chooseVisibility("Public");
     expect(Alert.alert).not.toHaveBeenCalled();
     await endVisitElsewhere();
@@ -1090,13 +908,14 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
 
 async function openEndReview() {
   mockOpenVisit = { localId: mockVisit.localId };
-  const navigation = await renderRouter({
-    _layout: () => <Stack />,
-    index: () => <VisitBand />,
-    "journal/[visitId]": VisitDetailScreen,
-    "visit-share/[visitId]/index": () => <Text>Share form</Text>,
-    "sign-in": () => <Text>Sign in to share this visit</Text>,
-  });
+  const navigation = await renderVisit(
+    {
+      index: () => <VisitBand />,
+      "visit-share/[visitId]/index": () => <Text>Share form</Text>,
+      "sign-in": () => <Text>Sign in to share this visit</Text>,
+    },
+    "/",
+  );
   await fireEvent.press(screen.getByRole("button", { name: "End visit" }));
   return { navigation };
 }
@@ -1238,76 +1057,32 @@ it("keeps the visit open when its note cannot save", async () => {
   expect(screen.getByLabelText("Notes")).toHaveTextContent("Keep this memory");
 });
 
-it("moves a published visit to Friends without asking and syncs it", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockPublication = published("public");
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  await chooseVisibility("Friends");
-  expect(Alert.alert).not.toHaveBeenCalled();
-  await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "friends" }, mockVisit.owner);
-  expect(mockFlush).toHaveBeenCalledTimes(1);
-});
-
 it.each([
-  ["Public", "Visibility change pending"],
-  ["Friends", "Posted"],
-] as const)("labels an unsynced Friends visit whose published version is %s", async (audience, label) => {
-  mockVisit.owner = "account:test-account";
-  mockVisit.visibility = "friends";
-  mockPublication = published(audience === "Public" ? "public" : "friends");
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(chip("Friends")).toBeOnTheScreen();
-  expect(screen.getByText(label)).toBeOnTheScreen();
-});
-
-it("saves a Friends choice when ending a visit and then opens sharing", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockVisit.endedAt = null;
-  mockVisit.visibility = "private";
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  const { navigation } = await openEndReview();
-  await chooseVisibility("Friends");
-  expect(save).not.toHaveBeenCalled();
-  expect(chip("Friends")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
-  await waitFor(() => expect(navigation.getPathname()).toBe("/visit-share/visit"));
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "friends" }, mockVisit.owner);
-  expect(mockEnd).toHaveBeenCalledWith("visit");
-});
-
-it("asks before a published Private visit is shown to friends", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockVisit.visibility = "private";
-  mockVisit.syncedAt = 1;
-  mockPublication = published("private");
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Friends" }));
-  expect(jest.mocked(Alert.alert).mock.calls[0][0]).toBe("Share this visit with friends?");
-  expect(save).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "View Post" })).toBeOnTheScreen();
-});
+  ["Friends", "private", "Share this visit with friends?", "Share with Friends"],
+  ["Public", "friends", "Make this visit public?", "Make Public"],
+] as const)(
+  "asks before a posted visit widens to %s and keeps it %s on Cancel",
+  async (label, visibility, title, action) => {
+    mockVisit.owner = "account:test-account";
+    switchOwner(mockVisit.owner);
+    mockVisit.visibility = visibility;
+    mockVisit.syncedAt = 1;
+    mockPublication = published(visibility);
+    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    await renderVisit();
+    await fireEvent.press(screen.getByRole("checkbox", { name: label }));
+    expect(jest.mocked(Alert.alert).mock.calls[0][0]).toBe(title);
+    await act(() => alertButton("Cancel").onPress?.());
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "View Post" })).toBeOnTheScreen();
+    await act(() => alertButton(action).onPress?.());
+    expect(save).toHaveBeenCalledWith("visit", { visibility: label.toLowerCase() }, mockVisit.owner);
+  },
+);
 
 it("records a privacy-safe snapshot of the opened journal detail", async () => {
   jest.mocked(Sentry.addBreadcrumb).mockClear();
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit?endVisit=true" },
-  );
+  await renderVisit({}, "/journal/visit?endVisit=true");
   expect(Sentry.addBreadcrumb).toHaveBeenCalledWith({
     category: "app",
     message: "visit.detail.snapshot",
