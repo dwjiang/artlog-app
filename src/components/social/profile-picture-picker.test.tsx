@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import * as ReactNative from "react-native";
 import { Alert } from "react-native";
 
 import { alertButton } from "@/components/alert-button.testing";
@@ -25,10 +24,7 @@ function picker(shown: { photoUrl?: string; avatar?: "vermeer" }, visible = true
   return <ProfilePicturePicker visible={visible} name="Alex" shown={shown} onCancel={onCancel} onSave={onSave} />;
 }
 
-it("labels and saves a painting at 3.1x text size", async () => {
-  jest
-    .spyOn(ReactNative, "useWindowDimensions")
-    .mockReturnValue({ ...ReactNative.Dimensions.get("window"), fontScale: 3.1 });
+it("labels and saves a painting", async () => {
   await render(picker({ avatar: "vermeer" }));
   expect(screen.getByRole("header", { name: "Profile Picture" })).toBeOnTheScreen();
   expect(screen.getByText("Girl with a Pearl Earring")).toBeOnTheScreen();

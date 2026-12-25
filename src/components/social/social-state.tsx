@@ -75,6 +75,12 @@ export function SocialState({
   );
 }
 
+/** Content that is no longer shared, so the only way on is Home. */
+export function UnavailableState({ title, detail }: { title: string; detail: string }) {
+  const router = useRouter();
+  return <SocialState title={title} detail={detail} action="Back to Home" onAction={() => router.dismissTo("/")} />;
+}
+
 export const FRIENDS_SIGN_IN = {
   title: "Sign in to add friends.",
   detail: "See the museum visits and artworks your friends share.",

@@ -18,7 +18,7 @@ import { reportError } from "@/lib/observability";
 import { reportHref } from "@/lib/social/report";
 import type { SharedVisit } from "@/lib/social/types";
 import { useCursorPages } from "@/lib/social/use-social-query";
-import { useSocialSession } from "@/lib/social/use-social-session";
+import { useSocialSession, type SocialSession } from "@/lib/social/use-social-session";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { socialErrorMessage } from "@/shared/social/errors";
 
@@ -37,9 +37,8 @@ const hasMoreArtworks = (visit: SharedVisit) =>
   !visit.artworks.isDone || (visit.artworkCount ?? 0) > visit.artworks.page.length;
 
 /** The visit's artworks on its wallpaper. The card arrives with the first few; the rest load at the end of the row. */
-function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null }) {
+function VisitArt({ visit, session }: { visit: SharedVisit; session: SocialSession }) {
   const router = useRouter();
-  const session = useSocialSession();
   const progress = use(ArtworkProgressContext);
   const { postId, revision } = visit;
   const [resume] = useState(() => {
@@ -99,7 +98,7 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
               <DisplayMedia
                 media={media}
                 label={artwork.title}
-                token={token}
+                token={session.token}
                 feedSize
                 {...size}
                 onError={
@@ -125,27 +124,24 @@ function VisitArt({ visit, token }: { visit: SharedVisit; token?: string | null 
 
 export function VisitCard({
   visit,
-  token,
-  viewerProfileId,
   openComments = false,
   profileOwnerId,
   onBlock,
 }: {
   visit: SharedVisit;
-  token?: string | null;
-  viewerProfileId?: string;
   openComments?: boolean;
   profileOwnerId?: string;
   /** Offers Block in the card's menu; signed-in viewers with a profile only. */
   onBlock?: (author: SharedVisit["author"]) => void;
 }) {
   const router = useRouter();
+  const session = useSocialSession();
   const { fontScale } = useWindowDimensions();
   const leaveVisit = useMutation(api.visitCompanions.leave);
   const { author, venue, visitedOn, audience, companions } = visit;
   const hasArtworks = visit.artworks.page.length > 0 || hasMoreArtworks(visit);
   const openProfile = () => router.push(profileHref(author.profileId));
-  const others = author.profileId !== viewerProfileId;
+  const others = author.profileId !== session.profileId;
   const leave = () =>
     leaveVisit({ postId: visit.postId }).then(
       () => showToast("Removed from this visit."),
@@ -154,7 +150,7 @@ export function VisitCard({
         showErrorToast(socialErrorMessage(cause) ?? "Couldn’t remove you from this visit.", leave);
       },
     );
-  const companion = companions.some((person) => person.profileId === viewerProfileId);
+  const companion = companions.some((person) => person.profileId === session.profileId);
   const actions = [
     { label: `View ${author.name}’s Profile`, run: openProfile },
     ...(companion ? [{ label: "Remove Me from This Visit", run: () => void leave() }] : []),
@@ -227,7 +223,7 @@ export function VisitCard({
       )}
       {hasArtworks && (
         <View style={styles.art}>
-          <VisitArt key={visit.revision} visit={visit} token={token} />
+          <VisitArt key={visit.revision} visit={visit} session={session} />
         </View>
       )}
       <VisitReactions visit={visit} openComments={openComments} />

@@ -227,19 +227,11 @@ it.each([undefined, "friends"] as const)(
   },
 );
 
-it("shows an existing profile instead of asking for setup again", async () => {
-  mockSession.status = "ready";
-  mockMine = { username: "alex", name: "Alex Morgan" };
-  await render(<ProfileSetupScreen />);
-  expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();
-  expect(screen.getByText("@alex")).toBeOnTheScreen();
-  expect(screen.queryByText("Step 1 of 3")).toBeNull();
-});
-
 it("keeps showing an existing profile when the connection drops", async () => {
   mockSession.status = "ready";
   mockMine = { username: "alex", name: "Alex Morgan" };
   const view = await render(<ProfileSetupScreen />);
+  expect(screen.getByText("@alex")).toBeOnTheScreen();
   mockSession = { ...mockSession, status: "offline", offline: true };
   await view.rerender(<ProfileSetupScreen />);
   expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();

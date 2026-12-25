@@ -33,7 +33,7 @@ import { InCommonSection } from "./in-common";
 import { friendStat, MutualFriends, ProfileActionsSkeleton, ProfileHeader } from "./profile-header";
 import { PublicWallView } from "./public-wall-view";
 import { ReportToolbar } from "./report-toolbar";
-import { PageFooter, SocialGate, SocialState, StateScreen } from "./social-state";
+import { PageFooter, SocialGate, SocialState, StateScreen, UnavailableState } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { VisitCard } from "./visit-card";
 import { VisitFeed } from "./visit-feed";
@@ -141,12 +141,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
     return (
       <StateScreen>
         {!profileId || profile.data === null ? (
-          <SocialState
-            action="Back to Home"
-            onAction={() => router.dismissTo("/")}
-            title="Profile unavailable."
-            detail="This public profile is no longer available."
-          />
+          <UnavailableState title="Profile unavailable." detail="This public profile is no longer available." />
         ) : (
           <SocialState
             title="Couldn’t load this profile."
@@ -315,12 +310,6 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
           >
             {!person ? (
               <FeedSkeleton profile />
-            ) : !canReadVisits ? (
-              <SocialState
-                title="Visits aren’t available here."
-                detail="Shared visits aren’t available for this profile."
-                icon="lock"
-              />
             ) : (
               <VisitFeed key={session.key} session={session}>
                 {audiences.length > 0 && !(audience === "all" && visits.done && visits.items.length === 0) && (
@@ -341,8 +330,6 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
                     <VisitCard
                       profileOwnerId={person.profileId}
                       visit={visit}
-                      token={session.token}
-                      viewerProfileId={session.profileId}
                       onBlock={session.status === "ready" ? blocking.block : undefined}
                     />
                   </Fragment>

@@ -161,12 +161,7 @@ export function HomeScreen() {
           initialNumToRender={FIRST_FEED_PAGE}
           maxToRenderPerBatch={FIRST_FEED_PAGE}
           renderItem={({ item }) => (
-            <VisitCard
-              visit={item}
-              token={session.token}
-              viewerProfileId={session.profileId}
-              onBlock={session.status === "ready" ? blocking.block : undefined}
-            />
+            <VisitCard visit={item} onBlock={session.status === "ready" ? blocking.block : undefined} />
           )}
           refreshControl={pull.refreshControl}
           ListHeaderComponent={
