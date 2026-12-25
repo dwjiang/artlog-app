@@ -452,13 +452,16 @@ describe("readying the guide up next", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
+  const broken = new Error("[CONVEX Q(narration:finished)] Server Error");
+  const refused = new Error("Narration download failed with HTTP 503");
+
   it.each([
-    ["the server does not offer finished guides yet", async () => Promise.reject(new Error("Could not find function"))],
-    ["nobody has played it", async () => null],
-    ["its download fails", async () => generated],
-  ])("tries once, not on every report, when %s, and leaves the guide to its own play", async (_reason, lookUp) => {
+    ["the lookup fails", async () => Promise.reject(broken), [broken]],
+    ["nobody has played it", async () => null, []],
+    ["its download fails", async () => generated, [refused]],
+  ])("tries and reports once when %s, and leaves the guide to its own play", async (_reason, lookUp, reports) => {
     const { generate, ask, renderer } = setup(lookUp);
-    mockFetch.mockImplementation(async () => Promise.reject(new Error("Network request failed")));
+    mockFetch.mockImplementation(async () => ({ ok: false, status: 503 }));
     for (let report = 0; report < 20; report++) {
       renderer.prepare(track);
       await settle();
@@ -466,7 +469,7 @@ describe("readying the guide up next", () => {
     expect(ask).toHaveBeenCalledTimes(1);
     expect(mockFetch.mock.calls.length).toBeLessThanOrEqual(1);
     expect(generate).not.toHaveBeenCalled();
-    expect(reportError).not.toHaveBeenCalled();
+    expect(jest.mocked(reportError).mock.calls.map(([error]) => error)).toEqual(reports);
     mockFetch.mockImplementation(async () => finished());
     expect(await renderer.render(track)).toMatchObject({ renderId: "render-1", live: false });
     expect(generate).toHaveBeenCalledTimes(1);
@@ -494,6 +497,25 @@ describe("readying the guide up next", () => {
     await expect(stopped).rejects.toThrow("cancelled");
     expect(mockFiles.size).toBe(0);
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("replaces a download that went silent within seconds of the guide's turn, and reports it", async () => {
+    jest.useFakeTimers();
+    mockFetch.mockImplementationOnce(async (_uri: string, { signal }: { signal: AbortSignal }) =>
+      trickle([10, 60_000], signal),
+    );
+    const { generate, renderer } = setup();
+    renderer.prepare(track);
+    await jest.advanceTimersByTimeAsync(2_000);
+    const turn = renderer.render(track);
+    await jest.advanceTimersByTimeAsync(2_900);
+    expect(generate).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(200);
+    expect(await turn).toMatchObject({ renderId: "render-1", live: false });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(new Error("Narration download timed out"), "narration.prepare", {
+      data: expect.objectContaining({ stage: "ahead", timeout: "idle" }),
+    });
   });
 
   it.each([
@@ -524,6 +546,7 @@ describe("readying the guide up next", () => {
     answer(generated);
     await settle();
     expect(mockFetch).not.toHaveBeenCalled();
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("asks the server again when iOS emptied the cache during a long pause", async () => {

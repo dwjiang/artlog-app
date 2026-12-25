@@ -11,6 +11,7 @@ import { GUIDE_SECTIONS, validateGuide } from "@/shared/audio/guide";
 
 import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
 import type { ListeningTrack } from "./narration";
+import { reportWhenOnline } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
 
 type Rendered = { uri: string; sentences: GuideSentence[]; renderId: string; live: boolean };
@@ -21,11 +22,18 @@ type Artwork = { artworkId: ListeningTrack["work"]["artworkId"] };
 type Generate = (artwork: Artwork) => Promise<Guide>;
 /** The finished guide, or null; unlike `Generate` it never pays for one. */
 type Finished = (artwork: Artwork) => Promise<Guide | null>;
-// `download` starts once the server has named a finished file, and never rejects.
-type UpNext = { artworkId: string; request: AbortController; download?: Promise<Guide | undefined> };
+// `download` starts once the server has named a finished file, and never rejects; `due` fires at the guide's turn.
+type UpNext = {
+  artworkId: string;
+  request: AbortController;
+  due: AbortController;
+  download?: Promise<Guide | undefined>;
+};
 
 // A finished guide is about 1 MB, which museum cellular can take minutes to deliver; only silence means a stall.
 const DOWNLOAD_IDLE_MS = 30_000;
+// With a listener waiting, a download started ahead that went silent is soon worth replacing with a fresh one.
+const DUE_IDLE_MS = 5_000;
 const DOWNLOAD_LIMIT_MS = 3 * 60_000;
 const SECTIONS: ReadonlySet<unknown> = new Set(GUIDE_SECTIONS);
 
@@ -113,7 +121,22 @@ export class DownloadTimeoutError extends Error {
   }
 }
 
-async function download(uri: string, cancel: AbortSignal): Promise<Uint8Array> {
+export function reportPreparationError(error: unknown, artworkId: string, stage?: NarrationPreparationStage | "ahead") {
+  // A timed-out download reads as a dropped connection to the listener, but online it means a stalled server.
+  if (error instanceof DownloadTimeoutError) {
+    void reportWhenOnline("Narration download timed out", "narration.prepare", {
+      artworkId,
+      stage,
+      timeout: error.timeout,
+      received_kb: error.receivedKb,
+      expected_kb: error.expectedKb,
+    });
+  } else {
+    reportError(error, "narration.prepare", { data: { artworkId, stage } });
+  }
+}
+
+async function download(uri: string, cancel: AbortSignal, due?: AbortSignal): Promise<Uint8Array> {
   const transfer = new AbortController();
   let timedOut: "idle" | "limit" | undefined;
   const expire = (reason: "idle" | "limit") => () => {
@@ -122,11 +145,18 @@ async function download(uri: string, cancel: AbortSignal): Promise<Uint8Array> {
   };
   const stop = () => transfer.abort();
   cancel.addEventListener("abort", stop);
-  let idle = setTimeout(expire("idle"), DOWNLOAD_IDLE_MS);
+  let heard = Date.now();
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const watch = () => {
+    clearTimeout(idle);
+    idle = setTimeout(expire("idle"), heard + (due?.aborted ? DUE_IDLE_MS : DOWNLOAD_IDLE_MS) - Date.now());
+  };
+  watch();
+  due?.addEventListener("abort", watch);
   const limit = setTimeout(expire("limit"), DOWNLOAD_LIMIT_MS);
   const progressed = () => {
-    clearTimeout(idle);
-    idle = setTimeout(expire("idle"), DOWNLOAD_IDLE_MS);
+    heard = Date.now();
+    watch();
   };
   let length = 0;
   let expected: number | null = null;
@@ -166,6 +196,7 @@ async function download(uri: string, cancel: AbortSignal): Promise<Uint8Array> {
     clearTimeout(idle);
     clearTimeout(limit);
     cancel.removeEventListener("abort", stop);
+    due?.removeEventListener("abort", watch);
   }
 }
 
@@ -186,7 +217,11 @@ function storedGuide(renderId: string, facts: FactChip[]): Rendered | undefined 
 }
 
 // Turns the server's answer into a guide the phone can play, downloading a finished one unless it is stored.
-async function receive(guide: Guide, cancel: AbortSignal, onStage?: OnStage): Promise<Guide> {
+async function receive(
+  guide: Guide,
+  cancel: AbortSignal,
+  { onStage, due }: { onStage?: OnStage; due?: AbortSignal } = {},
+): Promise<Guide> {
   const sentences = guideScript(guide.sentences);
   if (!sentences) throw new Error("Narration transcript is invalid.");
   // Speech still being generated plays from its playlist; a later play downloads the finished file.
@@ -195,7 +230,7 @@ async function receive(guide: Guide, cancel: AbortSignal, onStage?: OnStage): Pr
   const local = storedGuide(renderId, facts);
   if (local) return { ...local, facts, researchUpdatedAt };
   onStage?.("downloading");
-  const bytes = await download(guide.uri, cancel);
+  const bytes = await download(guide.uri, cancel, due);
   if (cancel.aborted) throw new Error("Narration cancelled.");
   if (bytes.length === 0) throw new Error("Narration audio is empty.");
   const uri = await saveEntry(renderId, bytes, sentences);
@@ -216,8 +251,7 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       removeFileIfExists(transcript);
     },
     // Downloads the guide up next if the server has it finished, so it starts as the current one ends. Each work is
-    // tried once, because the player asks on every position report; a failure is left for its own play to retry and
-    // report.
+    // tried once, because the player asks on every position report; after a failure its own play fetches it as usual.
     prepare(track?: ListeningTrack) {
       const artworkId = track?.work.artworkId;
       if (next?.artworkId === artworkId) return;
@@ -225,16 +259,20 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       next = undefined;
       if (!track || !artworkId) return;
       const request = new AbortController();
-      const work: UpNext = { artworkId, request };
+      const work: UpNext = { artworkId, request, due: new AbortController() };
       next = work;
       if (track.work.renderId && storedGuide(track.work.renderId, track.work.facts)) return;
+      const failed = (error: unknown) => {
+        if (!request.signal.aborted) reportPreparationError(error, artworkId, "ahead");
+        return undefined;
+      };
       void finished({ artworkId })
         .then((guide) => {
           if (!guide || request.signal.aborted) return;
           cacheDirectory().create({ intermediates: true, idempotent: true });
-          work.download = receive(guide, request.signal).catch(() => undefined);
+          work.download = receive(guide, request.signal, { due: work.due.signal }).catch(failed);
         })
-        .catch(() => {});
+        .catch(failed);
     },
     async render(track: ListeningTrack, onStage?: OnStage): Promise<Rendered & Partial<Research>> {
       const prepared = next?.artworkId === track.work.artworkId && next.download ? next : undefined;
@@ -248,6 +286,7 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       if (known) return known;
       if (prepared) {
         onStage?.("downloading");
+        prepared.due.abort();
         const guide = await prepared.download;
         if (request.signal.aborted) throw new Error("Narration cancelled.");
         // iOS can empty the cache during a long pause.
@@ -260,7 +299,7 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       // A first play researches the work, so the guide's facts come from the render rather than the track.
       const guide = await generate({ artworkId: track.work.artworkId });
       if (request.signal.aborted) throw new Error("Narration cancelled.");
-      return receive(guide, request.signal, onStage);
+      return receive(guide, request.signal, { onStage });
     },
   };
 }

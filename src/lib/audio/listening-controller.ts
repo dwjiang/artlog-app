@@ -1,28 +1,12 @@
-import { getNetworkStateAsync } from "expo-network";
-
 import { OfflineError, convexErrorCode, isBackendError, isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 
 import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
 import { reachedEnd, researchKey, trackKey, type ListeningTrack } from "./narration";
-import { playbackDiagnostics } from "./narration-diagnostics";
+import { playbackDiagnostics, reportWhenOnline } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
-import { DownloadTimeoutError } from "./narration-renderer";
-
-type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
-
-// Streams and downloads also fail when the connection drops, which is not worth an event.
-async function reportWhenOnline(message: string, operation: string, data: DiagnosticData) {
-  try {
-    const network = await getNetworkStateAsync();
-    if (network.isConnected && network.isInternetReachable !== false) {
-      reportError(new Error(message), operation, { data });
-    }
-  } catch {
-    // Diagnostics must not prevent playback recovery when connectivity cannot be checked.
-  }
-}
+import { DownloadTimeoutError, reportPreparationError } from "./narration-renderer";
 
 function preparationError(error: unknown) {
   if (error instanceof OfflineError) return "Couldn’t prepare narration while offline.";
@@ -414,18 +398,9 @@ export class ListeningController {
     } catch (error) {
       if (generation !== this.generation) return;
       const stage = this.state.preparationStage;
-      // A timed-out download reads as a dropped connection to the listener, but online it means a stalled server.
-      if (error instanceof DownloadTimeoutError) {
-        void reportWhenOnline("Narration download timed out", "narration.prepare", {
-          artworkId: track.work.artworkId,
-          stage,
-          timeout: error.timeout,
-          received_kb: error.receivedKb,
-          expected_kb: error.expectedKb,
-        });
-      } else if (!isBackendError(error) && !isNetworkError(error)) {
-        // The backend reports its own failures; this covers the download, the transcript check and the player.
-        reportError(error, "narration.prepare", { data: { artworkId: track.work.artworkId, stage } });
+      // The backend reports its own failures; this covers the download, the transcript check and the player.
+      if (error instanceof DownloadTimeoutError || (!isBackendError(error) && !isNetworkError(error))) {
+        reportPreparationError(error, track.work.artworkId, stage);
       }
       this.fail(preparationError(error));
     }
