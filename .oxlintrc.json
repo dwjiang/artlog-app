@@ -102,6 +102,10 @@
                 "group": ["**/_generated/server"],
                 "importNames": ["mutation", "internalMutation"],
                 "message": "Import mutations from convex/functions so file counts, retention, and visibility remain transactional."
+              },
+              {
+                "group": ["@aws-sdk/*"],
+                "message": "Sign storage URLs with convex/lib/r2, which loads faster. The SDK is installed only so convex:compat can load older builds' backends."
               }
             ]
           }
@@ -133,7 +137,21 @@
     {
       // shared/ is also bundled by Convex, which does not resolve the @/ path aliases.
       "files": ["src/**"],
-      "rules": { "artlog/prefer-alias-imports": "error" }
+      "rules": {
+        "artlog/prefer-alias-imports": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "drizzle-orm/expo-sqlite",
+                "importNames": ["useLiveQuery"],
+                "message": "Use useLiveQuery from @/db/use-live-query; Drizzle's rereads in every component for every changed row."
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       // Expo Router routes, Vercel Functions and Convex/tool entry points must default-export.

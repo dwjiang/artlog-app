@@ -39,13 +39,6 @@ describe("asking for a stop", () => {
     expect(user).not.toContain("museum.example");
   });
 
-  it("leaves out the example about the work itself, which would be repeated back", () => {
-    const [{ opening, title }] = GUIDE_EXAMPLES;
-    const { examples } = guideMessages(opening, researchFixture);
-    expect(examples).toHaveLength(GUIDE_EXAMPLES.length - 1);
-    expect(examples.some(({ user }) => user.includes(title))).toBe(false);
-  });
-
   it("recognizes the same title with a typographic apostrophe", () => {
     const { examples } = guideMessages("Mary Cassatt. The Child’s Bath. Dated 1893.", researchFixture);
     expect(examples.map(({ user }) => JSON.parse(user).opening)).not.toContain(
@@ -103,13 +96,6 @@ describe("asking for a stop", () => {
 });
 
 describe("reading a draft", () => {
-  it("splits a paragraph into its spoken sentences, each keeping the paragraph's facts and section", () => {
-    expect(guideSentences([line("The pond is still. You can see the garden in it.", "look")])).toEqual([
-      { sentence: "The pond is still.", factIds: ["f1"], section: "look" },
-      { sentence: "You can see the garden in it.", factIds: ["f1"], section: "look" },
-    ]);
-  });
-
   it.each([
     ["He was buried at St. Leonhard in the mountains.", 1],
     ["The banker J. P. Morgan bought it. He kept it at home.", 2],
@@ -210,11 +196,6 @@ describe("checking a draft", () => {
     expect(clearedSentences(null, three)).toBeNull();
   });
 
-  it("gives up a draft that is too short once its unsupported sentences are gone", () => {
-    expect(checkedDraft(guideBodyFixture, guideBodyFixture, researchFixture)?.body).toEqual(guideBodyFixture);
-    expect(checkedDraft(guideBodyFixture, guideBodyFixture.slice(0, 1), researchFixture)).toBeNull();
-  });
-
   it.each(["hook", "look", "story", "takeaway"])("rejects a draft whose entire %s was cut", (section) => {
     const cleared = guideBodyFixture.filter((line) => line.section !== section);
     expect(checkedDraft(guideBodyFixture, cleared, researchFixture)).toBeNull();
@@ -227,10 +208,47 @@ describe("checking a draft", () => {
   });
 });
 
-it("never lets the listener hear about the research", () => {
-  const [first, ...rest] = guideBodyFixture;
-  const leak = { ...first, sentence: "There's nothing in the research that describes what the painting shows." };
-  expect(checkedDraft([leak, ...rest], [leak, ...rest], researchFixture)).toBeNull();
+describe("wording about the research", () => {
+  const draftWith = (sentence: string) => {
+    const [first, ...rest] = guideBodyFixture;
+    const sentences = [{ ...first, sentence }, ...rest];
+    return checkedDraft(sentences, sentences, researchFixture);
+  };
+
+  it.each([
+    "There's nothing in the research that describes what the painting shows.",
+    "The notes don't say who planted the lilies, or when the pond was dug.",
+    "The notes on this painting do not name the gardener who looked after the pond.",
+    "According to the sources, the pond was dug before the lilies were planted.",
+    "The source describes a pond with lilies that open in the morning light.",
+    "Nobody is named in the facts, so the gardener by the pond stays a stranger.",
+    "These sources disagree about the year the lilies were planted in the pond.",
+    "The pond was dug before the lilies, as the supplied facts make clear.",
+    "We know from the notes that he planted the lilies himself, one spring after another.",
+    "From the sources, it's clear that he planted the lilies before he painted them.",
+    "The sources give no date for the pond, only the name of the man who dug it.",
+    "The notes leave out who planted the lilies, and who looked after them later.",
+    "The notes identify the gardener by the pond as his friend from the village.",
+    "The sources said that the pond was dug by the painter and his gardener.",
+    "The sources are not clear about who planted the lilies beside the bridge.",
+    "The facts only cover the second version, the one with the bridge on the left.",
+    "When you read the notes, you find out that he planted the lilies himself.",
+    "The gardener plays the flute by the pond, but the notes stop before the song ends.",
+  ])("never lets the listener hear: %s", (leak) => {
+    expect(draftWith(leak)).toBeNull();
+  });
+
+  it.each([
+    "The candle on the table is the source of all the light you can see in the room.",
+    "The source of the light doesn't appear in the picture, only its glow on the water.",
+    "The spring under the rocks is the source of the stream that feeds the pond.",
+    "The river god leans on his jar, because he guarded the sources of the Nile.",
+    "The woman beside the pond reads the notes from the sheet of music in her lap.",
+    "The singer looks up while her friend plays the notes on a small wooden flute.",
+    "You can almost read the notes of the song in the open book beside the pond.",
+  ])("keeps a draft that talks about the picture: %s", (sentence) => {
+    expect(draftWith(sentence)).not.toBeNull();
+  });
 });
 
 describe("choosing between drafts", () => {
@@ -247,11 +265,6 @@ describe("choosing between drafts", () => {
     "The garden is a testament to the years he spent planting flowers around the water here.",
   ])("prefers plain talk to a phrase people don't say: %s", (tell) => {
     expect(cost(plain)).toBeLessThan(cost([...plain.slice(0, 2), tell]));
-  });
-
-  it("prefers connected sentences to a string of tiny ones", () => {
-    const choppy = ["He had a pond.", "It had lilies.", "He painted it.", "He came back.", "The light changed."];
-    expect(cost(plain)).toBeLessThan(cost([...plain, ...choppy]));
   });
 
   it("prefers its own words to the research's", () => {

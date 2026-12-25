@@ -108,6 +108,25 @@ it("updates acknowledged state only after the server replies", async () => {
   repository.dispose();
 });
 
+it("keeps the wall it shows when a read brings back the same one, and takes one that changed, if only its revision", async () => {
+  const { repository, transport } = fixture();
+  await repository.refresh();
+  transport.getMine.mockResolvedValueOnce(structuredClone(wall));
+  await repository.refresh();
+  expect(repository.getSnapshot().acknowledged).toBe(wall);
+  const reframed = { ...wall, items: [{ ...wall.items[0], layout: { ...wall.items[0].layout, frame: "gilt" } }] };
+  transport.getMine.mockResolvedValueOnce(reframed);
+  await repository.refresh();
+  expect(repository.getSnapshot().acknowledged).toBe(reframed);
+  // The server refuses a save that names an older revision.
+  transport.getMine.mockResolvedValueOnce({ ...reframed, revision: 5 });
+  await repository.refresh();
+  repository.setLayoutDraft(draft);
+  await repository.publishLayout();
+  expect(transport.setLayout).toHaveBeenCalledWith(expect.objectContaining({ revision: 5 }), expect.anything());
+  repository.dispose();
+});
+
 it("preserves newer edits while an earlier draft is being acknowledged", async () => {
   const { repository, transport } = fixture();
   await repository.refresh();
@@ -137,7 +156,58 @@ it("leaves drafts in memory offline and never replays publication after reconnec
   repository.dispose();
 });
 
-it("clears owner responses and drafts, aborts requests and rejects acknowledgements from the previous account", async () => {
+it("finishes a save whose screen closed, while other screens wait for it and take the saved wall", async () => {
+  const closing = fixture();
+  await closing.repository.refresh();
+  closing.repository.setLayoutDraft(draft);
+  const pending = deferred<OwnerWall>();
+  closing.transport.setLayout.mockReturnValueOnce(pending.promise);
+  const publishing = closing.repository.publishLayout();
+  await Promise.resolve();
+  await Promise.resolve();
+  const { signal } = closing.transport.setLayout.mock.calls[0][1];
+  closing.repository.dispose();
+  expect(signal.aborted).toBe(false);
+
+  const other = fixture();
+  await other.repository.refresh();
+  expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: wall, pending: false, savingElsewhere: true });
+  const older = deferred<OwnerWall>();
+  other.transport.getMine.mockReturnValueOnce(older.promise);
+  const reading = other.repository.refresh();
+  const saved = { ...wall, revision: 2, color: draft.color };
+  pending.resolve(saved);
+  await publishing;
+  older.resolve(wall);
+  await reading;
+  expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: saved, savingElsewhere: false });
+  other.repository.dispose();
+});
+
+it("keeps the draft of a save that failed after its screen closed, so it can be retried", async () => {
+  const closing = fixture();
+  const other = fixture();
+  await closing.repository.refresh();
+  closing.repository.setLayoutDraft(draft);
+  closing.transport.setLayout.mockRejectedValueOnce(new Error("Network request failed"));
+  const publishing = closing.repository.publishLayout();
+  closing.repository.dispose();
+  await expect(publishing).rejects.toThrow("Network request failed");
+  expect(other.repository.getSnapshot().savingElsewhere).toBe(false);
+
+  await closing.repository.publishLayout();
+  expect(closing.transport.setLayout).toHaveBeenLastCalledWith(
+    { ...draft, scope: wall.scope, revision: 1 },
+    expect.anything(),
+  );
+  expect(other.repository.getSnapshot()).toMatchObject({ acknowledged: { revision: 2 }, savingElsewhere: false });
+  other.repository.dispose();
+});
+
+it.each([
+  ["open", false],
+  ["closed", true],
+])("clears the wall and cancels a save when the account changes with its screen %s", async (_, closed) => {
   const f = fixture();
   await f.repository.refresh();
   f.repository.setLayoutDraft(draft);
@@ -147,6 +217,7 @@ it("clears owner responses and drafts, aborts requests and rejects acknowledgeme
   await Promise.resolve();
   await Promise.resolve();
   const context = f.transport.setLayout.mock.calls[0][1];
+  if (closed) f.repository.dispose();
   f.switch();
   expect(context.signal.aborted).toBe(true);
   pending.resolve(wall);
@@ -211,39 +282,6 @@ it("ignores older reads and rejects reads from a switched account", async () => 
   pending.resolve(wall);
   await expect(reading).rejects.toThrow("cancelled");
   f.repository.dispose();
-});
-
-it.each(["dispose", "switch"] as const)(
-  "recognizes a native read rejection after %s as a cancelled request",
-  async (end) => {
-    const f = fixture();
-    f.transport.getMine.mockImplementationOnce(
-      ({ signal }) =>
-        new Promise((_, reject) => {
-          signal.addEventListener("abort", () => reject(new Error("fetch failed: Fetch request has been canceled")));
-        }),
-    );
-    const reading = f.repository.refresh();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(f.transport.getMine).toHaveBeenCalledTimes(1);
-    if (end === "dispose") f.repository.dispose();
-    else f.switch();
-    await expect(reading).rejects.toThrow("Wall request cancelled");
-    expect(f.repository.getSnapshot().acknowledged).toBeNull();
-    f.repository.dispose();
-  },
-);
-
-it("preserves an unexplained native cancellation while the read is still current", async () => {
-  const { repository, transport } = fixture();
-  const failure = new Error("fetch failed: Fetch request has been canceled");
-  transport.getMine.mockRejectedValueOnce(failure);
-  await expect(repository.refresh()).rejects.toBe(failure);
-  expect(transport.getMine.mock.calls[0][0].signal.aborted).toBe(false);
-  await repository.refresh();
-  expect(repository.getSnapshot().acknowledged).toEqual(wall);
-  repository.dispose();
 });
 
 it("does not send a request if the account changes during connectivity checking", async () => {

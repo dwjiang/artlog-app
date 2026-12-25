@@ -12,11 +12,11 @@ jest.mock("@/db/client", () => ({
 }));
 const mockFiles = new Set<string>();
 jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
+  Paths: { document: { uri: "file:///documents" } },
   File: class {
     uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
     }
     get exists() {
       return mockFiles.has(this.uri);

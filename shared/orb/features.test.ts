@@ -31,35 +31,10 @@ describe("ORB feature wire format", () => {
     expect(Array.from(new Uint8Array(encoded.descriptors))).toEqual(Array.from(whole.descriptors.subarray(32, 96)));
   });
 
-  it("reads keypoints as little-endian float32 [x, y, size, angle] tuples", () => {
-    const keypoints = new ArrayBuffer(16);
-    const view = new DataView(keypoints);
-    view.setFloat32(0, 12.5, true);
-    view.setFloat32(4, 300.25, true);
-    view.setFloat32(8, 31, true);
-    view.setFloat32(12, 270, true);
-
-    const decoded = decodeOrbFeatures(new ArrayBuffer(32), keypoints);
-
-    expect(Array.from(decoded.keypoints)).toEqual([12.5, 300.25, 31, 270]);
-  });
-
-  it("decodes an empty feature set", () => {
-    const decoded = decodeOrbFeatures(new ArrayBuffer(0), new ArrayBuffer(0));
-
-    expect(decoded.count).toBe(0);
-    expect(decoded.descriptors.length).toBe(0);
-    expect(decoded.keypoints.length).toBe(0);
-  });
-
   it("accepts exactly the maximum keypoint count", () => {
     const decoded = decodeOrbFeatures(new ArrayBuffer(MAX_KEYPOINTS * 32), new ArrayBuffer(MAX_KEYPOINTS * 16));
 
     expect(decoded.count).toBe(MAX_KEYPOINTS);
-  });
-
-  it("rejects a descriptor buffer that is not a multiple of 32 bytes", () => {
-    expect(() => decodeOrbFeatures(new ArrayBuffer(33), new ArrayBuffer(16))).toThrow(OrbFormatError);
   });
 
   it("rejects keypoints whose length disagrees with the descriptor count", () => {

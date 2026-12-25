@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect, useMemo } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -10,6 +9,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
@@ -118,6 +118,7 @@ export function SharePhotoPicker({
                   <LoadingImage
                     uri={captureFileUri(photo.path)}
                     label={`${KIND_LABELS[photo.kind]} photo`}
+                    thumbnail
                     style={{ width: size, height: size }}
                     contentFit="contain"
                   />

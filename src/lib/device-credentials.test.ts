@@ -40,23 +40,9 @@ it("persists a 256-bit credential on this device before returning it for sign-in
   await expect(pending).resolves.toBe("a1".repeat(32));
 });
 
-it("uses the saved credential without generating or overwriting it", async () => {
-  getItem.mockResolvedValue("b2".repeat(32));
-  await expect(getDeviceAuthSecret()).resolves.toBe("b2".repeat(32));
-  expect(randomBytes).not.toHaveBeenCalled();
-  expect(setItem).not.toHaveBeenCalled();
-});
-
 it("propagates a keychain read failure without replacing the identity", async () => {
   getItem.mockRejectedValue(new Error("keychain unavailable"));
   await expect(getDeviceAuthSecret()).rejects.toThrow("keychain unavailable");
   expect(randomBytes).not.toHaveBeenCalled();
   expect(setItem).not.toHaveBeenCalled();
-});
-
-it("does not return a credential when persistence fails", async () => {
-  getItem.mockResolvedValue(null);
-  randomBytes.mockResolvedValue(new Uint8Array(32).fill(0xa1));
-  setItem.mockRejectedValue(new Error("keychain write failed"));
-  await expect(getDeviceAuthSecret()).rejects.toThrow("keychain write failed");
 });

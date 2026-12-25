@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 
@@ -8,6 +7,7 @@ import { recoverArtworkVisits, selectArtworkEncounters } from "@/db/repos/artwor
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { setSetting } from "@/db/repos/settings";
 import { settings, type ArtworkEncounter, type SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import type { SavedCaptureContext } from "@/lib/capture/completion";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";
@@ -22,10 +22,13 @@ import type { Id } from "../../../convex/_generated/dataModel";
 
 type Save = Pick<SavedWork, "localId" | "savedAt" | "venueId" | "venueName">;
 
+/** Longer than a calendar day gets in any time zone, so a save further than this from now was not made today. */
+const MAX_DAY_MS = 48 * 60 * 60 * 1000;
+
 /** Today's saves, in the phone's time zone, that are in no visit and were not marked "Not a visit"; newest first. */
 export function visitlessToday<T extends Save>(
-  works: T[],
-  encounters: Pick<ArtworkEncounter, "savedLocalId">[],
+  works: readonly T[],
+  encounters: readonly Pick<ArtworkEncounter, "savedLocalId">[],
   dismissed: string[],
   now = Date.now(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -34,7 +37,10 @@ export function visitlessToday<T extends Save>(
   const inVisit = new Set(encounters.map((encounter) => encounter.savedLocalId));
   return works.filter(
     (work) =>
-      !inVisit.has(work.localId) && !dismissed.includes(work.localId) && calendarDate(work.savedAt, timeZone) === today,
+      Math.abs(now - work.savedAt) < MAX_DAY_MS
+      && !inVisit.has(work.localId)
+      && !dismissed.includes(work.localId)
+      && calendarDate(work.savedAt, timeZone) === today,
   );
 }
 

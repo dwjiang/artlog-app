@@ -36,7 +36,7 @@ import {
   type LabelFlow,
 } from "./lib/validators";
 import { searchVectorIndex } from "./lib/vectorSearch";
-import { readVector } from "./lib/vectorStore";
+import { archiveSimilarities, readVector } from "./lib/vectorStore";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { getEmbedding, insertEmbedding, requireEmbedding } from "./scanEmbeddings";
 import schema from "./schema";
@@ -176,7 +176,8 @@ async function deleteUnreferencedCrop(
   cropStorageId: Id<"files">,
   deviceId: Id<"devices">,
 ): Promise<void> {
-  const crop = await fileStorage.getMetadata(ctx, cropStorageId);
+  // A retry's crop is still pending: its bytes are only checked once a submission is authorized.
+  const crop = await findFile(ctx, cropStorageId);
   if (!crop || crop.uploadOwner !== deviceId || crop.contentType !== CROP_CONTENT_TYPE || crop.size > MAX_CROP_BYTES) {
     return;
   }
@@ -486,8 +487,8 @@ export const contribute = action({
               generation: scan.generation,
               cursor,
             });
-            for (const reference of page.archives) {
-              if (cosine(vector, await readVector(ctx, reference)) >= DUPLICATE_COSINE) {
+            for await (const similarity of archiveSimilarities(ctx, page.archives, vector)) {
+              if (similarity >= DUPLICATE_COSINE) {
                 duplicate = true;
                 break;
               }
@@ -509,8 +510,8 @@ export const contribute = action({
               }
               groupRevision = page.revision;
               for (const entry of page.entries) {
-                for (const reference of entry.replays) {
-                  if (cosine(vector, await readVector(ctx, reference)) >= REPLAY_COSINE) {
+                for await (const similarity of archiveSimilarities(ctx, entry.replays, vector)) {
+                  if (similarity >= REPLAY_COSINE) {
                     duplicate = true;
                     break;
                   }

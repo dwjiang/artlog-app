@@ -7,20 +7,24 @@ import { fetch } from "expo/fetch";
 
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { convex } from "@/lib/convex-client";
+import { readText } from "@/lib/files/read-text";
 import { isOffline } from "@/lib/network-state";
 import model from "@/shared/model/model-version.json";
-import type { MuseumEntry, MuseumSummary } from "@/shared/offline/types";
+import type { MuseumEntry, MuseumSummary, RankedEntry } from "@/shared/offline/types";
 
 import { api } from "../../../convex/_generated/api";
 import { MuseumDownloadsController, type DownloadDependencies } from "./controller";
-import { withoutPending, type LocalPackage, type MuseumDownload } from "./model";
+import { MUSEUM_PACKAGES_FOLDER, withoutPending, type LocalPackage, type MuseumDownload } from "./model";
 
 const SETTING = "museumDownloads";
-export const packageDirectory = (folder: string) => new Directory(Paths.document, "museum-downloads", folder);
+export const packageDirectory = (folder: string) => new Directory(Paths.document, MUSEUM_PACKAGES_FOLDER, folder);
 const partFile = (pack: LocalPackage, index: number) => new File(packageDirectory(pack.folder), `${index}.json`);
-export async function readEntries(pack: LocalPackage, index: number): Promise<MuseumEntry[]> {
-  return jsonToConvex(JSON.parse(await partFile(pack, index).text())) as unknown as MuseumEntry[];
+/** Decodes only the vectors. ORB features fill most of a package, and only the entries that rank highest need theirs. */
+export async function readEntries(pack: LocalPackage, index: number): Promise<RankedEntry[]> {
+  const entries: RankedEntry[] = JSON.parse(await readText(partFile(pack, index)));
+  return entries.map((entry) => ({ ...entry, vectors: jsonToConvex(entry.vectors) as number[][] }));
 }
+export const decodeEntry = (entry: RankedEntry): MuseumEntry => jsonToConvex(entry) as unknown as MuseumEntry;
 export function previewUri(pack: LocalPackage | undefined, index: number): string | undefined {
   if (!pack) return;
   const file = new File(packageDirectory(pack.folder), `preview-${index}`);

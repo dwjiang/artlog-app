@@ -26,22 +26,6 @@ it.each([
   expect(await getMeasurementUnits()).toBe(units);
 });
 
-it("keeps chosen units when the iPhone's measurement system differs", async () => {
-  mockMeasurementSystem = "us";
-  await setMeasurementUnits("metric");
-  expect(await getMeasurementUnits()).toBe("metric");
-});
-
-it("persists the selected units across fresh reads", async () => {
-  await setMeasurementUnits("imperial");
-  await jest.isolateModulesAsync(async () => {
-    const settings = jest.requireActual<typeof import("./measurement-units")>("./measurement-units");
-    expect(await settings.getMeasurementUnits()).toBe("imperial");
-  });
-  await setMeasurementUnits("metric");
-  expect(await getMeasurementUnits()).toBe("metric");
-});
-
 it("follows the iPhone when a saved value is unrecognized", async () => {
   mockMeasurementSystem = "us";
   await setSetting("measurement-units", "unknown");

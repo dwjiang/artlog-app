@@ -1,8 +1,9 @@
 import type { Visit } from "@/db/schema";
+import { compareText } from "@/shared/compare-text";
 import countryNames from "@/shared/journal/country-names.json";
 import { calendarDate, isCalendarDate } from "@/shared/journal/limits";
 
-import { compareText, matchesSearch, searchTerm } from "./query";
+import { matchesSearch, searchTerm } from "./query";
 
 export type JournalVisit = Visit & {
   city?: string | null;
@@ -109,7 +110,7 @@ export type JournalSummary = {
   venueIds: string[];
 };
 
-export function placeIdentity(visit: JournalVisit): {
+function placeIdentity(visit: JournalVisit): {
   key: string;
   name: string;
 } {

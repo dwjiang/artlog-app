@@ -1,5 +1,4 @@
 import { useConvex } from "convex/react";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -11,6 +10,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { markFailed, selectCaptureForScan } from "@/db/repos/pending-scans";
+import { useLiveQuery } from "@/db/use-live-query";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
@@ -38,7 +38,7 @@ import {
 } from "@/lib/result/state";
 import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
-import { useIdentifyStalled, useScan } from "@/lib/result/use-scan";
+import { useAnsweredScan, useIdentifyStalled } from "@/lib/result/use-scan";
 
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -84,13 +84,14 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const router = useRouter();
   const isActive = useScreenActive();
   const client = useConvex();
-  const scan = useScan(scanId);
-  const identifyStalled = useIdentifyStalled(scan);
   const {
     data: captures,
     updatedAt: captureUpdatedAt,
     error: captureError,
   } = useLiveQuery(selectCaptureForScan(scanId, owner), [scanId, owner]);
+  // The capture brings the photo, the visit and what a save keeps.
+  const scan = useAnsweredScan(scanId, !!captureUpdatedAt || !!captureError);
+  const identifyStalled = useIdentifyStalled(scan);
   useEffect(() => {
     if (captureError) reportError(captureError, "result.load_capture");
   }, [captureError]);
@@ -102,6 +103,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
   const [selection, setSelection] = useState<ResultSelection>({});
   const [retryError, setRetryError] = useState<string>();
   const [retrying, setRetrying] = useState(false);
+  const [retriedLocalId, setRetriedLocalId] = useState<string>();
   const [sheet, setSheet] = useState<Sheet>({ open: false });
   const { saving, savedId, error: saveError, save } = useSaveResult();
   // Consume feedback before awaiting the network so revisiting a match cannot submit another resolution.
@@ -134,6 +136,12 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
       router.replace({ pathname: "/label/[scanId]", params: { scanId } });
     }
   }, [isActive, labelCapture, router, scan, scanId]);
+  // A retry settles only after the queue has run, and the person may be on another screen by then.
+  useEffect(() => {
+    if (isActive && retriedLocalId) {
+      router.replace({ pathname: "/result/[scanId]", params: { scanId: `local-${retriedLocalId}` } });
+    }
+  }, [isActive, retriedLocalId, router]);
 
   function enterDetails() {
     router.push({ pathname: "/enter-details/[scanId]", params: { scanId } });
@@ -147,7 +155,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
       try {
         await markFailed(capture.localId, view.error ?? "Identification failed", scanId, owner);
         await retryPendingScan(capture.localId);
-        router.replace({ pathname: "/result/[scanId]", params: { scanId: `local-${capture.localId}` } });
+        setRetriedLocalId(capture.localId);
       } catch (error) {
         reportError(error, "queue.retry");
         setRetryError("Couldn’t retry. Your photo is still here.");
@@ -367,10 +375,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
             <GalleryButton
               label="Scan another artwork"
               fullWidth
-              onPress={() => {
-                router.dismissAll();
-                router.navigate("/(tabs)/(scan)/scan");
-              }}
+              onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
             />
           )}
         </SafeAreaScrollView>

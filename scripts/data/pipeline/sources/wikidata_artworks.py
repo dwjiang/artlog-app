@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from ..normalize import UNTITLED, clean
-from ..wikidata import sparql
+from ..wikidata import is_unknown_value, sparql
 from .fetch import write_json
 
 log = logging.getLogger(__name__)
@@ -275,6 +275,7 @@ def fetch_artworks(
                     name,
                 )
                 return
+            from ..normalize import year
             from ..wikidata import _values
 
             try:
@@ -296,13 +297,9 @@ def fetch_artworks(
             by_item = defaultdict(list)
             for row in deaths:
                 if "death" in row:
-                    year = (
-                        int(row["death"]["value"].split("-", 1)[0])
-                        if not row["death"]["value"].startswith("-")
-                        else None
-                    )
-                    if year is not None:
-                        by_item[row["item"]["value"].rsplit("/", 1)[-1]].append(year)
+                    death = year(row["death"]["value"])
+                    if death is not None and death >= 0:
+                        by_item[row["item"]["value"].rsplit("/", 1)[-1]].append(death)
             for qid in pending:
                 years = by_item[qid]
                 decades[str(max(years) // 10 * 10) if years else "unknown"].append(qid)
@@ -336,11 +333,7 @@ def iter_records(bindings, *, owners, current_year=None):
     titles = defaultdict(set)
     artist_labels = defaultdict(lambda: defaultdict(set))
     for binding in bindings:
-        unknown_fields = {
-            key
-            for key, entry in binding.items()
-            if entry.get("type") == "bnode" or "/.well-known/genid/" in entry["value"]
-        }
+        unknown_fields = {key for key, entry in binding.items() if is_unknown_value(entry)}
         if qid(binding.get("artist", {}).get("value")) == ANONYMOUS_CREATOR_ID:
             unknown_fields.add("artist")
         if "artist" in unknown_fields:

@@ -97,5 +97,7 @@ export function formatDistance(distanceM: number, units: MeasurementUnits = "met
   return `${longDistance(distanceM / 1000)} km`;
 }
 
+// `toLocaleString` builds a formatter on every call, and Explore formats a distance for each museum in a country.
+const wholeNumber = new Intl.NumberFormat("en-US");
 // A tenth of a mile or kilometer matters on foot, not across a country.
-const longDistance = (value: number) => (value < 99.95 ? value.toFixed(1) : Math.round(value).toLocaleString("en-US"));
+const longDistance = (value: number) => (value < 99.95 ? value.toFixed(1) : wholeNumber.format(Math.round(value)));

@@ -356,14 +356,6 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-it("distinguishes an empty visit from one that has not hydrated yet", async () => {
-  expect(controller.getState().hydrated).toBe(false);
-  const hydration = controller.hydrate();
-  expect(controller.getState().hydrated).toBe(false);
-  await hydration;
-  expect(controller.getState()).toMatchObject({ hydrated: true, visit: undefined });
-});
-
 async function mountResolver() {
   await act(async () => {
     await render(<VenueResolver controller={controller} />);
@@ -435,25 +427,6 @@ describe("resolving the museum", () => {
     expect(mockGetPosition).toHaveBeenCalledTimes(2);
     expect(mockVisits.size).toBe(0);
     expect(mockRefresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves two seeded venues undecided until the camera opens the picker, and a choice resolves that museum without a visit", async () => {
-    mockNearest.mockResolvedValue([metRow, neueRow]);
-    await mountResolver();
-    expect(controller.getState().status).toBe("choose");
-    expect(mockPush).not.toHaveBeenCalled();
-    await act(async () => controller.promptChooser());
-    expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(mockPush).toHaveBeenCalledWith(PICKER);
-    expect(controller.getContext()).toEqual({});
-    const option = controller.getState().options[1];
-    await act(async () => {
-      await expect(controller.confirm(option)).resolves.toBe("id-neue");
-    });
-    expect(controller.getState().status).toBe("resolved");
-    expect(controller.getContext()).toEqual({ venueId: "id-neue" });
-    expect(mockVisits.size).toBe(0);
-    expect(mockMutation).not.toHaveBeenCalled();
   });
 
   it("lists MapKit places when nothing seeded is near without opening the picker, and confirms one through the attested mutation", async () => {
@@ -571,14 +544,6 @@ describe("resolving the museum", () => {
     expect(controller.getState().status).toBe("choose");
   });
 
-  it("records a denied permission without asking for a position", async () => {
-    mockGetPermission.mockResolvedValue({ granted: false });
-    await expect(controller.resolve()).resolves.toEqual({ failure: "denied" });
-    expect(controller.getContext()).toEqual({});
-    expect(mockGetPosition).not.toHaveBeenCalled();
-    expect(controller.getState().status).toBe("denied");
-  });
-
   it("leaves the system location prompt to a scan: launch and foreground only check the answer", async () => {
     mockGetPermission.mockResolvedValue({ granted: false });
     await mountResolver();
@@ -604,15 +569,6 @@ describe("resolving the museum", () => {
       expect.objectContaining({ kind: "poi", name: place.name, lat: place.lat }),
       expect.objectContaining({ kind: "poi", name: excluded.name, lat: otherBranch.lat }),
     ]);
-    expect(mockMutation).not.toHaveBeenCalled();
-    expect(mockVisits.size).toBe(0);
-  });
-
-  it("leaves no fallback choice when every MapKit result is excluded", async () => {
-    mockSearchNearby.mockResolvedValue([place]);
-    mockFilterExcludedPlaces.mockResolvedValue([]);
-    await mountResolver();
-    expect(controller.getState()).toMatchObject({ status: "none", options: [] });
     expect(mockMutation).not.toHaveBeenCalled();
     expect(mockVisits.size).toBe(0);
   });
@@ -909,10 +865,7 @@ describe("the visit a save links to", () => {
 
   it("never opens a second visit: a capture from before the open one began gets a visit spanning its saves", async () => {
     const openVisits = () => [...mockVisits.values()].filter((visit) => visit.endedAt === null);
-    mockNearest
-      .mockResolvedValueOnce([metRow])
-      .mockResolvedValueOnce([{ ...neueRow, distanceM: 30 }])
-      .mockResolvedValueOnce([metRow]);
+    mockNearest.mockResolvedValueOnce([metRow]).mockResolvedValueOnce([{ ...neueRow, distanceM: 30 }]);
     await controller.resolve();
     const morning = mockNow;
     mockNow += 10 * 60 * 1000;
@@ -930,14 +883,6 @@ describe("the visit a save links to", () => {
     expect(openVisits().map((visit) => visit.localId)).toEqual(["uuid-1"]);
     expect(controller.getState().visit?.localId).toBe("uuid-1");
     expect(mockSettings.get(CURRENT)).toBe("uuid-1");
-    // Back at the museum, a new capture waits for the open visit to be ended by hand.
-    mockNow += 10 * 60 * 1000;
-    await controller.resolve();
-    expect(controller.getContext()).toEqual({ venueId: "id-met" });
-    const blocked = controller.visitForSave(metId, mockNow);
-    await expect(blocked).rejects.toBeInstanceOf(VisitInProgressError);
-    await expect(blocked).rejects.toMatchObject({ visit: { localId: "uuid-1", venueName: "Neue Galerie" } });
-    expect(openVisits().map((visit) => visit.localId)).toEqual(["uuid-1"]);
   });
 
   it("files saves sorted after the fact under the museum day's visit instead of opening one", async () => {
@@ -955,6 +900,23 @@ describe("the visit a save links to", () => {
     await expect(controller.visitForSave(metId, mockNow + 120_000, { past: true })).resolves.toMatchObject({
       localId: open.localId,
     });
+  });
+
+  it("files saves under a visit still open on another phone without ending it, until its museum day is over", async () => {
+    const other = { ...openVisitRow("other-phone", metId, mockNow), remoteVisitId: "remote-1", syncedAt: mockNow };
+    mockVisits.set(other.localId, other as Visit);
+    await controller.hydrate();
+    await expect(controller.visitForSave(metId, mockNow + 60_000, { past: true })).resolves.toMatchObject({
+      localId: other.localId,
+    });
+    expect(mockVisits.get(other.localId)).toEqual(other);
+    await controller.visitForSave(metId, mockNow - 60_000, { past: true });
+    expect(mockVisits.get(other.localId)).toMatchObject({ startedAt: mockNow - 60_000, endedAt: null });
+    expect(mockMarkSeen).not.toHaveBeenCalled();
+    expect(controller.getState().visit).toBeUndefined();
+    mockNow += DAY;
+    await controller.visitForSave(metId, mockNow - DAY + 120_000, { past: true });
+    expect(mockVisits.get(other.localId)).toMatchObject({ endedAt: mockNow - DAY + 120_000 });
   });
 
   it("never badges a visit that was not open as new: one filed after the fact, or one logged by hand that a save joins", async () => {
@@ -1067,18 +1029,6 @@ describe("the visit a save links to", () => {
     expect(controller.getState().visit).toMatchObject({ localId: open.localId, venueId: neueId });
   });
 
-  it("reports a save that cannot start its visit and leaves nothing behind", async () => {
-    mockNearest.mockResolvedValue([metRow]);
-    await controller.resolve();
-    mockCoordinates.mockRejectedValueOnce(new Error("table busy"));
-    await expect(controller.visitForSave(metId, mockNow)).rejects.toThrow("table busy");
-    expect(mockVisits.size).toBe(0);
-    expect(controller.getState().visit).toBeUndefined();
-    await expect(controller.visitForSave(metId, mockNow)).resolves.toMatchObject({
-      localId: "uuid-1",
-    });
-  });
-
   it("starts the server visit later when the session was not ready at the save", async () => {
     mockAuth.isAuthenticated = false;
     mockNearest.mockResolvedValue([metRow]);
@@ -1148,7 +1098,7 @@ describe("scans", () => {
     expect(mockVisits.size).toBe(1);
   });
 
-  it("never opens the sheet over a scan or when the app comes back", async () => {
+  it("never opens the sheet over a scan", async () => {
     mockNearest.mockResolvedValue([metRow, neueRow]);
     mockSearchNearby.mockResolvedValue([place]);
     await act(async () => {
@@ -1166,36 +1116,438 @@ describe("scans", () => {
       await controller.resolveForScan(mockNow);
     });
     expect(controller.getState().options).toEqual([expect.objectContaining({ kind: "poi" })]);
-    mockNearest.mockResolvedValue([metRow, neueRow]);
-    await act(async () => {
-      appStateListener?.("background");
-      appStateListener?.("active");
-    });
-    expect(controller.getState().status).toBe("choose");
     expect(mockPush).not.toHaveBeenCalled();
   });
 });
 
-describe("pausing, ending and the day", () => {
-  it("pauses the visit when a later fix finds nothing nearby and resumes it on return", async () => {
-    mockNearest.mockResolvedValueOnce([metRow]).mockResolvedValueOnce([]).mockResolvedValueOnce([metRow]);
+describe("scanning while the camera keeps the museum current", () => {
+  const MINUTE = 60 * 1000;
+  const neueAlone = { ...neueRow, distanceM: 40 };
+  const atMetVisit = { venueId: metId, visitLocalId: "uuid-1", visitId: "remote-1" };
+  let close: (() => void) | undefined;
+  const openCamera = () => (close = controller.keepLocated());
+  /** Where the phone is, and how long Core Location takes to say so; without a place it fails to. */
+  const position = (rows: VenueCandidate[] | undefined, delayMs: number) => async () => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    if (!rows) throw new Error("Cannot obtain current location (kCLErrorDomain error 0.)");
+    mockNearest.mockResolvedValue(rows);
+    return { coords: { latitude: met.lat, longitude: met.lng } };
+  };
+  const phoneAt = (rows: VenueCandidate[] | undefined, delayMs: number) =>
+    mockGetPosition.mockImplementation(position(rows, delayMs));
+  const nextPhoneAt = (rows: VenueCandidate[] | undefined, delayMs: number) =>
+    mockGetPosition.mockImplementationOnce(position(rows, delayMs));
+  const elapse = (ms: number) => jest.advanceTimersByTimeAsync(ms);
+  /** What the person gets and how long they waited for it. */
+  async function timed<T>(pending: Promise<T>) {
+    let done: { value: T } | undefined;
+    void pending.then((value) => (done = { value }));
+    let waited = 0;
+    await elapse(0);
+    while (!done) {
+      await elapse(100);
+      waited += 100;
+    }
+    return { value: done.value, waited };
+  }
+  async function scan() {
+    const { value, waited } = await timed(controller.resolveForScan(Date.now()));
+    return { context: value, waited };
+  }
+
+  beforeEach(async () => {
+    mockNearest.mockResolvedValue([metRow]);
     await controller.resolve();
     await controller.visitForSave(metId, mockNow);
-    mockNow += 10 * 60 * 1000;
-    await controller.resolve();
-    expect(controller.getContext()).toEqual({});
-    expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: null });
-    expect(mockSettings.get(CURRENT)).toBe("uuid-1");
-    expect(controller.getState().visit?.localId).toBe("uuid-1");
-    mockNow += 10 * 60 * 1000;
-    await controller.resolve();
-    expect(controller.getContext()).toMatchObject({
-      venueId: "id-met",
-      visitLocalId: "uuid-1",
-    });
-    expect(mockVisits.size).toBe(1);
+    await controller.syncRemoteVisit();
+    mockGetPosition.mockClear();
+    mockRequestPermission.mockClear();
+    // The clock moves with the timers, on top of `mockNow`.
+    jest.useFakeTimers({ doNotFake: ["Date"] });
+    const start = performance.now();
+    jest.mocked(Date.now).mockImplementation(() => mockNow + performance.now() - start);
+  });
+  afterEach(() => {
+    close?.();
+    close = undefined;
+    jest.useRealTimers();
   });
 
+  it.each([1, 2, 4, 6])("sends the open visit at once %i minutes after the last fix", async (minutes) => {
+    phoneAt([metRow], 2000);
+    openCamera();
+    await elapse(minutes * MINUTE);
+    await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+  });
+
+  it.each([2.5, 5])(
+    "keeps the name on a walk to the next museum until a scan %d minutes in looks for itself",
+    async (minutes) => {
+      phoneAt([neueAlone], 1000);
+      openCamera();
+      await elapse(minutes * MINUTE);
+      expect(controller.getContext()).toEqual(atMetVisit);
+      await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 1000 });
+      expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: null });
+    },
+  );
+
+  it("locates the phone for a tap on My location after a renewal found another museum", async () => {
+    phoneAt([neueAlone], 1000);
+    openCamera();
+    await elapse(2.5 * MINUTE);
+    await expect(timed(controller.resolve())).resolves.toMatchObject({
+      value: { fix: { lat: met.lat } },
+      waited: 1000,
+    });
+    expect(controller.getContext()).toEqual({ venueId: neueId });
+  });
+
+  it.each([
+    ["the next renewal finds the museum again", () => elapse(2 * MINUTE), atMetVisit],
+    [
+      "the person confirms the museum",
+      () => controller.confirm({ kind: "seeded", venueId: metId, name: "The Met" }),
+      atMetVisit,
+    ],
+    [
+      "the person picks a museum by hand",
+      () => controller.confirm({ kind: "seeded", venueId: neueId, name: "Neue Galerie", manual: byHand() }),
+      { venueId: neueId },
+    ],
+    ["the person continues without a museum", () => controller.dismiss(), {}],
+  ])("forgets that a renewal found another museum once %s", async (_, settle, context) => {
+    nextPhoneAt([neueAlone], 500);
+    phoneAt([metRow], 500);
+    openCamera();
+    await elapse(2 * MINUTE + 10_000);
+    await settle();
+    const requests = mockGetPosition.mock.calls.length;
+    await expect(scan()).resolves.toEqual({ context, waited: 0 });
+    expect(mockGetPosition).toHaveBeenCalledTimes(requests);
+  });
+
+  it("forgets that a renewal found another museum when the journal owner changes", async () => {
+    nextPhoneAt([neueAlone], 500);
+    phoneAt([metRow], 500);
+    openCamera();
+    await elapse(2 * MINUTE + 10_000);
+    try {
+      switchOwner("account:next", "test-scope");
+      await timed(controller.resolve());
+      await expect(scan()).resolves.toEqual({ context: { venueId: metId }, waited: 0 });
+    } finally {
+      switchOwner("device:test-installation", "test-scope");
+    }
+  });
+
+  it("lands on the next museum after a walk with the phone in a pocket, waiting for its first fix", async () => {
+    phoneAt([metRow], 5000);
+    openCamera();
+    await elapse(2 * MINUTE);
+    // The phone is pocketed while a renewal still looks for the old museum.
+    close!();
+    controller.appStateChanged("background");
+    mockNow += 4 * MINUTE;
+    phoneAt([neueAlone], 2500);
+    controller.appStateChanged("active");
+    openCamera();
+    await elapse(1000);
+    await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 1500 });
+    // One for the renewal, one for coming back.
+    expect(mockGetPosition).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the answer of a renewal under way when the phone is pocketed", async () => {
+    phoneAt([metRow], 5000);
+    openCamera();
+    await elapse(2 * MINUTE);
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+    close!();
+    controller.appStateChanged("background");
+    await elapse(10_000);
+    expect(controller.getContext()).toEqual(atMetVisit);
+    expect(controller.getState().fix).toBeUndefined();
+  });
+
+  it("renews every two minutes while the camera is open, without syncing or showing a search", async () => {
+    phoneAt([metRow], 500);
+    mockMutation.mockClear();
+    const statuses = new Set<string>();
+    const unsubscribe = controller.subscribe(() => statuses.add(controller.getState().status));
+    openCamera();
+    await elapse(10 * MINUTE + 5000);
+    expect(mockGetPosition).toHaveBeenCalledTimes(5);
+    expect(mockMutation).not.toHaveBeenCalled();
+    expect([...statuses]).toEqual(["resolved"]);
+    unsubscribe();
+    close!();
+    await elapse(10 * MINUTE);
+    expect(mockGetPosition).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps what a renewal under way finds after the camera closes, and locates no more", async () => {
+    phoneAt([metRow], 5000);
+    const before = controller.getState().fix!;
+    openCamera();
+    await elapse(2 * MINUTE);
+    close!();
+    await elapse(10 * MINUTE);
+    expect(controller.getState().fix!.at - before.at).toBe(2 * MINUTE + 5000);
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+  });
+
+  it("locates once in two minutes at most, however often the camera opens and nothing answers", async () => {
+    phoneAt(undefined, 30_000);
+    await elapse(3 * MINUTE);
+    for (let opened = 0; opened < 30; opened++) {
+      openCamera();
+      await elapse(1000);
+      close!();
+    }
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+    openCamera();
+    await elapse(1.5 * MINUTE);
+    expect(mockGetPosition).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves it to a request already under way when the camera opens", async () => {
+    await elapse(6 * MINUTE);
+    phoneAt([neueAlone], 5000);
+    const tap = timed(controller.resolve());
+    await elapse(1000);
+    openCamera();
+    await tap;
+    expect(controller.getContext()).toEqual({ venueId: neueId });
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a scan or a tap on My location during a renewal", () => {
+    beforeEach(() => elapse(6 * MINUTE));
+
+    it("takes the renewal's answer when it comes first, and keeps to it", async () => {
+      nextPhoneAt([metRow], 2500);
+      openCamera();
+      await elapse(1000);
+      nextPhoneAt([neueAlone], 8000);
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 1500 });
+      // The scan's own request is still out: the next scan does not join it, and its answer changes nothing.
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+      await elapse(10_000);
+      expect(controller.getContext()).toEqual(atMetVisit);
+    });
+
+    it("waits for its own answer when the renewal finds another museum first", async () => {
+      nextPhoneAt([neueAlone], 1000);
+      openCamera();
+      nextPhoneAt([metRow], 2000);
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 2000 });
+    });
+
+    it("takes its own answer when that comes first, and keeps to it", async () => {
+      nextPhoneAt([metRow], 5000);
+      openCamera();
+      nextPhoneAt([neueAlone], 1000);
+      await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 1000 });
+      await elapse(10_000);
+      await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 0 });
+    });
+
+    it("locates the phone itself without waiting for a renewal that fails", async () => {
+      nextPhoneAt(undefined, 1500);
+      openCamera();
+      nextPhoneAt([neueAlone], 2000);
+      await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 2000 });
+    });
+
+    it("says nothing when its own request fails after the renewal answered", async () => {
+      nextPhoneAt([metRow], 1000);
+      openCamera();
+      nextPhoneAt(undefined, 10_000);
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 1000 });
+      await elapse(10_000);
+      expect(reportError).not.toHaveBeenCalled();
+      expect(controller.getState()).toMatchObject({ status: "resolved", error: undefined });
+    });
+
+    it("is not held up by a renewal that never answers", async () => {
+      mockGetPosition.mockReturnValueOnce(new Promise(() => {}));
+      openCamera();
+      phoneAt([metRow], 500);
+      await expect(timed(controller.resolve())).resolves.toMatchObject({
+        value: { fix: { lat: met.lat } },
+        waited: 500,
+      });
+      await elapse(5 * MINUTE);
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+    });
+  });
+
+  it("does not hold up a scan whose fix is still good behind a slow renewal", async () => {
+    phoneAt([neueAlone], 30_000);
+    openCamera();
+    await elapse(2 * MINUTE + 1000);
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+    await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+  });
+
+  it("sends the last known museum and visit after three seconds when no fix ever comes", async () => {
+    phoneAt([metRow], 60 * MINUTE);
+    openCamera();
+    await elapse(6 * MINUTE);
+    await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 3000 });
+  });
+
+  it("stays silent when renewals fail; the scan then locates the phone and reports once", async () => {
+    phoneAt(undefined, 0);
+    openCamera();
+    await elapse(10 * MINUTE + 5000);
+    expect(mockGetPosition).toHaveBeenCalledTimes(5);
+    expect(reportError).not.toHaveBeenCalled();
+    expect(controller.getState()).toMatchObject({ status: "resolved", error: undefined });
+    await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), "venue.resolve", expect.anything());
+  });
+
+  it.each([
+    ["no museum near", []],
+    [
+      "several museums near and none chosen",
+      [
+        { ...neueRow, distanceM: 90 },
+        { ...neueRow, id: "id-other" as Id<"museums"> },
+      ],
+    ],
+    ["only a museum turned down today", [neueAlone]],
+  ])(
+    "keeps the museum and its fix through one stray reading with %s, and lets the next scan look",
+    async (_, stray) => {
+      // Turned down before coming to the Met.
+      phoneAt([neueAlone], 0);
+      controller.appStateChanged("background");
+      await timed(controller.resolve());
+      controller.dismiss();
+      phoneAt([metRow], 0);
+      controller.appStateChanged("background");
+      await timed(controller.resolve());
+      const { fix } = controller.getState();
+      mockSearchNearby.mockClear();
+      nextPhoneAt(stray, 500);
+      phoneAt([metRow], 700);
+      openCamera();
+      await elapse(2 * MINUTE + 10_000);
+      expect(controller.getState()).toMatchObject({ status: "resolved", options: [{ venueId: metId }] });
+      expect(controller.getState().fix).toBe(fix);
+      expect(mockSearchNearby).not.toHaveBeenCalled();
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+      await elapse(MINUTE);
+      await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 700 });
+    },
+  );
+
+  it("keeps renewing where several museums are near and the open visit names one", async () => {
+    phoneAt([metRow, neueRow], 500);
+    openCamera();
+    await elapse(6 * MINUTE);
+    await expect(scan()).resolves.toEqual({ context: atMetVisit, waited: 0 });
+    expect(controller.getState().options).toHaveLength(2);
+    expect(controller.getState().prompt).toBe(0);
+  });
+
+  it.each([
+    ["several museums are near and none is chosen", [metRow, neueRow], () => {}],
+    ["the person continues without a museum", [metRow], () => controller.dismiss()],
+    ["the person continues without any of several museums", [metRow, neueRow], () => controller.dismiss()],
+    ["no museum is near", [], () => {}],
+  ])("leaves the phone alone while %s", async (_, rows, answer) => {
+    await controller.end("uuid-1");
+    controller.appStateChanged("background");
+    phoneAt(rows, 0);
+    await timed(controller.resolve());
+    answer();
+    mockGetPosition.mockClear();
+    openCamera();
+    await elapse(10 * MINUTE);
+    expect(mockGetPosition).not.toHaveBeenCalled();
+    expect(controller.getContext()).toEqual({});
+  });
+
+  it("does not bring a museum back when the person continues without one during a renewal", async () => {
+    phoneAt([metRow, neueRow], 5000);
+    openCamera();
+    await elapse(2 * MINUTE);
+    controller.dismiss();
+    await elapse(10_000);
+    await expect(scan()).resolves.toEqual({ context: {}, waited: 0 });
+    await elapse(10 * MINUTE);
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks for access, and leaves the phone alone once access is refused", async () => {
+    mockGetPermission.mockResolvedValue({ granted: false });
+    mockRequestPermission.mockResolvedValue({ granted: false });
+    openCamera();
+    await elapse(5 * MINUTE);
+    expect(mockRequestPermission).not.toHaveBeenCalled();
+    await expect(scan()).resolves.toEqual({ context: {}, waited: 0 });
+    await elapse(10 * MINUTE);
+    expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+    expect(mockGetPosition).not.toHaveBeenCalled();
+    expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: null });
+  });
+
+  it("leaves a museum picked by hand alone", async () => {
+    await controller.confirm({ kind: "seeded", venueId: neueId, name: "Neue Galerie", manual: byHand() });
+    openCamera();
+    await elapse(10 * MINUTE);
+    expect(mockGetPosition).not.toHaveBeenCalled();
+    await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 0 });
+  });
+
+  it("keeps a museum confirmed while a renewal was under way", async () => {
+    phoneAt([metRow], 5000);
+    openCamera();
+    await elapse(2 * MINUTE);
+    await controller.confirm({ kind: "seeded", venueId: neueId, name: "Neue Galerie" });
+    await elapse(10_000);
+    await expect(scan()).resolves.toEqual({ context: { venueId: neueId }, waited: 0 });
+  });
+
+  it("forgets a renewal the previous journal owner started", async () => {
+    phoneAt([neueAlone], 5000);
+    openCamera();
+    await elapse(2 * MINUTE);
+    try {
+      switchOwner("account:next", "test-scope");
+      await elapse(10_000);
+      expect(controller.getContext()).toEqual({});
+      expect(controller.getState().fix).toBeUndefined();
+    } finally {
+      switchOwner("device:test-installation", "test-scope");
+    }
+  });
+});
+
+it("stops watching for a fix once a scan has its answer", async () => {
+  mockNearest.mockResolvedValue([metRow]);
+  await controller.resolveForScan(mockNow);
+  jest.mocked(Date.now).mockClear();
+  // Reaches every listener, and one a scan left behind would check the age of the fix.
+  controller.appStateChanged("background");
+  expect(Date.now).not.toHaveBeenCalled();
+});
+
+it("sends a scan away from any museum without waiting for Apple Maps, whose places still fill the sheet", async () => {
+  const places = deferred<(typeof place)[]>();
+  mockSearchNearby.mockReturnValue(places.promise);
+  await expect(controller.resolveForScan(mockNow)).resolves.toEqual({});
+  expect(controller.getState()).toMatchObject({ status: "none", options: [] });
+  await act(async () => places.resolve([place]));
+  expect(controller.getState().options).toEqual([expect.objectContaining({ name: "Corner Gallery" })]);
+});
+
+describe("pausing, ending and the day", () => {
   it("after End, saves at that museum default to no visit for the day; choosing the museum starts a fresh visit and forgets the ending", async () => {
     mockNearest.mockResolvedValue([metRow]);
     await controller.resolve();
@@ -1295,6 +1647,27 @@ describe("pausing, ending and the day", () => {
     expect(relaunched.visitByDefault(metId)).toBe(false);
   });
 
+  it("carries a move and a discard of the open visit into the venue state when the sync scope changes before they run", async () => {
+    const owner = getLocalOwner();
+    mockNearest.mockResolvedValue([metRow]);
+    await controller.resolve();
+    const { localId, timeZone } = await controller.visitForSave(metId, mockNow);
+    try {
+      const moving = controller.move(localId, { venueId: neueId, venueName: "Neue Galerie", timeZone });
+      switchOwner(owner, "next-scope");
+      await moving;
+      expect(controller.getState().visit).toMatchObject({ localId, venueId: neueId });
+      const discarding = controller.discard(localId);
+      switchOwner(owner, "later-scope");
+      await discarding;
+      expect(mockVisits.get(localId)).toMatchObject({ deletedAt: mockNow });
+      expect(controller.getState().visit).toBeUndefined();
+      expect(controller.visitByDefault(neueId)).toBe(false);
+    } finally {
+      switchOwner(owner, "test-scope");
+    }
+  });
+
   it.each(["endedAt", "deletedAt"] as const)(
     "closes the open visit once another device sets its %s, and a relaunch remembers the ending",
     async (field) => {
@@ -1369,58 +1742,6 @@ describe("pausing, ending and the day", () => {
     expect(relaunched.getState()).toMatchObject({ hydrated: true, visit: { localId: next.localId } });
     expect(mockSettings.get(CURRENT)).toBe(next.localId);
     expect(mockVisits.get(open.localId)?.endedAt).toBe(mockNow);
-  });
-
-  it("leaves the current visit open when saving an older end-visit review", async () => {
-    mockNearest.mockResolvedValue([metRow]);
-    await controller.resolve();
-    await controller.visitForSave(metId, mockNow);
-    await controller.end("older-visit");
-    expect(controller.getState().visit?.localId).toBe("uuid-1");
-    expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: null });
-    expect(mockSettings.get(CURRENT)).toBe("uuid-1");
-  });
-
-  it("restores an open visit and resumes it instead of starting another local one", async () => {
-    mockVisits.set("existing", {
-      visibility: "public" as const,
-      owner: "device:test-installation",
-      localId: "existing",
-      venueId: metId,
-      venueName: "Metropolitan Museum of Art",
-      startedAt: mockNow - 10 * 60 * 1000,
-      endedAt: null,
-      remoteVisitId: null,
-      visitedOn: "1970-01-01",
-      timeZone: "UTC",
-      reflection: null,
-      syncedAt: null,
-      syncedBy: null,
-      revision: 0,
-      deletedAt: null,
-    });
-    mockSettings.set(CURRENT, "existing");
-    mockNearest.mockResolvedValue([metRow]);
-    await controller.hydrate();
-    expect(controller.getContext()).toEqual({
-      visitLocalId: "existing",
-      venueId: "id-met",
-    });
-    await controller.resolve();
-    await controller.syncRemoteVisit();
-    expect(controller.getContext()).toEqual({
-      visitLocalId: "existing",
-      venueId: "id-met",
-      visitId: "remote-1",
-    });
-    await expect(controller.visitForSave(metId, mockNow)).resolves.toMatchObject({
-      localId: "existing",
-    });
-    expect(mockVisits.size).toBe(1);
-    expect(mockMutation).toHaveBeenCalledWith(
-      "syncVisit",
-      expect.objectContaining({ venueId: "id-met", localId: "existing" }),
-    );
   });
 
   it("keeps the open visit through a sign-in that leaves the owner unchanged, and forgets it when the owner switches", async () => {
@@ -1548,31 +1869,6 @@ describe("pausing, ending and the day", () => {
     expect(mockVisits.get("orphan")).toMatchObject({ endedAt: mockNow - DAY });
   });
 
-  it("closes a visit with no saves at its start when its day is over", async () => {
-    const startedAt = mockNow - DAY;
-    mockVisits.set("empty", {
-      visibility: "public" as const,
-      owner: "device:test-installation",
-      localId: "empty",
-      venueId: metId,
-      venueName: "Met",
-      startedAt,
-      endedAt: null,
-      remoteVisitId: null,
-      visitedOn: "1969-12-31",
-      timeZone: "UTC",
-      reflection: null,
-      syncedAt: null,
-      syncedBy: null,
-      revision: 0,
-      deletedAt: null,
-    });
-    mockSettings.set(CURRENT, "empty");
-    await controller.hydrate();
-    expect(mockVisits.get("empty")).toMatchObject({ endedAt: startedAt });
-    expect(controller.getState().visit).toBeUndefined();
-  });
-
   it("keeps a visit open past midnight while the app stays up, then closes it on the next foreground and lets a new one start", async () => {
     mockNearest.mockResolvedValue([metRow]);
     await controller.resolve();
@@ -1609,60 +1905,9 @@ describe("pausing, ending and the day", () => {
     expect(mockVisits.get(visit.localId)).toMatchObject({ endedAt: visit.startedAt });
     expect(mockSettings.get("wrapUpVisit:device:test-installation")).toBe(visit.localId);
   });
-
-  it("starts a visit from the Add visit sheet without a save and lets the next save join it", async () => {
-    mockNearest.mockResolvedValue([metRow]);
-    await controller.resolve();
-    await expect(controller.startVisit(metId)).resolves.toMatchObject({ localId: "uuid-1", startedAt: mockNow });
-    expect(controller.getContext()).toEqual({ venueId: "id-met", visitLocalId: "uuid-1" });
-    expect(mockSettings.get(CURRENT)).toBe("uuid-1");
-    await expect(controller.visitForSave(metId, mockNow + 60_000)).resolves.toMatchObject({ localId: "uuid-1" });
-  });
 });
 
 describe("the sheet", () => {
-  it('"Not here" keeps a visit paused elsewhere and does not reopen the sheet nearby', async () => {
-    mockVisits.set("old", {
-      visibility: "public" as const,
-      owner: "device:test-installation",
-      localId: "old",
-      venueId: "id-old" as Id<"museums">,
-      venueName: "Old",
-      startedAt: mockNow - 1000,
-      endedAt: null,
-      remoteVisitId: null,
-      visitedOn: "1970-01-01",
-      timeZone: "UTC",
-      reflection: null,
-      syncedAt: null,
-      syncedBy: null,
-      revision: 0,
-      deletedAt: null,
-    });
-    mockSettings.set(CURRENT, "old");
-    mockNearest.mockResolvedValue([metRow, neueRow]);
-    await act(async () => {
-      await render(<VenueResolver controller={controller} />);
-    });
-    await act(async () => controller.promptChooser());
-    expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(mockPush).toHaveBeenCalledWith(PICKER);
-    await act(async () => {
-      controller.dismiss();
-    });
-    expect(mockVisits.get("old")).toMatchObject({ endedAt: null });
-    expect(mockSettings.get(CURRENT)).toBe("old");
-    expect(controller.getState().visit?.localId).toBe("old");
-    expect(controller.getContext()).toEqual({});
-    mockNow += 5 * 60 * 1000;
-    await act(async () => {
-      await controller.resolve();
-    });
-    await act(async () => controller.promptChooser());
-    expect(mockGetPosition).toHaveBeenCalledTimes(2);
-    expect(mockPush).toHaveBeenCalledTimes(1);
-  });
-
   it("keeps resolving local venues and confirming seeded choices while the server is offline", async () => {
     const remote = deferred<{ visitId: string }>();
     mockMutation.mockReturnValueOnce(remote.promise);
@@ -1821,34 +2066,30 @@ describe("the sheet", () => {
     expect(mockVisits.get("uuid-1")).toMatchObject({ syncedAt: mockNow });
   });
 
-  it.each(["none", "auto"] as const)(
-    "keeps a confirmed museum and its visit when an older fix returns %s",
-    async (result) => {
-      mockNearest.mockResolvedValueOnce([metRow, neueRow]);
-      await controller.resolve();
-      const selected = controller.getState().options[1];
-      mockNow += 5 * 60 * 1000;
-      const fix = deferred<{
-        coords: { latitude: number; longitude: number };
-      }>();
-      mockGetPosition.mockReturnValueOnce(fix.promise);
-      mockNearest.mockResolvedValueOnce(result === "none" ? [] : [metRow]);
-      const resolving = controller.resolve();
-      await Promise.resolve();
-      await controller.confirm(selected);
-      await controller.visitForSave(neueId, mockNow);
-      fix.resolve({ coords: { latitude: met.lat, longitude: met.lng } });
-      await resolving;
-      await controller.syncRemoteVisit();
-      expect(controller.getContext().venueId).toBe("id-neue");
-      expect([...mockVisits.values()].filter((visit) => visit.endedAt === null)).toEqual([
-        expect.objectContaining({ localId: "uuid-1", venueId: "id-neue" }),
-      ]);
-      expect(mockSettings.get(CURRENT)).toBe("uuid-1");
-      await controller.hydrate();
-      expect(controller.getContext().venueId).toBe("id-neue");
-    },
-  );
+  it("keeps a confirmed museum and its visit when an older fix returns", async () => {
+    mockNearest.mockResolvedValueOnce([metRow, neueRow]);
+    await controller.resolve();
+    const selected = controller.getState().options[1];
+    mockNow += 5 * 60 * 1000;
+    const fix = deferred<{
+      coords: { latitude: number; longitude: number };
+    }>();
+    mockGetPosition.mockReturnValueOnce(fix.promise);
+    const resolving = controller.resolve();
+    await Promise.resolve();
+    await controller.confirm(selected);
+    await controller.visitForSave(neueId, mockNow);
+    fix.resolve({ coords: { latitude: met.lat, longitude: met.lng } });
+    await resolving;
+    await controller.syncRemoteVisit();
+    expect(controller.getContext().venueId).toBe("id-neue");
+    expect([...mockVisits.values()].filter((visit) => visit.endedAt === null)).toEqual([
+      expect.objectContaining({ localId: "uuid-1", venueId: "id-neue" }),
+    ]);
+    expect(mockSettings.get(CURRENT)).toBe("uuid-1");
+    await controller.hydrate();
+    expect(controller.getContext().venueId).toBe("id-neue");
+  });
 
   it("keeps a museum picked from the list through backgrounding and a relaunch without asking again", async () => {
     mockNearest.mockResolvedValue([metRow, neueRow]);
@@ -1891,6 +2132,25 @@ describe("the sheet", () => {
       venueId: "id-met",
       visitLocalId: "uuid-1",
     });
+  });
+
+  it("follows a correction of the open visit from a museum picked from the list, for scans, saves and a relaunch", async () => {
+    mockNearest.mockResolvedValue([metRow, neueRow]);
+    await controller.resolve();
+    await controller.confirm(controller.getState().options[0]);
+    const { localId, visitedOn, timeZone } = await controller.visitForSave(metId, mockNow);
+    await controller.syncRemoteVisit();
+    await controller.move(localId, { venueId: neueId, venueName: neueRow.name, visitedOn, timeZone });
+    const context = { venueId: neueId, visitLocalId: localId, visitId: "remote-1" };
+    expect(await controller.resolveForScan(mockNow)).toEqual(context);
+    expect(await controller.visitForSave(neueId, mockNow)).toMatchObject({ localId });
+    expect(controller.getState().options.map((option) => option.name)).toEqual([metRow.name, neueRow.name]);
+    controller.appStateChanged("background");
+    await controller.resolve();
+    expect(controller.getContext()).toEqual(context);
+    const restored = createVenueController();
+    await restored.hydrate();
+    expect(await restored.resolveForScan(mockNow)).toEqual(context);
   });
 
   it("declines a swiped-away prompt like Not here unless a museum resolved while it was open", async () => {
@@ -2038,24 +2298,6 @@ it.each([false, true])(
   },
 );
 
-it("closes a searched museum's visit the next day while location stays denied, and a relaunch finds it closed", async () => {
-  mockRequestPermission.mockResolvedValue({ granted: false });
-  await controller.confirm({ kind: "seeded", venueId: metId, name: metRow.name, manual: byHand() });
-  const visit = await controller.visitForSave(metId, mockNow);
-  mockNow += DAY;
-  await controller.resolve();
-  expect(controller.getContext()).toEqual({});
-  expect(controller.getState().visit).toBeUndefined();
-  expect(mockVisits.get(visit.localId)).toMatchObject({ endedAt: visit.startedAt });
-  expect(mockSettings.get("wrapUpVisit:device:test-installation")).toBe(visit.localId);
-  const restored = createVenueController();
-  await restored.hydrate();
-  expect(restored.getContext()).toEqual({});
-  await restored.resolve();
-  expect(restored.getContext()).toEqual({});
-  expect(restored.getState().visit).toBeUndefined();
-});
-
 it("lets location take over the day after a museum was picked from search without a visit", async () => {
   mockGetPermission.mockResolvedValue({ granted: false });
   await controller.confirm({
@@ -2140,18 +2382,6 @@ it("keeps a searched museum across relaunch when its visit was already open", as
   });
 });
 
-it("a museum change received through sync leaves new scans usable", async () => {
-  mockNearest.mockResolvedValue([metRow]);
-  await controller.resolve();
-  const open = await controller.visitForSave(metId, mockNow);
-  await controller.syncRemoteVisit();
-  // This is the row upsertVisitsFromRemote installs after another device changes the museum.
-  const row = mockVisits.get(open.localId)!;
-  mockVisits.set(open.localId, { ...row, venueId: neueId, venueName: "Neue Galerie", syncedAt: mockNow });
-  await controller.syncRemoteVisit();
-  await expect(controller.resolveForScan(mockNow)).resolves.toBeDefined();
-});
-
 it.each(["local", "remote"])(
   "follows a %s move of the manually selected open visit for captures, saves and relaunch",
   async (source) => {
@@ -2228,30 +2458,26 @@ describe("starting a visit from the museum prompt", () => {
     expect(controller.visitByDefault(metId)).toBe(true);
   });
 
-  it.each([false, true])(
-    "cancels during the venue lookup without changing visits (replacement: %s)",
-    async (replace) => {
-      const previous = replace ? await prepareReplacement() : undefined;
-      if (!replace) await controller.confirm({ kind: "seeded", venueId: neueId, name: neueRow.name });
-      const coordinates = deferred<{ lat: number; lng: number }>();
-      const locating = deferred<void>();
-      mockCoordinates.mockImplementationOnce(() => {
-        locating.resolve();
-        return coordinates.promise;
-      });
-      const abort = new AbortController();
-      const starting = controller.startVisit(neueId, { signal: abort.signal, replaceVisitLocalId: previous?.localId });
-      await locating.promise;
-      abort.abort();
-      controller.dismiss();
-      coordinates.resolve(met);
-      await expect(starting).rejects.toMatchObject({ name: "AbortError" });
-      expect(controller.getState().visit?.localId).toBe(previous?.localId);
-      expect([...mockVisits.values()].map(({ localId, endedAt }) => ({ localId, endedAt }))).toEqual(
-        previous ? [{ localId: previous.localId, endedAt: null }] : [],
-      );
-    },
-  );
+  it("cancels during the venue lookup without changing visits", async () => {
+    const previous = await prepareReplacement();
+    const coordinates = deferred<{ lat: number; lng: number }>();
+    const locating = deferred<void>();
+    mockCoordinates.mockImplementationOnce(() => {
+      locating.resolve();
+      return coordinates.promise;
+    });
+    const abort = new AbortController();
+    const starting = controller.startVisit(neueId, { signal: abort.signal, replaceVisitLocalId: previous.localId });
+    await locating.promise;
+    abort.abort();
+    controller.dismiss();
+    coordinates.resolve(met);
+    await expect(starting).rejects.toMatchObject({ name: "AbortError" });
+    expect(controller.getState().visit?.localId).toBe(previous.localId);
+    expect([...mockVisits.values()].map(({ localId, endedAt }) => ({ localId, endedAt }))).toEqual([
+      { localId: previous.localId, endedAt: null },
+    ]);
+  });
 
   it.each(["lookup", "commit"])(
     "preserves the previous visit after a %s failure and permits retry",

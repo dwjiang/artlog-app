@@ -1,6 +1,9 @@
 import { haversineMeters, type Coordinate } from "@/lib/venue/resolve";
 import type { MuseumManifest, MuseumSummary } from "@/shared/offline/types";
 
+/** Folder under Documents that holds downloaded packages; erasing the installation removes it. */
+export const MUSEUM_PACKAGES_FOLDER = "museum-downloads";
+
 export type MuseumSort = "nearest" | "name" | "size";
 export const museumSortLabels: Record<MuseumSort, string> = {
   nearest: "Nearest",

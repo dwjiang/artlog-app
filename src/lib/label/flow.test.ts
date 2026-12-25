@@ -179,7 +179,7 @@ it("keeps the stored text verification when the connection drops during the imag
   ).rejects.toMatchObject({ code: "scan_restarted" });
 });
 
-it("skips the image check without images or without the scan’s features and survives a failing check", async () => {
+it("skips the image check without images and survives a failing check", async () => {
   const api = fakeApi();
   api.verifyLabel.mockResolvedValue(flow({ ...verified, imageUrls: undefined }));
   const checkImages = jest.fn(async () => null);
@@ -193,16 +193,6 @@ it("skips the image check without images or without the scan’s features and su
   expect(checkImages).not.toHaveBeenCalled();
 
   api.verifyLabel.mockResolvedValue(verified);
-  const stagesWithoutFeatures: LabelStage[] = [];
-  await runLabelFlow({
-    scanId,
-    labelPhotoUri: "file:///tmp/label.jpg",
-    api,
-    readText,
-    onStage: (stage) => stagesWithoutFeatures.push(stage),
-  });
-  expect(stagesWithoutFeatures).toEqual(["read", "verify", "done"]);
-
   const failing = jest.fn(async () => {
     throw new Error("download failed");
   });
@@ -219,7 +209,7 @@ it("skips the image check without images or without the scan’s features and su
 
 it("stops with the sharper-shot message when the reader found nothing", async () => {
   const api = fakeApi();
-  api.readLabel.mockResolvedValue(flow({ stage: "read", moderation: "flagged" }));
+  api.readLabel.mockResolvedValue(flow({ stage: "read" }));
   await expect(
     runLabelFlow({
       scanId,
@@ -236,6 +226,16 @@ it("stops with the sharper-shot message when the reader found nothing", async ()
   await expect(runLabelFlow({ scanId, api, readText })).rejects.toMatchObject({
     code: "nothing_read",
   });
+});
+
+it("says a moderated reading couldn’t be accepted instead of asking for a sharper shot", async () => {
+  const api = fakeApi();
+  api.readLabel.mockResolvedValue(flow({ stage: "read", moderation: "flagged" }));
+  await expect(runLabelFlow({ scanId, labelPhotoUri: "file:///tmp/label.jpg", api, readText })).rejects.toMatchObject({
+    code: "label_flagged",
+    message: "This label couldn’t be accepted — try another photo",
+  });
+  expect(api.verifyLabel).not.toHaveBeenCalled();
 });
 
 it("sends nothing when the phone recognizes no text on the photo", async () => {

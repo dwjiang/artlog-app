@@ -1,5 +1,6 @@
 import { Image } from "expo-image";
 import { Stack, useRouter } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -101,7 +102,11 @@ export function SearchScreen() {
     online && people ? { query: people, limit: SHOWN } : "skip",
     session.key,
   );
-  const suggestions = useSuggestions(session);
+  // Tabs mount at launch, so people are not asked for until this one is first opened.
+  const focused = useIsFocused();
+  const [opened, setOpened] = useState(focused);
+  if (focused && !opened) setOpened(true);
+  const suggestions = useSuggestions(session, { needed: opened });
   // Guests, and people with no one to suggest yet, see the newest profiles instead.
   const browsing = online && !query && session.status !== "loading" && !suggestions.loading;
   const newest = useSocialQuery(

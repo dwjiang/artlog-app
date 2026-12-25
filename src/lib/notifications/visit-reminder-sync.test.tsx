@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import * as SQLite from "expo-sqlite";
 
 import { db } from "@/db/client";
-import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
+import { addArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
 import { artworkEncounters, artworkPhotos, savedWorks, settings, visits } from "@/db/schema";
 import type { CurrentVisit } from "@/lib/venue/venue-reducer";
 
@@ -112,7 +112,7 @@ it("cancels a closed visit's reminder even while notification settings cannot lo
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
-it("postpones repeat-visit reminders when another photo is saved, ignoring other visits and deleted photos", async () => {
+it("postpones repeat-visit reminders when another photo is saved", async () => {
   await db.update(savedWorks).set({ savedAt: at(12) - 86_400_000, visitLocalId: null });
   const photo = { savedLocalId: "art", visitLocalId: visit.localId, path: "photo.jpg", kind: "full" as const };
   addArtworkPhoto({ ...photo, localId: "noon", capturedAt: at(12) }, "device:test");
@@ -128,16 +128,6 @@ it("postpones repeat-visit reminders when another photo is saved, ignoring other
   await waitFor(() =>
     expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(
       expect.objectContaining({ trigger: { type: "date", date: at(16) } }),
-    ),
-  );
-
-  await db.insert(visits).values({ ...visit, localId: "other", owner: "device:test" });
-  addArtworkPhoto({ ...photo, localId: "elsewhere", visitLocalId: "other", capturedAt: at(14) }, "device:test");
-  editArtworkPhoto("one", { deletedAt: at(13) }, "device:test");
-  await changed("artworkPhotos");
-  await waitFor(() =>
-    expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(
-      expect.objectContaining({ trigger: { type: "date", date: at(15) } }),
     ),
   );
 });

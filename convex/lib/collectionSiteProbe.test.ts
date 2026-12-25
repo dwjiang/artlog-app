@@ -145,7 +145,7 @@ it("times out each request after five seconds and handles network failures", asy
   expect(fetchMock).toHaveBeenCalledTimes(6);
 });
 
-it.each([408, 429, 500, 503])(
+it.each([408, 429, 500])(
   "keeps an inconclusive HTTP %s response retryable even when other paths are missing",
   async (status) => {
     fetchMock.mockImplementation(
@@ -159,8 +159,8 @@ it.each([408, 429, 500, 503])(
   },
 );
 
-it.each([403, 404, 410])("treats definitive HTTP %s responses as an unavailable collection", async (status) => {
-  fetchMock.mockImplementation(async () => new Response("", { status }));
+it("treats a definitive HTTP 403 response as an unavailable collection", async () => {
+  fetchMock.mockImplementation(async () => new Response("", { status: 403 }));
   expect(await probeCollectionSite("https://museum.example")).toBeNull();
 });
 

@@ -9,6 +9,8 @@ const TIMEOUT_MS = 8000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_IDS = 50;
 
+/** Corpus packages can title a work Wikidata gave no label for by its item ID. */
+export const ITEM_ID_TITLE = /^Q\d+$/;
 export const PAINTING = "Q3305213";
 export const ARTIST_OCCUPATIONS = ["Q1028181", "Q483501", "Q3391743"];
 const INSTANCE_OF = "P31";
@@ -18,6 +20,10 @@ const BIRTH = "P569";
 const DEATH = "P570";
 const IN_COLLECTIONS = "P6379";
 const COUNTRY = "P17";
+// Names spelled alike in many languages are often stored only under this code, with no English label.
+export const MULTILINGUAL = "mul";
+// Wikidata's precision code for a date known to the year; lower codes are decades, centuries and beyond.
+const YEAR_PRECISION = 9;
 
 type Claim = {
   rank?: string;
@@ -117,7 +123,7 @@ export async function getEntities(
       action: "wbgetentities",
       ids: unique.slice(offset, offset + MAX_IDS).join("|"),
       props,
-      ...(languages !== "all" && { languages: languages.join("|") }),
+      ...(languages !== "all" && { languages: [...languages, MULTILINGUAL].join("|") }),
       ...(sitelinks === "languages"
         && languages !== "all" && { sitefilter: languages.map((language) => `${language}wiki`).join("|") }),
     })) as { entities?: Record<string, WikidataEntity> };
@@ -225,7 +231,7 @@ export async function wikipediaLeadImages(titles: string[], language: string): P
 }
 
 export function entityLabel(entity: WikidataEntity, language = "en"): string | undefined {
-  return entity.labels?.[language]?.value;
+  return (entity.labels?.[language] ?? entity.labels?.[MULTILINGUAL])?.value;
 }
 
 /** Every label and alias the entity carries, in any language. */
@@ -235,15 +241,29 @@ export function entityNames(entity: WikidataEntity): string[] {
   return [...new Set([...labels, ...aliases])];
 }
 
-function values(entity: WikidataEntity, property: string): unknown[] {
-  return (entity.claims?.[property] ?? []).flatMap((claim) => {
+/** Every statement except those Wikidata's editors rejected, preferred ones first. */
+export function acceptedClaims(entity: WikidataEntity, property: string): Claim[] {
+  return (entity.claims?.[property] ?? [])
+    .filter((claim) => claim.rank !== "deprecated")
+    .toSorted((a, b) => Number(b.rank === "preferred") - Number(a.rank === "preferred"));
+}
+
+/** The statements SPARQL's wdt: prefix reads: preferred ones when there are any, else every accepted one. */
+export function bestClaims(entity: WikidataEntity, property: string): Claim[] {
+  const claims = acceptedClaims(entity, property);
+  const preferred = claims.filter((claim) => claim.rank === "preferred");
+  return preferred.length > 0 ? preferred : claims;
+}
+
+function values(entity: WikidataEntity, property: string, claims = bestClaims): unknown[] {
+  return claims(entity, property).flatMap((claim) => {
     const snak = claim.mainsnak;
     return snak?.snaktype === "value" || snak?.datavalue ? [snak.datavalue?.value] : [];
   });
 }
 
-export function itemValues(entity: WikidataEntity, property: string): string[] {
-  return values(entity, property).flatMap((value) => {
+export function itemValues(entity: WikidataEntity, property: string, claims = bestClaims): string[] {
+  return values(entity, property, claims).flatMap((value) => {
     const id = value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
     return typeof id === "string" ? [id] : [];
   });
@@ -253,8 +273,8 @@ export function stringValues(entity: WikidataEntity, property: string): string[]
   return values(entity, property).flatMap((value) => (typeof value === "string" ? [value] : []));
 }
 
-export function monolingualValues(entity: WikidataEntity, property: string): string[] {
-  return values(entity, property).flatMap((value) => {
+export function monolingualValues(entity: WikidataEntity, property: string, claims = bestClaims): string[] {
+  return values(entity, property, claims).flatMap((value) => {
     const text = value && typeof value === "object" ? (value as { text?: unknown }).text : undefined;
     return typeof text === "string" ? [text] : [];
   });
@@ -278,16 +298,20 @@ export function quantityValues(entity: WikidataEntity, property: string): Quanti
   });
 }
 
+/** Exact years only: a date known to the decade or century is stored as one of its years. */
 export function yearValues(entity: WikidataEntity, property: string): number[] {
   return values(entity, property).flatMap((value) => {
-    const time = value && typeof value === "object" ? (value as { time?: unknown }).time : undefined;
-    const match = typeof time === "string" ? /^([+-])(\d{1,16})-/.exec(time) : null;
+    if (!value || typeof value !== "object") return [];
+    const { time, precision } = value as { time?: unknown; precision?: unknown };
+    if (typeof time !== "string" || typeof precision !== "number" || precision < YEAR_PRECISION) return [];
+    const match = /^([+-])(\d{1,16})-/.exec(time);
     return match ? [Number(match[2]) * (match[1] === "-" ? -1 : 1)] : [];
   });
 }
 
+// A preferred class, occupation or collection leaves the other accepted ones true, so these checks read them all.
 export function isPainting(entity: WikidataEntity): boolean {
-  return itemValues(entity, INSTANCE_OF).includes(PAINTING);
+  return itemValues(entity, INSTANCE_OF, acceptedClaims).includes(PAINTING);
 }
 
 export function creators(entity: WikidataEntity): string[] {
@@ -295,7 +319,7 @@ export function creators(entity: WikidataEntity): string[] {
 }
 
 export function isArtist(entity: WikidataEntity): boolean {
-  return itemValues(entity, OCCUPATION).some((occupation) => ARTIST_OCCUPATIONS.includes(occupation));
+  return itemValues(entity, OCCUPATION, acceptedClaims).some((occupation) => ARTIST_OCCUPATIONS.includes(occupation));
 }
 
 export type Lifespan = { birth?: number; death?: number };
@@ -308,7 +332,7 @@ export function lifespan(entity: WikidataEntity): Lifespan {
 }
 
 export function collections(entity: WikidataEntity): string[] {
-  return [...new Set(itemValues(entity, IN_COLLECTIONS))];
+  return [...new Set(itemValues(entity, IN_COLLECTIONS, acceptedClaims))];
 }
 
 export function countries(entity: WikidataEntity): string[] {

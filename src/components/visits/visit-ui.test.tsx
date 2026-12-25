@@ -20,6 +20,16 @@ it("shows each artwork once across repeat visits before applying the preview lim
   expect(screen.getByRole("image", { name: "River" })).toBeOnTheScreen();
 });
 
+it("has VoiceOver read the artworks past the limit as a count, not as the badge's plus sign", async () => {
+  const work = { owner: "me", localId: "garden", title: "Garden" } as SavedWork;
+  const works = ["garden", "river", "bridge"].map((localId) => ({ ...work, localId }));
+  const view = await render(<ArtworkPreviews works={works} limit={1} overflow />);
+  expect(screen.getByText("+2")).toBeOnTheScreen();
+  expect(screen.getByLabelText("2 more artworks")).toHaveProp("accessible", true);
+  await view.rerender(<ArtworkPreviews works={works} limit={2} overflow />);
+  expect(screen.getByLabelText("1 more artwork")).toHaveProp("accessible", true);
+});
+
 it("reports a crop the account holds but this phone has not downloaded as syncing", async () => {
   const work = {
     owner: "me",

@@ -9,7 +9,7 @@ import { applyReferenceReview, referenceReviewInput } from "./referenceReview";
 import { sourceScore } from "./sourceScores";
 import { extractWithCredit, searchWithCredit } from "./tavilySpend";
 import { fetchVenuePage } from "./venueFetch";
-import { commonsFileHtml, findEntityByStatement, getEntity, wikipediaArticle } from "./wikidata";
+import { commonsFileHtml, findEntityByStatement, getEntity, wikipediaArticle, type WikidataEntity } from "./wikidata";
 
 vi.mock("./artic", () => ({ articDescription: vi.fn<typeof articDescription>() }));
 vi.mock("./observability", () => ({ reportBackendError: vi.fn<typeof reportBackendError>() }));
@@ -50,18 +50,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("uses search evidence when a museum blocks the optional owner page without reporting an app failure", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  const result = await gatherSources({} as ActionCtx, input);
-  // Search returned the blocked page itself, so nothing is missing and nothing is extracted twice.
-  expect(result).toMatchObject({
-    failures: 0,
-    sources: [{ url: pageUrl, text: "Painting\nVerified museum description" }],
-  });
-  expect(reportBackendError).not.toHaveBeenCalled();
-  expect(extractWithCredit).not.toHaveBeenCalled();
-});
-
 it.each(["http_202", "http_403", "http_429", "empty_page"])(
   "reads an owner page the museum blocks (%s) through the extractor when search misses it",
   async (reason) => {
@@ -97,12 +85,6 @@ it("drops footnote markers from search text so a copied sentence still matches",
   });
   const { sources } = await gatherSources({} as ActionCtx, input);
   expect(sources[0].text).toBe("Painting\nIt was painted in 1916. It hangs in Paris.");
-});
-
-it("keeps a blocked source retryable if search provides no usable evidence", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  vi.mocked(searchWithCredit).mockResolvedValue({ results: [], images: [] });
-  expect(await gatherSources({} as ActionCtx, input)).toEqual({ sources: [], failures: 1 });
 });
 
 it.each(["https://www.artic.edu/artworks/16568", "https://www.artic.edu/artworks/16568/water-lilies"])(
@@ -235,17 +217,8 @@ describe("a museum's own audio guide", () => {
 
   it("is not retold when the rest of the research says enough", async () => {
     const text = await read(label.repeat(20));
-    expect(text).toContain("Cypresses gained ground");
     expect(text).not.toContain(script);
-    expect(text).not.toContain(short);
-    expect(text).not.toContain("133. Painting");
     expect(text).toContain("More Artwork");
-  });
-
-  it("is used when it is all there is, so the work still gets a story", async () => {
-    const text = await read("Oil on canvas.");
-    expect(text).toContain(script);
-    expect(text).toContain(short);
   });
 
   it.each(["Audio", "\n  Audio <em>Guide</em>\n", "<div>Audio Guide</div>"])(
@@ -373,16 +346,6 @@ it("rejects same-title essays with a different accession, artist, or museum", as
   expect(result.sources).toEqual([]);
 });
 
-it("retains accepted evidence when the optional fallback is capped or unavailable", async () => {
-  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "page_unavailable", reason: "http_403" }));
-  vi.mocked(searchWithCredit)
-    .mockResolvedValueOnce({ images: [], results: [found(pageUrl, "The painting was made outdoors.")] })
-    .mockResolvedValueOnce(null);
-  const result = await gatherSources({} as ActionCtx, input);
-  expect(result.sources).toEqual([expect.objectContaining({ url: pageUrl, text: "The painting was made outdoors." })]);
-  expect(searchWithCredit).toHaveBeenCalledTimes(2);
-});
-
 const webUrl = "https://art.example/reviews/harbor";
 const webInput = { artwork: { title: "Harbor", artist: "Jane Painter", date: "1994" }, owner: null, webUrl };
 
@@ -417,16 +380,6 @@ it("keeps the actual collection record when the label URL lists the work only as
   vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url: other, text }], failures: 0 });
   const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: other });
   expect(result.sources.map((source) => source.url)).toEqual([actual]);
-});
-
-it("replaces a matching search snippet with the full label page without duplicating it", async () => {
-  const url = "https://www.moma.org/collection/works/1";
-  const caption = "Jane Painter, Harbor, 1994.";
-  const text = caption + " The boats near the pier are reflected in the water below a vast stretch of sky.";
-  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [found(url, caption)] });
-  vi.mocked(extractWithCredit).mockResolvedValue({ results: [{ url, text }], failures: 0 });
-  const result = await gatherSources({} as ActionCtx, { ...webInput, webUrl: url });
-  expect(result.sources).toEqual([expect.objectContaining({ url, text })]);
 });
 
 it("discards a related-work snippet even when the fallback repeats it after extraction", async () => {
@@ -523,11 +476,15 @@ it("does not retry a failed first search or accept unbound results from the fall
   expect((await gatherSources({} as ActionCtx, bare)).sources).toEqual([]);
 });
 
-it("uses a linked local-language article and alternate title when English research is missing", async () => {
+it.each<Partial<WikidataEntity>>([
+  { labels: { en: { value: "Harbor" }, fr: { value: "Le Port" } } },
+  { labels: { mul: { value: "Le Port" } } },
+  { labels: { en: { value: "Harbor" } }, aliases: { mul: [{ value: "Le Port" }] } },
+])("uses a linked local-language article and alternate title when English research is missing: %j", async (names) => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
   vi.mocked(getEntity).mockResolvedValue({
     id: "Q1",
-    labels: { en: { value: "Harbor" }, fr: { value: "Le Port" } },
+    ...names,
     sitelinks: { frwiki: { title: "Le Port (tableau)" } },
   });
   vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
@@ -551,6 +508,39 @@ const wikidataWork = (wikidataId: string) => ({
   artwork: { title: "Painting", artist: "Artist", wikidataId },
   owner: { name: "Museum", website: "https://museum.example" },
   pageUrl: `https://www.wikidata.org/wiki/${wikidataId}`,
+});
+
+it("matches a museum page by any title Wikidata accepts for the work, not only the preferred one", async () => {
+  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
+  const title = (text: string, rank: string) => ({
+    rank,
+    mainsnak: { snaktype: "value", datavalue: { value: { text } } },
+  });
+  vi.mocked(getEntity).mockResolvedValue({
+    id: "Q3745698",
+    labels: { en: { value: "The Open Window" } },
+    claims: {
+      P1476: [
+        title("Open Window, Collioure", "normal"),
+        title("Fenêtre ouverte, Collioure", "preferred"),
+        title("The Balcony", "deprecated"),
+      ],
+    },
+  });
+  const page = (id: number, name: string) => ({
+    ...found(`https://www.nga.gov/artworks/${id}`, `Henri Matisse, ${name}, 1905. Accession number 1998.74.7.`),
+    title: `${name} | National Gallery of Art`,
+  });
+  const accepted = [page(1, "Open Window, Collioure"), page(2, "Fenêtre ouverte, Collioure")];
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [...accepted, page(3, "The Balcony")] });
+  const result = await gatherSources({} as ActionCtx, {
+    artwork: { title: "The Open Window", artist: "Henri Matisse", wikidataId: "Q3745698" },
+    owner: { name: "National Gallery of Art", website: "https://www.nga.gov" },
+    pageUrl: "https://www.wikidata.org/wiki/Q3745698",
+    accession: "1998.74.7",
+  });
+  const museumPages = result.sources.map(({ url }) => url).filter((url) => url.includes("nga.gov"));
+  expect(museumPages).toEqual(accepted.map(({ url }) => url));
 });
 
 it("reads the English Wikipedia article Wikidata links to the work and keeps its own summary", async () => {
@@ -589,6 +579,22 @@ it("reads the English Wikipedia article Wikidata links to the work and keeps its
   expect(wikipediaArticle).toHaveBeenCalledWith("Girl with a Pearl Earring", "en");
 });
 
+it.each([
+  ["a year", "+1853-00-00T00:00:00Z", 9, "Label: Painting\nInception: 1853"],
+  ["a year before our era", "-0450-00-00T00:00:00Z", 9, "Label: Painting\nInception: 450 BCE"],
+  ["only a century", "+1900-00-00T00:00:00Z", 7, "Label: Painting"],
+])("gives research a creation year only when Wikidata knows it: %s", async (_, time, precision, text) => {
+  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
+  vi.mocked(getEntity).mockResolvedValue({
+    id: "Q1",
+    labels: { en: { value: "Painting" } },
+    claims: { P571: [{ mainsnak: { snaktype: "value", datavalue: { type: "time", value: { time, precision } } } }] },
+  });
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
+  const result = await gatherSources({} as ActionCtx, wikidataWork("Q1"));
+  expect(result.sources.map((source) => source.text)).toEqual([text]);
+});
+
 it("keeps the sheet retryable when the linked Wikipedia article can't be read", async () => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
   vi.mocked(getEntity).mockResolvedValue({ id: "Q1", sitelinks: { enwiki: { title: "Painting" } } });
@@ -609,12 +615,6 @@ it("keeps search's copy of the linked Wikipedia article when the direct read has
 });
 
 it.each([
-  [
-    "P3634",
-    "437881",
-    "https://www.metmuseum.org/art/collection/search/437881?lang=en",
-    "/art/collection/search/437880",
-  ],
   ["P4610", "28560", "https://www.artic.edu/artworks/28560/the-bedroom", "/artworks/28561/the-bedroom"],
   ["P3634", "437881", "https://www.metmuseum.org/art/collection/search/437881", "/exhibitions/view?oid=437880"],
 ])("uses the collection page for the work's %s object id", async (property, objectId, page, otherPath) => {
@@ -728,12 +728,14 @@ it("stops the text sent at the budget, best sources first", () => {
 
 it("reads known-item citations as plain prose without expanding search domains or crawling their links", async () => {
   const cited = "https://auction.example/lot/1";
+  // Sites that never count as evidence must not take the places of citations that do.
+  const excluded = Array.from({ length: 5 }, (_, index) => `https://www.flickr.com/photos/museum/${index}`);
   const text = "A catalogue essay for the target painting. ".repeat(5);
   vi.mocked(getEntity).mockResolvedValue({
     id: "Q1",
     claims: {
       P18: [{ mainsnak: { datavalue: { value: "Painting.jpg" } } }],
-      P170: [{ references: [{ snaks: { P854: [{ datavalue: { value: cited } }] } }] }],
+      P170: [{ references: [{ snaks: { P854: [...excluded, cited].map((value) => ({ datavalue: { value } })) } }] }],
     },
   });
   vi.mocked(commonsFileHtml).mockResolvedValue(

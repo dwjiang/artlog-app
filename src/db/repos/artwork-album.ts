@@ -1,4 +1,19 @@
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, or, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  not,
+  notInArray,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
 import { db } from "@/db/client";
@@ -14,8 +29,14 @@ import {
 } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
-import { photoSourceExists, photoTransferNeeded, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
-import type { AlbumEncounter, AlbumPhoto } from "@/shared/collection/album";
+import {
+  nextPhotoTransfers,
+  photoSourceExists,
+  photoTransferNeeded,
+  photoUnrecoverable,
+} from "@/lib/files/photo-transfer-needed";
+import { readStoredFiles } from "@/lib/files/stored-files";
+import type { AlbumEncounter, AlbumPhoto, RefusedAlbumRows } from "@/shared/collection/album";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLegacyAlbumRecovery } from "./legacy-album-recovery";
@@ -53,6 +74,12 @@ export function selectArtworkPhotos(savedLocalId: string, owner = getLocalOwner(
       ),
     )
     .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
+}
+/** The photo an artwork is first hung with. Walls are public, so a wall label shows only once its owner picks it. */
+export function firstWallPhotoId(savedLocalId: string, owner = getLocalOwner()) {
+  return selectArtworkPhotos(savedLocalId, owner)
+    .all()
+    .find((photo) => photo.kind !== "label")?.localId;
 }
 /** Photos captured during one visit; a photo saved without a visit or at another visit belongs to neither share. */
 export function selectVisitArtworkPhotos(savedLocalId: string, visitLocalId: string, owner = getLocalOwner()) {
@@ -291,7 +318,7 @@ function visitOnServer(visitLocalId: SQLWrapper, owner: string) {
       .where(and(eq(visits.owner, owner), eq(visits.localId, visitLocalId), serverAccepted(visits))),
   );
 }
-export function pendingAlbum(owner: string) {
+export function pendingAlbum(owner: string, refused: RefusedAlbumRows = { photos: [], encounters: [] }) {
   return {
     photos: db
       .select()
@@ -302,6 +329,7 @@ export function pendingAlbum(owner: string) {
           isNull(artworkPhotos.syncedAt),
           savedOnServer(artworkPhotos.savedLocalId, owner),
           or(isNull(artworkPhotos.visitLocalId), visitOnServer(artworkPhotos.visitLocalId, owner)),
+          notInArray(artworkPhotos.localId, refused.photos),
         ),
       )
       .limit(25)
@@ -315,6 +343,12 @@ export function pendingAlbum(owner: string) {
           isNull(artworkEncounters.syncedAt),
           savedOnServer(artworkEncounters.savedLocalId, owner),
           visitOnServer(artworkEncounters.visitLocalId, owner),
+          ...refused.encounters.map((row) =>
+            or(
+              ne(artworkEncounters.savedLocalId, row.savedLocalId),
+              ne(artworkEncounters.visitLocalId, row.visitLocalId),
+            ),
+          ),
         ),
       )
       .limit(25)
@@ -426,8 +460,10 @@ export function applyAlbum(photos: Doc<"artworkPhotos">[], encounters: Doc<"artw
     }
   });
 }
+/** Photos this phone has stored that need an upload, or whose file is gone. */
 export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
-  return db
+  const stored = readStoredFiles();
+  const photos = db
     .select({ photo: artworkPhotos, cropStorageId: savedWorks.cropStorageId })
     .from(artworkPhotos)
     .innerJoin(
@@ -442,24 +478,18 @@ export function albumPhotoTransfers(owner: string, afterLocalId?: string) {
         serverAccepted(savedWorks),
         isNull(artworkPhotos.deletedAt),
         isNotNull(artworkPhotos.syncedAt),
-        or(
-          isNotNull(artworkPhotos.path),
-          isNotNull(artworkPhotos.storageId),
-          isNotNull(artworkPhotos.recoveryStorageId),
-        ),
+        or(isNotNull(artworkPhotos.path), isNotNull(artworkPhotos.recoveryStorageId)),
       ),
     )
     .orderBy(asc(artworkPhotos.localId))
-    .all()
-    .filter(({ photo, cropStorageId }) => {
-      if (!photo.storageId && photo.recoveryStorageId) {
-        // An old ID alone cannot authorize a download; retain it until a local file or owned backup is available.
-        return !photoUnrecoverable(photo, cropStorageId);
-      }
-      return photoTransferNeeded(photo.path, photo.storageId, "album");
-    })
-    .map(({ photo }) => photo)
-    .slice(0, 20);
+    .all();
+  return nextPhotoTransfers(photos, ({ photo, cropStorageId }) => {
+    if (!photo.storageId && photo.recoveryStorageId) {
+      // An old ID alone cannot authorize a download; retain it until a local file or owned backup is available.
+      return !photoUnrecoverable(photo, cropStorageId);
+    }
+    return photoTransferNeeded(photo.path, photo.storageId, "album", stored);
+  }).map(({ photo }) => photo);
 }
 export function updateAlbumTransfer(
   localId: string,
@@ -668,7 +698,18 @@ export function selectAllArtworkPhotos(owner = getLocalOwner()) {
   return db
     .select()
     .from(artworkPhotos)
-    .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)));
+    .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)))
+    .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
+}
+
+/** Which of these photos the owner still has, with the artwork each belongs to. */
+export function selectPhotoLinks(localIds: string[], owner = getLocalOwner()) {
+  return db
+    .select({ localId: artworkPhotos.localId, savedLocalId: artworkPhotos.savedLocalId })
+    .from(artworkPhotos)
+    .where(
+      and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt), inArray(artworkPhotos.localId, localIds)),
+    );
 }
 
 export function saveArtworkSession(

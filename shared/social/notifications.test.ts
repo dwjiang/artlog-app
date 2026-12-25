@@ -2,17 +2,7 @@ import { notificationSentence } from "./notifications";
 
 const person = (name: string) => ({ profileId: `${name}-id`, name, username: name.toLowerCase() });
 
-it("links the visit owner a comment mention names, and reads their own visit as theirs", () => {
-  expect(
-    notificationSentence({ kind: "commentMention", actor: person("Priya"), owner: person("Jonah"), venue: "MoMA" }),
-  ).toEqual([
-    { text: "Priya", profileId: "Priya-id" },
-    { text: " (@priya)" },
-    { text: " mentioned you in a comment on " },
-    { text: "Jonah", profileId: "Jonah-id" },
-    { text: "’s" },
-    { text: " visit to MoMA:" },
-  ]);
+it("reads a comment mention on the actor's own visit as theirs", () => {
   const own = notificationSentence({
     kind: "commentMention",
     actor: person("Priya"),

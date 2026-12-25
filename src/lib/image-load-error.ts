@@ -43,6 +43,14 @@ function failureKind(description: string | undefined): string {
   }
 }
 
+/**
+ * Whether a picture failed because of the connection, not because of the server's answer. iOS words connection failures in
+ * the phone's language; only SDWebImage's own failures, which follow an answer, read the same on every phone.
+ */
+export function isImageConnectionError(description: string | undefined): boolean {
+  return !!description && !/^(?:Download|Image data |Session delegate |Task can't )/.test(description);
+}
+
 export function reportImageLoadError(uri: string, description: string | undefined): void {
   const error = new Error(description || "Image could not load");
   if (isTransientError(error)) return;

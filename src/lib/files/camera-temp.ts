@@ -12,10 +12,20 @@ export function removeCameraTempFile(uri: string): void {
   }
 }
 
+/** The vision-rect module writes every crop here; storing a scan moves its crop into Documents. */
+export function cropCacheDirectory(): Directory {
+  return new Directory(Paths.cache, "crops");
+}
+
 export function cleanupCameraTempFiles(now = Date.now()): void {
+  // VisionCamera writes its stills in the iOS container's tmp directory.
+  removeOldPhotos(new Directory(Paths.document.parentDirectory, "tmp"), now);
+  removeOldPhotos(cropCacheDirectory(), now);
+}
+
+/** Only UUID-named images, which is how VisionCamera and the vision-rect module name theirs. */
+function removeOldPhotos(directory: Directory, now: number): void {
   try {
-    // VisionCamera writes UUID-named stills in the iOS container's tmp directory.
-    const directory = new Directory(Paths.document.parentDirectory, "tmp");
     if (!directory.exists) return;
     const cutoff = now - 24 * 60 * 60 * 1000;
     for (const file of directory.list()) {

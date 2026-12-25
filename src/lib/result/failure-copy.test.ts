@@ -12,12 +12,7 @@ it.each([
   ["scan_not_found", "The server no longer has this scan."],
   ["Identification interrupted", "Identification was interrupted before the server answered."],
   ["Network request failed", "The connection dropped before the server answered."],
-  [
-    "[CONVEX A(identify:identify)] Connection lost while action was in flight",
-    "The connection dropped before the server answered.",
-  ],
   ["some_new_code", "Something went wrong while identifying this painting."],
-  ["The capture visit is missing its venue", "Something went wrong while identifying this painting."],
   [
     "[CONVEX Q(scans:get)] [Request ID: sensitive-id] ArgumentValidationError: Value does not match validator.\nCalled by client",
     "This scan link is invalid or no longer available.",

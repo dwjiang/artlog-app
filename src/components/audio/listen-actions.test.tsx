@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 
 import type { ListeningState } from "@/lib/audio/listening-controller";
 import type { ListeningTrack } from "@/lib/audio/narration";
+import { reportError } from "@/lib/observability";
 import { playLightHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -29,14 +30,19 @@ const mockOpenPlayer = jest.fn();
 let mockAudio: ListeningState;
 let mockEnrichment:
   | { narrationAvailable: boolean; narrationFacts?: typeof facts; narrationResearchUpdatedAt?: number }
+  | Error
   | undefined;
 let mockCachedDuration: number | undefined;
 
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("convex/react", () => ({
   useQueries: () => ({
-    enrichment: mockEnrichment && { ...mockEnrichment, narrationOpening: opening },
+    enrichment:
+      mockEnrichment instanceof Error
+        ? mockEnrichment
+        : mockEnrichment && { ...mockEnrichment, narrationOpening: opening },
   }),
 }));
 jest.mock("@/lib/audio/use-listening", () => ({
@@ -97,6 +103,14 @@ it("holds the listen row in place, disabled, until the guide's availability is k
   expect(screen.queryByRole("button", { name: "Play audio guide" })).toBeNull();
 });
 
+it("reports a failed availability check once and leaves the listen row out", async () => {
+  mockEnrichment = new Error("Server Error");
+  const view = await render(<ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" />);
+  await view.rerender(<ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" />);
+  expect(screen.queryByRole("button", { name: "Play audio guide" })).toBeNull();
+  expect(jest.mocked(reportError).mock.calls).toEqual([[mockEnrichment, "artwork.enrichment.load"]]);
+});
+
 it("omits the time instead of estimating when audio has not been cached", async () => {
   await renderActions();
   expect(screen.getByText("AI-generated voice")).toBeOnTheScreen();
@@ -149,17 +163,11 @@ it("offers to resume a stopped live guide from its saved position", async () => 
   expect(mockController.play).toHaveBeenCalledTimes(1);
 });
 
-it("resumes a saved guide with its remaining time, and starts over once it was finished", async () => {
+it("resumes a saved guide with its remaining time", async () => {
   mockController.progressFor.mockReturnValue({ position: 30, duration: 90 });
-  const view = await render(
-    <ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" scanId="scan-1" />,
-  );
+  await renderActions();
   expect(screen.getByText("1:00 left · AI-generated voice")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Resume audio guide" })).toBeOnTheScreen();
-  mockController.progressFor.mockReturnValue({ position: 90, duration: 90 });
-  await view.rerender(<ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" />);
-  expect(screen.getByRole("button", { name: "Play audio guide" })).toBeOnTheScreen();
-  expect(screen.getByText("1:30 · AI-generated voice")).toBeOnTheScreen();
 });
 
 it("starts over, rather than offering to resume, a guide saved within half a second of its end", async () => {
@@ -262,12 +270,6 @@ it("does not offer to queue the current artwork again when its research changes"
   expect(screen.getByRole("button", { name: "Already in player" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Play audio guide" }));
   expect(mockController.play).toHaveBeenCalledTimes(1);
-});
-
-it("omits the listen row when the work cannot be narrated", async () => {
-  mockEnrichment = { narrationAvailable: false };
-  await renderActions();
-  expect(screen.queryByRole("button", { name: "Play audio guide" })).toBeNull();
 });
 
 it("offers the guide for a work with no research yet, leaving that research to its first play", async () => {

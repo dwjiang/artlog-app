@@ -117,9 +117,42 @@ def test_accession_fallback_accepts_only_the_owners_matching_essay():
     assert '"1987.1"' in search.call_args.args[0]
 
 
-def test_linked_non_english_article_and_alternate_title_expand_thin_research():
+def test_an_all_digit_accession_matches_only_where_the_essay_calls_it_one():
+    essays = {
+        "accession": "Harbor by Jane Painter. Accession number: 1912. Painted outdoors.",
+        "inventory": "Harbor by Jane Painter, inv. no. 1912, was painted outdoors.",
+        "year": "Harbor by Jane Painter was repeated in 1912 as a second version now in Oslo.",
+        "edition": "Harbor by Jane Painter was printed in an edition of 1912 impressions.",
+        "other-number": "Harbor by Jane Painter. Accession number: 19120.",
+    }
+    results = [
+        {"url": f"https://www.sfmoma.org/read/{name}", "content": text}
+        for name, text in essays.items()
+    ]
+    with PoliteClient(user_agent="test", robots=False) as http:
+        sources = SourceGatherer(
+            http, Mock(side_effect=[[], results]), extract=Mock(return_value=[])
+        ).gather(
+            {"title": "Harbor", "artist": "Jane Painter"},
+            {
+                "accession": "1912",
+                "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
+            },
+        )
+    assert [s["url"].rsplit("/", 1)[-1] for s in sources] == ["accession", "inventory"]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        {"labels": {"en": {"value": "Harbor"}, "fr": {"value": "Le Port"}}},
+        {"labels": {"mul": {"value": "Le Port"}}},
+        {"labels": {"en": {"value": "Harbor"}}, "aliases": {"mul": [{"value": "Le Port"}]}},
+    ],
+)
+def test_linked_non_english_article_and_alternate_title_expand_thin_research(names):
     entity = {
-        "labels": {"en": {"value": "Harbor"}, "fr": {"value": "Le Port"}},
+        **names,
         "sitelinks": {"frwiki": {"title": "Le Port (tableau)"}},
     }
     requests = []
@@ -351,8 +384,17 @@ def test_page_text_joins_inline_tags_keeps_blocks_and_drops_footnotes():
     )
 
 
-@pytest.mark.parametrize("status", [403, 429])
-def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(status):
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (403, ""),
+        (429, ""),
+        (202, "<title></title><script>challenge()</script>"),
+        (202, "<p>Verifying you are human. Enable JavaScript and reload.</p>"),
+        (200, " \n"),
+    ],
+)
+def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(status, body):
     text = "The painting shows the museum's garden pond in early summer light, painted outdoors."
     extract = Mock(
         return_value=[{"url": "https://www.metmuseum.org/art/1", "raw_content": f"**{text}**"}]
@@ -361,7 +403,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     with PoliteClient(
         user_agent="test",
         robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
     ) as http:
         sources = SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
             {"title": "Test", "artist": "Artist"},
@@ -380,7 +422,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     with PoliteClient(
         user_agent="test",
         robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
     ) as http:
         SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
             {"title": "Test", "artist": "Artist"},
@@ -391,6 +433,45 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
             unavailable=reported.append,
         )
     assert reported == ["https://www.metmuseum.org/art/1"]
+
+
+@pytest.mark.parametrize(
+    ("limited", "extracted"),
+    [
+        ("/art/1", ["https://www.metmuseum.org/art/1", "https://www.metmuseum.org/art/2"]),
+        ("/robots.txt", []),
+    ],
+)
+def test_a_cooling_museum_is_read_through_the_extractor_once_robots_allows_the_page(
+    limited, extracted
+):
+    text = "The painting shows the museum's garden pond in early summer light, painted outdoors."
+    extract = Mock(side_effect=lambda urls: [{"url": urls[0], "raw_content": text}])
+    reported = []
+
+    def respond(request):
+        if request.url.path == limited:
+            return httpx.Response(429, headers={"Retry-After": "3600"})
+        return httpx.Response(200, text="User-agent: *\nAllow: /")
+
+    with PoliteClient(
+        user_agent="test", per_host_rps=100, transport=httpx.MockTransport(respond)
+    ) as http:
+        gatherer = SourceGatherer(http, lambda _, domains: [], extract=extract)
+        found = [
+            source["url"]
+            for number in (1, 2)
+            for source in gatherer.gather(
+                {"title": "Test", "artist": "Artist"},
+                {
+                    "pageUrl": f"https://www.metmuseum.org/art/{number}",
+                    "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
+                },
+                unavailable=reported.append,
+            )
+        ]
+    assert found == [call.args[0][0] for call in extract.call_args_list] == extracted
+    assert len(reported) == 2 - len(extracted)
 
 
 def test_owner_redirect_is_rejected_before_fetching_another_host():
@@ -427,6 +508,7 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
         "labels": {"en": {"value": "Harbor"}},
         "claims": {
             "P1476": [claim({"text": "Harbor"})],
+            "P170": [claim({"id": "Q46408"}), claim({"id": "Q5597"})],
             "P571": [claim({"time": "+1912-00-00T00:00:00Z", "precision": 9})],
             "P186": [claim({"id": "Q296955"})],
             "P2048": [claim({"amount": "+60", "unit": "http://www.wikidata.org/entity/Q174728"})],
@@ -444,6 +526,10 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
                 200,
                 json={
                     "entities": {
+                        "Q46408": {"labels": {"mul": {"value": "Georgia O'Keeffe"}}},
+                        "Q5597": {
+                            "labels": {"mul": {"value": "Rafael"}, "en": {"value": "Raphael"}}
+                        },
                         "Q296955": {"labels": {"en": {"value": "oil paint"}}},
                         "Q123": {"labels": {"en": {"value": "Gallery"}}},
                     }
@@ -473,6 +559,7 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
     text = sources[0]["text"]
     for expected in ("Harbor", "1912", "oil paint", "60 cm", "Gallery", "1987.1"):
         assert expected in text
+    assert "Creator: Georgia O'Keeffe, Raphael" in text
     assert "wrong" not in text
     assert requests == ["https://en.wikipedia.org/wiki/Harbor_(painting)"]
     assert sources[1]["url"] == "https://en.wikipedia.org/wiki/Harbor_(painting)"
@@ -873,7 +960,11 @@ def test_known_artwork_reference_reaches_review_as_plain_prose_without_expanding
             "P18": [{"mainsnak": {"snaktype": "value", "datavalue": {"value": "Painting.jpg"}}}]
         },
     }
-    html = f'<table><tr><td id="fileinfotpl_art_references">References</td><td><a href="{citation}">Lot</a></td></tr></table><a href="https://other.example/1">Biography</a>'
+    # Sites that never count as evidence must not take the places of citations that do.
+    excluded = "".join(
+        f'<a href="https://www.flickr.com/photos/museum/{i}">Photo</a>' for i in range(5)
+    )
+    html = f'<table><tr><td id="fileinfotpl_art_references">References</td><td>{excluded}<a href="{citation}">Lot</a></td></tr></table><a href="https://other.example/1">Biography</a>'
 
     def respond(request):
         if request.url.host == "www.wikidata.org":
@@ -909,6 +1000,36 @@ def test_known_artwork_reference_reaches_review_as_plain_prose_without_expanding
         }
     ]
     assert all("auction.example" not in c.args[1] for c in search.call_args_list)
+
+
+def test_references_that_differ_only_in_a_bare_query_are_both_read():
+    citations = [
+        "https://www.wga.hu/frames-e.html?/html/b/bruegel/carnival.html",
+        "https://www.wga.hu/frames-e.html?/html/c/cleve/carnival.html",
+    ]
+    entity = {
+        "id": "Q1",
+        "claims": {
+            "P170": [
+                {"references": [{"snaks": {"P854": [{"datavalue": {"value": url}}]}}]}
+                for url in citations
+            ]
+        },
+    }
+    extract = Mock(
+        side_effect=lambda urls: [
+            {"url": url, "raw_content": f"Catalogue entry at {url} for the painting. " * 3}
+            for url in urls
+        ]
+    )
+    with PoliteClient(user_agent="test", robots=False) as http:
+        gatherer = SourceGatherer(http, Mock(return_value=[]), extract=extract)
+        gatherer._wikidata = Mock(return_value=("", entity))
+        sources = gatherer.gather(
+            {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"}, {}
+        )
+    extract.assert_called_once_with(citations)
+    assert [s["url"] for s in sources] == citations
 
 
 @pytest.mark.parametrize("via", ["owner", "search"])

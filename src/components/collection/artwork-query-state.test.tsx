@@ -20,12 +20,13 @@ jest.mock("@/lib/audio/use-cached-narration-duration", () => ({
 }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ back: mockBack }),
+  useNavigation: () => ({}),
   router: { back: mockBack },
   useLocalSearchParams: () => ({ savedId: "artwork", photoId: "photo" }),
   usePreventRemove: () => () => {},
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => mockQuery }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => mockQuery }));
 jest.mock("@/lib/account/owner-store", () => ({
   useLocalOwner: () => mockOwner,
   captureOwner: jest.fn(),

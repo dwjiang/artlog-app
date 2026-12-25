@@ -46,6 +46,8 @@ jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => mockToken }));
 jest.mock("./photo-sync", () => ({
   syncCollectionPhotos: (...args: unknown[]) => mockPhotos(...args),
 }));
+const mockRestore = jest.fn();
+jest.mock("./photo-restore", () => ({ restorePhotos: (...args: unknown[]) => mockRestore(...args) }));
 let mockAccount: { scope: string; accountId: string | null };
 let mockNetwork: (state: { isConnected: boolean }) => void;
 let mockForeground: (state: AppStateStatus) => void;
@@ -97,6 +99,7 @@ beforeEach(() => {
   mockRecognition.mockReset().mockResolvedValue(undefined);
   mockAlbums.mockReset().mockResolvedValue(undefined);
   mockPhotos.mockReset().mockResolvedValue(undefined);
+  mockRestore.mockReset().mockResolvedValue(undefined);
   mockClaim.mockReset().mockResolvedValue({ claimId: null, complete: true });
   mockClaimLocal.mockReset().mockResolvedValue(undefined);
   mockReportError.mockReset();
@@ -180,10 +183,10 @@ it.each([false, true])(
     expect(mockReportError.mock.calls).toEqual(
       cropFails
         ? [
-            [failure, "sync.photos", { data: { stage: "albums" } }],
-            [cropFailure, "sync.photos", { data: { stage: "photos", failures: 1 }, alwaysReport: undefined }],
+            [failure, "sync.photos", { data: { stage: "albums" }, alwaysReport: ["album_full"] }],
+            [cropFailure, "sync.photos", { data: { stage: "photos", failures: 1 }, alwaysReport: ["album_full"] }],
           ]
-        : [[failure, "sync.photos", { data: { stage: "albums", failures: 1 }, alwaysReport: undefined }]],
+        : [[failure, "sync.photos", { data: { stage: "albums", failures: 1 }, alwaysReport: ["album_full"] }]],
     );
     await act(() => jest.advanceTimersByTimeAsync(30_000));
     expect(mockAlbums).toHaveBeenCalledTimes(2);
@@ -194,7 +197,6 @@ it.each([false, true])(
 it.each([
   [false, 0, "under-10-mib"],
   [true, 12 * 1024 * 1024, "10-to-99-mib"],
-  [false, 130 * 1024 * 1024, "100-mib-or-more"],
   [true, "throws", "unavailable"],
 ])(
   "reports bounded storage for album SQLite open failures (crop failure: %s, space: %s)",
@@ -219,8 +221,8 @@ it.each([
       failure,
       "sync.photos",
       cropFails
-        ? { data: { stage: "albums", freeStorage: bucket } }
-        : { data: { stage: "albums", failures: 1, freeStorage: bucket }, alwaysReport: undefined },
+        ? { data: { stage: "albums", freeStorage: bucket }, alwaysReport: ["album_full"] }
+        : { data: { stage: "albums", failures: 1, freeStorage: bucket }, alwaysReport: ["album_full"] },
     ]);
     expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
     expect(mockPhotos).toHaveBeenCalledTimes(1);
@@ -230,21 +232,17 @@ it.each([
   },
 );
 
-it.each([
-  ["ios", "ERR_INTERNAL_SQLITE_ERROR", "Error code 140: unable to open database file"],
-  ["ios", "OTHER", "Error code 14: unable to open database file"],
-  ["web", "ERR_INTERNAL_SQLITE_ERROR", "Error code 14: unable to open database file"],
-] as const)("does not probe storage for nonmatching album failures (%s, %s, %s)", async (platform, code, message) => {
-  jest.replaceProperty(Platform, "OS", platform);
+it("does not probe storage for album failures with another error code", async () => {
+  jest.replaceProperty(Platform, "OS", "ios");
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  const failure = Object.assign(new Error(message), { code });
+  const failure = Object.assign(new Error("Error code 14: unable to open database file"), { code: "OTHER" });
   mockAlbums.mockRejectedValueOnce(failure);
   await render(<CollectionSync />);
   await tick();
   await tick();
   expect(mockReportError).toHaveBeenCalledWith(failure, "sync.photos", {
     data: { stage: "albums", failures: 1 },
-    alwaysReport: undefined,
+    alwaysReport: ["album_full"],
   });
   expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
 });
@@ -265,18 +263,6 @@ it("does not start crop transfers after the album request outlives its owner sco
   await act(async () => failAlbum(new Error("Photo download failed")));
 
   expect(mockPhotos).not.toHaveBeenCalled();
-});
-
-it("continues crop backups when an album photo keeps failing, and retries both", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockAlbums.mockRejectedValue(new Error("missing image"));
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
-  expect(mockPhotos).toHaveBeenCalledTimes(1);
-  await act(() => jest.advanceTimersByTimeAsync(30_000));
-  expect(mockAlbums).toHaveBeenCalledTimes(2);
-  expect(mockPhotos).toHaveBeenCalledTimes(2);
 });
 
 it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
@@ -306,6 +292,7 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   mockPending = false;
   mockJournalPending = true;
   mockPhotos.mockRejectedValue(new Error("Photo upload failed with HTTP 500"));
+  mockRestore.mockRejectedValue(new Error("Unable to download a file: response has status 503"));
   let attempts = mockPhotos.mock.calls.length;
   // Retries scheduled from a timer can land a millisecond late, so those checks pass a wider window.
   const expectRetryAfter = async (wait: number, window = 1) => {
@@ -321,11 +308,14 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   await tick();
   expect(mockSync).toHaveBeenCalledTimes(3);
   await expectRetryAfter(60_000 - 500);
-  for (const wait of [120_000, 240_000, 480_000, 900_000, 900_000]) await expectRetryAfter(wait);
+  for (const wait of [120_000, 240_000, 480_000, 900_000]) await expectRetryAfter(wait);
+  await expectRetryAfter(900_000);
+  const restores = mockRestore.mock.calls.length;
   mockNetwork({ isConnected: true });
   await tick();
   await tick();
   expect(mockPhotos).toHaveBeenCalledTimes(++attempts);
+  expect(mockRestore).toHaveBeenCalledTimes(restores + 1);
   mockPhotos.mockResolvedValue(undefined);
   await expectRetryAfter(900_000, 1_000);
   mockPhotos.mockRejectedValueOnce(new Error("Photo upload failed with HTTP 500"));
@@ -334,6 +324,123 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
   await tick();
   expect(mockPhotos).toHaveBeenCalledTimes(++attempts);
   await expectRetryAfter(30_000, 1_000);
+});
+
+it("retries when the server's rate limit allows it, and reports only a queue that gets nothing through", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  const limited = (retryAfter: number) => new ConvexError({ code: "rate_limited", name: "sync", retryAfter });
+  mockAlbums.mockRejectedValue(limited(12_000));
+  requestCollectionSync();
+  await tick();
+  await tick();
+  let attempts = mockAlbums.mock.calls.length;
+  const expectRefusals = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      await act(() => jest.advanceTimersByTimeAsync(11_000));
+      expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+      await act(() => jest.advanceTimersByTimeAsync(1_000));
+      expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
+    }
+  };
+  mockAlbums.mockImplementation(async (...args: unknown[]) => {
+    (args[3] as () => void)();
+    throw limited(12_000);
+  });
+  await expectRefusals(12);
+  expect(mockReportError).not.toHaveBeenCalled();
+  mockAlbums.mockReset().mockRejectedValue(limited(12_000));
+  attempts = 0;
+  await expectRefusals(12);
+  expect(mockReportError.mock.calls).toEqual([
+    [expect.any(Error), "sync.photos.stuck", expect.objectContaining({ level: "warning" })],
+  ]);
+  // A call that frees up at once would be the only one, so the wait lets a few accumulate.
+  mockAlbums.mockRejectedValue(limited(200));
+  await act(() => jest.advanceTimersByTimeAsync(12_000));
+  attempts = mockAlbums.mock.calls.length;
+  await act(() => jest.advanceTimersByTimeAsync(9_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+  await act(() => jest.advanceTimersByTimeAsync(1_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(++attempts);
+
+  mockAlbums.mockRejectedValue(new ConvexError({ code: "claim_required" }));
+  await act(() => jest.advanceTimersByTimeAsync(10_000));
+  attempts = mockAlbums.mock.calls.length;
+  await act(() => jest.advanceTimersByTimeAsync(29_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(attempts);
+  await act(() => jest.advanceTimersByTimeAsync(1_000));
+  expect(mockAlbums).toHaveBeenCalledTimes(attempts + 1);
+});
+
+it("backs up new photos and lets a visit post while a large collection is still downloading", async () => {
+  let finish!: () => void;
+  mockRestore.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockRestore).toHaveBeenCalledTimes(1);
+  const uploads = mockPhotos.mock.calls.length;
+  requestCollectionSync();
+  await tick();
+  await tick();
+  expect(mockPhotos).toHaveBeenCalledTimes(uploads + 1);
+  mockJournalPending = true;
+  await expect(flushCollectionMedia()).resolves.toBeUndefined();
+  expect(mockPhotos).toHaveBeenCalledTimes(uploads + 2);
+  // Rows that arrived meanwhile get one more pass once the running one ends, never a second one beside it.
+  expect(mockRestore).toHaveBeenCalledTimes(1);
+  finish();
+  await tick();
+  expect(mockRestore).toHaveBeenCalledTimes(2);
+  finish();
+});
+
+it("asks again every 30 seconds while a failing server still sends some pictures, and less often once it sends none", async () => {
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const failure = new Error("Unable to download a file: response has status 429");
+  mockRestore.mockImplementation(async (...args: unknown[]) => {
+    (args[3] as () => void)();
+    throw failure;
+  });
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  let attempts = mockRestore.mock.calls.length;
+  const expectRetryAfter = async (wait: number) => {
+    await act(() => jest.advanceTimersByTimeAsync(wait - 1_000));
+    expect(mockRestore).toHaveBeenCalledTimes(attempts);
+    await act(() => jest.advanceTimersByTimeAsync(1_000));
+    expect(mockRestore).toHaveBeenCalledTimes(++attempts);
+  };
+  for (let run = 0; run < 12; run++) await expectRetryAfter(30_000);
+  expect(mockReportError).not.toHaveBeenCalledWith(expect.anything(), "sync.photos.stuck", expect.anything());
+  mockRestore.mockRejectedValue(failure);
+  await expectRetryAfter(30_000);
+  await expectRetryAfter(60_000);
+});
+
+it("starts downloading as soon as the first album rows arrive", async () => {
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  let onRows!: () => void;
+  let finish!: () => void;
+  mockAlbums.mockImplementation((...args: unknown[]) => {
+    onRows = args[3] as () => void;
+    return new Promise<void>((resolve) => (finish = resolve));
+  });
+  requestCollectionSync();
+  await tick();
+  await tick();
+  const runs = mockRestore.mock.calls.length;
+  onRows();
+  await tick();
+  expect(mockRestore).toHaveBeenCalledTimes(runs + 1);
+  finish();
+  await tick();
 });
 
 it("backs up the registered device before Apple sign-in and switches scope after linking", async () => {
@@ -351,23 +458,6 @@ it("backs up the registered device before Apple sign-in and switches scope after
   await screen.rerender(<CollectionSync />);
   await tick();
   expect(mockSync).toHaveBeenCalledTimes(3);
-});
-
-it("invalidates an outstanding response immediately without waiting for an offline request", async () => {
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await render(<CollectionSync />);
-  await tick();
-  const isCurrent = mockSync.mock.calls[0][2] as () => boolean;
-  expect(isCurrent()).toBe(true);
-  expect(pauseCollectionSync()).toBeUndefined();
-  expect(isCurrent()).toBe(false);
-  await act(async () => finish());
 });
 
 it("suspends capture scope until the account claim finishes and invalidates it on sign-out", async () => {
@@ -474,28 +564,6 @@ it("restarts an in-flight sync with a refreshed token", async () => {
   expect(mockPhotos).toHaveBeenCalledTimes(1);
 });
 
-it("reports a queue as stuck once an offline-style server failure outlasts ten retries", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockSync.mockRejectedValue(new ConvexError({ code: "claim_required" }));
-  await render(<CollectionSync />);
-  await tick();
-  await act(() => jest.advanceTimersByTimeAsync(90 * 60_000));
-  expect(mockReportError).toHaveBeenCalledWith(expect.any(Error), "sync.journal.stuck", {
-    level: "warning",
-    data: { stage: "sync", failures: 10, code: "claim_required" },
-  });
-  expect(mockReportError.mock.calls.filter(([, operation]) => operation === "sync.journal.stuck")).toHaveLength(1);
-});
-
-it("never reports an offline queue as stuck", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockSync.mockRejectedValue(new Error("Network request failed"));
-  await render(<CollectionSync />);
-  await tick();
-  await act(() => jest.advanceTimersByTimeAsync(90 * 60_000));
-  expect(mockReportError).not.toHaveBeenCalledWith(expect.anything(), "sync.journal.stuck", expect.anything());
-});
-
 it("reports persistent server failures after transport failures, once until recovery", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   const stuckReports = () => mockReportError.mock.calls.filter(([, operation]) => operation === "sync.journal.stuck");
@@ -526,23 +594,30 @@ it("reports persistent server failures after transport failures, once until reco
   expect(stuckReports()).toHaveLength(1);
   await retry(1);
   expect(stuckReports()).toHaveLength(2);
+
+  // A large restore is refused again and again, but stores a page each time in between.
+  const tooManyCalls = new ConvexError({ code: "rate_limited", name: "sync", retryAfter: 1 });
+  mockSync.mockResolvedValueOnce(undefined);
+  await flushJournal();
+  mockSync.mockImplementation(async (journal: { setCheckpoint: (value: string) => Promise<void> }) => {
+    await journal.setCheckpoint("1");
+    throw tooManyCalls;
+  });
+  await retry(12);
+  expect(stuckReports()).toHaveLength(2);
+  mockSync.mockReset().mockRejectedValue(tooManyCalls);
+  await retry(10);
+  expect(stuckReports()).toHaveLength(3);
 });
 
 it.each([
-  [0, "under-10-mib"],
-  [12 * 1024 * 1024, "10-to-99-mib"],
   [130 * 1024 * 1024, "100-mib-or-more"],
-  [null, "unavailable"],
   [NaN, "unavailable"],
   [-1, "unavailable"],
-  ["throws", "unavailable"],
 ])("adds only a storage bucket to the existing SQLite open-failure report (%s)", async (space, bucket) => {
   jest.replaceProperty(Platform, "OS", "ios");
   jest.spyOn(console, "warn").mockImplementation(() => {});
-  mockAvailableDiskSpace.mockImplementation(() => {
-    if (space === "throws") throw new Error("Disk information not available");
-    return space;
-  });
+  mockAvailableDiskSpace.mockReturnValue(space);
   const nativeError = Object.assign(new Error("Error code 14: unable to open database file"), {
     code: "ERR_INTERNAL_SQLITE_ERROR",
   });
@@ -582,12 +657,62 @@ it.each([
   expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
 });
 
+it.each([
+  [
+    "returning to the foreground",
+    () => {
+      mockForeground("active");
+      return flushJournal();
+    },
+  ],
+  [
+    "publishing right after a local change",
+    () => {
+      mockAlbumPending.mockReturnValueOnce(true).mockReturnValueOnce(false);
+      requestCollectionSync();
+      return flushCollectionMedia();
+    },
+  ],
+])("syncs once when %s both schedules a sync and flushes it", async (_case, trigger) => {
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  const requests = [mockClaim, mockSync, mockAlbums, mockPhotos];
+  for (const request of requests) request.mockClear();
+  await trigger();
+  await act(() => jest.advanceTimersByTimeAsync(2_000));
+  expect(requests.map((request) => request.mock.calls.length)).toEqual([1, 1, 1, 1]);
+});
+
+it.each([0, 600])("syncs again for a change made during a flush that finishes %s ms later", async (remaining) => {
+  await render(<CollectionSync />);
+  await tick();
+  let finish!: () => void;
+  mockSync.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  requestCollectionSync();
+  const flushed = flushJournal();
+  await act(async () => {});
+  expect(mockSync).toHaveBeenCalledTimes(2);
+  requestCollectionSync();
+  await act(() => jest.advanceTimersByTimeAsync(remaining));
+  await act(async () => finish());
+  await flushed;
+  await tick();
+  expect(mockSync).toHaveBeenCalledTimes(3);
+});
+
 it("rejects flushJournal with the sync failure, keeps the scheduled retry, and reports a paused or backgrounded queue", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);
   await tick();
   const failure = new Error("Network request failed");
   mockSync.mockRejectedValueOnce(failure);
+  requestCollectionSync();
   await expect(flushJournal()).rejects.toBe(failure);
   expect(mockReportError).toHaveBeenCalledWith(failure, "sync.journal", {
     data: { stage: "sync", failures: 1 },

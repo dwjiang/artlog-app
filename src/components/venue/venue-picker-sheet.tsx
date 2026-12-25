@@ -201,6 +201,45 @@ function ChooserSheet({
       onPress={keepVisit ?? notHere}
     />
   );
+  const nearbyPlaceholder = locating ? (
+    <LoadingRing accessibilityLabel="Locating your museum" />
+  ) : (
+    <EmptyState
+      inset={false}
+      title={nearbyEmptyTitle(view)}
+      detail={status !== "denied" ? emptyDetail : `Allow location in Settings to find nearby museums. ${emptyDetail}`}
+      visual={<EmptyMap />}
+    >
+      <ActionStack
+        textActions={
+          <>
+            {status === "denied" && (
+              <GalleryButton
+                label="Open Settings"
+                fullWidth
+                onPress={() => {
+                  void Linking.openSettings().catch((cause) => {
+                    reportError(cause, "venue.open-settings", {
+                      level: "warning",
+                    });
+                    setFailure("Could not open Settings.");
+                  });
+                }}
+              />
+            )}
+            {leaveButton}
+          </>
+        }
+      >
+        <GalleryButton label="Search museums" variant="filled" fullWidth onPress={() => searchInput.current?.focus()} />
+      </ActionStack>
+    </EmptyState>
+  );
+  const failureNote = failure && (
+    <ThemedText selectable themeColor="error" accessibilityRole="alert">
+      {failure}
+    </ThemedText>
+  );
   if (picking) {
     // A new fix can drop the selected museum from the list; the nearest one is selected again, as when the sheet opened.
     const selected = options.find((option) => venueOptionKey(option) === selectedKey) ?? options[0];
@@ -211,15 +250,18 @@ function ChooserSheet({
       return coordinate ? [{ key, name: option.name, ...coordinate }] : [];
     });
     const center = fix ?? pins[0];
-    // Large text would leave the pinned actions little room to list museums above them.
-    const pinned = fontScale <= 1.4;
-    const actions = (
+    const nearness =
+      options.length > 1
+        ? "More than one museum is within a short walk."
+        : options.length === 1 && "The nearest museum is a short walk away.";
+    const intro = [nearness, endsVisit].filter(Boolean).join(" ");
+    // Large text would leave the pinned actions little room to list museums above them. The empty state has its own.
+    const pinned = fontScale <= 1.4 && !nearbyEmpty;
+    const actions = nearbyEmpty ? (
+      failureNote
+    ) : (
       <>
-        {failure && (
-          <ThemedText selectable themeColor="error" accessibilityRole="alert">
-            {failure}
-          </ThemedText>
-        )}
+        {failureNote}
         <ActionStack
           textActions={
             // Stays live while a confirmation is pending: it cancels that confirmation, like the list's exit does.
@@ -256,15 +298,12 @@ function ChooserSheet({
           <ThemedText type="title" accessibilityRole="header">
             Start a visit?
           </ThemedText>
-          <ThemedText themeColor="textSecondary">
-            {options.length > 1
-              ? "More than one museum is within a short walk."
-              : "The nearest museum is a short walk away."}
-            {endsVisit && ` ${endsVisit}`}
-          </ThemedText>
+          {intro && <ThemedText themeColor="textSecondary">{intro}</ThemedText>}
           {searchField}
           {results || searching ? (
             matches
+          ) : options.length === 0 ? (
+            nearbyPlaceholder
           ) : (
             <>
               {center && (
@@ -314,46 +353,8 @@ function ChooserSheet({
       {searchField}
       {results || searching ? (
         matches
-      ) : locating ? (
-        <LoadingRing accessibilityLabel="Locating your museum" />
-      ) : options.length === 0 ? (
-        <EmptyState
-          inset={false}
-          title={nearbyEmptyTitle(view)}
-          detail={
-            status !== "denied" ? emptyDetail : `Allow location in Settings to find nearby museums. ${emptyDetail}`
-          }
-          visual={<EmptyMap />}
-        >
-          <ActionStack
-            textActions={
-              <>
-                {status === "denied" && (
-                  <GalleryButton
-                    label="Open Settings"
-                    fullWidth
-                    onPress={() => {
-                      void Linking.openSettings().catch((cause) => {
-                        reportError(cause, "venue.open-settings", {
-                          level: "warning",
-                        });
-                        setFailure("Could not open Settings.");
-                      });
-                    }}
-                  />
-                )}
-                {leaveButton}
-              </>
-            }
-          >
-            <GalleryButton
-              label="Search museums"
-              variant="filled"
-              fullWidth
-              onPress={() => searchInput.current?.focus()}
-            />
-          </ActionStack>
-        </EmptyState>
+      ) : locating || nearbyEmpty ? (
+        nearbyPlaceholder
       ) : (
         <ListSection title="Nearby">
           {options.map((option, index) => (
@@ -375,11 +376,7 @@ function ChooserSheet({
           ))}
         </ListSection>
       )}
-      {failure && (
-        <ThemedText selectable themeColor="error" accessibilityRole="alert">
-          {failure}
-        </ThemedText>
-      )}
+      {failureNote}
       {!nearbyEmpty && leaveButton}
     </SafeAreaScrollView>
   );

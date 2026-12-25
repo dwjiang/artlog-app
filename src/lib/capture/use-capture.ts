@@ -17,6 +17,7 @@ import { isOffline } from "@/lib/network-state";
 import { reportError, addBreadcrumb } from "@/lib/observability";
 import { failureCopy } from "@/lib/result/failure-copy";
 import { toResultViewState } from "@/lib/result/state";
+import { handOffAnswer } from "@/lib/result/use-scan";
 import { reportIfStalled } from "@/lib/stall-report";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { resolveVenueForScan } from "@/lib/venue/use-venue";
@@ -118,9 +119,10 @@ export function useCapture({
       return;
     }
     pendingResult.current = undefined;
-    // Only a named match confirms; a soft or missing one opens the result without a buzz.
-    if (pending.result.kind === "sent" && toResultViewState(pending.result.response).kind === "confident") {
-      playSuccessHaptic();
+    if (pending.result.kind === "sent") {
+      handOffAnswer(pending.result.response);
+      // Only a named match confirms; a soft or missing one opens the result without a buzz.
+      if (toResultViewState(pending.result.response).kind === "confident") playSuccessHaptic();
     }
     navigation.current.push({
       pathname: "/result/[scanId]",
@@ -172,6 +174,7 @@ export function useCapture({
     setTimings(undefined);
     let cameraPhotoUri: string | undefined;
     let source: CaptureInput["source"] | undefined;
+    let failureMessage = attempt.source === "library" ? "Couldn’t use that photo." : "Couldn’t capture the painting.";
     try {
       // A chosen visit is checked before the photo is taken, so a missing one costs no shutter press.
       let chosen: VenueContext | undefined;
@@ -180,7 +183,8 @@ export function useCapture({
         if (!current()) return;
         if (!visit) {
           onVisitUnavailable?.();
-          throw new Error("This visit is no longer available. Scan again to continue without it.");
+          failureMessage = "This visit is no longer available. Scan again to continue without it.";
+          throw new Error(failureMessage);
         }
         chosen = {
           visitLocalId: visit.localId,
@@ -295,14 +299,7 @@ export function useCapture({
           value?.source === "library" ? { attempt, photoUri: value.photoUri, source: "library" } : undefined,
         );
         if (!attempt.steady) playErrorHaptic();
-        controller.fail(
-          attempt,
-          isBackendError(error)
-            ? failureCopy(errorMessage(error))
-            : error instanceof Error
-              ? error.message
-              : "Could not capture the painting. Reframe and try again.",
-        );
+        controller.fail(attempt, isBackendError(error) ? failureCopy(errorMessage(error)) : failureMessage);
       }
     } finally {
       // Successful captures move the file into Documents; every other exit leaves it here.

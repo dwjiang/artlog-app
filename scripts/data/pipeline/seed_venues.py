@@ -55,6 +55,11 @@ def seed_countries(
     seen: set[str] = set()
     failed: list[str] = []
     for iso, qids in countries.items():
+        # This slice claims every venue no country did, including those of a country that failed.
+        if failed and not qids:
+            log.error("%s: skipped because a country is incomplete", iso)
+            failed.append(iso)
+            continue
         cache = cache_dir / f"{iso}.json"
         if cache.exists():
             venues = [VenueRow(**row) for row in json.loads(cache.read_text())]
@@ -127,7 +132,7 @@ def seed_countries(
     return len(seen)
 
 
-def _exported_venues(writer: ConvexWriter) -> Iterator[dict]:
+def exported_venues(writer: ConvexWriter) -> Iterator[dict]:
     cursor = None
     count = 0
     while True:
@@ -145,7 +150,7 @@ def _exported_venues(writer: ConvexWriter) -> Iterator[dict]:
 
 
 def fill_cities(writer: ConvexWriter, regions: Mapping[str, Region], *, user_agent: str) -> int:
-    venues = [row for row in _exported_venues(writer) if row["key"].startswith("wikidata:")]
+    venues = [row for row in exported_venues(writer) if row["key"].startswith("wikidata:")]
     cities = resolve_cities(
         [row["key"].removeprefix("wikidata:") for row in venues], user_agent=user_agent
     )
@@ -196,7 +201,7 @@ def export_asset(writer: ConvexWriter, out: Path, *, deployment_url: str) -> Ven
                 "CREATE TABLE meta (changeVersion INTEGER NOT NULL, generatedAt TEXT NOT NULL, deployment TEXT NOT NULL)"
             )
             row_count = 0
-            for row in _exported_venues(writer):
+            for row in exported_venues(writer):
                 db.execute(
                     "INSERT INTO venues VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (

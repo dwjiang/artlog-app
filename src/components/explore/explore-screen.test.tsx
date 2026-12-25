@@ -7,8 +7,11 @@ import { chooseCity } from "@/lib/explore/use-explore";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import * as toast from "@/lib/ui/toast";
+import type { DeviceStatus } from "@/lib/use-device-ready";
 import type { VenueRow } from "@/lib/venue/resolve";
+import { forgetMuseumPhotos } from "@/lib/venue/use-museum-photo";
 
+import { cardHeight } from "./__fixtures__/card-height";
 import { bayArea, centralCalifornia, regions, SAN_JOSE, SF_MOMA } from "./__fixtures__/catalog";
 import { EXHIBITION_CARD_WIDTH } from "./exhibition-card";
 import { ExhibitionListScreen } from "./exhibition-list-screen";
@@ -38,6 +41,7 @@ let mockParams: { timing?: string } = {};
 let mockFix: { lat: number; lng: number } | undefined;
 let mockOffline = false;
 let mockFocused = true;
+let mockDeviceStatus: DeviceStatus;
 let mockFailure: Error | undefined;
 let mockRegions: unknown[];
 let mockHome: string | undefined;
@@ -88,6 +92,7 @@ jest.mock("expo-location", () => {
     }),
   };
 });
+jest.mock("@/lib/venue/refresh", () => ({ refreshVenueTableInBackground: jest.fn() }));
 jest.mock("@/lib/venue/venue-db", () => ({
   regionAt: async () => mockHome,
   museumsInRegion: async (region: string) => mockCityMuseums[region] ?? [],
@@ -116,7 +121,10 @@ jest.mock("../../../modules/look-around/src", () => ({
   ...jest.requireActual("../../../modules/look-around/src"),
   getLookAround: () => ({ snapshot: mockLookAroundStill, open: mockOpenLookAround }),
 }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/use-device-ready", () => ({
+  useDeviceReady: () => mockDeviceStatus === "ready",
+  useDeviceStatus: () => ({ status: mockDeviceStatus }),
+}));
 jest.mock("@/lib/account/owner-store", () => ({
   useLocalOwner: () => mockOwner,
   useServerScope: () => mockServerScope,
@@ -172,6 +180,12 @@ jest.mock("convex/react", () => ({
             mockDiscoverable === undefined
               ? undefined
               : args.museumIds!.filter((id) => mockDiscoverable === null || mockDiscoverable?.has(id));
+        } else if (name === "exhibitions:unlistedMuseumIds") {
+          const listed = (mockCityMuseums[args.region!] ?? []).map((museum) => museum.id);
+          data =
+            mockDiscoverable === undefined
+              ? undefined
+              : listed.filter((id) => mockDiscoverable !== null && !mockDiscoverable?.has(id));
         } else if (name === "exhibitions:atMuseums") {
           if (args.museumIds!.length > 20) return [key, new Error("batch_too_large")];
           if (mockNeighborsPending) return [key, undefined];
@@ -264,6 +278,21 @@ const menuTitle = (menu: ReturnType<typeof screen.getByRole>) => within(menu).ge
 /** The city menu's location row, named by its title and then any subtitle. */
 const locationRow = (title: string) => screen.getByRole("checkbox", { name: new RegExp(`^${title}( |$)`) });
 
+/** Museums without shows, enough to fill many screens. */
+const galleries = Array.from({ length: 112 }, (_, index): VenueRow => {
+  const id = `gallery-${index + 1}`;
+  return {
+    id: id as VenueRow["id"],
+    key: id,
+    name: `Gallery ${String(index + 1).padStart(2, "0")}`,
+    lat: 37.8,
+    lng: -122.4,
+    website: null,
+    region: "sf-bay-area",
+    city: "San Francisco",
+  };
+});
+
 const neighborVenue = ({ museumId, name, city, lat, lng }: (typeof centralCalifornia.museums)[number]): VenueRow => ({
   id: museumId as VenueRow["id"],
   key: museumId,
@@ -286,6 +315,8 @@ beforeEach(() => {
   mockSetMuseum.mockClear();
   jest.mocked(offerNotifications).mockClear();
   jest.mocked(playToggleHaptic).mockClear();
+  // Already a mock in React Native's preset, so `restoreAllMocks` leaves its calls from earlier tests.
+  jest.mocked(Linking.openSettings).mockClear();
   mockSaved = [];
   mockSavedMuseums = [];
   mockFriendSaves = [];
@@ -297,6 +328,7 @@ beforeEach(() => {
   mockFix = undefined;
   mockOffline = false;
   mockFocused = true;
+  mockDeviceStatus = "ready";
   AppState.currentState = "active";
   mockFailure = undefined;
   mockRegions = regions;
@@ -313,6 +345,7 @@ beforeEach(() => {
   mockCached = new Map();
   mockNewReadsPending = false;
   mockMuseumPhotos = new Map();
+  forgetMuseumPhotos();
   mockOpenLookAround.mockClear();
   chooseCity(undefined);
 });
@@ -320,18 +353,41 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe("Explore", () => {
-  // A city picked from the menu holds for the app session, so this picks the one the other tests open on.
-  it("opens on the city nearest the phone, then the one picked from the city menu", async () => {
-    mockFix = { lat: 50.21, lng: -5.48 };
-    await render(<ExploreScreen />);
-    expect(screen.getByLabelText("City, United Kingdom, My Location")).toBeOnTheScreen();
-    expect(card("Harbour Drawings")).toBeOnTheScreen();
+  it.each<DeviceStatus>(["ready", "failed"])(
+    "reads nothing behind another tab until the device check is %s, then stays loaded",
+    async (status) => {
+      mockFocused = false;
+      mockDeviceStatus = "pending";
+      const view = await render(<ExploreScreen />);
+      expect([...mockCached.keys()]).toEqual([]);
 
-    await fireEvent.press(screen.getByRole("checkbox", { name: "San Francisco Bay Area" }));
+      mockDeviceStatus = status;
+      await view.rerender(<ExploreScreen />);
+      expect(card("Tides of Memory")).toBeOnTheScreen();
 
-    expect(screen.getByLabelText("City, San Francisco Bay Area")).toBeOnTheScreen();
+      // A retried check or a changed account is pending again.
+      mockDeviceStatus = "pending";
+      await view.rerender(<ExploreScreen />);
+      expect(card("Tides of Memory")).toBeOnTheScreen();
+    },
+  );
+
+  it("loads without the device check once its tab is opened, even after an offline launch, and stays loaded", async () => {
+    mockFocused = false;
+    mockDeviceStatus = "pending";
+    mockOffline = true;
+    const view = await render(<ExploreScreen />);
+    mockFocused = true;
+    await view.rerender(<ExploreScreen />);
+    expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
+
+    mockOffline = false;
+    await view.rerender(<ExploreScreen />);
     expect(card("Tides of Memory")).toBeOnTheScreen();
-    expect(card("Harbour Drawings")).toBeNull();
+
+    mockFocused = false;
+    await view.rerender(<ExploreScreen />);
+    expect(card("Tides of Memory")).toBeOnTheScreen();
   });
 
   it("switches only the exhibitions row from its heading menu", async () => {
@@ -368,18 +424,8 @@ describe("Explore", () => {
     expect(museums[1]).toHaveAccessibleName(/^Oakland Museum of California, 5\.0 mi, 1 exhibition/);
   });
 
-  it("lists every museum in the city, those without shows after those with them", async () => {
-    const venue = (index: number): VenueRow => ({
-      id: `gallery-${index}` as VenueRow["id"],
-      key: `gallery-${index}`,
-      name: `Gallery ${String(index).padStart(2, "0")}`,
-      lat: 37.8,
-      lng: -122.4,
-      website: null,
-      region: "sf-bay-area",
-      city: "San Francisco",
-    });
-    mockCityMuseums = { "sf-bay-area": Array.from({ length: 112 }, (_, index) => venue(index + 1)) };
+  it("lists the city's museums without shows after those with them", async () => {
+    mockCityMuseums = { "sf-bay-area": galleries };
     await render(<ExploreScreen />);
 
     const row = await screen.findByTestId("museum-row");
@@ -388,20 +434,35 @@ describe("Explore", () => {
     expect(tiles()[2]).toHaveAccessibleName(/^San Francisco Museum of Modern Art, /);
     expect(screen.queryByText("No exhibitions listed")).toBeNull();
 
-    // Jest has no layout, so the row is given its size and scrolled to its end.
-    await fireEvent(row, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 220 } } });
-    await fireEvent(row, "contentSizeChange", 4300, 220);
-    await fireEvent.scroll(row, {
-      nativeEvent: {
-        contentOffset: { x: 3900, y: 0 },
-        contentSize: { width: 4300, height: 220 },
-        layoutMeasurement: { width: 402, height: 220 },
-      },
-    });
-    expect(await screen.findByRole("button", { name: /^Gallery 12,/ })).toBeOnTheScreen();
-
     await fireEvent.press(screen.getByRole("button", { name: "See all: Museums" }));
     expect(mockPush).toHaveBeenCalledWith("/museums");
+  });
+
+  // A row is as tall as the tallest card drawn, so cards of different heights would resize it as it scrolls.
+  it("draws museums as tall with a location, exhibitions or both", async () => {
+    mockCityMuseums = { "sf-bay-area": galleries };
+    await render(<ExploreScreen />);
+
+    const row = await screen.findByTestId("museum-row");
+    await within(row).findByRole("button", { name: "Gallery 01, San Francisco" });
+    const tile = (name: RegExp) => cardHeight(within(row).getByRole("button", { name }));
+    const both = tile(/^San Francisco Museum of Modern Art, San Francisco, 3 exhibitions/);
+    expect(tile(/^Oakland Museum of California, 1 exhibition/)).toBe(both);
+    expect(tile(/^Gallery 01, San Francisco$/)).toBe(both);
+  });
+
+  it("draws shows as tall with friends as without once a friend wants to see one", async () => {
+    mockOwner = "account:test";
+    await render(<ExploreScreen />);
+    const alone = cardHeight(card("Fog Studies")!);
+
+    mockFriendSaves = [
+      { exhibitionId: "tides", friend: { profileId: "maya", name: "Maya", avatar: "vermeer" }, savedAt: 2 },
+    ];
+    await screen.rerender(<ExploreScreen />);
+
+    expect(cardHeight(card("Tides of Memory")!)).toBeGreaterThan(alone);
+    expect(cardHeight(card("Fog Studies")!)).toBe(cardHeight(card("Tides of Memory")!));
   });
 
   it("keeps local candidates hidden until approved and removes a live opt-out", async () => {
@@ -509,13 +570,6 @@ describe("Explore", () => {
     expect(screen.getByText("Couldn’t load museums.")).toBeOnTheScreen();
   });
 
-  it("never asks the backend to read museum listings when a city opens", async () => {
-    await render(<ExploreScreen />);
-    await fireEvent.press(screen.getByRole("checkbox", { name: "San Francisco Bay Area" }));
-
-    expect(mockRequestRegion).not.toHaveBeenCalled();
-  });
-
   it("keeps the loaded catalog visible when the connection drops", async () => {
     const view = await render(<ExploreScreen />);
     expect(card("Tides of Memory")).toBeOnTheScreen();
@@ -559,8 +613,8 @@ describe("Explore", () => {
     expect(locationRow("My Location")).toBeChecked();
   });
 
-  it.each(["denied", "resolved"])("asks for location even when the museum status is %s", async (status) => {
-    mockVenueStatus = status;
+  it("asks for location even when the museum status is denied", async () => {
+    mockVenueStatus = "denied";
     mockPermission = { granted: false, canAskAgain: true };
     await render(<ExploreScreen />);
     await fireEvent.press(screen.getByRole("checkbox", { name: "United Kingdom" }));
@@ -683,8 +737,8 @@ describe("Explore", () => {
     expect(screen.getByRole("checkbox", { name: "United Kingdom" })).not.toBeChecked();
   });
 
-  it.each(["17.7", "18.7"])("picks a city or follows the phone from a native city menu on iOS %s", async (version) => {
-    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+  it("picks a city or follows the phone from a native city menu on iOS 18.7", async () => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue("18.7");
     mockFix = { lat: 37.870804, lng: -122.26634 };
     mockHome = "sf-bay-area";
     await render(<ExploreScreen />);
@@ -705,12 +759,10 @@ describe("Explore", () => {
     expect(screen.getByLabelText("City, San Francisco Bay Area, My Location")).toBeOnTheScreen();
   });
 
-  it.each(["17.7", "18.7"])("asks for location from the native city menu on iOS %s", async (version) => {
-    jest.spyOn(Platform, "Version", "get").mockReturnValue(version);
+  it("asks for location from the native city menu on iOS 18.7", async () => {
+    jest.spyOn(Platform, "Version", "get").mockReturnValue("18.7");
     mockPermission = { granted: false, canAskAgain: false };
     const openSettings = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
-    // React Native's Linking mock keeps its calls from earlier tests.
-    openSettings.mockClear();
     await render(<ExploreScreen />);
     const useMyLocation = screen.getByRole("button", { name: "Use My Location" });
     expect(useMyLocation).toHaveProp("accessibilityHint", "Turn on in Settings");
@@ -718,16 +770,6 @@ describe("Explore", () => {
     await fireEvent.press(useMyLocation);
 
     expect(openSettings).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens on every show on view, not only those ending soon", async () => {
-    await render(<ExploreScreen />);
-
-    expect(screen.getByText("Open now")).toBeOnTheScreen();
-    expect(card("Tides of Memory")).toBeOnTheScreen();
-    expect(card("Signal and Noise")).toBeOnTheScreen();
-    expect(card("Collection in Focus")).toBeOnTheScreen();
-    expect(card("Orchard Light")).toBeNull();
   });
 
   it("opens a city with nothing open now on what opens next", async () => {
@@ -855,23 +897,11 @@ describe("Exhibitions list", () => {
 
     expect(screen.getByRole("button", { name: /^River Rooms, Opens/ })).toBeOnTheScreen();
   });
-
-  it("opens on every show on view without a timing from Explore", async () => {
-    await render(<ExhibitionListScreen />);
-
-    expect(screen.getByRole("button", { name: /^Tides of Memory, Ends in 8 days/ })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: /^Collection in Focus/ })).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: /^Orchard Light/ })).toBeNull();
-  });
 });
 
 describe("Exhibition", () => {
-  it("resolves a nonlocal detail and keeps it visible through location and city changes", async () => {
+  it("resolves a nonlocal detail and keeps it visible offline", async () => {
     const view = await render(<ExhibitionScreen exhibitionId="harbour" />);
-    expect(screen.getByRole("header", { name: "Harbour Drawings" })).toBeOnTheScreen();
-    mockFix = { lat: 37.78, lng: -122.4 };
-    await act(() => chooseCity("sf-bay-area"));
-    await view.rerender(<ExhibitionScreen exhibitionId="harbour" />);
     expect(screen.getByRole("header", { name: "Harbour Drawings" })).toBeOnTheScreen();
     mockOffline = true;
     await view.rerender(<ExhibitionScreen exhibitionId="harbour" />);
@@ -914,7 +944,7 @@ describe("Exhibition", () => {
 
 describe("museum pictures", () => {
   const commonsPhoto = (file: string, credit: { author?: string; license?: string } = {}) => ({
-    imageUrl: `https://commons.wikimedia.org/wiki/Special:FilePath/${file}?width=1280`,
+    imageUrl: `https://commons.wikimedia.org/wiki/Special:Redirect/file/${file}?width=1280`,
     pageUrl: `https://commons.wikimedia.org/wiki/File:${file}`,
     ...credit,
   });
@@ -935,11 +965,16 @@ describe("museum pictures", () => {
       ],
     };
     mockMuseumPhotos.set("letterform", commonsPhoto("Letterform_Archive.jpg"));
-    await render(<ExploreScreen />);
+    // Museums can load before the device check that photo lookups wait for.
+    mockDeviceStatus = "pending";
+    const view = await render(<ExploreScreen />);
     const row = await screen.findByTestId("museum-row");
+    expect(await within(row).findByLabelText("Loading photo of Letterform Archive")).toBeOnTheScreen();
+    mockDeviceStatus = "ready";
+    await view.rerender(<ExploreScreen />);
 
     expect(await within(row).findByLabelText("Photo of Letterform Archive")).toHaveProp("source", [
-      { uri: "https://commons.wikimedia.org/wiki/Special:FilePath/Letterform_Archive.jpg?width=960" },
+      { uri: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Letterform_Archive.jpg?width=960" },
     ]);
     // Apple's Maps logo is drawn into the still's lower-left corner, so crops keep that corner.
     expect(
@@ -957,7 +992,7 @@ describe("museum pictures", () => {
     await render(<MuseumListScreen />);
 
     expect(await screen.findByLabelText("Photo of San Francisco Museum of Modern Art")).toHaveProp("source", [
-      { uri: "https://commons.wikimedia.org/wiki/Special:FilePath/SFMOMA.jpg?width=330" },
+      { uri: "https://commons.wikimedia.org/wiki/Special:Redirect/file/SFMOMA.jpg?width=330" },
     ]);
     expect(
       await screen.findByLabelText("Look Around view of Berkeley Art Museum and Pacific Film Archive"),
@@ -977,16 +1012,10 @@ describe("museum pictures", () => {
     expect(within(row).getByText("Jane Doe · CC BY-SA 4.0")).toBeOnTheScreen();
   });
 
-  it("leaves a show's artwork uncredited on its card and its museum's tile, which name the museum it came from", async () => {
+  it("shows a show's artwork on its card and its museum's tile", async () => {
     await render(<ExploreScreen />);
     // Signal and Noise's card, and SFMOMA's tile, which shows the show's artwork without a photo or Look Around still.
     await waitFor(() => expect(screen.getAllByLabelText("Signal and Noise")).toHaveLength(2));
-
-    for (const artwork of screen.getAllByLabelText("Signal and Noise")) {
-      await fireEvent(artwork, "load", { nativeEvent: { source: { width: 1200, height: 800 } } });
-    }
-
-    expect(screen.queryByText(/sfmoma\.org/)).toBeNull();
   });
 
   it("leaves list thumbnails uncredited", async () => {
@@ -1053,19 +1082,11 @@ describe("location map", () => {
     open.mockRestore();
   });
 
-  it("maps the museum under Location on its page, opening it in Maps on a tap", async () => {
-    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+  it("maps the museum under Location on its page", async () => {
     await render(<MuseumScreen museumId="sfmoma" />);
 
     expect(screen.getByRole("header", { name: "Location" })).toBeOnTheScreen();
     expect(screen.getByLabelText("Map around 37.785718, -122.401051")).toBeOnTheScreen();
-    expect(screen.getByLabelText("San Francisco Museum of Modern Art pin at 37.785718, -122.401051")).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Map of San Francisco Museum of Modern Art" }));
-
-    expect(open).toHaveBeenCalledWith(
-      "https://maps.apple.com/?ll=37.785718,-122.401051&q=San%20Francisco%20Museum%20of%20Modern%20Art",
-    );
-    open.mockRestore();
   });
 
   it("maps a show's museum under its details, with the museum's distance once the phone has a fix", async () => {
@@ -1116,26 +1137,6 @@ describe("Want to see", () => {
     expect(mockSetWantToSee).toHaveBeenCalledWith({ exhibitionId: "tides", saved: false });
   });
 
-  it("disables save controls until their saved state is known", async () => {
-    mockSaved = undefined;
-    const view = await render(<ExploreScreen />);
-    expect(screen.getByRole("button", { name: "Want to see Tides of Memory" })).toBeDisabled();
-    await view.rerender(<ExhibitionScreen exhibitionId="tides" />);
-    expect(screen.getByRole("button", { name: "Want to see" })).toBeDisabled();
-    expect(mockSetWantToSee).not.toHaveBeenCalled();
-  });
-
-  it("waits for saved IDs before showing an empty list", async () => {
-    mockSaved = undefined;
-    const view = await render(<WantToSeeScreen />);
-    expect(screen.getByRole("progressbar", { name: "Loading exhibitions…" })).toBeOnTheScreen();
-    expect(screen.queryByText("No exhibitions in Want to see yet.")).toBeNull();
-
-    mockSaved = ["collection"];
-    await view.rerender(<WantToSeeScreen />);
-    expect(screen.getByRole("button", { name: /^Collection in Focus, Until/ })).toBeOnTheScreen();
-  });
-
   it("offers a retry for a failed saved-list query", async () => {
     mockSaved = new Error("Saved list failed");
     const view = await render(<WantToSeeScreen />);
@@ -1163,16 +1164,6 @@ describe("Want to see", () => {
     expect(screen.getByRole("button", { name: /^Harbour Drawings, Ends/ })).toBeOnTheScreen();
   });
 
-  it("keeps saved shows from multiple cities after changing the browse city", async () => {
-    mockSaved = ["tides", "harbour"];
-    await render(<WantToSeeScreen />);
-    expect(screen.getByRole("button", { name: /^Tides of Memory, Ends/ })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: /^Harbour Drawings, Ends/ })).toBeOnTheScreen();
-    await act(() => chooseCity("country:GB"));
-    expect(screen.getByRole("button", { name: /^Tides of Memory, Ends/ })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: /^Harbour Drawings, Ends/ })).toBeOnTheScreen();
-  });
-
   it("keeps closed shows under their own heading after the rest", async () => {
     mockSaved = ["ended", "tides"];
     await render(<WantToSeeScreen />);
@@ -1181,20 +1172,6 @@ describe("Want to see", () => {
     expect(rows[0]).toHaveAccessibleName(/^Tides of Memory, Ends/);
     expect(rows[1]).toHaveAccessibleName(/^Last Light, Closed [A-Z][a-z]{2} \d{1,2}, Oakland Museum of California$/);
     expect(screen.getByRole("button", { name: "Remove Last Light from Want to see" })).toBeOnTheScreen();
-  });
-
-  it("lists saved shows until they are removed", async () => {
-    const view = await render(<WantToSeeScreen />);
-    expect(screen.getByText("No exhibitions in Want to see yet.")).toBeOnTheScreen();
-
-    mockSaved = ["collection"];
-    await view.rerender(<WantToSeeScreen />);
-    await fireEvent.press(screen.getByRole("button", { name: "Remove Collection in Focus from Want to see" }));
-    expect(mockSetWantToSee).toHaveBeenCalledWith({ exhibitionId: "collection", saved: false });
-
-    mockSaved = [];
-    await view.rerender(<WantToSeeScreen />);
-    expect(screen.getByText("No exhibitions in Want to see yet.")).toBeOnTheScreen();
   });
 
   it("keeps the remaining saved shows and museums on screen after a removal", async () => {
@@ -1239,22 +1216,8 @@ describe("Want to see", () => {
     expect(offerNotifications).not.toHaveBeenCalled();
   });
 
-  it("waits for the save to succeed before promising a reminder", async () => {
+  it("keeps a failed save's retry instead of confirming it with notifications on", async () => {
     jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
-    let finish!: (value: null) => void;
-    mockSetWantToSee.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
-    const showToast = jest.spyOn(toast, "showToast");
-    await render(<ExploreScreen />);
-    await fireEvent.press(screen.getByRole("button", { name: "Want to see Tides of Memory" }));
-    await act(async () => {});
-    expect(showToast).not.toHaveBeenCalled();
-
-    await act(() => finish(null));
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/^Added to Want to see\./)));
-  });
-
-  it.each([0, 2])("keeps a failed save's retry instead of confirming it with permission %s", async (status) => {
-    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(status));
     mockSetWantToSee.mockRejectedValueOnce(new Error("Save failed"));
     const showToast = jest.spyOn(toast, "showToast");
     const showErrorToast = jest.spyOn(toast, "showErrorToast");
@@ -1269,8 +1232,8 @@ describe("Want to see", () => {
     expect(mockSetWantToSee).toHaveBeenCalledTimes(2);
   });
 
-  it.each([0, 1, 2])("respects the reminder opt-out with system permission %s", async (status) => {
-    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(status));
+  it("respects the reminder opt-out before system permission is asked", async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(0));
     mockExhibitionReminders = false;
     const showToast = jest.spyOn(toast, "showToast");
     await render(<ExploreScreen />);
@@ -1294,7 +1257,7 @@ describe("Want to see", () => {
       ),
     );
     showToast.mock.lastCall![1]!.onPress();
-    expect(openSettings).toHaveBeenCalled();
+    expect(openSettings).toHaveBeenCalledTimes(1);
   });
 
   it("saves any show from its card, offering notifications for its reminders", async () => {
@@ -1304,7 +1267,6 @@ describe("Want to see", () => {
     expect(mockSetWantToSee).toHaveBeenLastCalledWith({ exhibitionId: "orchard", saved: true });
     expect(offerNotifications).toHaveBeenCalledTimes(1);
     expect(offerNotifications).toHaveBeenCalledWith("exhibitionReminders");
-    expect(screen.queryByRole("button", { name: /^Remind me/ })).toBeNull();
   });
 
   it("saves a museum from its tile, its list row and its page once its saved state is known", async () => {

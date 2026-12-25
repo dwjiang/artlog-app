@@ -54,21 +54,11 @@ it("identifies the crop the ranker picks with its rounded vector, searches the o
   expect(await chooseCrop({ candidates: [phone, painting] }, stages, rank)).toEqual({
     painting,
     vector: [0.76543],
+    features,
     alternates: [alternate([0.12346])],
   });
   expect(rank).toHaveBeenCalledWith([[0.12346], [0.76543]]);
   expect(mockRemove.mock.calls).toEqual([[phone.cropUri]]);
-});
-
-it("embeds a lone crop without ranking it", async () => {
-  const rank = jest.fn(async () => 0);
-  expect(await chooseCrop({ candidates: [phone] }, stages, rank)).toEqual({
-    painting: phone,
-    vector: [0.12346],
-    alternates: [],
-  });
-  expect(rank).not.toHaveBeenCalled();
-  expect(mockRemove).not.toHaveBeenCalled();
 });
 
 it("searches the whole photo without offering it to the ranker", async () => {
@@ -89,6 +79,73 @@ it("searches the whole photo without offering it to the ranker", async () => {
     [-64, 576],
   ]);
   expect(mockRemove.mock.calls).toEqual([[wholePhoto.cropUri]]);
+});
+
+describe("while the server ranks", () => {
+  /** Each crop's own descriptors, so a mix-up shows. */
+  const own = (uri: string) => new TextEncoder().encode(uri).buffer as ArrayBuffer;
+  // Read back, because `toEqual` holds any two buffers equal.
+  const cropOf = (read?: { descriptors: ArrayBuffer }) => new TextDecoder().decode(read?.descriptors);
+  let running = 0;
+  let most = 0;
+  async function work<T>(value: T): Promise<T> {
+    most = Math.max(most, ++running);
+    await Promise.resolve();
+    running--;
+    return value;
+  }
+  beforeEach(() => {
+    running = most = 0;
+    orb.extract.mockImplementation((uri) => work({ descriptors: own(uri), keypoints: features.keypoints, count: 1 }));
+    embedder.embed.mockImplementation((uri) => work(new Float32Array([uri.length])));
+  });
+  afterEach(() => {
+    orb.extract.mockImplementation(async () => ({ ...features, count: 1 }));
+    embedder.embed.mockImplementation(async (uri) => new Float32Array([uri.includes("phone") ? 0.1234567 : 0.7654321]));
+  });
+
+  it.each([0, 1])("reads every crop once, one at a time, and hands on the features of crop %i", async (choice) => {
+    let answer!: (index: number) => void;
+    const rank = () => new Promise<number>((done) => (answer = done));
+    const pending = chooseCrop({ candidates: [phone, painting], wholeFrame: wholePhoto }, stages, rank);
+    await new Promise((done) => setTimeout(done, 0));
+    const crops = [phone, painting, wholePhoto].map(({ cropUri }) => cropUri);
+    expect(orb.extract.mock.calls.flat()).toEqual(crops);
+    expect(embedder.embed.mock.calls.flat()).toEqual(crops);
+    answer(choice);
+    const result = await pending;
+    const [chosen, other] = choice === 0 ? [phone, painting] : [painting, phone];
+    expect(result.painting).toBe(chosen);
+    expect(cropOf(result.features)).toBe(chosen.cropUri);
+    expect(result.features?.keypoints).toBe(features.keypoints);
+    expect(result.alternates.map(cropOf)).toEqual([other.cropUri, wholePhoto.cropUri]);
+    expect(orb.extract).toHaveBeenCalledTimes(3);
+    expect(embedder.embed).toHaveBeenCalledTimes(3);
+    expect(most).toBe(1);
+  });
+
+  it("leaves a failure of the chosen crop to the scan's own reading instead of reporting it", async () => {
+    orb.extract.mockRejectedValueOnce(new Error("OpenCV failed"));
+    const result = await chooseCrop({ candidates: [phone, painting] }, stages, async () => 0);
+    expect(result).toMatchObject({ painting: phone, features: undefined });
+    expect(result.alternates).toHaveLength(1);
+    expect(mockReportError).not.toHaveBeenCalled();
+  });
+
+  it("stays silent about crops whose files went with a scan that was given up", async () => {
+    orb.extract.mockImplementation(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+      throw new Error("No such file");
+    });
+    await expect(
+      chooseCrop({ candidates: [phone, painting] }, stages, async () => 0, {
+        ready: Promise.reject(new Error("Journal owner changed")),
+      }),
+    ).rejects.toThrow("Journal owner changed");
+    expect(mockRemove.mock.calls).toEqual([[phone.cropUri], [painting.cropUri]]);
+    await new Promise((done) => setTimeout(done, 5));
+    expect(mockReportError).not.toHaveBeenCalled();
+  });
 });
 
 it("identifies the chosen crop alone and reports it when another crop's features fail", async () => {
@@ -149,8 +206,8 @@ it("reports an unexpected ranking failure and keeps the likeliest boundary", asy
   expect(mockReportError).toHaveBeenCalledWith(failure, "capture.rank_crops", { level: "warning" });
 });
 
-it("keeps only the likeliest crop's file when embedding fails", async () => {
+it("deletes every crop's file when embedding fails", async () => {
   embedder.embed.mockRejectedValueOnce(new Error("model missing"));
   await expect(chooseCrop({ candidates: [phone, painting] }, stages, async () => 1)).rejects.toThrow("model missing");
-  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
+  expect(mockRemove.mock.calls).toEqual([[phone.cropUri], [painting.cropUri]]);
 });

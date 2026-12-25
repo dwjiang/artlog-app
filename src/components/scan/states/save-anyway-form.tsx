@@ -47,7 +47,8 @@ export function SaveAnywayForm({
     <SaveBar
       saveLabel={changed ? "Save to collection" : "Save photo for later"}
       secondary={secondary && !editing && !changed}
-      canSave={!blocked && canSave(draft)}
+      canSave={canSave(draft)}
+      disabled={blocked}
       saving={saving}
       savedId={savedId}
       error={saveError}

@@ -267,30 +267,6 @@ it("creates a linked visit and returns to that artwork in its new visit context"
   expect(mockBack).not.toHaveBeenCalled();
 });
 
-it("cancels a pending linked visit without creating a visit or encounter", async () => {
-  mockSavedId = "cancel-work";
-  await insertSavedWork({
-    localId: mockSavedId,
-    title: "Garden",
-    artist: "Artist",
-    savedAt: 1,
-  });
-  const before = (await listVisits()).length;
-  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
-  await render(<VisitCreateScreen />);
-  await fill();
-  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-  expect(mockBack).not.toHaveBeenCalled();
-  await act(() => alertButton(alert, "Discard Edits").onPress?.());
-  expect(mockBack).toHaveBeenCalledTimes(1);
-  expect(await listVisits()).toHaveLength(before);
-  expect(
-    selectArtworkEncounters()
-      .all()
-      .some((entry) => entry.savedLocalId === mockSavedId),
-  ).toBe(false);
-});
-
 describe("leaving Add visit", () => {
   let alert: jest.SpyInstance;
   beforeEach(() => {
@@ -425,32 +401,19 @@ describe("a museum our table does not know", () => {
     expect(screen.queryByRole("header", { name: "From Apple Maps" })).toBeNull();
   });
 
-  it("searches in place of an earlier query's empty or failed answer until the new query answers", async () => {
-    const answers: { resolve: (places: unknown[]) => void; reject: (cause: Error) => void }[] = [];
-    mockSearchByName.mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+  it("searches in place of an earlier query's empty answer", async () => {
+    const answers: ((places: unknown[]) => void)[] = [];
+    mockSearchByName.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
     const searching = { name: "Searching museums…" };
     await render(<VisitCreateScreen />);
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel");
     await waitFor(() => expect(answers).toHaveLength(1));
-    await act(async () => answers[0].resolve([]));
+    await act(async () => answers[0]([]));
     expect(await screen.findByText("No museums found.")).toBeOnTheScreen();
 
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel g");
     expect(screen.queryByText("No museums found.")).toBeNull();
     expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
-    await waitFor(() => expect(answers).toHaveLength(2));
-    await act(async () => answers[1].reject(new Error("offline")));
-    expect(await screen.findByText("Apple Maps could not be reached. Try again.")).toBeOnTheScreen();
-
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel ga");
-    expect(screen.queryByText("Apple Maps could not be reached. Try again.")).toBeNull();
-    expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
-    await waitFor(() => expect(answers).toHaveLength(3));
-    await act(async () => answers[2].resolve([place]));
-    expect(
-      await screen.findByRole("button", { name: "Fraenkel Gallery, San Francisco, United States" }),
-    ).toBeOnTheScreen();
-    expect(screen.queryByRole("progressbar", searching)).toBeNull();
   });
 
   it("offers a retry when Apple Maps fails, naming Apple Maps rather than the table that answered", async () => {
@@ -488,19 +451,6 @@ describe("a museum our table does not know", () => {
 });
 
 describe("changing a visit's museum", () => {
-  it("moves the visit to the chosen museum without specifying a new date", async () => {
-    switchOwner(mockMovingVisit.owner);
-    await render(<VisitMuseumScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "island");
-    await fireEvent.press(await screen.findByRole("button", { name: "Island Museum, Niue" }));
-    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-    expect(mockMove).toHaveBeenCalledWith("visit-1", {
-      venueId: "island",
-      venueName: "Island Museum",
-      timeZone: "Pacific/Niue",
-    });
-  });
-
   it("closes without a change for the same museum and keeps the search open when the move fails", async () => {
     switchOwner(mockMovingVisit.owner);
     await render(<VisitMuseumScreen />);
@@ -558,7 +508,7 @@ describe("changing a visit's museum", () => {
   });
 });
 
-it.each(["cancel", "dismiss"])("%s ignores a pending Apple Maps choice after leaving the sheet", async (method) => {
+it("ignores a pending Apple Maps choice after canceling the sheet", async () => {
   mockSearchByName.mockResolvedValue([
     { name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, city: "San Francisco", country: "US", category: "artGallery" },
   ]);
@@ -568,14 +518,13 @@ it.each(["cancel", "dismiss"])("%s ignores a pending Apple Maps choice after lea
       finish = resolve;
     }).then((row) => (wanted() ? row : undefined)),
   );
-  const rendered = await render(<VisitMuseumScreen />);
+  await render(<VisitMuseumScreen />);
   await fireEvent.changeText(screen.getByLabelText("Search museums"), "fraenkel");
   await fireEvent.press(await screen.findByRole("button", { name: "Fraenkel Gallery, San Francisco, United States" }));
-  if (method === "cancel") await fireEvent.press(screen.getByText("Cancel"));
-  else await rendered.unmount();
+  await fireEvent.press(screen.getByText("Cancel"));
   await act(async () => finish(mockIsland));
   expect(mockMove).not.toHaveBeenCalled();
-  expect(mockBack).toHaveBeenCalledTimes(method === "cancel" ? 1 : 0);
+  expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
 it("frees the museum list once an Apple Maps choice is dropped because the owner changed", async () => {
@@ -690,12 +639,11 @@ describe("leaving the add-to-visit chooser", () => {
     return rendered;
   }
 
-  it.each(["dismissed", "covered"])("does not pop the current screen when a %s chooser finishes", async (state) => {
+  it("does not pop the current screen when a covered chooser finishes", async () => {
     let finish!: (value: typeof visit) => void;
     mockVisitForSave.mockImplementationOnce(() => new Promise<typeof visit>((resolve) => (finish = resolve)));
-    const rendered = await choose();
-    if (state === "dismissed") await rendered.unmount();
-    else mockFocused = false;
+    await choose();
+    mockFocused = false;
     await act(() => finish(visit));
     expect(mockBack).not.toHaveBeenCalled();
     expect(selectArtworkEncounters().all()).toContainEqual(

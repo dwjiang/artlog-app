@@ -1,6 +1,7 @@
+import { matchesSearch } from "@/lib/journal/query";
 import { LIMITS, normalizeSearch } from "@/shared/journal/limits";
 
-import type { FriendshipAction, Relationship, SuggestionReason } from "./types";
+import type { FriendshipAction, PublicProfile, Relationship, SuggestionReason } from "./types";
 
 const MINUTE = 60_000;
 const UNITS = [
@@ -40,6 +41,11 @@ export function peopleSearch(value: string): string | undefined {
     && normalized.split(" ").length <= 16
     ? normalized
     : undefined;
+}
+
+/** Rows show usernames with an @, so a search may start with one. */
+export function matchesPerson({ name, username }: PublicProfile, search: string): boolean {
+  return matchesSearch([name, username], normalizeSearch(search).replace(/^@/, ""));
 }
 
 export function friendshipActions(state: Relationship, viewerId: string): FriendshipAction[] {

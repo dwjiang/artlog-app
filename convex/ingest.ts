@@ -9,9 +9,9 @@ import { validateGeography } from "../shared/social/contracts";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { moveMuseumRegion } from "./exhibitions";
 import { internalMutation } from "./functions";
 import { fileStorage, retainFile } from "./lib/fileStorage";
+import { moveMuseumRegion } from "./lib/museumRegion";
 import { registerMuseumObject } from "./lib/museumWorkIdentity";
 import { patchContributionState } from "./lib/objectContributionState";
 import { newObjectCounters } from "./lib/objectCounters";
@@ -22,6 +22,7 @@ import { findPlacement } from "./lib/placements";
 import { recognitionPartition } from "./lib/recognitionEligibility";
 import { multiplicity, objectSource, placementSource, rightsStatus, seedSource } from "./lib/validators";
 import { insertArchivedVector, readVector, replaceArchivedVector } from "./lib/vectorStore";
+import { ITEM_ID_TITLE } from "./lib/wikidata";
 import schema from "./schema";
 import { recordVenueChanges } from "./venueChanges";
 
@@ -232,11 +233,14 @@ export const upsertArtworks = internalMutation({
     const ids: Record<string, Id<"artworks">> = {};
     let inserted = 0;
     for (const row of rows) {
+      const existing = await findByKey(ctx, "artworks", row.key);
       const fields = {
         identityStatus: "established" as const,
         key: row.key,
         wikidataId: row.wikidataId,
-        title: row.title,
+        // titleBackfill replaces item-ID titles; importing the same package again must not bring them back.
+        // `verify_sample` in scripts/data/pipeline/push.py allows for the title kept here.
+        title: existing && ITEM_ID_TITLE.test(row.title) ? existing.title : row.title,
         artist: row.artist,
         artistId: row.artistId,
         date: row.date,
@@ -246,7 +250,6 @@ export const upsertArtworks = internalMutation({
         multiplicity: row.multiplicity,
         seriesId: row.seriesId,
       };
-      const existing = await findByKey(ctx, "artworks", row.key);
       if (existing) {
         if (fieldsChanged(existing, fields)) await ctx.db.patch("artworks", existing._id, fields);
         ids[row.key] = existing._id;

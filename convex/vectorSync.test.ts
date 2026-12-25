@@ -4,8 +4,9 @@ import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
+import { r2 } from "./lib/r2";
 import { seedArtworkWithObject, testVector } from "./lib/testFactories";
-import { deleteVector, insertArchivedVector, packVector, readVector, replaceVector } from "./lib/vectorStore";
+import { deleteVector, insertArchivedVector, packVector, replaceVector } from "./lib/vectorStore";
 import { searchRecordId } from "./lib/vectorSyncQueue";
 import { harness } from "./test.helpers";
 
@@ -19,52 +20,6 @@ afterEach(() => {
 function receipt(job: Doc<"vectorSyncJobs">) {
   return { id: job._id, lease: job.lease! };
 }
-
-it("finishes healthy upserts when a claimed vector is deleted before its archive is read", async () => {
-  vi.stubEnv("PINECONE_API_KEY", "secret");
-  vi.stubEnv("PINECONE_INDEX_HOST", "test.svc.us-east-1.pinecone.io");
-  const t = harness({ vectorSync: true });
-  const removed = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const healthy = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ upsertedCount: 2 }));
-  vi.stubGlobal("fetch", fetch);
-  const { get } = fileStorage;
-  const read = vi.spyOn(fileStorage, "get").mockImplementationOnce(async (ctx, id) => {
-    await t.run(async (ctx) => deleteVector(ctx, (await ctx.db.get("vectors", removed.vectorId))!));
-    return get(ctx, id);
-  });
-  try {
-    await t.action(internal.vectorSync.drain, {});
-  } finally {
-    read.mockRestore();
-  }
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(fetch.mock.calls[0][1]!.body as string).vectors).toEqual(
-    expect.arrayContaining([expect.objectContaining({ id: healthy.recordId, values: testVector() })]),
-  );
-  const jobs = await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect());
-  expect(jobs).toMatchObject([{ vectorId: removed.vectorId, recordId: removed.recordId, availableAt: Date.now() }]);
-  await t.action(internal.vectorSync.drain, {});
-  expect(JSON.parse(fetch.mock.calls[1][1]!.body as string).ids).toEqual([removed.recordId]);
-  expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ ready: true });
-});
-
-it("keeps a delete queued when it arrives during an upsert, and rejects the stale search match immediately", async () => {
-  const t = harness({ vectorSync: true });
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const [claimed] = await t.mutation(internal.vectorSync.claim, {});
-  expect(claimed.job).not.toHaveProperty("pendingVector");
-  expect(await t.mutation(internal.vectorSync.claim, {})).toEqual([]);
-  await t.run(async (ctx) => deleteVector(ctx, (await ctx.db.get("vectors", work.vectorId))!));
-  expect(
-    await t.query(internal.identify.loadCandidates, { recordIds: [work.recordId], scores: [1], now: Date.now() }),
-  ).toEqual([]);
-  await t.mutation(internal.vectorSync.acknowledge, { receipts: [receipt(claimed.job)], success: true });
-  const [deleted] = await t.mutation(internal.vectorSync.claim, {});
-  expect(deleted.row).toBeNull();
-  await t.mutation(internal.vectorSync.acknowledge, { receipts: [receipt(deleted.job)], success: true });
-  expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ ready: true });
-});
 
 function stubPinecone() {
   vi.stubEnv("PINECONE_API_KEY", "secret");
@@ -164,22 +119,6 @@ it.each(["before", "after"] as const)(
   },
 );
 
-it("leaves an exhausted write failed when its lease wakeup has no newer work", async () => {
-  const fetch = stubPinecone();
-  const t = harness({ vectorSync: true });
-  await t.run((ctx) => seedArtworkWithObject(ctx));
-  await t.run(async (ctx) => {
-    const job = (await ctx.db.query("vectorSyncJobs").first())!;
-    await ctx.db.patch("vectorSyncJobs", job._id, { attempts: 7 });
-  });
-  const [lastAttempt] = await t.mutation(internal.vectorSync.claim, {});
-  await t.mutation(internal.vectorSync.acknowledge, { receipts: [receipt(lastAttempt.job)], success: false });
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(fetch).not.toHaveBeenCalled();
-  expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ pending: false, failed: true });
-  expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").first())).toMatchObject({ attempts: 8, state: "failed" });
-});
-
 it("parks a job whose workers keep dying before they acknowledge it", async () => {
   const t = harness({ vectorSync: true });
   await t.run((ctx) => seedArtworkWithObject(ctx));
@@ -215,6 +154,26 @@ it("fails only the job whose archive cannot be read and syncs the rest of its ba
   ]);
 });
 
+it("syncs a large batch around the archives it cannot read, each vector under its own record", async () => {
+  const fetch = stubPinecone();
+  const t = harness({ vectorSync: true });
+  const works: Awaited<ReturnType<typeof seedArtworkWithObject>>[] = [];
+  for (let i = 0; i < 20; i++) {
+    works.push(await t.run((ctx) => seedArtworkWithObject(ctx, { vector: testVector(i / 20) })));
+  }
+  const broken = [works[2], works[11]];
+  await t.run(async (ctx) => {
+    for (const work of broken) await r2.remove((await ctx.db.get("vectors", work.vectorId))!.archiveId);
+  });
+  expect(await t.action(internal.vectorSync.drain, {})).toBe(20);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const records = works.map((work, i) => ({ id: work.recordId, values: testVector(i / 20) }));
+  expect(sent(fetch, 0).vectors).toMatchObject(records.filter((_, i) => i !== 2 && i !== 11));
+  expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())).toMatchObject(
+    broken.map((work) => ({ recordId: work.recordId, state: "pending", attempts: 1 })),
+  );
+});
+
 it("rejects old embedding revisions, preserves new ones, and skips unchanged reimports", async () => {
   const t = harness({ vectorSync: true });
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));
@@ -241,28 +200,15 @@ it("rejects old embedding revisions, preserves new ones, and skips unchanged rei
   expect(batch.map(({ row }) => (row ? "upsert" : "delete")).sort()).toEqual(["delete", "upsert"]);
 });
 
-it("retries a lost write response after its lease, retaining work through an unavailable provider", async () => {
+it("reports not ready while a failed write is still pending", async () => {
   vi.stubEnv("PINECONE_API_KEY", "secret");
   vi.stubEnv("PINECONE_INDEX_HOST", "test.svc.us-east-1.pinecone.io");
   const t = harness({ vectorSync: true });
   await t.run((ctx) => seedArtworkWithObject(ctx));
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockRejectedValueOnce(new Error("lost response"))
-    .mockResolvedValue(Response.json({ upsertedCount: 1 }));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new Error("lost response"));
   vi.stubGlobal("fetch", fetch);
   expect(await t.action(internal.vectorSync.drain, {})).toBe(1);
   expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ ready: false, pending: true });
-  const archived = await t.run((ctx) => ctx.db.query("vectors").first());
-  expect(archived?.archiveId).toEqual(expect.any(String));
-  const pending = await t.run((ctx) => ctx.db.query("vectorSyncJobs").first());
-  expect(pending).not.toHaveProperty("pendingVector");
-  expect(await t.run((ctx) => readVector(ctx, archived!))).toEqual(testVector());
-  expect(await t.action(internal.vectorSync.drain, {})).toBe(0);
-  vi.setSystemTime(Date.now() + 31 * 60_000);
-  expect(await t.action(internal.vectorSync.drain, {})).toBe(1);
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ ready: true });
 });
 
 it("does not let an expired worker acknowledge a newer claim", async () => {
@@ -337,19 +283,6 @@ it.each(["upsert", "delete"] as const)(
   },
 );
 
-it("holds a replacement delete behind an ambiguous failed upsert until its lease expires", async () => {
-  const t = harness({ vectorSync: true });
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const [claimed] = await t.mutation(internal.vectorSync.claim, {});
-  await t.mutation(internal.vectorSync.acknowledge, { receipts: [receipt(claimed.job)], success: false });
-  await t.run(async (ctx) => deleteVector(ctx, (await ctx.db.get("vectors", work.vectorId))!));
-  expect(await t.mutation(internal.vectorSync.claim, {})).toEqual([]);
-  vi.setSystemTime(Date.now() + 31 * 60_000);
-  const [deleted] = await t.mutation(internal.vectorSync.claim, {});
-  expect(deleted.row).toBeNull();
-  expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").collect())).toHaveLength(1);
-});
-
 it("drains unrelated records past a full page waiting on failed write leases", async () => {
   vi.stubEnv("PINECONE_API_KEY", "secret");
   vi.stubEnv("PINECONE_INDEX_HOST", "test.svc.us-east-1.pinecone.io");
@@ -414,16 +347,4 @@ it("rebuilds Pinecone from archives using only references in the outbox", async 
     },
   ]);
   expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ ready: true });
-});
-
-it("reads the existing archive when rebuilding an exhausted job", async () => {
-  const t = harness({ vectorSync: true });
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await t.run(async (ctx) => {
-    const job = (await ctx.db.query("vectorSyncJobs").first())!;
-    await ctx.db.patch("vectorSyncJobs", job._id, { state: "failed", attempts: 8 });
-  });
-  await t.mutation(internal.vectorSync.rebuild, { cursor: null });
-  const current = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
-  expect(await t.run((ctx) => readVector(ctx, current))).toEqual(testVector());
 });

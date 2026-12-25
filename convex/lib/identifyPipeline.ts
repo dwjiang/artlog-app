@@ -1,5 +1,6 @@
 import { decodeOrbFeatures, type OrbFeatures } from "../../shared/orb/features";
 import { applyHomography, solveHomography, type Point } from "../../shared/orb/homography";
+import type { DescriptorMatcher } from "../../shared/orb/match";
 import { verifyOrb, type VerifyResult } from "../../shared/orb/verify";
 import type { Doc, Id } from "../_generated/dataModel";
 import { decide, scoreCandidates, type Decision } from "./calibrator/calibrate";
@@ -47,6 +48,7 @@ type PipelineInput<T extends PipelineCandidate> = {
   capturedAt: number;
   inputSize: number;
   config?: CalibratorConfig;
+  match?: DescriptorMatcher;
 };
 /** Only the primary embedding survives the search, so record where it cannot support a match. */
 type MatchedCandidate<T> = T & { alternateOnly: boolean };
@@ -55,6 +57,7 @@ type PipelineResult<T> = {
   decision: Decision<MatchedCandidate<T>>;
   verifications: Map<Id<"objects">, VerifyResult>;
 };
+type PipelineSteps<T> = Generator<void, PipelineResult<T>, void>;
 
 /** Multiple reference views can return the same object. Keep each crop's best score until its geometry is checked. */
 export function mergeCropScores(scores: (number | null)[], previous?: (number | null)[]) {
@@ -138,7 +141,7 @@ function sharesCenter(corners: Point[], inputSize: number): boolean {
   });
 }
 
-function verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) {
+function* verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) {
   const alternates = projectAlternates(input);
   const verifications = new Map<Id<"objects">, VerifyResult>();
   const references = new Set(
@@ -157,10 +160,12 @@ function verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) 
     if (references.has(candidate) && candidate.descriptors && candidate.keypoints) {
       const reference = decodeOrbFeatures(candidate.descriptors, candidate.keypoints);
       const inputSize = candidate.inputSize ?? input.inputSize;
-      const own = verifyOrb(input.query, reference, { inputSize });
+      const own = verifyOrb(input.query, reference, { inputSize, match: input.match });
+      yield;
       let best = own;
       for (const { features, project, inlierInRegion, scoreIndex } of alternates) {
-        const result = verifyOrb(features, reference, { inputSize, inlierInRegion });
+        const result = verifyOrb(features, reference, { inputSize, inlierInRegion, match: input.match });
+        yield;
         if (!result.verified || !result.corners) continue;
         const corners = result.corners.map(([x, y]) => project(x, y));
         if (!corners.flat().every(Number.isFinite) || !sharesCenter(corners, input.inputSize)) continue;
@@ -178,8 +183,8 @@ function verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) 
   return { candidates: candidates.sort((a, b) => b.similarity - a.similarity), verifications };
 }
 
-function runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineResult<T> {
-  const { candidates, verifications } = verifyCandidates(input);
+function* runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineSteps<T> {
+  const { candidates, verifications } = yield* verifyCandidates(input);
   const lastAt = input.visit?.lastConfidentAt;
   const lastGallery = input.visit?.lastConfidentGallery;
   const recentGallery =
@@ -254,11 +259,19 @@ function runPartition<T extends PipelineCandidate>(input: PipelineInput<T>): Pip
 }
 
 export function runPipeline<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineResult<T> {
-  const established = runPartition({
+  const steps = pipelineSteps(input);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** `runPipeline`, stopping after every feature comparison so that the phone's JS thread can do other work in between. */
+export function* pipelineSteps<T extends PipelineCandidate>(input: PipelineInput<T>): PipelineSteps<T> {
+  const established = yield* runPartition({
     ...input,
     candidates: input.candidates.filter((c) => c.object.identityStatus === "established"),
   });
-  const tentative = runPartition({
+  const tentative = yield* runPartition({
     ...input,
     candidates: input.candidates.filter(
       (c) =>

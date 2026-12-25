@@ -20,8 +20,10 @@ import {
   httpAction,
   internalAction,
   internalQuery,
+  query,
   type ActionCtx,
   type MutationCtx,
+  type QueryCtx,
 } from "./_generated/server";
 import { researchArtwork, researchRun, researchWanted } from "./docent";
 import { internalMutation } from "./functions";
@@ -149,6 +151,33 @@ async function awaitResearch(
   return { drafting: run ?? Promise.resolve() };
 }
 
+// What a guide of this work is written from, with its finished recording if there is one; null when it cannot be
+// narrated.
+async function narrated(ctx: QueryCtx, artworkId: Id<"artworks">) {
+  const artwork = await ctx.db.get("artworks", artworkId);
+  const content = artwork && (await readArtworkContent(ctx, artwork));
+  if (!artwork || narrationResearch(artwork, content) !== "ready") return null;
+  return {
+    artwork,
+    research: { facts: guideResearch(content?.factSheet ?? []), researchUpdatedAt: artwork.factSheetUpdatedAt },
+    audio: await renderedNarration(ctx, artwork),
+  };
+}
+
+// The guide `render` would hand this listener without paying for anything, or null. As a query it cannot start
+// research, writing or speech, so the app may ask for a work nobody has pressed play on.
+export const finished = query({
+  args: { artworkId: v.id("artworks") },
+  returns: v.union(rendered, v.null()),
+  handler: async (ctx, { artworkId }): Promise<Infer<typeof rendered> | null> => {
+    if (!(await requireDevice(ctx).catch(() => null))) return null;
+    const guide = await narrated(ctx, artworkId);
+    if (!guide?.audio) return null;
+    const { facts, researchUpdatedAt } = guide.research;
+    return { ...guide.audio, facts: facts.map(toFactChip), researchUpdatedAt };
+  },
+});
+
 const claimResult = v.object({
   owned: v.boolean(),
   audio: v.union(audio, v.null()),
@@ -163,17 +192,10 @@ export const claim = internalMutation({
   returns: claimResult,
   handler: async (ctx, args): Promise<Infer<typeof claimResult>> => {
     const device = await requireDevice(ctx);
-    const artwork = await ctx.db.get("artworks", args.artworkId);
-    const content = artwork && (await readArtworkContent(ctx, artwork));
-    if (!artwork || narrationResearch(artwork, content) !== "ready") {
-      throw new ConvexError({ code: "narration_unavailable" });
-    }
-    const research = {
-      facts: guideResearch(content?.factSheet ?? []),
-      opening: guideOpening(artwork),
-      researchUpdatedAt: artwork.factSheetUpdatedAt,
-    };
-    const audio = await renderedNarration(ctx, artwork);
+    const guide = await narrated(ctx, args.artworkId);
+    if (!guide) throw new ConvexError({ code: "narration_unavailable" });
+    const { artwork, audio } = guide;
+    const research = { ...guide.research, opening: guideOpening(artwork) };
     if (audio) return { ...research, owned: false, audio };
     const entry = await narrationEntry(ctx, artwork._id);
     if (entry && scriptFailed(entry, artwork)) throw new ConvexError({ code: "narration_unavailable" });
@@ -408,19 +430,44 @@ export const playlist = httpAction(async (ctx, request) =>
   }),
 );
 
-// Explicit invalidation: `npx convex run narration:clear` after a prompt or delivery change worth
-// re-rendering. Research, metadata, model and voice changes re-render on their own at play time.
-export const clear = internalMutation({
-  args: {},
+// Guides and files together: a guide spoken in the last hour still holds a file per segment.
+const CLEAR_BATCH = 100;
+
+export const clearBatch = internalMutation({
+  args: { before: v.number() },
   returns: v.number(),
-  handler: async (ctx) => {
+  handler: async (ctx, { before }) => {
     let cleared = 0;
-    for await (const entry of ctx.db.query("narrationAudio")) {
+    let removed = 0;
+    for await (const entry of ctx.db
+      .query("narrationAudio")
+      .withIndex("by_creation_time", (q) => q.lte("_creationTime", before))) {
       await clearNarration(ctx, entry.artworkId);
       cleared++;
+      removed += 1 + narrationFiles(entry).length;
+      if (removed >= CLEAR_BATCH) break;
     }
     return cleared;
   },
+});
+
+// Explicit invalidation: `npx convex run narration:clear` after a prompt or delivery change worth
+// re-rendering. Research, metadata, model and voice changes re-render on their own at play time.
+export const clear = internalAction({
+  args: {},
+  returns: v.number(),
+  handler: (ctx) =>
+    withErrorReporting("narration.clear", async () => {
+      // A guide written while older ones are being cleared is already new.
+      const before = Date.now();
+      let total = 0;
+      let cleared: number;
+      do {
+        cleared = await ctx.runMutation(internal.narration.clearBatch, { before });
+        total += cleared;
+      } while (cleared > 0);
+      return total;
+    }),
 });
 
 const GUIDE_DRAFTS = 6;

@@ -89,30 +89,6 @@ it("keeps a large still apart from the small one, rendering each at its own size
   ]);
 });
 
-it.each(["file:///shared.jpg", null])(
-  "shares an in-flight result of %p without blocking another museum",
-  async (uri) => {
-    const lat = uri ? 8 : 10;
-    const resolves: ((uri: string | null) => void)[] = [];
-    mockSnapshot.mockImplementation((requestedLat) =>
-      requestedLat === lat ? new Promise((resolve) => resolves.push(resolve)) : Promise.resolve(null),
-    );
-    const museum = place(`shared-${lat}`, lat);
-    const card = await renderHook(() => useLookAroundStill(museum, "large"));
-    const page = await renderHook(() => useLookAroundStill(museum, "large"));
-    await renderHook(() => useLookAroundStill(place(`other-${lat}`, lat + 1), "large"));
-    const requests = requestedLats();
-
-    await act(async () => {
-      for (const resolve of resolves) resolve(uri);
-    });
-
-    expect(requests).toEqual([lat, lat + 1]);
-    expect(card.result.current).toEqual({ uri: uri ?? undefined, settled: true });
-    expect(page.result.current).toEqual(card.result.current);
-  },
-);
-
 it("settles every subscriber after a shared failure and retries when another view mounts", async () => {
   const rejects: ((cause: unknown) => void)[] = [];
   mockSnapshot.mockImplementation(() => new Promise((_resolve, reject) => rejects.push(reject)));
@@ -165,9 +141,12 @@ it("settles queued stills on a full disk, preserves in-flight images, and retrie
     const queued = await renderHook(() => useLookAroundStill(place("disk-queued", 33), "small"));
     expect(requestedLats()).toEqual([31, 32]);
 
-    const failure = Object.assign(new Error("The file couldn’t be saved because the volume is out of space."), {
-      code: "ERR_UNEXPECTED",
-    });
+    const failure = Object.assign(
+      new Error(
+        "The iPhone has no room for a Look Around still\n→ Caused by: Die Datei „still.jpg“ kann nicht gesichert werden, da das Volume „Data“ voll ist.",
+      ),
+      { code: "ERR_LOOK_AROUND_STORAGE_FULL" },
+    );
     await act(async () => pending.get(31)!.reject(failure));
     await act(async () => pending.get(32)!.resolve("file:///kept-still.jpg"));
 

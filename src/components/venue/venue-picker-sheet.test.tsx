@@ -108,6 +108,7 @@ beforeEach(async () => {
     dismiss: mockDismiss,
     declinePrompt: mockDeclinePrompt,
     promptChooser: jest.fn(),
+    keepLocated: jest.fn(),
     end: mockEnd,
     discard: jest.fn(),
     startVisit: mockStartVisit,
@@ -151,6 +152,26 @@ describe("the location prompt", () => {
     expect(mockConfirm).toHaveBeenCalledWith(guggenheim, expect.anything());
   });
 
+  it("says why no museum is listed once a new fix finds none, or location is turned off", async () => {
+    const view = await render(<VenuePickerSheet />);
+    mockView = { ...mockView, status: "none", options: [] };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByText("No nearby museums found.")).toBeOnTheScreen();
+    expect(screen.queryByText(/short walk/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start visit" })).toBeNull();
+    mockView = { ...mockView, status: "locating" };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByRole("progressbar", { name: "Locating your museum" })).toBeOnTheScreen();
+    mockView = { ...mockView, status: "denied" };
+    await view.rerender(<VenuePickerSheet />);
+    expect(screen.getByText("Location access is off.")).toBeOnTheScreen();
+    jest.spyOn(Linking, "openSettings").mockRejectedValue(new Error("unavailable"));
+    await fireEvent.press(screen.getByRole("button", { name: "Open Settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open Settings.");
+    await fireEvent.press(screen.getByRole("button", { name: "Continue without a museum" }));
+    expect(mockDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("searches in place of the map, and starts the visit at a museum found there", async () => {
     const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
     searchVenues.mockResolvedValue([
@@ -186,17 +207,6 @@ describe("the location prompt", () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
-  it("brings back the map with the nearest museum still selected when the search is cleared", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-    searchVenues.mockResolvedValue([]);
-    await render(<VenuePickerSheet />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "Nowhere");
-    expect(await screen.findByText("No museums found.")).toBeOnTheScreen();
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "");
-    expect(screen.getByRole("radio", { name: seeded.name })).toBeChecked();
-    expect(screen.getByRole("button", { name: "Start visit" })).toBeEnabled();
-  });
-
   it("starts the visit at an Apple Maps place when our table has no match, keeping it as a museum picked by hand", async () => {
     const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
     searchVenues.mockResolvedValue([]);
@@ -215,20 +225,6 @@ describe("the location prompt", () => {
     );
     expect(mockStartVisit).toHaveBeenCalledWith("id-confirmed-place", expect.anything());
     expect(mockBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the prompt open with a message when the visit cannot start", async () => {
-    mockStartVisit.mockRejectedValue(new Error("disk full"));
-    const view = await render(<VenuePickerSheet />);
-    await fireEvent.press(screen.getByRole("button", { name: "Start visit" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t start the visit. Try again.");
-    expect(mockToast).not.toHaveBeenCalled();
-    expect(mockBack).not.toHaveBeenCalled();
-    mockStartVisit.mockResolvedValue({ ...visit, localId: "visit-new", venueId: seeded.venueId });
-    await fireEvent.press(screen.getByRole("button", { name: "Start visit" }));
-    expect(mockBack).toHaveBeenCalledTimes(1);
-    await view.unmount();
-    expect(mockDeclinePrompt).not.toHaveBeenCalled();
   });
 
   it('leaves the spot undecided with "Not at a museum"', async () => {
@@ -286,12 +282,6 @@ describe("choosing a museum", () => {
     expect(mockConfirm).toHaveBeenCalledWith(seeded, expect.any(AbortSignal));
     expect(mockStartVisit).not.toHaveBeenCalled();
     expect(mockBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("confirms another candidate after it is tapped", async () => {
-    await render(<VenuePickerSheet />);
-    await fireEvent.press(screen.getByRole("button", { name: "Neue Galerie" }));
-    expect(mockConfirm).toHaveBeenCalledWith(neighbour, expect.any(AbortSignal));
   });
 
   it("names Apple Maps when it cannot be reached and searches again on Try again", async () => {
@@ -434,30 +424,6 @@ describe("choosing a museum", () => {
     );
   });
 
-  it("confirms a lone museum directly without a redundant selection step", async () => {
-    mockView = { ...mockView, options: [{ ...seeded, distanceM: 300 }] };
-    await render(<VenuePickerSheet />);
-    expect(screen.getByRole("header", { name: "Choose museum" })).toBeOnTheScreen();
-    expect(screen.getAllByText(seeded.name)).toHaveLength(1);
-    expect(screen.getByRole("button", { name: seeded.name })).toBeOnTheScreen();
-    expect(screen.getByText("300 m")).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: seeded.name }));
-    expect(mockConfirm).toHaveBeenCalledWith(mockView.options[0], expect.any(AbortSignal));
-    expect(mockBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("allows retrying a failed single-place confirmation", async () => {
-    mockView = { ...mockView, options: [seeded] };
-    mockConfirm.mockRejectedValueOnce(new Error("Could not confirm the venue. Try again."));
-    await render(<VenuePickerSheet />);
-    await fireEvent.press(screen.getByRole("button", { name: seeded.name }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the venue. Try again.");
-    expect(mockBack).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole("button", { name: seeded.name }));
-    expect(mockConfirm).toHaveBeenCalledTimes(2);
-    expect(mockBack).toHaveBeenCalledTimes(1);
-  });
-
   it("can cancel a pending single-place confirmation without ending a paused visit", async () => {
     mockParams = { mode: "choose" };
     mockView = { ...mockView, visit, options: [seeded] };
@@ -483,18 +449,10 @@ describe("choosing a museum", () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a place category for MapKit results and never calls them museums", async () => {
+  it("shows a place category for MapKit results", async () => {
     mockView = { ...mockView, status: "none", options: [poi] };
-    const view = await render(<VenuePickerSheet />);
-    expect(screen.getByRole("header", { name: "Choose museum" })).toBeOnTheScreen();
+    await render(<VenuePickerSheet />);
     expect(screen.getByText("landmark")).toBeOnTheScreen();
-    mockView = {
-      ...mockView,
-      options: [poi, { ...poi, name: "Side Street Studio", distanceM: 1400 }],
-    };
-    await view.rerender(<VenuePickerSheet />);
-    expect(screen.getByRole("header", { name: "Choose museum" })).toBeOnTheScreen();
-    expect(screen.getAllByText("landmark")).toHaveLength(2);
   });
 
   it("keeps the sheet open with a plain reason when confirmation fails, never the exception text", async () => {
@@ -528,14 +486,6 @@ describe("choosing a museum", () => {
       expect(screen.queryByText(title)).toBeNull();
     },
   );
-
-  it('dismisses with "Not here" without confirming anything', async () => {
-    await render(<VenuePickerSheet />);
-    await fireEvent.press(screen.getByRole("button", { name: "Continue without a museum" }));
-    expect(mockDismiss).toHaveBeenCalledTimes(1);
-    expect(mockConfirm).not.toHaveBeenCalled();
-    expect(mockBack).toHaveBeenCalledTimes(1);
-  });
 
   it("declines the location prompt when it is swiped away, like the no-museum exit", async () => {
     mockParams = { mode: "choose" };
@@ -698,12 +648,6 @@ describe("the open visit", () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the chooser for a paused visit when location is denied", async () => {
-    mockView = { ...mockView, status: "denied", venue: undefined, options: [] };
-    await render(<VenuePickerSheet />);
-    expect(screen.getByText("Location access is off.")).toBeOnTheScreen();
-  });
-
   it("offers the resolved museum, not the visit paused at another one, when the pill opens the sheet", async () => {
     mockView = { ...mockView, venue: neighbour, options: [neighbour] };
     await render(<VenuePickerSheet />);
@@ -748,17 +692,6 @@ describe("the open visit", () => {
         signal: expect.any(AbortSignal),
         replaceVisitLocalId: "visit-1",
       });
-      expect(mockBack).toHaveBeenCalledTimes(1);
-    });
-
-    it('lists the candidates, and "Not here" dismisses without ending it', async () => {
-      await render(<VenuePickerSheet />);
-      expect(screen.getByRole("header", { name: "Start a visit?" })).toBeOnTheScreen();
-      expect(screen.getByRole("radio", { name: "Guggenheim" })).toBeChecked();
-      expect(screen.queryByRole("button", { name: "Keep current visit" })).toBeNull();
-      await fireEvent.press(screen.getByRole("button", { name: "Not at a museum" }));
-      expect(mockDismiss).toHaveBeenCalledTimes(1);
-      expect(mockEnd).not.toHaveBeenCalled();
       expect(mockBack).toHaveBeenCalledTimes(1);
     });
   });

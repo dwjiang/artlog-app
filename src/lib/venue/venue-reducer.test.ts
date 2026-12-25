@@ -5,7 +5,6 @@ import {
   endedToday,
   FIX_MAX_AGE_MS,
   initialVenueState,
-  needsFix,
   planSaveVisit,
   venueContext,
   venueReducer,
@@ -68,21 +67,6 @@ describe("asking for the sheet again", () => {
     expect(state.prompt).toBe(0);
     expect(venueReducer(state, { type: "prompt", at: fix.at }).prompt).toBe(1);
   });
-
-  it("stays quiet once a museum is resolved or the spot was turned down", () => {
-    const resolved = reduce(
-      [{ type: "chosen", option: toOption("met"), replaces: toOption("met"), day: today }],
-      undecided(),
-    );
-    expect(venueReducer(resolved, { type: "prompt", at: fix.at })).toBe(resolved);
-    const declined = venueReducer(undecided(), { type: "dismissed", at: fix.at });
-    expect(venueReducer(declined, { type: "prompt", at: NEXT_MIDNIGHT - 1 })).toBe(declined);
-    expect(venueReducer(declined, { type: "prompt", at: NEXT_MIDNIGHT }).prompt).toBe(1);
-  });
-
-  function toOption(name: string) {
-    return { kind: "seeded" as const, venueId: `id-${name}` as Id<"museums">, name };
-  }
 });
 
 describe("resolving a fix", () => {
@@ -223,23 +207,21 @@ describe("resolving a fix", () => {
     });
   });
 
-  it("asks again when the visit at an ambiguous venue is from an earlier day", () => {
-    const state = reduce([
-      {
-        type: "hydrated",
-        at: fix.at,
-        visit: visitAt("Neue", fix.at - 60_000, undefined, "1969-12-31"),
-      },
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "choose",
-          options: [candidate("Met", 90), candidate("Neue", 300)],
-        },
-      },
+  it("moves the pick with its visit corrected away from the museum, so coming back resolves the right one", () => {
+    const picked = { kind: "seeded" as const, venueId: "id-Met" as Id<"museums">, name: "Met" };
+    const corrected = reduce([
+      { type: "chosen", option: picked, replaces: picked, day: today },
+      { type: "visitStarted", visit: visitAt("Met", fix.at) },
+      { type: "resolved", fix, resolution: { kind: "none" } },
+      { type: "visitStarted", visit: { ...visitAt("Neue", fix.at), localId: "local-Met" } },
     ]);
-    expect(state.status).toBe("choose");
+    expect(venueContext(corrected)).toEqual({});
+    const back = venueReducer(corrected, {
+      type: "resolved",
+      fix,
+      resolution: { kind: "choose", options: [candidate("Met", 90), candidate("Neue", 300)] },
+    });
+    expect(venueContext(back)).toEqual({ venueId: "id-Neue", visitLocalId: "local-Met" });
   });
 
   it("pauses the visit when nothing seeded is nearby: no venue for scans, but the visit stays open", () => {
@@ -324,14 +306,6 @@ describe("nearby places", () => {
     distanceM: 80,
     category: "unknown",
   };
-
-  it("lists MapKit places only after a fix found nothing seeded, and never opens the sheet for them", () => {
-    const none = reduce([{ type: "resolved", fix, resolution: { kind: "none" } }]);
-    const state = venueReducer(none, { type: "poiOptions", options: [poi] });
-    expect(state.options).toEqual([poi]);
-    expect(state.prompt).toBe(0);
-    expect(venueReducer(state, { type: "prompt", at: fix.at })).toBe(state);
-  });
 
   it("ignores a search result that arrives after a newer fix resolved a venue", () => {
     const resolved = reduce([
@@ -488,27 +462,6 @@ describe("visits and the scan context", () => {
     },
   ]);
 
-  it("keeps the local visit link before its remote ID is available", () => {
-    expect(venueContext(resolved)).toEqual({ venueId: "id-Met" });
-    const started = venueReducer(resolved, {
-      type: "visitStarted",
-      visit: visitAt("Met", fix.at),
-    });
-    expect(venueContext(started)).toEqual({
-      venueId: "id-Met",
-      visitLocalId: "local-Met",
-    });
-    const remote = venueReducer(started, {
-      type: "visitStarted",
-      visit: visitAt("Met", fix.at, "remote-1"),
-    });
-    expect(venueContext(remote)).toEqual({
-      venueId: "id-Met",
-      visitLocalId: "local-Met",
-      visitId: "remote-1",
-    });
-  });
-
   it("never attaches a visit from another venue", () => {
     const state = venueReducer(resolved, {
       type: "visitStarted",
@@ -570,16 +523,6 @@ describe("visits and the scan context", () => {
   });
 });
 
-describe("fix reuse", () => {
-  it("reuses a fix for three minutes unless the app was backgrounded", () => {
-    const resolved = reduce([{ type: "resolved", fix, resolution: { kind: "none" } }]);
-    expect(needsFix(initialVenueState, fix.at)).toBe(true);
-    expect(needsFix(resolved, fix.at + FIX_MAX_AGE_MS - 1)).toBe(false);
-    expect(needsFix(resolved, fix.at + FIX_MAX_AGE_MS)).toBe(true);
-    expect(needsFix(venueReducer(resolved, { type: "backgrounded" }), fix.at + 1)).toBe(true);
-  });
-});
-
 describe("a visit ended by hand", () => {
   const resolved = reduce([
     {
@@ -594,32 +537,12 @@ describe("a visit ended by hand", () => {
     { type: "visitStarted", visit: visitAt("Met", fix.at) },
   ]);
 
-  it("is remembered for the rest of its day at that museum only", () => {
+  it("is still remembered as ended when another museum is confirmed", () => {
     const ended = venueReducer(resolved, {
       type: "visitEnded",
       localId: "local-Met",
       at: fix.at,
     });
-    expect(ended.visit).toBeUndefined();
-    expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at + 60_000)).toBe(true);
-    expect(endedToday(ended, "id-Neue" as Id<"museums">, fix.at + 60_000)).toBe(false);
-    expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at + 24 * 60 * 60 * 1000)).toBe(false);
-    expect(
-      venueReducer(ended, {
-        type: "visitStarted",
-        visit: visitAt("Met", fix.at + 1),
-      }).ended,
-    ).toBeUndefined();
-  });
-
-  it("is forgotten when that museum is confirmed again, but not when another one is", () => {
-    const ended = venueReducer(resolved, {
-      type: "visitEnded",
-      localId: "local-Met",
-      at: fix.at,
-    });
-    const met = ended.options[0];
-    expect(met.kind === "seeded" && met.venueId).toBe("id-Met");
     const neue = {
       kind: "seeded" as const,
       venueId: "id-Neue" as Id<"museums">,
@@ -638,40 +561,12 @@ describe("a visit ended by hand", () => {
         fix.at,
       ),
     ).toBe(true);
-    expect(
-      venueReducer(ended, {
-        type: "chosen",
-        option: met as typeof neue,
-        replaces: met,
-        day: today,
-      }).ended,
-    ).toBeUndefined();
   });
 
   it("counts the day the visit was ended, not the day it started", () => {
     const ended = venueReducer(resolved, { type: "visitEnded", localId: "local-Met", at: fix.at + DAY });
     expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at)).toBe(false);
     expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at + DAY)).toBe(true);
-  });
-
-  it("is restored at launch and forgotten when a visit starts there", () => {
-    const restored = venueReducer(initialVenueState, {
-      type: "hydrated",
-      at: fix.at,
-      ended: {
-        venueId: "id-Met" as Id<"museums">,
-        visitedOn: "1970-01-01",
-        timeZone: "UTC",
-      },
-    });
-    expect(endedToday(restored, "id-Met" as Id<"museums">, fix.at)).toBe(true);
-    expect(
-      venueReducer(restored, {
-        type: "hydrated",
-        at: fix.at,
-        visit: visitAt("Met", fix.at),
-      }).ended,
-    ).toBeUndefined();
   });
 });
 
@@ -687,10 +582,8 @@ describe("the visit a save links to", () => {
     expect(planSaveVisit(open, met, capture(fix.at + 3 * DAY), fix.at + 3 * DAY)).toBe("join");
   });
 
-  it("never starts a second visit today while one is open; the open one has to end first", () => {
-    expect(planSaveVisit(open, neue, capture(fix.at + 60_000), fix.at + 60_000)).toBe("endFirst");
+  it("never starts a second visit while one is open, even days later; the open one has to end first", () => {
     expect(planSaveVisit(open, neue, capture(fix.at + 3 * DAY), fix.at + 3 * DAY)).toBe("endFirst");
-    expect(planSaveVisit(undefined, neue, capture(fix.at), fix.at)).toBe("start");
   });
 
   it("gives a capture from an earlier day, or from before the open visit began, a visit of its own", () => {

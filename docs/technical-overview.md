@@ -70,15 +70,19 @@ vector retrieval. See [R2 setup and delivery](storage.md).
 - **A scan sends no pixels.** The phone crops, embeds and extracts ORB descriptors itself and
   sends a 512-float vector, the descriptors and keypoints, the model version, the venue, the
   visit and the capture time (about 20 KB). None of it can be turned back into the photo.
-- **Seeded venue lookup runs on the phone.** After a one-shot While Using location fix, the
-  app finds nearby rows in its bundled venue table and sends the selected venue id to Convex.
+- **Seeded venue lookup runs on the phone.** After a one-shot While Using location fix, taken
+  again every two minutes while the camera is open at a museum found this way, the app finds
+  nearby rows in its bundled venue table and sends the selected venue id to Convex.
   If there is no nearby match, it sends a search area centered on the device's coordinates to
   Apple's [MapKit search service](https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/LocationAwarenessPG/EnablingSearch/EnablingSearch.html).
   Confirming a returned place sends that place's name, coordinates and optional website to
   Convex to register the venue; the device's GPS fix is not sent to Convex.
 - **Visitor contributions share a crop of at most 256 px:** the crop is shared when
-  a confirmed work is saved and can be withdrawn in Settings. It supplies a card thumbnail
-  for other visitors. The label photo is
+  a confirmed work is saved. It supplies a card thumbnail for other visitors, without naming
+  the contributor. The app has no control to withdraw a single crop, and deleting the saved
+  work leaves it shared. Deleting your account in Settings, or your data without an account,
+  deletes the crops you shared; the label details and fingerprint can stay in the shared index,
+  no longer linked to you. The label photo is
   read on the phone and only its text lines are sent; label verification downloads a museum
   page's images to the phone to compare them and uploads none.
 - **Identity is the device:** an App Attest key Apple binds to one install on one iPhone.
@@ -223,7 +227,7 @@ Before running the jobs, add `CONVEX_URL` to `.env.local` with the same literal 
 npx convex deployment token create artlog-jobs-local --deployment dev --save-env   # CONVEX_DEPLOY_KEY into .env.local
 cd scripts/data && uv sync
 uv run python -m pipeline.smoke                                       # prints the torch device and live table counts
-uv run python -m pipeline.seed_venues --countries US --out out/   # or --all for the full 42k-venue census
+uv run python -m pipeline.seed_venues --countries US,FI --out out/   # or --all for the full 42k-venue census
 cp out/venues.db ../../assets/venues.db      # the app must ship the venue table exported from the deployment it talks to
 ```
 
@@ -233,9 +237,11 @@ both a 1,000-object pilot and the full index; the commands include every stage t
 ## Rebuild the index from scratch
 
 After the backend and jobs setup above, start in `scripts/data/` on an Apple silicon Mac with `uv`
-installed. The commands below build and import a 1,000-object pilot. For the full corpus, omit
-`--limit 1000` in steps 4 and 5. If a pilot already exists, use a new `SCRATCH_DIR` and repeat
-step 3 before starting the full build: checkpoints cannot mix pilot and full runs.
+installed, and choose where the build keeps its files with `export SCRATCH_DIR="$PWD/scratch"`.
+The commands below build and import a 1,000-object pilot. For the full corpus, omit
+`--limit 1000` in step 4 and add `--full` to the import in step 5. If a pilot already exists,
+use a new `SCRATCH_DIR` and repeat step 3 before starting the full build: checkpoints cannot
+mix pilot and full runs.
 `scripts/data/README.md` covers setup and common workflows; each job's `--help` lists its flags.
 
 1. **Export the model** ([scripts/model/README.md](../scripts/model/README.md)). Recreates the
@@ -255,18 +261,21 @@ step 3 before starting the full build: checkpoints cannot mix pilot and full run
 2. **Seed venues**, if not done above:
    `uv run python -m pipeline.seed_venues --all --out out/`, then
    `cp out/venues.db ../../assets/venues.db`. The full seed contains 42,452 museums and galleries
-   with coordinates and a website from Wikidata; an 8.6 MB SQLite the app bundles.
+   with coordinates and a website from Wikidata; an 8.6 MB SQLite the app bundles. A smaller seed
+   needs at least `--countries US,FI`: the import in step 5 stops if an object's museum is not
+   seeded, and the sources in step 3 include the Finnish National Gallery.
 3. **Corpus metadata**, from `scripts/data/`:
 
    ```sh
-   uv run python -m pipeline.sources.fetch --met --aic --aic-live
+   uv run python -m pipeline.sources.fetch --met --aic --aic-live --cma --fng
    uv run python -m pipeline.sources.fetch --wikidata
-   uv run python -m pipeline.build_metadata --sources met,aic,wikidata
+   uv run python -m pipeline.build_metadata --sources met,aic,wikidata,cma,fng
    ```
 
-   About 405k artworks, 410k objects and 296k
-   placements with `rightsStatus` and `multiplicity`. The Met's per-object API at one request per
-   second takes about 90 minutes; the Wikidata census is 883 batched queries.
+   A paintings-only build from the Met, Chicago and Wikidata gave about 405k artworks, 410k
+   objects and 296k placements with `rightsStatus` and `multiplicity`. The other flat works these
+   commands fetch from the Met and Wikidata, plus Cleveland and the Finnish National Gallery, add
+   to that. The Met's per-object API at one request per second takes about a day.
 
 4. **Download, drift-check, embed**:
 
@@ -276,18 +285,21 @@ step 3 before starting the full build: checkpoints cannot mix pilot and full run
 
    Every build checks the job model against the committed iPhone reference (mean cosine 0.997,
    min 0.993, thresholds 0.99 and 0.97). One shard of up to 10,000 images exists at a time
-   and is deleted once embedded; no image outlives the build. About 1.6 days of wall clock for the
-   full corpus's Commons images at the Wikimedia robot policy's rate (embedding runs at about 65 images/s on an
-   M5 Pro). Compute cost $0 locally.
+   and is deleted once embedded; no image outlives the build. The Commons images of a
+   paintings-only build take about 1.6 days of wall clock at the Wikimedia robot policy's rate, and
+   the other flat works add to that (embedding runs at about 65 images/s on an M5 Pro). Compute
+   cost $0 locally.
 
-5. **Dedupe and import preparation**:
+5. **Dedupe and import**. The import writes to the deployment in `CONVEX_URL` and needs its R2
+   and Pinecone variables set:
 
    ```sh
    uv run python -m pipeline.build_index --stage dedupe
+   uv run python -m pipeline.push --in "$SCRATCH_DIR/merged"
    ```
 
    Sample exports and imports require no penalty artifacts; the importer assigns zero
-   hub penalties. A development/preview sample can contain 1,000 surviving paintings
+   hub penalties. A development/preview sample can contain 1,000 surviving objects
    across sources, retaining alternate views and related metadata.
    See [the import workflow](../scripts/data/README.md#small-corpus-for-development-and-previews).
 
@@ -351,8 +363,11 @@ writing, selections, friendships and reports. Validators check UUIDs, dates, zon
 timestamps, revisions, dimensions and layout numbers. Mutations enforce capacity
 and revision checks transactionally through the shared access helpers.
 
-The initialization SQL is regenerated directly. Refresh the migration entry module
-when regenerating SQL so Metro invalidates the inline SQL transform cache.
+Committed SQLite migrations are immutable: installed apps skip the ones they have already
+applied, so an edited file changes only fresh installs. After changing the
+[local schema](../src/db/schema.ts), run `npx drizzle-kit generate --name <change>` and commit
+everything it writes in [`src/db/migrations/`](../src/db/migrations/). Metro caches the inlined
+SQL, so run `npx expo start --clear` after hand-editing a migration that is not committed yet.
 
 ## Development
 

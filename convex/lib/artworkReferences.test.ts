@@ -30,6 +30,17 @@ it("follows statement reference URLs, not arbitrary URL-valued claims", () => {
   ).toEqual([{ url: "https://catalogue.example/1", referenceUrl: "https://www.wikidata.org/wiki/Q1" }]);
 });
 
+it("keeps the cited query and removes only tracking parameters", () => {
+  const urls = [
+    "https://www.wga.hu/frames-e.html?/html/b/bruegel/carnival.html",
+    "https://www.wga.hu/frames-e.html?/html/v/vermeer/lace.html",
+    "https://a.org/view.php?utm_source=x&work/7&gclid=1&b=a%20b&a=1&fbclid",
+    "https://a.org/view.php?a=1&b=a+b&work/7",
+  ];
+  const result = boundedReferences(urls.map((url) => ({ url, referenceUrl: "https://www.wikidata.org/wiki/Q1" })));
+  expect(result.map((r) => r.url)).toEqual([...urls.slice(0, 2), "https://a.org/view.php?work/7&b=a%20b&a=1"]);
+});
+
 it("deduplicates references and caps public HTTPS targets at five without a publisher list", () => {
   const urls = [
     "http://museum.org/a",

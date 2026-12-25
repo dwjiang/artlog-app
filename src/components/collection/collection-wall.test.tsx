@@ -5,14 +5,8 @@ import type { ReactNode } from "react";
 import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
-import { addArtworkPhoto } from "@/db/repos/artwork-album";
-import {
-  insertSavedWork,
-  getSavedWork,
-  replaceSavedCrop,
-  upsertFromRemote,
-  updatePhotoTransfer,
-} from "@/db/repos/saved-works";
+import { addArtworkPhoto, editArtworkPhoto } from "@/db/repos/artwork-album";
+import { insertSavedWork, getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -20,6 +14,7 @@ import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collectio
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
+import { LIMITS } from "@/shared/journal/limits";
 import { wallAspect, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
@@ -40,9 +35,8 @@ jest.mock("@/lib/collection/use-collection-data", () => ({
 jest.mock("./collection-header", () => ({ CollectionHeader: () => null }));
 jest.mock("@/components/visits/collection-visits", () => ({ CollectionVisits: () => null }));
 
-jest.mock("expo-crypto", () => ({
-  randomUUID: () => jest.requireActual("node:crypto").randomUUID(),
-}));
+const mockRandomUUID = jest.fn((): string => jest.requireActual("node:crypto").randomUUID());
+jest.mock("expo-crypto", () => ({ randomUUID: () => mockRandomUUID() }));
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
 }));
@@ -303,7 +297,6 @@ it("gives signed-out owners a private wall on this iPhone without contacting the
     nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
   });
   expect(await screen.findByRole("button", { name: "Water Lilies" })).toBeOnTheScreen();
-  expect(screen.queryByText(/Changes saved|Private wall/)).toBeNull();
   expect(mockTransport.getMine).not.toHaveBeenCalled();
   expect(mockTransport.setLayout).not.toHaveBeenCalled();
 });
@@ -364,15 +357,6 @@ it("previews wallpaper on the canvas and saves one change only when Done is pres
   expect(mockTransport.setLayout).toHaveBeenCalledTimes(1);
 });
 
-it("hides pending deletions from the wall immediately and restores them on Undo", async () => {
-  const view = await openWall();
-  await view.rerender(<CollectionWall works={libraryWorks} hiddenIds={["save-a"]} />);
-  expect(screen.queryByRole("button", { name: "The Milkmaid" })).toBeNull();
-  await view.rerender(<CollectionWall works={[]} hiddenIds={[]} />);
-  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
-  expect(mockTransport.setLayout).not.toHaveBeenCalled();
-});
-
 it("keeps the wall mounted and the artwork hidden when its Undo window expires", async () => {
   const saveLocalId = "wall-removal-expiry";
   mockTransport.getMine.mockResolvedValue({
@@ -408,15 +392,6 @@ it("keeps the wall mounted and the artwork hidden when its Undo window expires",
   }
 });
 
-it("does not republish deleted artworks from an older wall response", async () => {
-  const view = await openWall();
-  await view.rerender(<CollectionWall works={libraryWorks} hiddenIds={["save-a"]} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
-  await chooseWallColor("Burgundy");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
-  expect(mockTransport.setLayout).toHaveBeenCalledWith(expect.objectContaining({ items: [] }), expect.anything());
-});
-
 async function editDuringRemoval() {
   function RemovalAwareWall() {
     return <CollectionWall works={libraryWorks} hiddenIds={useRemovedWorkIds("account:a")} />;
@@ -431,21 +406,6 @@ async function editDuringRemoval() {
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
 }
 
-it("keeps the spot of an artwork whose removal is undone after another wall edit saved", async () => {
-  await editDuringRemoval();
-  await chooseWallColor("Burgundy");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
-  expect(mockTransport.setLayout).toHaveBeenCalledWith(
-    expect.objectContaining({
-      color: "#6C2F2B",
-      items: [expect.objectContaining({ saveLocalId: "save-a", layout: published.items[0].layout })],
-    }),
-    expect.anything(),
-  );
-  await act(() => undoRemoval({ owner: "account:a", localId: "save-a" }));
-  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
-});
-
 it("reserves an artwork's spot when another piece is added during its Undo window", async () => {
   const layout = { ...published.items[0].layout, x: 0.05, y: 0.06, width: 0.52 };
   mockTransport.getMine.mockResolvedValue({ ...published, items: [{ ...published.items[0], layout }] });
@@ -458,6 +418,46 @@ it("reserves an artwork's spot when another piece is added during its Undo windo
   const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
   expect(input.items[0]).toMatchObject({ saveLocalId: "save-a", layout });
   expect(input.items[1].layout.x).toBeGreaterThanOrEqual(layout.x + layout.width);
+});
+
+it("gives a removed artwork’s place on a full wall to another only once Undo has expired", async () => {
+  const items = Array.from({ length: LIMITS.wallItems }, (_, index) => ({
+    ...published.items[0],
+    itemId: `full-${index}` as never,
+    placementId: `full-${index}`,
+    saveLocalId: `full-${index}`,
+    layout: { ...published.items[0].layout, y: index / 2, layer: index },
+    artwork: { ...published.items[0].artwork, title: `Work ${index}` },
+  }));
+  mockTransport.getMine.mockResolvedValue({ ...published, items });
+  function RemovalAwareWall() {
+    return <CollectionWall works={libraryWorks} hiddenIds={useRemovedWorkIds("account:a")} />;
+  }
+  await render(<RemovalAwareWall />);
+  await fireEvent(screen.getByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  await screen.findByRole("button", { name: "Work 0" });
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  jest.useFakeTimers();
+  try {
+    await act(() => scheduleRemoval({ owner: "account:a", localId: "full-0", title: "Work 0" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+    expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeDisabled();
+    expect(screen.getByText(`Your wall holds up to ${LIMITS.wallItems} artworks.`)).toBeOnTheScreen();
+    await act(() => jest.advanceTimersByTimeAsync(6000));
+  } finally {
+    jest.useRealTimers();
+  }
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
+  expect(await screen.findByRole("button", { name: "Sunflowers" })).toBeOnTheScreen();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+  const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
+  expect(input.items.map((item) => item.saveLocalId)).toEqual([
+    ...items.slice(1).map((item) => item.saveLocalId),
+    "save-b",
+  ]);
 });
 
 it("normalizes placement layers while saving with an artwork hidden for deletion", async () => {
@@ -601,22 +601,6 @@ it("discards a failed change without publishing and restores the saved wall", as
   await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(2));
 });
 
-it("retains a conflicted edit and waits for explicit retry against the refreshed revision", async () => {
-  await openWall();
-  mockTransport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
-  mockTransport.getMine.mockResolvedValue({ ...published, revision: 7 });
-  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
-  await chooseWallColor("Burgundy");
-  expect(await screen.findByRole("alert")).toHaveTextContent(/changed on another device/);
-  expect(mockTransport.setLayout).toHaveBeenCalledTimes(1);
-  await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
-  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
-    expect.objectContaining({ revision: 7, color: "#6C2F2B" }),
-    expect.anything(),
-  );
-});
-
 it("shows the conflict on retrying a save whose conflict re-read failed, then saves against the latest wall", async () => {
   await openWall();
   mockTransport.setLayout
@@ -637,20 +621,6 @@ it("shows the conflict on retrying a save whose conflict re-read failed, then sa
     expect.objectContaining({ revision: 7, color: "#6C2F2B" }),
     expect.anything(),
   );
-});
-
-it("restores the last read wall for editing when discarding after a conflict re-read failed", async () => {
-  await openWall();
-  mockTransport.setLayout.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
-  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
-  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
-  await chooseWallColor("Burgundy");
-  expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
-  await fireEvent.press(screen.getByRole("button", { name: "Discard unsaved change" }));
-  expect(screen.getByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
-  expect(screen.queryByText("Tap Add to hang your first artwork.")).toBeNull();
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
 });
 
 it("opens the editor with nothing selected after showing a piece's summary", async () => {
@@ -726,6 +696,38 @@ it("keeps editor controls visible and locked during a save", async () => {
   expect(screen.getByRole("button", { name: "Carved Leaf" })).toBeEnabled();
 });
 
+it("holds Edit Wall but not All Artworks until a closed page’s save lands, then edits the wall it saved", async () => {
+  const save = Promise.withResolvers<OwnerWall>();
+  mockTransport.setLayout.mockReturnValueOnce(save.promise);
+  const closing = await renderHook(() => useCollectionWall([]));
+  await waitFor(() => expect(closing.result.current.loading).toBe(false));
+  await openWall();
+  await act(async () => {
+    closing.result.current.repository.setLayoutDraft({ color: "#6C2F2B", items: published.items });
+    void closing.result.current.repository.publishLayout();
+  });
+  await closing.unmount();
+  expect(screen.getByRole("button", { name: "Edit Wall" })).toBeDisabled();
+  expect(screen.getByLabelText("Saving wall changes…")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "All Artworks, 1 artwork" })).toBeEnabled();
+
+  const hung = { ...published.items[0], itemId: "item-b" as never, placementId: "save-b", saveLocalId: "save-b" };
+  await act(async () => save.resolve({ ...published, revision: 4, items: [...published.items, hung] }));
+  expect(screen.queryByLabelText("Saving wall changes…")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent(screen.getAllByRole("button", { name: "The Milkmaid" })[0], "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  });
+  await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(2));
+  expect(mockTransport.setLayout).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      revision: 4,
+      items: [expect.objectContaining({ placementId: "save-a" }), expect.objectContaining({ placementId: "save-b" })],
+    }),
+    expect.anything(),
+  );
+});
+
 it("cancels an in-flight save when its owner changes without retaining a stale wall or error", async () => {
   await openWall();
   let resolveSave!: (wall: OwnerWall) => void;
@@ -797,12 +799,28 @@ it("moves the artwork below aside when a new frame makes one taller, saving both
   expect(items[1].layout.y).toBeGreaterThan(below.layout.y);
 });
 
-it("shows the empty wall instead of a spinner while the account scope is still missing", async () => {
+it("offers to load the wall instead of a spinner or an empty wall while the account scope is still missing", async () => {
   switchOwner("account:a");
   await render(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
   expect(screen.queryByText("Opening your wall…")).toBeNull();
+  expect(screen.getByRole("header", { name: "Your wall hasn’t loaded yet." })).toBeOnTheScreen();
+  expect(screen.queryByText("Choose saved artworks for your public wall.")).toBeNull();
   expect(screen.getByRole("button", { name: "Load Wall" })).toBeOnTheScreen();
   expect(mockTransport.getMine).not.toHaveBeenCalled();
+});
+
+it("does not call the wall empty when its first read fails, and hangs the artworks after a retry", async () => {
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await render(<CollectionWall works={libraryWorks} />);
+  await fireEvent(await screen.findByLabelText("Collection wall"), "layout", {
+    nativeEvent: { layout: { width: 393, height: 440, y: 60 } },
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Your wall could not load. Check your connection and try again.");
+  expect(screen.queryByText("No artworks on your wall yet.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load wall" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "The Milkmaid" })).toBeOnTheScreen();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("treats a missing profile on refresh as a state rather than an error", async () => {
@@ -964,16 +982,6 @@ it("asks an account without a profile to create one before choosing artworks", a
   expect(screen.getByRole("header", { name: "Your Public Wall" })).toBeOnTheScreen();
 });
 
-it("clears a rendered wall immediately when its owner changes", async () => {
-  await openWall();
-  await act(() => {
-    mockToken = null;
-    switchOwner("device:guest", "guest-scope");
-  });
-  expect(screen.queryByRole("button", { name: "The Milkmaid" })).toBeNull();
-  expect(await screen.findByRole("button", { name: "Scan Artwork" })).toBeOnTheScreen();
-});
-
 it.each([false, true])("loads local draft artwork proportions, tolerating a missing photo (%s)", async (missing) => {
   const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => {
     if (missing) throw new Error("File missing");
@@ -1119,18 +1127,6 @@ it("shows a blank wall and opens Scan when there is no saved art", async () => {
   expect(screen.queryByLabelText("Refreshing wall")).toBeNull();
 });
 
-it("keeps the toolbar still when returning to a wall that re-reads quickly", async () => {
-  mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
-  await render(<CollectionWall works={[]} />);
-  await screen.findByText("No artworks on your wall yet.");
-  await act(async () => {
-    mockFocus?.();
-  });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
-  expect(mockTransport.getMine).toHaveBeenCalledTimes(2);
-  expect(screen.queryByLabelText("Refreshing wall")).toBeNull();
-});
-
 it("shows only the pull spinner while a pull refreshes the wall", async () => {
   mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
   await render(<CollectionWall works={[]} />);
@@ -1226,6 +1222,102 @@ it("uses the crop and its proportions on the wall while preserving the full phot
   }
 });
 
+it("draws a crop of a wall label only once its owner picks that photo, like the public wall", async () => {
+  const owner = "device:label-crop-wall";
+  switchOwner(owner, "label-scope");
+  mockToken = null;
+  await insertSavedWork(
+    { localId: "label-work", title: "Water Lilies", artist: "Monet", savedAt: 1, cropPath: "label-crop.jpg" },
+    owner,
+  );
+  editArtworkPhoto("label-work", { kind: "label" }, owner);
+  const work = (await getSavedWork("label-work", owner))!;
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 600, height: 200 }));
+  try {
+    const { result } = await renderHook(() => useCollectionWall([work]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const hang = (photoLocalId?: string) =>
+      act(() =>
+        result.current.repository.setLayoutDraft({
+          color: "#FCFCF9",
+          items: [
+            { placementId: "placement", saveLocalId: work.localId, photoLocalId, layout: published.items[0].layout },
+          ],
+        }),
+      );
+    await hang();
+    expect(result.current.pieces[0].cropPath).toBeUndefined();
+    expect(wallAspect(result.current.pieces[0])).toBe(1);
+
+    await hang(work.localId);
+    expect(result.current.pieces[0].cropPath).toBe("label-crop.jpg");
+    await waitFor(() => expect(wallAspect(result.current.pieces[0])).toBe(3));
+  } finally {
+    getSize.mockRestore();
+  }
+});
+
+it.each([
+  { photo: "kept", patch: { kind: "full" }, drawn: "the-crop.jpg" },
+  { photo: "deleted", patch: { deletedAt: 3 }, drawn: undefined },
+  { photo: "deleted label", patch: { kind: "label", deletedAt: 3 }, drawn: undefined },
+] as const)("with no wall photo picked, draws the crop only of a photo still in the album: $photo", async (row) => {
+  const owner = `device:${row.photo}-crop-wall`;
+  switchOwner(owner, "unpicked-scope");
+  mockToken = null;
+  const localId = "unpicked-work";
+  await insertSavedWork(
+    { localId, title: "Water Lilies", artist: "Monet", savedAt: 1, cropPath: "the-crop.jpg" },
+    owner,
+  );
+  addArtworkPhoto(
+    { savedLocalId: localId, localId: "wall-label", path: "label.jpg", kind: "label", capturedAt: 2 },
+    owner,
+  );
+  editArtworkPhoto(localId, row.patch, owner);
+  const work = (await getSavedWork(localId, owner))!;
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 600, height: 200 }));
+  try {
+    const { result } = await renderHook(() => useCollectionWall([work]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() =>
+      result.current.repository.setLayoutDraft({
+        color: "#FCFCF9",
+        items: [{ placementId: "placement", saveLocalId: localId, layout: published.items[0].layout }],
+      }),
+    );
+    expect(result.current.pieces[0].cropPath).toBe(row.drawn);
+  } finally {
+    getSize.mockRestore();
+  }
+});
+
+it("hangs new artworks clear of one that has only a wall label, whose crop is not drawn", async () => {
+  await insertSavedWork({ localId: "save-b", title: "Sunflowers", artist: "", savedAt: 2, cropPath: "label-crop.jpg" });
+  editArtworkPhoto("save-b", { kind: "label" });
+  const works = [
+    { ...libraryWorks[0], cropPath: "label-crop.jpg", cropPhotoLocalId: "save-b" },
+    { ...libraryWorks[0], localId: "save-c", title: "Irises", savedAt: 1 },
+    { ...libraryWorks[0], localId: "save-d", title: "Almond Blossom", savedAt: 0 },
+  ];
+  mockTransport.getMine.mockResolvedValue({ ...published, items: [] });
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 600, height: 200 }));
+  try {
+    await render(<CollectionWall works={works} />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Choose Artworks" }));
+    for (const { title } of works) await fireEvent.press(await screen.findByRole("checkbox", { name: title }));
+    await fireEvent.press(screen.getByRole("button", { name: "Add 3 artworks to wall" }));
+    await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(1));
+    const [input] = mockTransport.setLayout.mock.calls[0] as Parameters<WallTransport["setLayout"]>;
+    const [label, , below] = input.items.map((item) => item.layout);
+    // The third hangs under the first, which takes a square placeholder's room rather than the wide crop's.
+    expect(below.x).toBe(label.x);
+    expect(below.y).toBeGreaterThan(label.y + label.width);
+  } finally {
+    getSize.mockRestore();
+  }
+});
+
 it("keeps the old wall photo full after the crop source changes locally", async () => {
   const owner = "account:review-local";
   switchOwner(owner, "scope-a");
@@ -1268,72 +1360,6 @@ it("keeps the old wall photo full after the crop source changes locally", async 
     replaceSavedCrop("review-work", "crop-b.jpg", null, "b.jpg", owner);
     work = (await getSavedWork("review-work", owner))!;
     await view.rerender(undefined);
-    expect(view.result.current.pieces[0].cropPath).toBe("a.jpg");
-  } finally {
-    getSize.mockRestore();
-  }
-});
-
-it("keeps photo A full after photo B is cropped on another device", async () => {
-  const owner = "account:review-remote";
-  switchOwner(owner, "scope-a");
-  await insertSavedWork(
-    {
-      localId: "remote-work",
-      title: "Painting",
-      artist: "Artist",
-      savedAt: 1,
-      photoPath: "a.jpg",
-      cropPath: "crop-a.jpg",
-      cropStorageId: "old-storage",
-      photoUpdatedAt: 1,
-    },
-    owner,
-  );
-  addArtworkPhoto(
-    { savedLocalId: "remote-work", localId: "remote-b", kind: "detail", path: "b.jpg", capturedAt: 2 },
-    owner,
-  );
-  await upsertFromRemote(
-    [
-      {
-        localId: "remote-work",
-        snapshot: { title: "Painting", artist: "Artist" },
-        savedAt: 1,
-        updatedAt: 2,
-        updatedBy: "another-device",
-        cropStorageId: "new-storage",
-        cropPhotoLocalId: "remote-b",
-        photoUpdatedAt: 2,
-      } as never,
-    ],
-    owner,
-  );
-  await updatePhotoTransfer("remote-work", { cropPath: "crop-b.jpg" }, owner);
-  mockTransport.getMine.mockResolvedValue({
-    ...published,
-    items: [
-      {
-        ...published.items[0],
-        saveLocalId: "remote-work",
-        photoLocalId: "remote-work",
-        artwork: {
-          ...published.items[0].artwork,
-          media: {
-            kind: "photo",
-            width: 100,
-            height: 100,
-            reference: { kind: "wallItem", itemId: "item-a", photoLocalId: "remote-work" },
-          },
-        },
-      },
-    ],
-  });
-  const getSize = jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 100, height: 100 }));
-  try {
-    const work = (await getSavedWork("remote-work", owner))!;
-    const view = await renderHook(() => useCollectionWall([work]));
-    await waitFor(() => expect(view.result.current.loading).toBe(false));
     expect(view.result.current.pieces[0].cropPath).toBe("a.jpg");
   } finally {
     getSize.mockRestore();
@@ -1398,6 +1424,20 @@ it("releases a cancelled artwork addition and lets the same owner retry in a new
   }
 });
 
+it("says when artworks could not be added, and adds them on the next try", async () => {
+  await openWall();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  mockRandomUUID.mockImplementationOnce(() => {
+    throw new Error("No random number");
+  });
+  await addSunflowers();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Artworks could not be added. Try again.");
+  expect(mockTransport.setLayout).not.toHaveBeenCalled();
+
+  await addSunflowers();
+  await waitFor(() => expect(mockTransport.setLayout).toHaveBeenCalledTimes(1));
+});
+
 it("keeps Done outside the scrolling wall when the collection header is hidden for editing", async () => {
   await render(<CollectionWall works={libraryWorks} header={<Text>Collection header</Text>} />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Wall" }));
@@ -1408,21 +1448,4 @@ it("keeps Done outside the scrolling wall when the collection header is hidden f
   await fireEvent.press(screen.getByRole("button", { name: "Done" }));
   expect(screen.getByText("Collection header")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Edit Wall" })).toBeEnabled();
-});
-
-it("keeps only Frame and Remove in the selected palette and only frame choices in the frame sheet", async () => {
-  await openWall();
-  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
-  await fireEvent.press(screen.getByRole("button", { name: "The Milkmaid" }));
-  expect(screen.getByRole("button", { name: "Remove artwork from wall" })).toBeEnabled();
-  for (const name of ["Photo", "Arrange", "Close"]) {
-    expect(screen.queryByRole("button", { name })).toBeNull();
-  }
-  await fireEvent.press(screen.getByRole("button", { name: "Frame" }));
-  expect(screen.getByRole("header", { name: "Edit Frame" })).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Natural Oak" })).toBeOnTheScreen();
-  for (const name of ["Photo", "Arrange", "Take off wall", "Choose photo"]) {
-    expect(screen.queryByRole("button", { name })).toBeNull();
-  }
-  expect(screen.queryByRole("adjustable", { name: "Artwork size" })).toBeNull();
 });

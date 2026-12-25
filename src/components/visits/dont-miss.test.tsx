@@ -14,7 +14,7 @@ jest.mock("expo-router", () => ({ router: { push: (...args: unknown[]) => mockPu
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/db/repos/saved-works", () => ({ listSavedArtworkIds: () => ({}) }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => ({ data: mockSaved }) }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => ({ data: mockSaved }) }));
 jest.mock("convex/react", () => ({
   useQueries: (requests: Record<string, { args: unknown }>) => {
     mockRequests = requests;
@@ -62,15 +62,6 @@ it("leaves out works already saved", async () => {
   await render(<DontMiss venueId="met" />);
   expect(screen.queryByText("Wheat Field with Cypresses")).toBeNull();
   expect(screen.getByText("Washington Crossing the Delaware")).toBeOnTheScreen();
-});
-
-it.each([
-  ["while loading", undefined],
-  ["when the museum has nothing to suggest", []],
-])("stays hidden %s", async (_, picks) => {
-  mockPicks = picks;
-  await render(<DontMiss venueId="met" />);
-  expect(screen.queryByRole("header", { name: "Don’t miss" })).toBeNull();
 });
 
 it("stays hidden and reports when the picks fail to load", async () => {

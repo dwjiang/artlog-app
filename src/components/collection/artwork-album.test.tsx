@@ -45,7 +45,7 @@ jest.mock("@/db/repos/artwork-album", () => ({
   unlinkArtworkVisit: jest.fn(),
 }));
 jest.mock("@/db/repos/visits", () => ({ listVisits: () => "visits" }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: (query: string) => ({
     data: query === "photos" ? mockPhotos : [],
     updatedAt: mockPhotosUpdatedAt,
@@ -114,14 +114,10 @@ it("holds the saved photo's shape while the album loads, so the title stays put"
   expect(screen.getByLabelText("Artwork photos")).toHaveStyle({ height: (width - 40) / 3 });
 });
 
-it("keeps captions out of the gallery while photo editing stays available", async () => {
+it("keeps photo editing available from the gallery", async () => {
   await render(<ArtworkAlbum frame="oak" work={work} />);
   expect(screen.getByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
-  expect(screen.queryByText("Museum view 1")).toBeNull();
-  expect(screen.queryByText("Museum view 2")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Show full photo 2" }));
-  expect(screen.queryByText("Museum view 1")).toBeNull();
-  expect(screen.queryByText("Museum view 2")).toBeNull();
   await fireEvent(screen.getByRole("button", { name: "View full photo 2" }), "accessibilityAction", {
     nativeEvent: { actionName: "details" },
   });
@@ -159,17 +155,15 @@ it("moves to the last remaining photo after photos are deleted, and lets the fir
   expect(screen.getByRole("button", { name: "Show full photo 1" })).toBeSelected();
 });
 
-it("resets the photo position when an emptied album receives a new photo", async () => {
+it("says how many photos to delete only while the album is over the 100 that sync", async () => {
+  const photos = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ ...initialPhotos[0], localId: `photo-${index}` }));
+  mockPhotos = photos(102);
   const view = await render(<ArtworkAlbum frame="oak" work={work} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Show full photo 2" }));
-  mockPhotos = [];
+  expect(screen.getByRole("alert")).toHaveTextContent("An artwork holds 100 photos. Delete 2 to sync the rest.");
+  mockPhotos = photos(100);
   await view.rerender(<ArtworkAlbum frame="oak" work={work} />);
-  expect(screen.queryByRole("button", { name: /^Show \w+ photo/ })).toBeNull();
-  mockPhotos = initialPhotos.slice(0, 1);
-  await view.rerender(<ArtworkAlbum frame="oak" work={work} />);
-  expect(screen.queryByText("Museum view 1")).toBeNull();
-  expect(screen.queryByText("1 / 1")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Show full photo 2" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("opens the wall photo that was tapped after the album loads", async () => {
@@ -250,16 +244,8 @@ it("shows the museum on its own line under the medium, falling back to the visit
   expect(screen.getByText("The Met")).toBeOnTheScreen();
 });
 
-it("swipes full photos and keeps the filmstrip on the same page", async () => {
+it("shows photos whole and as taken when the crop has no source photo", async () => {
   await render(<ArtworkAlbum frame="oak" work={{ ...work, cropPath: "cropped.jpg" }} />);
-  await fireEvent(screen.getByLabelText("Artwork photos"), "momentumScrollEnd", {
-    nativeEvent: {
-      contentOffset: { x: Dimensions.get("window").width },
-      layoutMeasurement: { width: Dimensions.get("window").width },
-    },
-  });
-  expect(screen.getByRole("button", { name: "Show full photo 2" })).toBeSelected();
-  expect(screen.queryByText("Museum view 2")).toBeNull();
   expect(screen.getByLabelText("full photo 2 of Water Lilies").props.source).toEqual([{ uri: "file:///photo-1.jpg" }]);
   expect(screen.getByLabelText("full photo 2 of Water Lilies").props.contentFit).toBe("contain");
 });

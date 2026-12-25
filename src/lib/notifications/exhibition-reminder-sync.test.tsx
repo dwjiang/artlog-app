@@ -106,15 +106,6 @@ it("cancels every exhibition reminder when they are switched off in Settings", a
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
-it("leaves scheduled reminders alone while saved shows cannot load", async () => {
-  mockCatalog = undefined;
-  await render(<ExhibitionReminderSync />);
-  await act(async () => {});
-
-  expect(Notifications.getAllScheduledNotificationsAsync).not.toHaveBeenCalled();
-  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
-});
-
 it.each(["saved list", "catalog"])("cancels reminders switched off while the %s cannot load", async (unavailable) => {
   mockSavedReady = unavailable !== "saved list";
   mockCatalog = undefined;

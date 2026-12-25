@@ -29,15 +29,15 @@ const mockAvailableDiskSpace = jest.fn();
 jest.mock("expo-file-system", () => ({
   ...jest.requireActual("expo-file-system"),
   Paths: {
-    document: "file:///documents/",
+    document: jest.requireActual("expo-file-system").Paths.document,
     get availableDiskSpace() {
       return mockAvailableDiskSpace();
     },
   },
 }));
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockNavigate = jest.fn();
-jest.mock("expo-router", () => ({ useRouter: () => ({ dismissAll: mockDismissAll, navigate: mockNavigate }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ dismissTo: mockDismissTo, navigate: mockNavigate }) }));
 const mockMake = jest.fn();
 jest.mock("@/lib/journal/visitless-saves", () => ({ useMakeVisit: () => ({ make: mockMake }) }));
 const mockInVisit = jest.fn(() => false);
@@ -112,8 +112,7 @@ describe("a completed save", () => {
 
   it("returns to the camera, where the toast shows the artwork and opens it", async () => {
     await saveWith({ previewPath: "crops/c1.preview.jpg", visitOutcome: "joined" });
-    expect(mockDismissAll).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+    expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
     expect(getToast()).toMatchObject({
       message: "Saved",
       action: { label: "View" },
@@ -146,7 +145,7 @@ describe("a completed save", () => {
     await act(() => hook.result.current.save({ capture, draft }));
     await act(() => hook.result.current.save({ draft }));
     expect(saveResult).toHaveBeenCalledTimes(1);
-    expect(mockDismissAll).toHaveBeenCalledTimes(1);
+    expect(mockDismissTo).toHaveBeenCalledTimes(1);
     expect(hook.result.current).toMatchObject({ saving: false, savedId: "saved-1", error: undefined });
   });
 });

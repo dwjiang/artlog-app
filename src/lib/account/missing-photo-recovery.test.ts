@@ -11,6 +11,7 @@ import { tagFailure } from "@/lib/failure-step";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { syncArtworkAlbums } from "./album-sync";
+import { restorePhotos } from "./photo-restore";
 import { syncCollectionPhotos } from "./photo-sync";
 
 jest.mock("@/db/client", () => ({
@@ -204,20 +205,6 @@ it("downloads a backed-up album photo after its file disappears and leaves its i
   expect(mockRemove).not.toHaveBeenCalled();
 });
 
-it("keeps existing backed-up photos and preserves the only reference when no backup exists", async () => {
-  savedWork({ cropPath: "crops/available.jpg", cropStorageId: "cloud-crop" });
-  mockFiles.add("file:///documents/crops/available.jpg");
-  await syncCollectionPhotos(deps);
-  expect(mockDownload).not.toHaveBeenCalled();
-  expect((await saved.getSavedWork("water-lilies"))?.cropPath).toBe("crops/available.jpg");
-
-  db.delete(savedWorks).run();
-  savedWork({ cropPath: "crops/only-copy.jpg" });
-  await syncCollectionPhotos(deps);
-  expect((await saved.getSavedWork("water-lilies"))?.cropPath).toBe("crops/only-copy.jpg");
-  expect(mockRemove).not.toHaveBeenCalled();
-});
-
 it("skips crops and album photos whose only copy is gone without failing the sweep, and uploads them if they return", async () => {
   savedWork({ cropPath: "crops/gone.jpg" });
   db.insert(artworkPhotos)
@@ -295,6 +282,7 @@ it("retains an unconfirmed cloud original without requesting an empty album, the
     hasMore: false,
   });
   await syncArtworkAlbums(context, "token", () => true);
+  await restorePhotos(context, "token", () => true, jest.fn());
   expect(findArtworkPhoto("legacy-photo", owner)).toMatchObject({
     path: "collection-photos/recovered.jpg",
     storageId: "confirmed-cloud-original",
@@ -325,6 +313,7 @@ it.each([null, "photos/missing.jpg"])(
           savedLocalId: "water-lilies",
           kind: "full" as const,
           capturedAt: 100,
+          path: "photos/also-missing.jpg",
           storageId: "confirmed-cloud",
           syncedAt: 200,
         },
@@ -403,7 +392,7 @@ it.each(["local-original", "cloud-crop"])(
     });
     expect(mockUpload).toHaveBeenCalledTimes(1);
     const expectedDownloads =
-      source === "cloud-crop" ? [["token", "scope", "water-lilies", "crop", "legacy-cloud", undefined]] : [];
+      source === "cloud-crop" ? [["token", "scope", "water-lilies", "crop", "legacy-cloud", "legacy"]] : [];
     expect(mockDownload.mock.calls).toEqual(expectedDownloads);
   },
 );

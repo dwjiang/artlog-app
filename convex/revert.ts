@@ -2,7 +2,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalQuery, type MutationCtx } from "./_generated/server";
+import { type ActionCtx, internalAction, internalQuery, type MutationCtx } from "./_generated/server";
 import { removeContribution } from "./contributionRemoval";
 import { clearDocent, holdFactSheet } from "./docent";
 import { feedbackChanged } from "./feedbackReplay";
@@ -169,29 +169,35 @@ export const objectRevertPosition = internalQuery({
 
 // Waits for the scheduled chain rather than cleaning pages itself: a second writer would conflict with the chain on
 // every page, and this action's mutations get only bounded conflict retries.
+// Actions call this directly: ctx.runAction rebuilds errors, so an outer reporter would send a reported stall again.
+async function revertAndWait(ctx: ActionCtx, objectId: Id<"objects">, reason: string): Promise<void> {
+  await ctx.runMutation(internal.revert.beginObjectRevert, {
+    objectId,
+    reason,
+  });
+  let position: string | null = null;
+  let movedAt = Date.now();
+  for (let delay = REVERT_POLL_MS; ; delay = Math.min(delay * 2, REVERT_POLL_MAX_MS)) {
+    const next = await ctx.runQuery(internal.revert.objectRevertPosition, { objectId });
+    if (next === null) return;
+    if (next !== position) {
+      position = next;
+      movedAt = Date.now();
+    } else if (Date.now() - movedAt > REVERT_STALL_MS) {
+      const stalled = new ConvexError({ code: "object_revert_stalled" });
+      await reportBackendError(stalled, "revert.revertObjectById");
+      throw stalled;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}
+
 export const revertObjectById = internalAction({
   args: { objectId: v.id("objects"), reason: v.string() },
   returns: v.null(),
   handler: async (ctx, { objectId, reason }) => {
-    await ctx.runMutation(internal.revert.beginObjectRevert, {
-      objectId,
-      reason,
-    });
-    let position: string | null = null;
-    let movedAt = Date.now();
-    for (let delay = REVERT_POLL_MS; ; delay = Math.min(delay * 2, REVERT_POLL_MAX_MS)) {
-      const next = await ctx.runQuery(internal.revert.objectRevertPosition, { objectId });
-      if (next === null) return null;
-      if (next !== position) {
-        position = next;
-        movedAt = Date.now();
-      } else if (Date.now() - movedAt > REVERT_STALL_MS) {
-        const stalled = new ConvexError({ code: "object_revert_stalled" });
-        await reportBackendError(stalled, "revert.revertObjectById");
-        throw stalled;
-      }
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
+    await revertAndWait(ctx, objectId, reason);
+    return null;
   },
 });
 
@@ -806,10 +812,7 @@ export const revertRightsObjects = internalAction({
         await ctx.runMutation(internal.placements.revertMove, { proposalId });
       }
       for (const objectId of objectIds) {
-        await ctx.runAction(internal.revert.revertObjectById, {
-          objectId,
-          reason,
-        });
+        await revertAndWait(ctx, objectId, reason);
       }
       await ctx.runMutation(internal.revert.completeRightsRequest, { target, cursor, revision });
       return null;

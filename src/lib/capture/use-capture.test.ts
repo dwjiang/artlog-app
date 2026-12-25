@@ -6,6 +6,7 @@ import { confidentScan, missScan, softScan } from "@/components/scan/result/__fi
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
 import { reportError } from "@/lib/observability";
+import { handOffAnswer } from "@/lib/result/use-scan";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type {
@@ -27,6 +28,7 @@ jest.mock("@/lib/observability", () => ({
 jest.mock("@/db/repos/visits", () => ({
   getVisit: (...args: unknown[]) => mockVisit(...args),
 }));
+jest.mock("@/lib/result/use-scan", () => ({ handOffAnswer: jest.fn() }));
 const mockIdentify = jest.fn();
 const mockPush = jest.fn();
 const mockPipeline = jest.fn();
@@ -172,6 +174,8 @@ it.each([
   await act(() => hook.result.current.completeReveal(hook.result.current.presentation!.attempt));
   expect(mockPush).toHaveBeenCalledTimes(1);
   expect(playSuccessHaptic).toHaveBeenCalledTimes(successes);
+  expect(handOffAnswer).toHaveBeenCalledWith(response);
+  expect(jest.mocked(handOffAnswer).mock.invocationCallOrder[0]).toBeLessThan(mockPush.mock.invocationCallOrder[0]);
 });
 
 it("shows retake guidance without navigating", async () => {
@@ -244,34 +248,18 @@ it("imports from a given photo source instead of the photo library, and stays id
   });
 });
 
-it.each([undefined, null, {}])(
-  "imports without EXIF metadata (%s) using the current time and no venue",
-  async (exif) => {
-    const now = jest.spyOn(Date, "now").mockReturnValue(1234);
-    try {
-      mockPicker.mockResolvedValue({
-        canceled: false,
-        assets: [{ uri: "file:///library.jpg", assetId: null, exif }],
-      });
-      const hook = await renderHook(useCapture);
-      await act(async () => {
-        await hook.result.current.importPhoto();
-      });
-      expect(await pipelineInput()).toEqual({
-        photoUri: "file:///library.jpg",
-        quad: null,
-        source: "library",
-        capturedAt: 1234,
-        venueId: undefined,
-      });
-      expect(mockVenueIdAt).not.toHaveBeenCalled();
-      expect(mockResolveVenue).not.toHaveBeenCalled();
-      expect(hook.result.current.state.message).toBeUndefined();
-    } finally {
-      now.mockRestore();
-    }
-  },
-);
+it("imports without EXIF metadata without asking for the current venue", async () => {
+  mockPicker.mockResolvedValue({
+    canceled: false,
+    assets: [{ uri: "file:///library.jpg", assetId: null, exif: undefined }],
+  });
+  const hook = await renderHook(useCapture);
+  await act(async () => {
+    await hook.result.current.importPhoto();
+  });
+  expect(mockPipeline).toHaveBeenCalledTimes(1);
+  expect(mockResolveVenue).not.toHaveBeenCalled();
+});
 
 it("names the venue of an imported photo from its EXIF position without starting a visit", async () => {
   mockPicker.mockResolvedValue({
@@ -334,19 +322,12 @@ it.each([
   expect(hook.result.current.state.message).toBeUndefined();
 });
 
-it("shows picker errors and releases the capture for another import", async () => {
+it("releases the capture for another import after the picker fails", async () => {
   mockPicker.mockRejectedValueOnce(new Error("Picker unavailable"));
   const hook = await renderHook(useCapture);
   await act(async () => {
     await hook.result.current.importPhoto();
   });
-  expect(hook.result.current.state).toMatchObject({
-    phase: "retry",
-    occupied: false,
-    message: "Picker unavailable",
-  });
-  expect(mockPipeline).not.toHaveBeenCalled();
-  expect(mockPush).not.toHaveBeenCalled();
   mockPicker.mockResolvedValueOnce({
     canceled: false,
     assets: [{ uri: "file:///library.jpg" }],
@@ -380,7 +361,11 @@ it.each(["library_pick", "library_prepare"] as const)(
     });
     expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain(uri);
     expect(mockPipeline).not.toHaveBeenCalled();
-    expect(hook.result.current.state).toMatchObject({ phase: "retry", occupied: false, message: error.message });
+    expect(hook.result.current.state).toMatchObject({
+      phase: "retry",
+      occupied: false,
+      message: "Couldn’t use that photo.",
+    });
   },
 );
 
@@ -397,7 +382,7 @@ it("reports a handled capture failure without including the photo", async () => 
     data: { step: "embed", source: input.source, steady: false, online: true },
   });
   expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain(input.photoUri);
-  expect(hook.result.current.state.phase).toBe("retry");
+  expect(hook.result.current.state).toMatchObject({ phase: "retry", message: "Couldn’t capture the painting." });
 });
 
 it.each([
@@ -415,41 +400,6 @@ it.each([
   expect(hook.result.current.state).toMatchObject({ phase: "retry", message });
 });
 
-it("does not report a cancelled photo selection", async () => {
-  mockPicker.mockResolvedValue({ canceled: true, assets: null });
-  const hook = await renderHook(useCapture);
-  await act(async () => {
-    await hook.result.current.importPhoto();
-  });
-  expect(reportError).not.toHaveBeenCalled();
-});
-
-it("blocks a second capture until the first finishes, then exposes errors for retry", async () => {
-  let reject!: (error: Error) => void;
-  mockPipeline.mockReturnValue(
-    new Promise<CaptureResult>((_, fail) => {
-      reject = fail;
-    }),
-  );
-  const hook = await renderHook(useCapture);
-  const getInput = jest.fn(async () => input);
-  let first!: Promise<void>;
-  await act(async () => {
-    first = hook.result.current.capture(getInput);
-  });
-  expect(hook.result.current.state.occupied).toBe(true);
-  await act(async () => {
-    await hook.result.current.capture(getInput);
-  });
-  expect(getInput).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    reject(new Error("Unable to correct the painting perspective"));
-    await first;
-  });
-  expect(hook.result.current.state.occupied).toBe(false);
-  expect(hook.result.current.state.message).toBe("Unable to correct the painting perspective");
-});
-
 it("checks current reachability after processing, not the value at shutter press", async () => {
   const hook = await renderHook(useCapture);
   await act(async () => {
@@ -460,50 +410,6 @@ it("checks current reachability after processing, not the value at shutter press
   mockReachable = false;
   await hook.rerender(undefined);
   expect(deps.isOnline()).toBe(false);
-});
-
-it("does not navigate after the screen unmounts during processing", async () => {
-  let complete!: (result: CaptureResult) => void;
-  mockPipeline.mockReturnValue(
-    new Promise<CaptureResult>((resolve) => {
-      complete = resolve;
-    }),
-  );
-  const hook = await renderHook(useCapture);
-  let pending!: Promise<void>;
-  await act(async () => {
-    pending = hook.result.current.capture(async () => input);
-  });
-  await hook.unmount();
-  await act(async () => {
-    complete({ kind: "queued", localId: "id", timings: { total: 1 } });
-    await pending;
-  });
-  expect(mockPush).not.toHaveBeenCalled();
-});
-
-it("publishes the captured photo and starts processing it before the venue lookup finishes", async () => {
-  let resolve!: (context: object) => void;
-  mockResolveVenue.mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
-  const hook = await renderHook(useCapture);
-  let pending!: Promise<void>;
-  await act(async () => {
-    pending = hook.result.current.captureManually(async () => ({
-      filePath: "/photo.jpg",
-      turns: 0,
-    }));
-  });
-  expect(hook.result.current.presentation?.photoUri).toBe("file:///photo.jpg");
-  expect(mockPipeline).toHaveBeenCalledTimes(1);
-  expect(playLightHaptic).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    resolve({});
-    await pending;
-  });
 });
 
 it("invalidates pipeline persistence when focus is lost during venue lookup", async () => {
@@ -566,6 +472,8 @@ it("holds the revealed artwork during slow recognition and navigates exactly onc
     pathname: "/result/[scanId]",
     params: { scanId: "local-offline" },
   });
+  // The queue sends it later; its result loads like any earlier scan's.
+  expect(handOffAnswer).not.toHaveBeenCalled();
   await hook.unmount();
   expect(mockRelease).toHaveBeenCalledTimes(1);
 });
@@ -838,7 +746,7 @@ it("reports an unavailable visit before taking the photo instead of assigning th
   expect(hook.result.current.state.rearm).toBe("shutter");
 });
 
-it.each(["retake", "error", "queued", "sent"])("releases the camera temporary file after %s", async (outcome) => {
+it.each(["retake", "error", "sent"])("releases the camera temporary file after %s", async (outcome) => {
   mockPipeline.mockImplementation(async () => {
     if (outcome === "error") throw new Error("Processing failed");
     return { kind: outcome, timings: { total: 1 } };

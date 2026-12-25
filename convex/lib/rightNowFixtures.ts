@@ -166,72 +166,6 @@ export const monetLondon: RightNowFixture = {
   },
 };
 
-export const crosbyNy: RightNowFixture = {
-  artist: "Njideka Akunyili Crosby",
-  region: "new-york",
-  note: "accepted: Met exhibition page names the work",
-  response: {
-    answer:
-      'Njideka Akunyili Crosby\'s artwork "Mother and Child" is featured in "The Face of Life: Modern Portraits at The Met" exhibition at The Metropolitan Museum of Art. The piece, created in 2016, is an acrylic, transfer printing, colored pencil, cut and pasted paper, and printed fabric on paper work that measures 95 3/4 in. × 10 ft. 4 1/4 in. The work is a poignant meditation on memory, motherhood, and loss, with the wallpaper made from fabric commemorating her mother, Dora Akunyili, a Nigerian health official and social advocate who died in 2014.',
-    images: [],
-    credits: 1,
-    requestId: "0e2c3fd4-85fe-4199-9703-e20e2417decf",
-    results: [
-      {
-        url: "https://www.metmuseum.org/ru/exhibitions/the-face-of-life-modern-portraits-at-the-met%2Fa-contemporary-presence",
-        title: "The Face of Life: Modern Portraits at The Met - The Metropolitan Museum of Art",
-        content:
-          "Njideka Akunyili Crosby (Nigerian, 1983). Mother and Child, 2016. Acrylic, transfer printing, colored pencil, cut and pasted paper, and printed fabric on paper, 95 3/4 in. × 10 ft. 4 1/4 in. (243.2 × 315.6 cm). The Metropolitan Museum of Art, New York, Purchase, The Jacques and Natasha Gelman Foundation Gift, 2017 (2017.106). © Njideka Akunyili Crosby [...] his wife’s solitary presence. Crosby’s scene similarly carries traces of absent others. The wallpaper behind the double portrait is made from fabric commemorating her mother, Dora Akunyili, a Nigerian health official and social advocate who died in 2014. Created while the artist was pregnant, the work is a poignant meditation on memory, motherhood, and loss. [...] Akunyili Crosby sits in her Los Angeles living room, a space imbued with elements of personal history, facing a large black‑and‑white image of her maternal grandmother and youngest aunt. The terrazzo floor recalls her childhood home in Lagos and is formed from transfers of family photographs. The composition references Vilhelm Hammershøi, whose painting she re-created on the far wall. In his atmospheric domestic interiors, open doors reveal quiet rooms, often haunted by his wife’s solitary",
-        score: 0.6609831,
-        publishedDate: "Sun, 06 Sep 2026 11:00:00 GMT",
-        images: [],
-      },
-      {
-        url: "https://www.metmuseum.org/fr/art/collection/search/390940",
-        title: "European Porcelain Designs in Japanese Satsuma style",
-        content:
-          "European Porcelain Designs in Japanese Satsuma style n.d. Drawings, Ornament & Architecture Gift of Charles Carruth, 1946 46.119.12.",
-        score: 0.019361824,
-        publishedDate: "Sun, 06 Sep 2026 11:00:00 GMT",
-        images: [],
-      },
-    ],
-  },
-};
-
-export const deOthelloNy: RightNowFixture = {
-  artist: "Woody De Othello",
-  region: "new-york",
-  note: "accepted: Met exhibition page names the work",
-  response: {
-    answer:
-      'Woody De Othello\'s work, "Tools," is featured in "The Face of Life: Modern Portraits at The Met" exhibition at The Metropolitan Museum of Art in New York. The sculpture, made of bronze, glazed ceramic, and wood, stands at 61 × 32 1/2 × 48 inches and was acquired in 2023. De Othello\'s art often incorporates elements from African cultural traditions, infusing his sculptures with spiritual significance and a cartoonish, exaggerated style.',
-    images: [],
-    credits: 1,
-    requestId: "7524f69c-e40d-412c-976b-c4cab0fcb36c",
-    results: [
-      {
-        url: "https://www.metmuseum.org/ru/exhibitions/the-face-of-life-modern-portraits-at-the-met%2Fa-contemporary-presence",
-        title: "The Face of Life: Modern Portraits at The Met",
-        content:
-          "A sculpted blue figure sits cross-legged atop a green, wavy wooden shelf. Below, various abstract objects rest on the shelves\n\nWoody De Othello (American, 1991). Tools, 2022. Bronze, glazed ceramic and wood, 61 × 32 1/2 × 48 in. (154.9 × 82.6 × 121.9 cm). The Metropolitan Museum of Art, New York, Purchase, Camilo Miguel Jr., Mike Mauzé, Jeff Yabuki and Alvaro Leal Gifts, 2023 (2023.394a–j). © Woody De Othello [...] De Othello creates intriguing, and often humorous, loosely figurative sculptures that represent both the everyday and the metaphysical. An abstracted, headless figure made of clay sits atop an irregularly shaped ladder. On the six rungs are depictions of common items, rendered larger than life with the same cartoonish sensibility as the ladder. By exaggerating each component’s form and expressive quality, the artist expands the emotional and psychological impact of the work. De Othello is also [...] De Othello is also inspired by the cultural traditions of western Africa and the African diaspora, including those of the Yoruba, Bantu, and Kongo peoples. He has embraced certain aspects of their practices, particularly by endowing the objects and sculptures he makes with spiritual power and significance.",
-        score: 0.6219319,
-        publishedDate: "Sun, 06 Sep 2026 11:00:00 GMT",
-        images: [],
-      },
-      {
-        url: "https://www.nytimes.com/topic/ewan-mcgregor?page=7",
-        title: "Ewan McGregor - Page 7 - The New York Times",
-        content:
-          "In London, new productions of “Othello” and “Much Ado About Nothing” reveal a common theme: love’s susceptibility to deception.\n\n    By Charles Isherwood\n69. Movie Review | 'Cassandra’s Dream'\n\n    ### In Over Their Heads, With Destiny Looming\n\n    “Cassandra’s Dream,” Woody Allen’s latest excursion to the dark side of human nature, is good enough that you may wonder why he doesn’t just stop making comedies once and for all.\n\n    By Manohla Dargis\n70. FILM IN REVIEW [...] Celebrities have found that taking a stand either way on Scotland's independence referendum can stir anger in about half of its population.\n\n    By Katrin Bennhold\n30. ArtsBeat\n\n    ### Ewan McGregor to Make Broadway Debut in ‘Real Thing’\n\n    He will star in the Roundabout Theater Company revival of Tom Stoppard’s play in October 2014.\n\n    By Allan Kozinn\n31. ### What’s on Tuesday\n\n    A listing of shows to watch on Tuesday.\n\n    By Kathryn Shattuck\n32. ArtsBeat [...] ### Long Career but Still Learning\n\n    After a six-decade stage and film career, Christopher Plummer still has plenty of acting work. “I want to be able to play as many things as possible,” he says, “before I croak.”\n\n    By Melena Ryzik\n59. ArtsBeat\n\n    ### Susan Stroman Signs On to Direct Stage Musical of Tim Burton’s ‘Big Fish’\n\n    The show is aiming to open on Broadway next spring.\n\n    By Patrick Healy\n60. Movie Review | 'Beginners'\n\n    ### Remembering When Dad Came Out",
-        score: 0.0764423,
-        publishedDate: "Sun, 30 Aug 2026 01:00:00 GMT",
-        images: [],
-      },
-    ],
-  },
-};
-
 export const hockneyNy: RightNowFixture = {
   artist: "David Hockney",
   region: "new-york",
@@ -317,57 +251,6 @@ export const hockneySf: RightNowFixture = {
           "Kerry James Marshall: A Black Presence in the Art World is 'Not Negotiable'. Mar 29, 2017. Meet the Oakland 14-Year-Old Cartooning the Resistance.",
         score: 0.046886258,
         publishedDate: "Tue, 25 Aug 2026 11:00:00 GMT",
-        images: [],
-      },
-    ],
-  },
-};
-
-export const banksyNy: RightNowFixture = {
-  artist: "Banksy",
-  region: "new-york",
-  note: "refused: old street-art tour under a recent archive date",
-  response: {
-    answer:
-      'Banksy\'s month-long open-air street art tour in the city has been a topic of interest, with Stephen Colbert attempting to lure the artist to his studio. Meanwhile, NY-based street artist Hanksy paid tribute to Colbert by placing a "Col-Bear" on the wall at W 54th Street between 10th and 11th Avenues. Additionally, there are numerous acts of artistic resistance happening nationwide, including guerrilla installations at the Whitney Museum and satirical video games lampooning political chaos.',
-    images: [],
-    credits: 1,
-    requestId: "c7c20914-6d3b-4cb3-bd4f-b8a5a0338713",
-    results: [
-      {
-        url: "https://gothamist.com/arts-entertainment/photo-hanksy-pays-tribute-to-stephen-colbert-with-a-col-bear",
-        title: "Photo: Hanksy Pays Tribute To Stephen Colbert With A Col-Bear - Gothamist",
-        content:
-          'Earlier this week, Stephen Colbert addressed Banksy\'s month-long open air street art tour of the city by attempting to lure the reclusive street artist to come vandalize the walls of his studio (see the video below). And while Banksy has yet to draw Colbert riding a shark, NY-based street artist Hanksy did show up to place the above "Col-Bear" on the wall at W 54th Street between 10th and 11th Avenues. "It went up last night," Hanksy told us. "Kinda sorta probably in response to Colbert\'s [...] to Colbert\'s request for Banksy to come paint his wall Monday night." [...] A non-profit newsroom, powered by WNYC.\n\nDonate\n\nArts & Entertainment\n\n# Photo: Hanksy Pays Tribute To Stephen Colbert With A Col-Bear\n\n\n\nBy\n\nBen Yakas\n\nPublished Oct 10, 2013\n\nModified Oct 10, 2013\n\nShare\n\nNever miss a story\n\nBen Yakas/Gothamist\n\n\n\nBy\n\nBen Yakas\n\nPublished Oct 10, 2013\n\nModified Oct 10, 2013\n\nShare\n\nWe rely on your support to make local news available to all\n\nMake your contribution now and help Gothamist thrive in 2026.  Donate today',
-        score: 0.20415178,
-        publishedDate: "Wed, 02 Sep 2026 05:00:00 GMT",
-        images: [],
-      },
-      {
-        url: "https://hyperallergic.com/tag/protest-art",
-        title: "Protest Art - Hyperallergic",
-        content:
-          "16 Acts of Artistic Resistance Happening This Weekend \n\nNews\n\n### 16 Acts of Artistic Resistance Happening This Weekend\n\nThe exhibitions, performances, readings, and more are just a sliver of the more than 500 events in the nationwide Fall of Freedom series.\n\nWhy the Right Can’t Stand the “No Kings” Aesthetic \n\nFeature\n\n### Why the Right Can’t Stand the “No Kings” Aesthetic [...] “Billionaires could fund cures for cancer — so why are they funding glasses for perverts instead?\" asked the protest group Everyone Hates Elon.\n\nWhitney Museum Screens Taken Over With Gaza Protest Messages \n\nNews\n\n### Whitney Museum Screens Taken Over With Gaza Protest Messages\n\nJonathan Allen’s guerrilla installations superimposed anti-genocide messages onto advertising displays outside the museum.\n\nSatirical Video Game Lampoons Trump's Iran War Chaos \n\nNews [...] Hyperallergic\n\nSign in Subscribe\n\n# Protest Art\n\nEx-Pussy Riot Member Says She Was Recruited by Russia to Spy on Artists \n\nNews\n\n### Ex-Pussy Riot Member Says She Was Recruited by Russia to Spy on Artists\n\nMargarita Konovalova, who performed in the collective under the alias Rita Flores, fled Russia earlier this month with the help of her lawyer.\n\nChinese Artist Gao Zhen Gets 3-Year Prison Sentence for Mao Sculptures \n\nNews",
-        score: 0.081556484,
-        publishedDate: "Thu, 27 Aug 2026 12:00:00 GMT",
-        images: [],
-      },
-      {
-        url: "https://gothamist.com/arts-entertainment/a-lost-archive-of-nyc-911-street-art-memorials-comes-back-online",
-        title: "A lost archive of NYC 9/11 street art memorials comes back online",
-        content:
-          "After the Twin Towers fell, life-size human silhouettes made of tape appeared throughout New York City. You'd see them on roll-down gates,",
-        score: 0.036456086,
-        publishedDate: "Mon, 07 Sep 2026 15:00:00 GMT",
-        images: [],
-      },
-      {
-        url: "https://gothamist.com/arts-entertainment/some-untold-911-stories-are-the-strangest-ones-they-come-to-light-in-a-new-documentary",
-        title: "Some untold 9/11 stories are the strangest ones. They come to light in a new documentary. - Gothamist",
-        content:
-          "MORE arts-entertainment\n\nThe feminist icon, who died at 92, was a longtime resident of the neighborhood.\n\nPublished Sep 3, 2026\n\nA shoebox in Chelsea, a luxe apartment in Riverdale and five (!) bedrooms on Staten Island.\n\nA shoebox in Chelsea, a luxe apartment in Riverdale and five (!) bedrooms on Staten Island.\n\nCatch up on the most important headlines with a roundup of essential NYC stories, delivered to your inbox daily. [...] Gothamist is a website about New York City news, arts, events and food, brought to you by New York Public Radio. [...] WNYC\n\n# Some untold 9/11 stories are the strangest ones. They come to light in a new documentary.\n\nPublished Sep 6, 2026 at 3:45 p.m. ET\n\nShare\n\nFlowers on the ledge of one of the pools of the 9/11 Memorial\n\nPublished Sep 6, 2026 at 3:45 p.m. ET\n\nShare\n\nMake your contribution now and help Gothamist thrive in 2026.  Donate today\n\nGothamist is funded by sponsors and member donations",
-        score: 0.033911232,
-        publishedDate: "Mon, 07 Sep 2026 11:00:00 GMT",
         images: [],
       },
     ],
@@ -472,11 +355,8 @@ export const rightNowFixtures = {
   kusamaSf,
   kusamaNy,
   monetLondon,
-  crosbyNy,
-  deOthelloNy,
   hockneyNy,
   hockneySf,
-  banksyNy,
   emptyFilter,
   rupyTutSf,
 };

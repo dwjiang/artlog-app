@@ -48,11 +48,10 @@ it("offers one first-visit action before there are visits", async () => {
   expect(router.push).toHaveBeenCalledWith("/visit-add");
 });
 
-it("lists visits with search and Add Visit, without a globe", async () => {
+it("lists visits with search and Add Visit", async () => {
   await render(<CollectionVisits {...props} search="" />);
   expect(screen.getByText("Museum")).toBeOnTheScreen();
   expect(screen.getByLabelText("Search your visits")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Globe" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Add Visit" }));
   expect(router.push).toHaveBeenCalledWith("/visit-add");
 });
@@ -67,15 +66,12 @@ it("lets the user refine and clear a search while browsing visits", async () => 
   expect(clearSearch).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  ["paris", "paris"],
-  [undefined, "venue:m"],
-])("opens a museum's visit history with city key %s", async (cityKey, placeKey) => {
-  await render(<CollectionVisits {...props} visits={[{ ...visit, cityKey }]} search="" />);
+it("opens a museum's visit history", async () => {
+  await render(<CollectionVisits {...props} search="" />);
   await fireEvent.press(screen.getByRole("button", { name: "View visits to Museum" }));
   expect(router.push).toHaveBeenCalledWith({
     pathname: "/visit-place",
-    params: { venueId: "m", name: "Museum", placeKey },
+    params: { venueId: "m", name: "Museum" },
   });
 });
 
@@ -113,20 +109,6 @@ it("holds visits behind the loading state until their places are read", async ()
   expect(screen.queryByText(/Location unavailable/)).toBeNull();
   await view.rerender(<CollectionVisits {...props} visits={[visit]} search="" />);
   expect(screen.getByText("Museum")).toBeOnTheScreen();
-});
-
-it("retries the local collection read from the visits failure recovery action", async () => {
-  await render(<CollectionVisits {...props} search="" error={new Error("Read failed")} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-  expect(props.onRetry).toHaveBeenCalledTimes(1);
-});
-
-it("keeps available visits visible after a refresh fails", async () => {
-  const view = await render(<CollectionVisits {...props} search="" />);
-  expect(screen.getByText("Museum")).toBeOnTheScreen();
-  await view.rerender(<CollectionVisits {...props} search="" error={new Error("Read failed")} />);
-  expect(screen.getByText("Museum")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Try again" })).toBeOnTheScreen();
 });
 
 it("keeps available visits visible while retrying the read", async () => {

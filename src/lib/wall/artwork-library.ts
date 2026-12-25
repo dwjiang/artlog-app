@@ -1,8 +1,9 @@
 import type { SavedWork } from "@/db/schema";
 import { artworkYear } from "@/lib/collection/search";
-import { compareText, matchesSearch } from "@/lib/journal/query";
+import { matchesSearch } from "@/lib/journal/query";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { artistKey } from "@/shared/catalog/text";
+import { compareText } from "@/shared/compare-text";
 import { normalizeSearch } from "@/shared/journal/limits";
 
 export type ArtworkSort = "recent" | "title" | "artist";
@@ -43,15 +44,23 @@ function shelfOf(artist: string) {
   return { filed: filed ?? "", title, rank: filed === undefined ? 2 : title === "#" ? 1 : 0 };
 }
 
-function compareByArtist(a: ArtistWork, b: ArtistWork) {
-  const [left, right] = [shelfOf(a.artist), shelfOf(b.artist)];
-  return (
-    left.rank - right.rank
-    || compareText(left.filed, right.filed)
-    || (artworkYear(a.date) ?? Infinity) - (artworkYear(b.date) ?? Infinity)
-    || compareText(normalizeSearch(a.title), normalizeSearch(b.title))
-    || compareText(a.localId, b.localId)
-  );
+// Filing a name is slow, so each artist is filed once here instead of on every comparison.
+function shelveByArtist<T extends ArtistWork>(works: T[]) {
+  const shelves = new Map<string, ReturnType<typeof shelfOf>>();
+  return works
+    .map((work) => {
+      const shelf = shelves.get(work.artist) ?? shelfOf(work.artist);
+      shelves.set(work.artist, shelf);
+      return { work, shelf, year: artworkYear(work.date) ?? Infinity, title: normalizeSearch(work.title) };
+    })
+    .sort(
+      (a, b) =>
+        a.shelf.rank - b.shelf.rank
+        || compareText(a.shelf.filed, b.shelf.filed)
+        || a.year - b.year
+        || compareText(a.title, b.title)
+        || compareText(a.work.localId, b.work.localId),
+    );
 }
 
 /**
@@ -59,11 +68,13 @@ function compareByArtist(a: ArtistWork, b: ArtistWork) {
  * a smaller collection stays one untitled section, so lone tiles don't leave rows half empty.
  */
 export function sectionWorksByArtist<T extends ArtistWork>(works: T[], columns: number) {
-  const sorted = [...works].sort(compareByArtist);
+  const shelved = shelveByArtist(works);
+  const sorted = shelved.map(({ work }) => work);
   const sections = new Map<string, T[]>();
-  for (const work of sorted) {
-    const { title } = shelfOf(work.artist);
-    sections.set(title, [...(sections.get(title) ?? []), work]);
+  for (const { work, shelf } of shelved) {
+    const section = sections.get(shelf.title);
+    if (section) section.push(work);
+    else sections.set(shelf.title, [work]);
   }
   if (sections.size < 2 || sorted.length < sections.size * columns) {
     return [{ key: "all", title: undefined, data: sorted }];
@@ -91,11 +102,12 @@ export function matchingLibraryArtworks(works: SavedWork[], { search, visit, not
 }
 
 export function libraryArtworks(works: SavedWork[], { sort, ...filter }: LibraryFilter & { sort: ArtworkSort }) {
-  return matchingLibraryArtworks(works, filter).sort((a, b) =>
-    sort === "artist"
-      ? compareByArtist(a, b)
-      : (sort === "recent" ? b.savedAt - a.savedAt : a.title.localeCompare(b.title, undefined, { sensitivity: "base" }))
-        || a.localId.localeCompare(b.localId),
+  const matches = matchingLibraryArtworks(works, filter);
+  if (sort === "artist") return shelveByArtist(matches).map(({ work }) => work);
+  return matches.sort(
+    (a, b) =>
+      (sort === "recent" ? b.savedAt - a.savedAt : a.title.localeCompare(b.title, undefined, { sensitivity: "base" }))
+      || a.localId.localeCompare(b.localId),
   );
 }
 

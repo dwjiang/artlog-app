@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useEffect, type ReactNode } from "react";
-import { StyleSheet } from "react-native";
+import { AccessibilityInfo, StyleSheet } from "react-native";
 
 import { BottomTabInset, Spacing } from "@/constants/theme";
 import type { ListeningController } from "@/lib/audio/listening-controller";
 import { ListeningContext } from "@/lib/audio/use-listening";
-import { dismissToast, showToast } from "@/lib/ui/toast";
+import { dismissToast, showErrorToast, showToast } from "@/lib/ui/toast";
 
 import { MINI_PLAYER_HEIGHT } from "./audio/mini-player";
 import { ToastLayer, toastLayerBottom } from "./toast";
@@ -72,10 +72,25 @@ it("keeps an Undo pill mounted while transient messages arrive, replace one anot
   expect(undo).toHaveBeenCalledTimes(1);
 });
 
+it("speaks a toast once, even while a sheet's layer and the root layer both show it", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions").mockClear();
+  await render(
+    <>
+      <ToastLayer offset={0} />
+      <ToastLayer offset={0} />
+    </>,
+  );
+  await act(() => showErrorToast("Couldn’t save the visit.", jest.fn()));
+  expect(screen.getAllByText("Couldn’t save the visit.")).toHaveLength(2);
+  expect(speak.mock.calls).toEqual([["Couldn’t save the visit.", { priority: "low" }]]);
+  // The same failure after a Retry is news again.
+  await act(() => showErrorToast("Couldn’t save the visit.", jest.fn()));
+  expect(speak).toHaveBeenCalledTimes(2);
+});
+
 it.each([
   [["(tabs)"], null, BottomTabInset],
   [["(tabs)"], "leading" as const, 0],
-  [["(tabs)"], "trailing" as const, 0],
   [["settings"], null, 0],
 ])("clears the tab bar only while it sits at the bottom: %j, vertical bar %s", async (segments, edge, offset) => {
   mockSegments = segments;

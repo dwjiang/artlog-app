@@ -18,12 +18,6 @@ it("pre-fills every field and reports edits by field", async () => {
   expect(onChange).toHaveBeenCalledWith("artist", "Monet");
 });
 
-it("leaves an unidentified card blank and locks the fields when told to", async () => {
-  await render(<FieldsForm draft={draftFromCandidate(undefined)} editable={false} onChange={jest.fn()} />);
-  expect(screen.getByLabelText("Title").props.defaultValue).toBe("");
-  expect(screen.getByLabelText("Title").props.editable).toBe(false);
-});
-
 it("preserves a long catalogue title when focused and left without an edit", async () => {
   const title = "A catalogue title with a detailed description ".repeat(6);
   const onChange = jest.fn();

@@ -45,8 +45,9 @@ export function useSaveResult() {
 
   useEffect(() => {
     if (!completion) return;
-    router.dismissAll();
-    router.navigate("/(tabs)/(scan)/scan");
+    // One action, because unsaved edits on a covered screen can refuse it: a `dismissAll` they refuse would leave the
+    // `navigate` after it to open a second set of tabs.
+    router.dismissTo("/(tabs)/(scan)/scan");
   }, [completion, router]);
 
   function confirmSave({ savedId, capture, visitOutcome, previewPath }: CaptureCompletion) {

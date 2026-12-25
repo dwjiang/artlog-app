@@ -26,11 +26,14 @@ export type RefreshDependencies = {
 
 export type RefreshOutcome = "skipped" | "current" | "updated";
 
-/** Fetches venues changed since the local table's checkpoint, at most once every 30 days. */
-export async function refreshVenueTable(deps: RefreshDependencies): Promise<RefreshOutcome> {
+/**
+ * Fetches venues changed since the local table's checkpoint, at most once every 30 days unless the server has just
+ * called the table too far `behind`.
+ */
+export async function refreshVenueTable(deps: RefreshDependencies, { behind = false } = {}): Promise<RefreshOutcome> {
   const now = deps.now();
   const checkedAt = await deps.getCheckedAt();
-  if (checkedAt !== undefined && now - checkedAt < REFRESH_INTERVAL_MS) {
+  if (!behind && checkedAt !== undefined && now - checkedAt < REFRESH_INTERVAL_MS) {
     return "skipped";
   }
   let since = await deps.localChangeVersion();
@@ -86,10 +89,10 @@ export const refreshDependencies: RefreshDependencies = {
 };
 
 let refreshing = false;
-export function refreshVenueTableInBackground(): void {
+export function refreshVenueTableInBackground(options?: { behind: boolean }): void {
   if (refreshing) return;
   refreshing = true;
-  void refreshVenueTable(refreshDependencies)
+  void refreshVenueTable(refreshDependencies, options)
     .then(
       (outcome) => {
         if (outcome === "updated") addBreadcrumb("venue.table.updated");

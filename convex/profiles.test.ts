@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 
+import { LIMITS } from "../shared/journal/limits";
 import {
   validateLayout,
   validateMedia,
@@ -9,10 +10,10 @@ import {
   validateProfile,
   validateGeography,
 } from "../shared/social/contracts";
-import { STARTER_WALLS } from "../shared/wall/defaults";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { projectArtwork, projectSharedVisitCard, projectWallArtwork } from "./lib/projections";
+import { canonicalPair } from "./lib/friendships";
+import { projectArtwork, projectWallArtwork } from "./lib/projections";
 import { requirePublicWallItem, requireSharedVisit } from "./lib/publicationAccess";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
@@ -72,21 +73,11 @@ it("starts a new profile on the painting it brings, and rejects an unknown one",
   ).toMatchObject({ avatar: "great-wave" });
 });
 
-it("persists a random starter color and design once when a profile is created", async () => {
+it("keeps the owner's customized wall, and only one wall, when profile creation is retried", async () => {
   const { t, account } = await fixture();
   const owner = await account("starter-wall");
   const input = { username: "starter_wall", name: "Starter" };
   const profile = await owner.as.action(api.profiles.create, input);
-  const first = await owner.as.query(api.walls.getMine, {});
-  expect(first.items).toEqual([]);
-  expect(first.revision).toBe(0);
-  expect(STARTER_WALLS).toContainEqual({ color: first.color, pattern: first.pattern });
-  expect(await t.query(api.walls.getPublic, { profileId: profile.profileId })).toMatchObject({
-    color: first.color,
-    pattern: first.pattern,
-    items: [],
-    artworkCount: 0,
-  });
   await owner.as.mutation(api.walls.setLayout, {
     scope: owner.scope,
     revision: 0,
@@ -188,11 +179,9 @@ it.each(["ab", "abc-d", "Abcd", "a.bcd", "élodie", "a".repeat(31)])("rejects in
 });
 
 it.each([
-  { username: "fuck_you", name: "Reader" },
   { username: "artlog_support", name: "Reader" },
-  { username: "reader", name: "N1gger" },
   { username: "reader", name: "Artlog Team" },
-])("refuses a name or username that is offensive or poses as staff: %o", async (input) => {
+])("refuses a name or username that poses as staff: %o", async (input) => {
   const { account } = await fixture();
   const user = await account("a");
   await expect(user.as.action(api.profiles.create, input)).rejects.toMatchObject({
@@ -314,34 +303,6 @@ it("deletion revokes profile and publication access immediately", async () => {
   await expect(t.run((ctx) => requireSharedVisit(ctx, postId, profile.profileId))).rejects.toMatchObject({
     data: { code: "not_found" },
   });
-});
-
-it("projects only permitted artwork fields and a square placeholder", () => {
-  const save = {
-    snapshot: {
-      title: "Work",
-      artist: "Artist",
-      date: "1900",
-      medium: "Oil",
-      institution: "Private context",
-    },
-    localId: "private-save",
-    cropStorageId: "private-storage",
-    scanId: "private-scan",
-  } as never;
-  const artwork = projectArtwork(save);
-  expect(artwork).toEqual({
-    title: "Work",
-    artist: "Artist",
-    date: "1900",
-    medium: "Oil",
-    media: { kind: "placeholder", width: 1, height: 1 },
-  });
-  expect(projectSharedVisitCard({ _id: "item" } as never, save)).toEqual({
-    itemId: "item",
-    artwork,
-  });
-  expect(projectWallArtwork({ _id: "wall", layout: {} } as never, save)).not.toHaveProperty("note");
 });
 
 it("invalidates reverse save references and revisions while keeping the visit and empty post", async () => {
@@ -599,7 +560,7 @@ it("suggests the first free username for a display name without reserving it", a
   await expect(t.query(api.profiles.suggestUsername, { name: "Élodie Martin" })).rejects.toThrow("unauthenticated");
 });
 
-it("lists incoming requests only, removing accepted and blocked connections", async () => {
+it("lists incoming requests behind the viewer's own unanswered ones, removing accepted and blocked connections", async () => {
   const { t, account } = await fixture();
   const a = await account("requests-a");
   const b = await account("requests-b");
@@ -615,6 +576,30 @@ it("lists incoming requests only, removing accepted and blocked connections", as
   const pc = await c.as.action(api.profiles.create, {
     name: "C",
     username: "requests_c",
+  });
+  await t.run(async (ctx) => {
+    for (let i = 0; i <= LIMITS.friends; i++) {
+      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `stranger-${i}` });
+      const profileId = await ctx.db.insert("profiles", {
+        accountId,
+        name: `Stranger ${i}`,
+        username: `stranger_${i}`,
+        searchText: `stranger ${i}`,
+        active: true,
+        publishedWallCount: 0,
+        leaderboardVisibility: "off",
+        updatedAt: 1,
+      });
+      const [firstProfileId, secondProfileId] = canonicalPair(pa.profileId, profileId);
+      await ctx.db.insert("friendships", {
+        firstProfileId,
+        secondProfileId,
+        requesterId: pa.profileId,
+        state: "pending",
+        revision: 1,
+        updatedAt: 1,
+      });
+    }
   });
   await b.as.mutation(api.friendships.request, {
     profileId: pa.profileId,

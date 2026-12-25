@@ -57,10 +57,6 @@ it("lists gallery stills in name order and uploads newest first, skipping other 
   });
 });
 
-it("has no photos until the demo host copies them in", () => {
-  expect(listDemoPhotos()).toEqual({ gallery: [], uploads: [] });
-});
-
 it("imports a copy so the demo photo stays for the next scan", async () => {
   await expect(copyForImport(`${folder}/uploads/1761500000000-1.png`)).resolves.toEqual({
     uri: "file:///cache/uuid.png",

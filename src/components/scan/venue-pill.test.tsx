@@ -50,6 +50,7 @@ function view(status: VenueView["status"], venue?: VenueView["venue"], current?:
     dismiss: jest.fn(),
     declinePrompt: jest.fn(),
     promptChooser: jest.fn(),
+    keepLocated: jest.fn(),
     end: jest.fn(),
     discard: jest.fn(),
     startVisit: jest.fn(),
@@ -142,11 +143,11 @@ it.each([
   expect(mockPush).toHaveBeenCalledWith("/venue-picker");
 });
 
-it.each([
-  ["an Apple Maps place", { kind: "poi", name: "Gallery 16", lat: 37.78, lng: -122.4, category: "museum" }],
-  ["a museum turned down with Not here", legion],
-] as const)("doesn’t claim no museum is nearby while the chooser lists %s", async (_, option) => {
-  mockView = { ...view("none"), options: [option] };
+it("doesn’t claim no museum is nearby while the chooser lists an Apple Maps place", async () => {
+  mockView = {
+    ...view("none"),
+    options: [{ kind: "poi", name: "Gallery 16", lat: 37.78, lng: -122.4, category: "museum" }],
+  };
   await render(<VenuePill />);
   expect(screen.queryByText("No museum nearby")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Choose museum" }));

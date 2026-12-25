@@ -28,17 +28,14 @@ describe("listing text", () => {
     expect(listingText(html)).toBe("Exhibitions | Verified Museum\nTides of Light October 1 – October 31, 2026");
   });
 
-  it("falls back to the body when a page has no main region", () => {
-    expect(listingText("<body><h1>On view</h1><style>h1 {}</style><p>Paper Worlds</p></body>")).toBe(
-      "On view Paper Worlds",
-    );
-  });
-
   it("names the site from og:site_name, else the last part of the title", () => {
     expect(siteName(`<meta property="og:site_name" content="SFMOMA"><title>Exhibitions | Ignored</title>`)).toBe(
       "SFMOMA",
     );
+    expect(siteName(`<meta property="og:site_name" content="Musée d'Orsay">`)).toBe("Musée d'Orsay");
+    expect(siteName(`<meta content="L'Orangerie" property="og:site_name">`)).toBe("L'Orangerie");
     expect(siteName("<title>Current Exhibitions – Asian Art Museum</title>")).toBe("Asian Art Museum");
+    expect(siteName("<title>Exhibitions &#8211; Kunsthaus Example</title>")).toBe("Kunsthaus Example");
     expect(siteName("<title>Exhibitions</title>")).toBe("Exhibitions");
     expect(siteName("<p>No title</p>")).toBeUndefined();
   });
@@ -160,6 +157,16 @@ describe("show pages", () => {
     expect(listingLinks(html, PAGE)).toEqual([
       { url: "https://museum.example/exhibitions/tides", text: "Tides of Light" },
       { url: "https://museum.example/exhibitions/paper-worlds", text: "Paper Worlds: Folded Cities" },
+    ]);
+  });
+
+  it.each([
+    [`<a href="/exhibitions/artist's-tides">Tides</a>`, "/exhibitions/artist's-tides"],
+    [`<a data-href="/tickets" href="/exhibitions/tides">Tides</a>`, "/exhibitions/tides"],
+    [`<a class=card href=/exhibitions/tides>Tides</a>`, "/exhibitions/tides"],
+  ])("opens the address a browser would for %s", (link, path) => {
+    expect(listingLinks(`<main>${link}</main>`, PAGE)).toEqual([
+      { url: `https://museum.example${path}`, text: "Tides" },
     ]);
   });
 

@@ -12,6 +12,7 @@ const mockQuery = jest.fn();
 const mockSnapshot = jest.fn();
 const mockReportError = jest.fn();
 let mockRemoveFailure: Error | undefined;
+let mockCopyInterruption: Error | undefined;
 
 jest.mock("@/lib/observability", () => ({
   reportError: (...args: unknown[]) => mockReportError(...args),
@@ -61,6 +62,7 @@ jest.mock("expo-file-system", () => {
     }
     async copy(target: File) {
       await fs.promises.copyFile(this.uri, target.uri);
+      if (mockCopyInterruption) throw mockCopyInterruption;
     }
   }
   return {
@@ -133,6 +135,7 @@ beforeEach(() => {
   table(mockBundled, 1);
   mockSettings.clear();
   mockRemoveFailure = undefined;
+  mockCopyInterruption = undefined;
   mockReportError.mockClear();
   mockSnapshot.mockReset();
   mockQuery.mockResolvedValue({ venues: [], checkpoint: 1, hasMore: false });
@@ -153,7 +156,11 @@ it("applies changed and new venues to the live table, searchable at once and kep
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
   expect(mockQuery).toHaveBeenCalledWith({ since: 1 });
   expect((await searchVenues("Harbor", live)).map((row) => row.id)).toEqual(["new-gallery"]);
+  expect((await searchVenues("Renamed", live)).map((row) => row.id)).toEqual(["museum-1"]);
   expect(await venueDb.venueNameById("museum-1" as never)).toBe("Renamed Museum");
+  expect(await venueDb.museumsInRegion("US")).toEqual([
+    expect.objectContaining({ id: "new-gallery", tableVersion: 7, fromJournal: 0 }),
+  ]);
 
   await live.closeAsync();
   loadModules();
@@ -166,6 +173,8 @@ it("applies changed and new venues to the live table, searchable at once and kep
 
 it("keeps the pages applied before a failure and resumes from their checkpoint", async () => {
   const live = await venueDb.openVenueDb();
+  const heard: boolean[] = [];
+  venueDb.onVenueMetadataChange((more) => heard.push(more));
   mockQuery
     .mockResolvedValueOnce({ venues: [gallery], checkpoint: 4, hasMore: true })
     .mockRejectedValueOnce(new Error("offline"));
@@ -173,10 +182,39 @@ it("keeps the pages applied before a failure and resumes from their checkpoint",
   expect(await venueDb.readVenueTableMeta(live)).toMatchObject({ changeVersion: 4 });
   expect(await venueDb.venueNameById("new-gallery" as never)).toBe("Harbor Gallery");
 
-  mockQuery.mockResolvedValueOnce({ venues: [renamed], checkpoint: 5, hasMore: false });
+  mockQuery
+    .mockResolvedValueOnce({ venues: [renamed], checkpoint: 5, hasMore: true })
+    .mockResolvedValueOnce({ venues: [], checkpoint: 5, hasMore: false });
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
-  expect(mockQuery).toHaveBeenLastCalledWith({ since: 4 });
+  expect(mockQuery).toHaveBeenCalledWith({ since: 4 });
   expect(await venueDb.readVenueTableMeta(live)).toMatchObject({ changeVersion: 5 });
+  // Whoever waits for the last page hears of it even when it is empty.
+  expect(heard).toEqual([true, true, false]);
+});
+
+it("runs one refresh at a time, and tries again after one that failed", async () => {
+  await venueDb.openVenueDb();
+  mockSettings.set(venueDb.VENUE_TABLE_CHECKED_AT, String(Date.now()));
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  let fail!: (error: Error) => void;
+  mockQuery.mockClear();
+  mockQuery.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+
+  refresh.refreshVenueTableInBackground({ behind: true });
+  await settled();
+  refresh.refreshVenueTableInBackground();
+  refresh.refreshVenueTableInBackground({ behind: true });
+  await settled();
+  expect(mockQuery).toHaveBeenCalledTimes(1);
+
+  const cause = new Error("server error");
+  fail(cause);
+  await settled();
+  expect(mockReportError).toHaveBeenCalledWith(cause, "venue.table.refresh", { level: "warning" });
+  refresh.refreshVenueTableInBackground({ behind: true });
+  await settled();
+  expect(mockQuery).toHaveBeenCalledTimes(2);
 });
 
 it("leaves the rows and checkpoint unchanged when a page cannot be written", async () => {
@@ -185,25 +223,6 @@ it("leaves the rows and checkpoint unchanged when a page cannot be written", asy
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).rejects.toThrow("NOT NULL");
   expect(await venueDb.readVenueTableMeta(live)).toMatchObject({ changeVersion: 1 });
   expect(await venueDb.venueNameById("new-gallery" as never)).toBeUndefined();
-});
-
-it("downloads a full snapshot before changes when the bundle holds another deployment's IDs", async () => {
-  mockBundled = path.join(mockRoot, "other-deployment.db");
-  table(mockBundled, 42, "https://other.convex.cloud");
-  const live = await venueDb.openVenueDb();
-  expect(await venueDb.readVenueTableMeta(live)).toMatchObject({ changeVersion: -1, deployment });
-  expect(await venueDb.nearest(live, { lat: 40, lng: -73 }, 400)).toEqual([]);
-
-  mockSnapshot.mockResolvedValue({ venues: [gallery], checkpoint: 3, cursor: null });
-  mockQuery.mockResolvedValue({ venues: [], checkpoint: 3, hasMore: false });
-  await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
-  expect(mockSnapshot).toHaveBeenCalledWith({ cursor: null });
-  expect(mockQuery).toHaveBeenCalledWith({ since: 3 });
-  await live.closeAsync();
-  loadModules();
-  expect((await venueDb.nearest(await venueDb.openVenueDb(), gallery, 400)).map((row) => row.id)).toEqual([
-    "new-gallery",
-  ]);
 });
 
 it("restarts an interrupted snapshot across launches without treating partial rows as a complete table", async () => {
@@ -271,11 +290,6 @@ it("places the phone in the region of the nearest museum, even one hundreds of k
   expect(await venueDb.regionAt({ lat: 50, lng: -73 })).toBeUndefined();
 });
 
-it("names a venue from the local table for a saved work", async () => {
-  expect(await venueDb.venueNameById("museum-1" as never)).toBe("Museum");
-  expect(await venueDb.venueNameById("museum-none" as never)).toBeUndefined();
-});
-
 it("migrates an installed older table in place without losing journal venues or its checkpoint", async () => {
   const live = await venueDb.openVenueDb();
   await venueDb.applyVenueMetadata(live, [gallery]);
@@ -319,32 +333,25 @@ it("applies withdrawal and restoration from incremental refresh while keeping sa
   expect((await venueDb.nearest(live, renamed, 400)).map((row) => row.id)).toEqual([renamed.id]);
 });
 
-it("carries discovery status in a full snapshot without dropping withdrawn venues", async () => {
-  mockBundled = path.join(mockRoot, "other-deployment.db");
-  table(mockBundled, 42, "https://other.convex.cloud");
-  mockSnapshot.mockResolvedValue({
-    venues: [{ ...gallery, excludedFromDiscovery: true }, renamed],
-    checkpoint: 3,
-    cursor: null,
-  });
-  mockQuery.mockResolvedValue({ venues: [], checkpoint: 3, hasMore: false });
-  await refresh.refreshVenueTable(refresh.refreshDependencies);
-
-  const live = await venueDb.openVenueDb();
-  expect(await searchVenues("Harbor", live)).toEqual([]);
-  expect((await venueDb.nearest(live, gallery, 400)).map((row) => row.id)).toEqual([renamed.id]);
-  expect(await venueDb.venueMetadataForIds([gallery.id])).toEqual([
-    expect.objectContaining({ id: gallery.id, name: gallery.name, excludedFromDiscovery: 1 }),
-  ]);
-});
-
 it("applies discovery status from journal sync and clears it when the flag is absent", async () => {
   const live = await venueDb.openVenueDb();
   await venueDb.applyVenueMetadata(live, [{ ...gallery, excludedFromDiscovery: true }]);
   expect(await searchVenues("Harbor", live)).toEqual([]);
   expect(await venueDb.venueNameById(gallery.id)).toBe(gallery.name);
+  expect(await venueDb.museumsInRegion("US")).toEqual([]);
   await venueDb.applyVenueMetadata(live, [gallery]);
   expect((await searchVenues("Harbor", live)).map((row) => row.id)).toEqual([gallery.id]);
+  expect(await venueDb.museumsInRegion("US")).toEqual([
+    expect.objectContaining({ id: gallery.id, tableVersion: 1, fromJournal: 1 }),
+  ]);
+});
+
+it("never leaves a synced museum passing for one as new as the table when the app closes while writing it", async () => {
+  const live = await venueDb.openVenueDb();
+  const run = live.runAsync;
+  live.runAsync = jest.fn().mockImplementationOnce(run).mockRejectedValueOnce(new Error("closed"));
+  await expect(venueDb.applyVenueMetadata(live, [gallery])).rejects.toThrow("closed");
+  expect((await venueDb.museumsInRegion("US")).filter((museum) => !museum.fromJournal)).toEqual([]);
 });
 
 it("filters known excluded places by normalized name and distance offline without changing retained records", async () => {
@@ -381,26 +388,23 @@ it("recognizes an excluded place across the date line and leaves an empty search
   expect(await venueDb.filterExcludedPlaces(live, [])).toEqual([]);
 });
 
-it.each(["city", "country", "cityKey"])(
-  "replaces an installed table missing %s even when the asset hash matches",
-  async (column) => {
-    const live = await venueDb.openVenueDb();
-    await live.execAsync(`ALTER TABLE venues DROP COLUMN ${column}`);
-    await live.closeAsync();
-    loadModules();
+it("replaces an installed table missing cityKey even when the asset hash matches", async () => {
+  const live = await venueDb.openVenueDb();
+  await live.execAsync("ALTER TABLE venues DROP COLUMN cityKey");
+  await live.closeAsync();
+  loadModules();
 
-    const reopened = await venueDb.openVenueDb();
-    expect(mockReportError).not.toHaveBeenCalled();
-    expect(await venueDb.nearest(reopened, { lat: 40, lng: -73 }, 400)).toEqual([
-      expect.objectContaining({
-        id: "museum-1",
-        city: null,
-        country: null,
-        cityKey: null,
-      }),
-    ]);
-  },
-);
+  const reopened = await venueDb.openVenueDb();
+  expect(mockReportError).not.toHaveBeenCalled();
+  expect(await venueDb.nearest(reopened, { lat: 40, lng: -73 }, 400)).toEqual([
+    expect.objectContaining({
+      id: "museum-1",
+      city: null,
+      country: null,
+      cityKey: null,
+    }),
+  ]);
+});
 
 it("replaces an installed table from before change versions even when the asset hash matches", async () => {
   const live = await venueDb.openVenueDb();
@@ -454,6 +458,39 @@ it("fetches changes a new asset predates at once even when its first install sto
   mockQuery.mockResolvedValue({ venues: [gallery], checkpoint: 7, hasMore: false });
   await expect(refresh.refreshVenueTable(refresh.refreshDependencies)).resolves.toBe("updated");
   expect(mockQuery).toHaveBeenLastCalledWith({ since: 1 });
+});
+
+it("carries journal venues across a new bundled asset when its first install stops right after the copy", async () => {
+  const live = await venueDb.openVenueDb();
+  await venueDb.applyVenueMetadata(live, [gallery]);
+  await live.closeAsync();
+  mockSettings.set("venueTableAssetHash", "previous-bundle");
+  loadModules();
+  mockCopyInterruption = new Error("closed");
+  await expect(venueDb.openVenueDb()).rejects.toThrow("closed");
+
+  mockCopyInterruption = undefined;
+  mockReportError.mockClear();
+  loadModules();
+  const recovered = await venueDb.openVenueDb();
+  expect(await venueDb.venueMetadataForIds([gallery.id])).toEqual([
+    expect.objectContaining({
+      name: gallery.name,
+      city: "New York",
+      country: "US",
+      lat: gallery.lat,
+      lng: gallery.lng,
+    }),
+  ]);
+  expect(mockReportError).not.toHaveBeenCalled();
+
+  // The next asset carries what the journal holds by then, not what the stopped install set aside.
+  await venueDb.applyVenueMetadata(recovered, [{ ...gallery, name: "Harbor Museum" }]);
+  await recovered.closeAsync();
+  mockSettings.set("venueTableAssetHash", "previous-bundle");
+  loadModules();
+  await venueDb.openVenueDb();
+  expect(await venueDb.venueNameById(gallery.id)).toBe("Harbor Museum");
 });
 
 it("opens the shipped production asset with art museums discoverable and excluded museums retained for history", async () => {

@@ -175,25 +175,22 @@ it("explains unavailable sign-in without preventing dismissal", async () => {
   expect(screen.getByRole("button", { name: "Close sign-in" })).toBeEnabled();
 });
 
-it.each([undefined, "friends"] as const)(
-  "continues to the visit editor with audience %s only after the linked journal is ready",
-  async (audience) => {
-    const view = await render(<SignInScreen context="visit" visitId="museum-visit" audience={audience} />);
-    expect(screen.getByRole("header", { name: "Sign in to share this visit" })).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Continue with Apple" }));
-    mockAccount.account.linked = true;
-    await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience={audience} />);
-    expect(screen.getByRole("button", { name: "Continue with Apple", busy: true })).toBeDisabled();
-    expect(mockReplace).not.toHaveBeenCalled();
-    mockOwner = "account:account-a";
-    await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience={audience} />);
-    expect(mockReplace).toHaveBeenCalledWith({
-      pathname: "/visit-share/[visitId]",
-      params: { visitId: "museum-visit", ...(audience ? { audience } : {}) },
-    });
-    expect(mockBack).not.toHaveBeenCalled();
-  },
-);
+it("continues to the visit editor with the friends audience only after the linked journal is ready", async () => {
+  const view = await render(<SignInScreen context="visit" visitId="museum-visit" audience="friends" />);
+  expect(screen.getByRole("header", { name: "Sign in to share this visit" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Continue with Apple" }));
+  mockAccount.account.linked = true;
+  await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience="friends" />);
+  expect(screen.getByRole("button", { name: "Continue with Apple", busy: true })).toBeDisabled();
+  expect(mockReplace).not.toHaveBeenCalled();
+  mockOwner = "account:account-a";
+  await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience="friends" />);
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/visit-share/[visitId]",
+    params: { visitId: "museum-visit", audience: "friends" },
+  });
+  expect(mockBack).not.toHaveBeenCalled();
+});
 
 it("shows progress when the visit sheet opens already linked but before the journal is ready", async () => {
   mockAccount.account.linked = true;

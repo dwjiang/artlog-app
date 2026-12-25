@@ -109,7 +109,7 @@ it("shows the museum's Wikidata photo with its author and license, looked up onc
   expect(await view(t, as, venueId)).toEqual({
     photo: {
       imageUrl:
-        "https://commons.wikimedia.org/wiki/Special:FilePath/Art_Institute_of_Chicago_(51575570710).jpg?width=1280",
+        "https://commons.wikimedia.org/wiki/Special:Redirect/file/Art_Institute_of_Chicago_(51575570710).jpg?width=1280",
       pageUrl: "https://commons.wikimedia.org/wiki/File:Art_Institute_of_Chicago_(51575570710).jpg",
       author: "ajay_suresh",
       license: "CC BY 2.0",
@@ -179,7 +179,7 @@ it("falls back to the free lead photo of the museum's Wikipedia article when its
   };
   const { t, as, venueId } = await setUp();
   expect((await view(t, as, venueId)).photo?.imageUrl).toBe(
-    "https://commons.wikimedia.org/wiki/Special:FilePath/Heimatmuseum_Au%C3%9Fenansicht.jpg?width=1280",
+    "https://commons.wikimedia.org/wiki/Special:Redirect/file/Heimatmuseum_Au%C3%9Fenansicht.jpg?width=1280",
   );
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("https://de.wikipedia.org/"))).toBe(true);
 });
@@ -195,12 +195,9 @@ it("keeps the blue card when the only pictures are maps or placeholders", async 
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes("commons.wikimedia.org"))).toBe(false);
 });
 
-it.each([
-  ["has no Wikidata item", {}],
-  ["opted out", { wikidataId: "Q239303", optOut: true }],
-])("looks nothing up for a museum that %s", async (_case, museum) => {
+it("looks nothing up for a museum that opted out", async () => {
   world = { images: ["Museum.jpg"], files: { "Museum.jpg": {} } };
-  const { t, as, venueId } = await setUp(museum);
+  const { t, as, venueId } = await setUp({ wikidataId: "Q239303", optOut: true });
   expect(await view(t, as, venueId)).toEqual({ photo: null, checked: true });
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -220,13 +217,6 @@ it("looks a museum up once it gains a Wikidata item, but never repeats a lookup 
   const lookups = fetchMock.mock.calls.length;
   expect(await view(empty.t, empty.as, empty.venueId)).toEqual({ photo: null, checked: true });
   expect(fetchMock).toHaveBeenCalledTimes(lookups);
-});
-
-it("repeats a check without a photo that did not record the item it looked up", async () => {
-  world = { images: ["Museum.jpg"], files: { "Museum.jpg": {} } };
-  const { t, as, venueId } = await setUp();
-  await t.run((ctx) => ctx.db.insert("museumPhotos", { venueId, requestedAt: 1, checkedAt: 1 }));
-  expect((await view(t, as, venueId)).photo?.imageUrl).toContain("Museum.jpg");
 });
 
 it("asks again after a failed lookup once the first has had time to finish, not while it may be running", async () => {

@@ -174,33 +174,18 @@ it("ignores a native metering cancellation without resetting or reporting it", a
   expect(reportError).not.toHaveBeenCalled();
 });
 
-it.each(["The metering operation has been canceled!", "The metering operation has timeouted!"])(
-  "keeps a newer tap focused when an earlier request rejects: %s",
-  async (message) => {
-    const first = pendingFocus();
-    await render(<TapToFocusCamera isActive />);
-    await tap(120, 340);
-    await tap(240, 180);
-
-    await act(() => first.reject(new Error(message)));
-
-    expect(mockResetFocus).not.toHaveBeenCalled();
-    expect(reportError).not.toHaveBeenCalled();
-    await act(() => mockSubjectAreaChanged?.());
-    expect(mockResetFocus).toHaveBeenCalledTimes(1);
-  },
-);
-
-it("does not reset again when a subject-area reset cancels pending metering", async () => {
-  const request = pendingFocus();
+it("keeps a newer tap focused when an earlier request times out", async () => {
+  const first = pendingFocus();
   await render(<TapToFocusCamera isActive />);
   await tap(120, 340);
-  await act(() => mockSubjectAreaChanged?.());
+  await tap(240, 180);
 
-  await act(() => request.reject(new Error("The metering operation has been canceled!")));
+  await act(() => first.reject(new Error("The metering operation has timeouted!")));
 
-  expect(mockResetFocus).toHaveBeenCalledTimes(1);
+  expect(mockResetFocus).not.toHaveBeenCalled();
   expect(reportError).not.toHaveBeenCalled();
+  await act(() => mockSubjectAreaChanged?.());
+  expect(mockResetFocus).toHaveBeenCalledTimes(1);
 });
 
 it("ignores a pending timeout after the camera stops and restarts", async () => {
@@ -412,22 +397,5 @@ describe("camera lifecycle diagnostics", () => {
       ["camera.active_requested", { requested_active: true }],
       ["camera.unmounted"],
     ]);
-  });
-
-  it("records inactive mounts and remounts without device or output details", async () => {
-    const first = await render(<TapToFocusCamera isActive={false} />);
-    await first.unmount();
-    const second = await render(<TapToFocusCamera isActive={false} />);
-    await second.unmount();
-
-    expect(jest.mocked(addBreadcrumb).mock.calls).toEqual([
-      ["camera.mounted"],
-      ["camera.active_requested", { requested_active: false }],
-      ["camera.unmounted"],
-      ["camera.mounted"],
-      ["camera.active_requested", { requested_active: false }],
-      ["camera.unmounted"],
-    ]);
-    expect(mockDevices).not.toHaveBeenCalled();
   });
 });

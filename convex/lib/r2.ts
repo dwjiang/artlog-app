@@ -1,36 +1,48 @@
-import {
-  DeleteObjectCommand,
-  GetObjectCommand,
-  HeadObjectCommand,
-  PutObjectCommand,
-  S3Client,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { AwsV4Signer } from "aws4fetch";
 
 import { env } from "../_generated/server";
 import { captureR2Diagnostics } from "./r2Diagnostics";
 
 export const UPLOAD_LIFETIME_SECONDS = 15 * 60;
+const DELETE_TIMEOUT_MS = 30_000;
 
 // Error messages never reach Sentry, so the status rides on an allowlisted code and reason instead.
 function storageError(message: string, reason: string): Error {
   return Object.assign(new Error(message), { code: "storage_failed", reason });
 }
 
-function client() {
+async function presign(
+  method: "PUT" | "GET" | "HEAD" | "DELETE",
+  key: string,
+  expiresIn: number,
+  query: Record<string, string> = {},
+  headers: Record<string, string> = {},
+): Promise<string> {
   const { R2_BUCKET, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY } = env;
   if (!R2_BUCKET || !R2_ENDPOINT || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY) {
     throw storageError("R2 storage is not configured", "unconfigured");
   }
-  return {
-    bucket: R2_BUCKET,
-    s3: new S3Client({
-      region: "auto",
-      endpoint: R2_ENDPOINT,
-      credentials: { accessKeyId: R2_ACCESS_KEY_ID, secretAccessKey: R2_SECRET_ACCESS_KEY },
-      requestChecksumCalculation: "WHEN_REQUIRED",
-    }),
-  };
+  const url = new URL(R2_ENDPOINT);
+  url.hostname = `${R2_BUCKET}.${url.hostname}`;
+  url.pathname = `/${key}`;
+  url.search = new URLSearchParams({
+    ...query,
+    "X-Amz-Content-Sha256": "UNSIGNED-PAYLOAD",
+    "X-Amz-Expires": String(expiresIn),
+  }).toString();
+  const signed = await new AwsV4Signer({
+    method,
+    url: url.href,
+    headers,
+    accessKeyId: R2_ACCESS_KEY_ID,
+    secretAccessKey: R2_SECRET_ACCESS_KEY,
+    service: "s3",
+    region: "auto",
+    signQuery: true,
+    // By default the content type and length stay unsigned, so an upload could change either.
+    allHeaders: true,
+  }).sign();
+  return signed.url.href;
 }
 
 export const r2 = {
@@ -40,29 +52,22 @@ export const r2 = {
     size: number,
     checksum?: { md5: string; sha256: string },
   ): Promise<string> {
-    const { s3, bucket } = client();
-    return getSignedUrl(
-      s3,
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: key,
-        ContentType: contentType,
-        ContentLength: size,
-        IfNoneMatch: "*",
-        ...(checksum ? { ContentMD5: checksum.md5, Metadata: { sha256: checksum.sha256 } } : {}),
-      }),
+    return presign(
+      "PUT",
+      key,
+      UPLOAD_LIFETIME_SECONDS,
+      { "x-id": "PutObject" },
       {
-        expiresIn: UPLOAD_LIFETIME_SECONDS,
-        signableHeaders: new Set(["content-type", "content-length", "if-none-match", "content-md5"]),
+        "Content-Type": contentType,
+        "Content-Length": String(size),
+        "If-None-Match": "*",
         // R2 stores custom metadata only when it arrives as a header, not a signed query parameter.
-        unhoistableHeaders: new Set(["x-amz-meta-sha256"]),
+        ...(checksum ? { "Content-MD5": checksum.md5, "x-amz-meta-sha256": checksum.sha256 } : {}),
       },
     );
   },
   async head(key: string) {
-    const { s3, bucket } = client();
-    const url = await getSignedUrl(s3, new HeadObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 60 });
-    const response = await fetch(url, { method: "HEAD" });
+    const response = await fetch(await presign("HEAD", key, 60), { method: "HEAD" });
     if (response.status === 404) return null;
     if (!response.ok) throw storageError(`R2 metadata read failed (${response.status})`, `http_${response.status}`);
     return {
@@ -73,8 +78,7 @@ export const r2 = {
     };
   },
   async downloadUrl(key: string): Promise<string> {
-    const { s3, bucket } = client();
-    return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 3600 });
+    return presign("GET", key, 3600, { "x-id": "GetObject", "x-amz-checksum-mode": "ENABLED" });
   },
   async put(key: string, blob: Blob): Promise<void> {
     const response = await fetch(await r2.uploadUrl(key, blob.type, blob.size), {
@@ -95,9 +99,9 @@ export const r2 = {
     return response.blob();
   },
   async remove(key: string): Promise<void> {
-    const { s3, bucket } = client();
-    const url = await getSignedUrl(s3, new DeleteObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 60 });
-    const response = await fetch(url, { method: "DELETE" });
+    const url = await presign("DELETE", key, 60, { "x-id": "DeleteObject" });
+    // A sweep waits for its whole batch, so one stalled request must not hold up the rest.
+    const response = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(DELETE_TIMEOUT_MS) });
     if (!response.ok && response.status !== 404) {
       throw storageError(`R2 deletion failed (${response.status})`, `http_${response.status}`);
     }

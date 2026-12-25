@@ -2,19 +2,30 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import type { SavedWork } from "@/db/schema";
 import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
+import { playLightHaptic } from "@/lib/ui/haptics";
 
 import { AddSavedWorks } from "./add-saved-works";
+import * as thumbnail from "./artwork-thumbnail";
 
+const mockReportError = jest.fn();
+jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
+jest.mock("expo-network", () => ({
+  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
+}));
 const mockQuery = jest.fn();
 jest.mock("convex/react", () => ({ useConvex: () => ({ query: mockQuery }) }));
 let mockWorks: SavedWork[] = [];
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: mockWorks, updatedAt: new Date() }),
 }));
 jest.mock("@/db/repos/saved-works", () => ({ listSavedWorks: () => undefined }));
 const mockEnqueue = jest.fn();
+let mockPlaying: object | undefined;
 jest.mock("@/lib/audio/use-listening", () => ({
-  useListening: () => ({ queue: [], controller: { enqueue: mockEnqueue } }),
+  useListeningTracks: () => ({
+    queue: [],
+    controller: { enqueue: mockEnqueue, snapshot: () => ({ current: mockPlaying }) },
+  }),
 }));
 jest.mock("@/lib/ui/haptics");
 
@@ -37,6 +48,7 @@ const addButtons = () => screen.getAllByRole("button", { name: "Add" });
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPlaying = { work: { artworkId: "artwork-kiss" } };
   mockWorks = [savedWork("lilies", "Water Lilies"), savedWork("bridge", "The Japanese Footbridge")];
 });
 afterEach(() => {
@@ -62,6 +74,18 @@ it("says when a saved work has no narration yet", async () => {
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
+it("reports a lookup the server failed, without blaming the connection", async () => {
+  const failure = new Error("[CONVEX Q(artworks:enrichment)] [Request ID: abc] Server Error");
+  mockQuery.mockRejectedValue(failure);
+  await render(<AddSavedWorks />);
+  await fireEvent.press(addButtons()[0]);
+  expect(screen.getByRole("alert")).toHaveTextContent("Narration is unavailable right now.");
+  expect(mockReportError).toHaveBeenCalledWith(failure, "narration.queue.lookup", {
+    data: { artworkId: "artwork-lilies" },
+  });
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
 it("stops waiting on a narration lookup that never answers, so every Add works again", async () => {
   jest.useFakeTimers();
   mockQuery.mockReturnValue(new Promise(() => {}));
@@ -72,20 +96,37 @@ it("stops waiting on a narration lookup that never answers, so every Add works a
     jest.advanceTimersByTime(15_000);
   });
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load narration. Check your connection and try again.");
+  expect(mockReportError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Narration lookup timed out" }),
+    "narration.queue.lookup",
+    { data: { artworkId: "artwork-lilies" } },
+  );
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
-it("drops a lookup that finishes after the journal identity changed, and lets Add work again", async () => {
+it.each([
+  ["the journal identity changed", invalidateOwnerIdentity],
+  ["listening stopped", () => (mockPlaying = undefined)],
+])("drops a lookup that finishes after %s, and lets Add work again", async (_change, change) => {
   const lookup = deferred<typeof narration>();
   mockQuery.mockReturnValue(lookup.promise);
   await render(<AddSavedWorks />);
   await fireEvent.press(addButtons()[0]);
   await act(async () => {
-    invalidateOwnerIdentity();
+    change();
     lookup.resolve(narration);
   });
   expect(mockEnqueue).not.toHaveBeenCalled();
+  expect(playLightHaptic).not.toHaveBeenCalled();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
+it("draws no work again when the player around it re-renders", async () => {
+  const thumbnails = jest.spyOn(thumbnail, "ArtworkThumbnail");
+  await render(<AddSavedWorks />);
+  expect(thumbnails).toHaveBeenCalledTimes(2);
+  await screen.rerender(<AddSavedWorks />);
+  expect(thumbnails).toHaveBeenCalledTimes(2);
 });

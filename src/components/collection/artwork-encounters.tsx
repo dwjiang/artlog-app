@@ -1,5 +1,4 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { router } from "expo-router";
+import { router, useNavigation } from "expo-router";
 import { useEffect, type ReactNode } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -10,6 +9,7 @@ import { Gallery } from "@/constants/theme";
 import { selectArtworkEncounters, selectArtworkPhotos, unlinkArtworkVisit } from "@/db/repos/artwork-album";
 import { listVisits } from "@/db/repos/visits";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { formatVisitDate } from "@/lib/journal/history";
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
@@ -84,11 +84,14 @@ export function ArtworkEncounterList({
   loading?: boolean;
   loadError?: Error;
 }) {
+  const navigation = useNavigation();
   const current = encounters.find(({ visit }) => visit.localId === visitId);
   function unlink() {
     if (!current) return;
     try {
       unlinkArtworkVisit(work.localId, current.visit.localId, work.owner);
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (!navigation.isFocused()) return;
       router.replace({
         pathname: "/saved/[savedId]",
         params: { savedId: work.localId },
@@ -107,6 +110,11 @@ export function ArtworkEncounterList({
           onPress={() => router.push({ pathname: "/link-artwork", params: { savedId: work.localId } })}
         />
       </SectionHeading>
+      {encounters.length > 100 && (
+        <Text accessibilityRole="alert" style={styles.caption}>
+          {`An artwork holds 100 visits. Unlink ${encounters.length - 100} to sync the rest.`}
+        </Text>
+      )}
       {encounters.length > 0 && (
         <ListSection>
           {encounters.map(({ visit }, index) => (

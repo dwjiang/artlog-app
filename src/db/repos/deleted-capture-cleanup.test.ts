@@ -188,7 +188,10 @@ it("retires only the selected owner's capture and preserves files referenced by 
   expect(mockRemove).toHaveBeenCalledWith("crops/model.jpg");
 });
 
-it("keeps a capture whose photo a merge on another device moved to the target save", async () => {
+it.each([
+  ["in sync", 1],
+  ["with an edit still to send", null],
+])("keeps a capture %s whose photo a merge moved to the target save", async (_state, photoSyncedAt) => {
   await savedCapture();
   saveArtworkSession(
     "target",
@@ -198,7 +201,7 @@ it("keeps a capture whose photo a merge on another device moved to the target sa
     owner,
   );
   db.update(savedWorks).set({ syncedAt: 1 }).run();
-  db.update(artworkPhotos).set({ storageId: "cloud", syncedAt: 1 }).run();
+  db.update(artworkPhotos).set({ storageId: "cloud", syncedAt: photoSyncedAt }).run();
   const deviceOwner = { kind: "device" as const, deviceId: "device" as Id<"devices"> };
   const source: Doc<"collections"> = {
     _id: "source" as Id<"collections">,
@@ -234,6 +237,6 @@ it("keeps a capture whose photo a merge on another device moved to the target sa
   expect(mockRemove).not.toHaveBeenCalled();
   expect(await getPendingScan("capture", owner)).toBeDefined();
   expect(db.select().from(artworkPhotos).all()).toEqual([
-    expect.objectContaining({ savedLocalId: "target", path: "photos/original.jpg", deletedAt: null }),
+    expect.objectContaining({ savedLocalId: "target", path: "photos/original.jpg", deletedAt: null, syncedAt: 3 }),
   ]);
 });

@@ -55,10 +55,11 @@ days phones fetch the venues added or edited after it, so re-export only for the
 next app build. A build on another deployment discards the bundled rows and
 downloads that deployment's full venue table before fetching later changes.
 
-For a smaller seed, replace `--all` with `--countries US,GB,FR`. Country-filtered
-runs still export every museum already in the deployment; use them for local
-checks, not to replace the bundled full census. Repeat a command to resume;
-use `--refresh` once for a fresh census, then omit it when resuming.
+For a smaller seed, replace `--all` with `--countries US,FI`, the least needed
+to import the [corpus built below](#build-the-corpus). Country-filtered runs
+still export every museum already in the deployment; use them for local checks,
+not to replace the bundled full census. Repeat a command to resume; use
+`--refresh` once for a fresh census, then omit it when resuming.
 
 To fill `city`, `cityKey` and `country` on the venues already in the deployment
 without a census, replace `--all` with `--cities-only`. It resolves each museum's
@@ -103,7 +104,8 @@ caffeinate -i uv run python -m pipeline.build_index --stage download,drift,embed
 
 For a pilot, add `--limit 1000`. Use a separate scratch directory and rebuild
 metadata before switching from a pilot to a full build. Resume requires the
-same image inputs, limit, shard size, and model weights.
+same image inputs, limit, and shard size, and the same model version and weights
+once a shard is embedded.
 
 Every embedding run checks model drift against the iPhone reference, then
 processes one image shard at a time and deletes its images after embedding.
@@ -157,8 +159,8 @@ checked counts, and mismatches. A completed checkpoint reuses its successful
 verification; use a new checkpoint to verify the same inputs again.
 
 Use `--verify-fraction 1` for an explicit full readback, or another fraction in
-`(0, 1]`. A failed readback is not cached. Counts must still match the full
-baseline plus input overlap calculation.
+`(0, 1]`. A failed readback is not cached. App activity can move the final totals;
+when they differ from the plan, the import checks that every imported row is stored.
 
 The Python writer uploads vector and ORB bytes directly to private R2 using signed
 URLs. It prepares up to four 100-file batches concurrently with a shared pool of

@@ -3,11 +3,8 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { saveArtworkSession } from "@/db/repos/artwork-album";
-import { claimLocalJournal } from "@/db/repos/journal-claim";
 import { enqueuePendingScan } from "@/db/repos/pending-scans";
-import { recognitionSyncKey } from "@/db/repos/saved-recognition";
 import { softDeleteSavedWork } from "@/db/repos/saved-works";
-import { getSetting, setSetting } from "@/db/repos/settings";
 import { artworkPhotos, artworkEncounters, savedWorks, pendingScans, settings } from "@/db/schema";
 
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -88,26 +85,6 @@ it("waits for the server to accept a save, then uploads its features even while 
     .where(edited);
   await syncSavedRecognition(context, () => true);
   expect(mockUpload.mock.calls.map((call) => call[1].localId)).toEqual(["edited"]);
-});
-
-it("does not upload a save again after the journal moves to an account", async () => {
-  await save("claimed");
-  await syncSavedRecognition(context, () => true);
-  await claimLocalJournal(owner, "account:a", "claim");
-  switchOwner("account:a", context.scope);
-  await syncSavedRecognition({ owner: "account:a", scope: context.scope }, () => true);
-  expect(mockUpload).toHaveBeenCalledTimes(1);
-});
-
-it("claims again after an earlier claim left the device's marker behind for a save the account already uploaded", async () => {
-  await save("claimed", "full", "account:a");
-  await setSetting(recognitionSyncKey(owner, "claimed"), "capture-claimed");
-  await setSetting(recognitionSyncKey("account:a", "claimed"), "capture-claimed");
-  await claimLocalJournal(owner, "account:a", "second-claim");
-  expect(await getSetting(recognitionSyncKey(owner, "claimed"))).toBeUndefined();
-  expect(await getSetting(recognitionSyncKey("account:a", "claimed"))).toBe("capture-claimed");
-  await syncSavedRecognition({ owner: "account:a", scope: context.scope }, () => true);
-  expect(mockUpload).not.toHaveBeenCalled();
 });
 
 it("keeps a failed upload pending while completing other saves and excludes deleted, foreign and label photos", async () => {

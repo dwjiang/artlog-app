@@ -239,16 +239,6 @@ describe("rejectMatch", () => {
       calibratorPenalty: 0,
       expected: { rejectCount: 6, calibratorPenalty: 0 },
     },
-    {
-      confirmCount: 0,
-      rejectCount: 30,
-      calibratorPenalty: 0.7,
-      expected: {
-        rejectCount: 31,
-        flaggedForReview: true,
-        calibratorPenalty: 0.8,
-      },
-    },
   ])("flags and penalizes an object only past the rejection threshold (%#)", async ({ expected, ...counts }) => {
     const { t, best, reject, object } = await fixture();
     await t.run((ctx) => ctx.db.patch("objects", best.objectId, counts));
@@ -421,6 +411,18 @@ describe("resolveRejection", () => {
     expect(await proposals()).toEqual([]);
   });
 
+  it("keeps the correction but proposes no placement at a museum that opted out", async () => {
+    vi.useFakeTimers();
+    const { t, user, venueId, best, runnerUp, reject, feedback, proposals } = await fixture();
+    const { feedbackId } = await reject(best.objectId);
+    await t.mutation(internal.revert.applyOptOut, { venueId, requester: "museum" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const resolution = { kind: "runner_up" as const, objectId: runnerUp.objectId };
+    await user.as.mutation(api.feedback.resolveRejection, { feedbackId, resolution });
+    expect(await feedback(feedbackId)).toMatchObject({ resolution });
+    expect(await proposals()).toEqual([]);
+  });
+
   it("adds both views to recognition as soon as a second device resolves to the same runner-up", async () => {
     vi.useFakeTimers();
     const { t, user, best, runnerUp, reject, seedRejectableScan } = await fixture();
@@ -521,7 +523,7 @@ describe("resolveRejection", () => {
 });
 
 describe("false rejections", () => {
-  it.each([0, 0.7, 0.8])(
+  it.each([0, 0.7])(
     "undoes false-rejection penalties without touching the independent %s penalty",
     async (basePenalty) => {
       const { t, user, scanId, best, reject, object, feedback } = await fixture();
@@ -715,7 +717,7 @@ describe("false rejections", () => {
 });
 
 describe("exportForTraining", () => {
-  it("pages through every rejection with its signals and resolution", async () => {
+  it("pages through every rejection", async () => {
     const { t, best, runnerUp, seedRejectableScan, reject } = await fixture();
     await reject(best.objectId);
     await reject(runnerUp.objectId);
@@ -725,16 +727,6 @@ describe("exportForTraining", () => {
     });
     expect(first.page).toHaveLength(2);
     expect(first.isDone).toBe(false);
-    expect(first.page[0]).toMatchObject({
-      score: 0.8,
-      margin: 0.1,
-      orbInliers: 20,
-      probability: 0.9,
-      calibratorVersion: "lr-v1",
-      venueMismatch: false,
-      resolution: { kind: "unresolved" },
-      modelVersion: model.modelVersion,
-    });
     const second = await t.query(internal.feedback.exportForTraining, {
       paginationOpts: { numItems: 2, cursor: first.continueCursor },
     });

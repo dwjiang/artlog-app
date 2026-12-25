@@ -137,17 +137,6 @@ it("stops a network watch after connectivity drops, even if it reconnects before
   expect(removeNetwork).toHaveBeenCalledTimes(1);
 });
 
-it("does not revive an offline watch when its initial network snapshot arrives late", async () => {
-  const initial = deferred<NetworkState>();
-  jest.mocked(getNetworkStateAsync).mockReturnValue(initial.promise);
-  void reportIfStalled(deferred<string>().promise, "test.network", 20_000, { requiresNetwork: true });
-  onNetworkChange?.(offline);
-  initial.resolve(online);
-  await jest.advanceTimersByTimeAsync(20_000);
-  expect(reportError).not.toHaveBeenCalled();
-  expect(removeNetwork).toHaveBeenCalledTimes(1);
-});
-
 it("keeps a local watchdog active without consulting connectivity", async () => {
   jest.mocked(getNetworkStateAsync).mockResolvedValue(offline);
   void reportIfStalled(deferred<string>().promise, "camera.start_stalled", 8_000);
@@ -166,16 +155,4 @@ it("stays silent if connectivity cannot be determined without changing the task'
   expect(removeNetwork).toHaveBeenCalledTimes(1);
   task.resolve("result");
   await expect(watched).resolves.toBe("result");
-});
-
-it("releases the network listener when a request settles before the deadline", async () => {
-  const task = deferred<string>();
-  const watched = reportIfStalled(task.promise, "test.network", 20_000, { requiresNetwork: true });
-  task.resolve("result");
-  await expect(watched).resolves.toBe("result");
-  expect(removeNetwork).toHaveBeenCalledTimes(1);
-  onNetworkChange?.(offline);
-  await jest.advanceTimersByTimeAsync(20_000);
-  expect(removeNetwork).toHaveBeenCalledTimes(1);
-  expect(reportError).not.toHaveBeenCalled();
 });

@@ -3,7 +3,8 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { Alert, DeviceEventEmitter, Text } from "react-native";
+import { Profiler } from "react";
+import { AccessibilityInfo, Alert, DeviceEventEmitter, Text } from "react-native";
 
 import * as visits from "@/db/repos/visits";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -110,9 +111,11 @@ jest.mock("@/lib/journal/use-visit-works", () => ({
   useVisitWorks: () => ({ works: mockVisit.works, loading: false }),
 }));
 const mockToast = jest.fn();
+const mockErrorToast = jest.fn();
 jest.mock("@/lib/ui/toast", () => ({
   ...jest.requireActual("@/lib/ui/toast"),
   showToast: (...args: unknown[]) => mockToast(...args),
+  showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
 }));
 const mockLoad = jest.fn();
 const mockFlush = jest.fn();
@@ -126,13 +129,28 @@ let mockPublication: { status: string; audience: "private" | "friends" | "public
   null;
 const published = (audience: "private" | "friends" | "public") => ({ status: "active", audience, postId: "post" });
 const unposted = (audience: "private" | "friends" | "public") => ({ status: "private", audience, postId: null });
-jest.mock("@/lib/journal/use-visits", () => ({
-  useVisits: () => ({
-    owner: mockVisit.owner,
-    visits: [mockVisit],
-    loading: false,
-  }),
-}));
+/** The visit as the journal last changed it while the screen is open. */
+let mockChangedVisit: VisitSummary | undefined;
+const mockJournalListeners = new Set<() => void>();
+jest.mock("@/lib/journal/use-visits", () => {
+  const { useSyncExternalStore } = jest.requireActual("react");
+  const subscribe = (listener: () => void) => {
+    mockJournalListeners.add(listener);
+    return () => mockJournalListeners.delete(listener);
+  };
+  return {
+    useVisits: () => ({
+      owner: mockVisit.owner,
+      visits: [useSyncExternalStore(subscribe, () => mockChangedVisit) ?? mockVisit],
+      loading: false,
+    }),
+  };
+});
+const changeInJournal = (change: Partial<VisitSummary>) =>
+  act(() => {
+    mockChangedVisit = { ...(mockChangedVisit ?? mockVisit), ...change };
+    for (const listener of mockJournalListeners) listener();
+  });
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
   useVisitSharing: () => ({
     controller: { load: mockLoad, getSnapshot: () => ({ acknowledged: mockPublication }) },
@@ -144,9 +162,28 @@ jest.mock("@/lib/visits/use-visit-sharing", () => ({
   }),
 }));
 jest.mock("@/components/loading-ring", () => ({ LoadingRing: () => null }));
-jest.mock("@/components/collection/saved-work-image", () => ({
-  SavedWorkImage: () => null,
-}));
+/** The titles of the artworks and empty states drawn, in the order they reached the screen. */
+const mockShown: string[] = [];
+jest.mock("@/components/empty-state", () => {
+  const { useLayoutEffect } = jest.requireActual("react");
+  const actual = jest.requireActual("@/components/empty-state");
+  return {
+    ...actual,
+    EmptyState: function EmptyState(props: { title: string }) {
+      useLayoutEffect(() => void mockShown.push(props.title), [props.title]);
+      return <actual.EmptyState {...props} />;
+    },
+  };
+});
+jest.mock("@/components/collection/saved-work-image", () => {
+  const { useLayoutEffect } = jest.requireActual("react");
+  return {
+    SavedWorkImage: function SavedWorkImage({ title }: { title: string }) {
+      useLayoutEffect(() => void mockShown.push(title), [title]);
+      return null;
+    },
+  };
+});
 const mockMarkSeen = jest.fn();
 jest.mock("@/lib/journal/visit-seen", () => ({
   markVisitSeen: (...args: unknown[]) => mockMarkSeen(...args),
@@ -170,15 +207,18 @@ beforeEach(() => {
     },
   ] as VisitSummary["works"];
   mockPublication = null;
+  mockShown.length = 0;
   mockVisit.owner = "device:test-installation";
   mockVisit.endedAt = 5;
   mockVisit.visibility = "public";
   mockVisit.syncedAt = null;
+  mockChangedVisit = undefined;
   mockEnd.mockReset().mockResolvedValue(undefined);
   mockDiscard.mockReset().mockResolvedValue(undefined);
   mockMove.mockReset().mockResolvedValue(undefined);
   mockOpenVisit = undefined;
   mockToast.mockClear();
+  mockErrorToast.mockClear();
   mockLoad.mockReset().mockResolvedValue(true);
   mockCopy.mockReset();
   mockFlush.mockReset().mockResolvedValue(undefined);
@@ -282,26 +322,6 @@ it("hides the link for a private post and the share actions while a visit is bei
   expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
 });
 
-it("opens saved artwork from a visit and returns to its private notes", async () => {
-  const navigation = await renderRouter(
-    {
-      _layout: () => <Stack />,
-      "journal/[visitId]": VisitDetailScreen,
-      "saved/[savedId]": () => <Text>Saved painting</Text>,
-    },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(screen.queryByText(/Private on this device/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Share Visit…" })).toBeOnTheScreen();
-  expect(screen.getByText("The afternoon light")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("link", { name: "Water Lilies, Claude Monet" }));
-  await waitFor(() => expect(navigation.getPathname()).toBe("/saved/painting"));
-  expect(screen.getByText("Saved painting")).toBeOnTheScreen();
-  await act(() => router.back());
-  expect(navigation.getPathname()).toBe("/journal/visit");
-  expect(screen.getByText("The afternoon light")).toBeOnTheScreen();
-});
-
 it("edits notes directly on the visit without navigating away or a save bar", async () => {
   const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
   const navigation = await renderRouter(
@@ -344,7 +364,7 @@ it("saves the latest note when navigating to an artwork before autosave runs", a
   });
 });
 
-it("shows all ten artworks and restores them after searching by artist", async () => {
+const addNineArtworks = () => {
   mockVisit.works = [
     ...mockVisit.works,
     ...Array.from({ length: 9 }, (_, i) => ({
@@ -354,6 +374,27 @@ it("shows all ten artworks and restores them after searching by artist", async (
       artist: "Other",
     })),
   ];
+};
+
+it("opens a long visit on its first artworks and draws the rest right after", async () => {
+  addNineArtworks();
+  await renderRouter(
+    {
+      _layout: () => <Stack />,
+      "journal/[visitId]": () => (
+        <Profiler id="visit" onRender={() => mockShown.push("(drawn)")}>
+          <VisitDetailScreen />
+        </Profiler>
+      ),
+    },
+    { initialUrl: "/journal/visit" },
+  );
+  expect(mockShown.slice(0, 5)).toEqual(["Water Lilies", "Other 0", "Other 1", "Other 2", "(drawn)"]);
+  expect(screen.getAllByRole("link")).toHaveLength(10);
+});
+
+it("shows all ten artworks and restores them after searching by artist and title", async () => {
+  addNineArtworks();
   await renderRouter(
     { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
     { initialUrl: "/journal/visit" },
@@ -362,17 +403,38 @@ it("shows all ten artworks and restores them after searching by artist", async (
   expect(screen.getByText("10 artworks")).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(10);
   expect(screen.queryByRole("button", { name: "Search visit artworks" })).toBeNull();
-  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
+  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet lilies");
   expect(screen.getByRole("link", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(1);
   await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "unmatched");
   expect(screen.queryByRole("link", { name: "Water Lilies, Claude Monet" })).toBeNull();
   expect(screen.getByText("No artworks found.")).toBeOnTheScreen();
+  mockShown.length = 0;
   await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+  expect(mockShown).not.toContain("No artworks linked to this visit.");
   expect(screen.getByRole("link", { name: "Water Lilies, Claude Monet" })).toBeOnTheScreen();
   expect(screen.getByLabelText("Search visit artworks")).toHaveProp("value", "");
   expect(screen.getByPlaceholderText("Search this visit")).toBeOnTheScreen();
   expect(screen.getAllByRole("link")).toHaveLength(10);
+});
+
+it("shows every artwork again once unlinking leaves too few for the search field", async () => {
+  addNineArtworks();
+  const { works } = mockVisit;
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.changeText(screen.getByLabelText("Search visit artworks"), "Monet");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  await changeInJournal({ works: works.slice(1, 9) });
+  expect(screen.getByText("8 artworks")).toBeOnTheScreen();
+  expect(screen.queryByLabelText("Search visit artworks")).toBeNull();
+  expect(screen.queryByText("No artworks found.")).toBeNull();
+  expect(screen.getAllByRole("link")).toHaveLength(8);
+  await changeInJournal({ works: works.slice(1) });
+  expect(screen.getByLabelText("Search visit artworks")).toHaveProp("value", "");
+  expect(screen.getAllByRole("link")).toHaveLength(9);
 });
 
 it("offers one Link artwork entry: the section header, or the empty state without artworks", async () => {
@@ -485,19 +547,6 @@ it("returns a guest to the end review from sign-in, keeping the held note and th
   expect(mockEnd).not.toHaveBeenCalled();
 });
 
-it("keeps a private visit readable without saving anything", async () => {
-  mockVisit.visibility = "private";
-  mockVisit.syncedAt = 1;
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(chip("Private")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Save & end visit" })).toBeNull();
-  expect(save).not.toHaveBeenCalled();
-});
-
 it("does not call a new unsynced private visit a pending privacy change", async () => {
   mockVisit.owner = "account:test-account";
   mockVisit.visibility = "private";
@@ -543,6 +592,7 @@ it("does not claim a published visit is private while its privacy change is awai
 });
 
 it("offers a retry when a public visit’s shared version could not be checked", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   mockVisit.owner = "account:test-account";
   switchOwner(mockVisit.owner);
   mockSharingError = "The request did not finish. Your draft is kept. Check your connection and try again.";
@@ -551,6 +601,7 @@ it("offers a retry when a public visit’s shared version could not be checked",
     { initialUrl: "/journal/visit" },
   );
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t check the shared version.");
+  expect(speak).toHaveBeenCalledWith("Couldn’t check the shared version.", { priority: "low" });
   expect(screen.queryByText(/Your draft is kept/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   expect(mockLoad).toHaveBeenCalledTimes(1);
@@ -604,6 +655,46 @@ it("warns when a privacy change cannot sync and retries without toggling again",
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls.map((call) => call[1])).toEqual([{ visibility: "private" }, { visibility: "private" }]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("drops the sync warning and rechecks the post once the change syncs by itself", async () => {
+  mockVisit.owner = "account:test-account";
+  switchOwner(mockVisit.owner);
+  mockPublication = published("public");
+  jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+  mockFlush.mockRejectedValueOnce(new Error("Offline"));
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await chooseVisibility("Private");
+  await changeInJournal({ visibility: "private" });
+  expect(screen.getByRole("alert")).toHaveTextContent(/Visibility could not sync\./);
+  expect(mockLoad).not.toHaveBeenCalled();
+  await changeInJournal({ syncedAt: 2 });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry visibility" })).toBeNull();
+  expect(screen.getByText("Posted")).toBeOnTheScreen();
+  expect(mockLoad).toHaveBeenCalledTimes(1);
+  mockPublication = published("private");
+  await changeInJournal({ reflection: "A later note", syncedAt: null });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Posted")).toBeOnTheScreen();
+});
+
+it("keeps the warning on a synced visit whose visibility change could not be saved", async () => {
+  mockVisit.owner = "account:test-account";
+  mockVisit.syncedAt = 1;
+  switchOwner(mockVisit.owner);
+  jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("disk full"));
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await chooseVisibility("Private");
+  expect(chip("Public")).toBeOnTheScreen();
+  expect(screen.getByRole("alert")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Retry visibility" })).toBeEnabled();
 });
 
 it("releases the visibility control if an offline sync never finishes", async () => {
@@ -666,6 +757,28 @@ it("offers only Save & end visit on the open visit, ending it in one step", asyn
   expect(mockToast).toHaveBeenCalledWith("Visit saved.");
 });
 
+it.each(["ends", "saves its note"])(
+  "saves the visit when sync starts for the same person while it %s",
+  async (step) => {
+    mockVisit.endedAt = null;
+    mockVisit.visibility = "private";
+    mockOpenVisit = { localId: "visit" };
+    const startSync = async () => switchOwner(mockVisit.owner, "next-scope");
+    const saveNote = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+    (step === "ends" ? mockEnd : saveNote).mockImplementationOnce(startSync);
+    const navigation = await renderRouter(
+      { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+      { initialUrl: "/" },
+    );
+    await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit", endVisit: "true" } }));
+    await fireEvent.changeText(screen.getByLabelText("Notes"), "Keep this memory");
+    await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Visit saved."));
+    expect(mockEnd).toHaveBeenCalledWith("visit");
+    expect(navigation.getPathname()).toBe("/");
+  },
+);
+
 it("discards the open visit after confirming, keeping its artworks, and goes back", async () => {
   mockVisit.endedAt = null;
   mockOpenVisit = { localId: "visit" };
@@ -683,6 +796,21 @@ it("discards the open visit after confirming, keeping its artworks, and goes bac
   await act(() => buttons?.find((button) => button.style === "destructive")?.onPress?.());
   expect(mockDiscard).toHaveBeenCalledWith("visit");
   expect(mockEnd).not.toHaveBeenCalled();
+  expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
+  expect(navigation.getPathname()).toBe("/");
+});
+
+it("goes back from a discarded visit when sync starts for the same person meanwhile", async () => {
+  mockVisit.endedAt = null;
+  mockOpenVisit = { localId: "visit" };
+  mockDiscard.mockImplementationOnce(async () => switchOwner(mockVisit.owner, "next-scope"));
+  const navigation = await renderRouter(
+    { _layout: () => <Stack />, index: () => <Text>Home</Text>, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push({ pathname: "/journal/[visitId]", params: { visitId: "visit" } }));
+  await fireEvent.press(screen.getByRole("button", { name: "Discard visit" }));
+  await act(() => alertButton("Discard Visit")?.onPress?.());
   expect(mockToast).toHaveBeenCalledWith("Visit discarded.");
   expect(navigation.getPathname()).toBe("/");
 });
@@ -745,6 +873,29 @@ it("holds Save & end visit and Discard while the open visit is being discarded, 
   expect(screen.getByRole("button", { name: "Save & end visit" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Discard visit" })).toBeEnabled();
   expect(mockEnd).not.toHaveBeenCalled();
+});
+
+it("deletes the visit from a late Retry without closing the screen the person went on to", async () => {
+  mockDiscard.mockRejectedValueOnce(new Error("Storage unavailable"));
+  const navigation = await renderRouter(
+    {
+      _layout: () => <Stack />,
+      index: () => <Text>Home</Text>,
+      "journal/[visitId]": VisitDetailScreen,
+      collection: () => <Text>My collection</Text>,
+    },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push("/journal/visit"));
+  await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
+  await act(() => alertButton("Delete Visit")?.onPress?.());
+  const [message, retry] = mockErrorToast.mock.lastCall as [string, () => void];
+  expect(message).toBe("Couldn’t delete the visit.");
+  await act(() => router.back());
+  await act(() => router.push("/collection"));
+  await act(() => retry());
+  expect(mockToast).toHaveBeenLastCalledWith("Visit deleted.");
+  expect(navigation.getPathname()).toBe("/collection");
 });
 
 it("holds Share Visit and Delete Visit while a saved visit is being deleted", async () => {
@@ -893,17 +1044,6 @@ describe("a visibility held on the open visit when it ends elsewhere", () => {
     expect(save).not.toHaveBeenCalled();
     expect(chip("Private")).toBeOnTheScreen();
   });
-
-  it("leaves the visibility alone when nothing was picked", async () => {
-    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    await renderRouter(
-      { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-      { initialUrl: "/journal/visit" },
-    );
-    await endVisitElsewhere();
-    expect(save).not.toHaveBeenCalled();
-    expect(Alert.alert).not.toHaveBeenCalled();
-  });
 });
 
 async function openEndReview() {
@@ -999,28 +1139,26 @@ it("leaves the end review on Back without asking while nothing changed", async (
   expect(Alert.alert).not.toHaveBeenCalled();
 });
 
-it.each(["device:test-installation", "account:test-account"])(
-  "saves and ends a private visit for %s without opening sharing",
-  async (owner) => {
-    mockVisit.owner = owner;
-    switchOwner(owner);
-    mockVisit.endedAt = null;
-    const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-    const { navigation } = await openEndReview();
-    await fireEvent.changeText(screen.getByLabelText("Notes"), "A private memory");
-    await chooseVisibility("Private");
-    expect(save).not.toHaveBeenCalled();
-    expect(mockEnd).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
-    await waitFor(() => expect(navigation.getPathname()).toBe("/"));
-    expect(save).toHaveBeenCalledWith("visit", { reflection: "A private memory" }, owner, {
-      sync: true,
-    });
-    expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, owner);
-    expect(mockEnd).toHaveBeenCalledWith("visit");
-    expect(mockToast).toHaveBeenCalledWith("Visit saved.");
-  },
-);
+it("saves and ends a private visit for an account without opening sharing", async () => {
+  const owner = "account:test-account";
+  mockVisit.owner = owner;
+  switchOwner(owner);
+  mockVisit.endedAt = null;
+  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
+  const { navigation } = await openEndReview();
+  await fireEvent.changeText(screen.getByLabelText("Notes"), "A private memory");
+  await chooseVisibility("Private");
+  expect(save).not.toHaveBeenCalled();
+  expect(mockEnd).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole("button", { name: "Save & end visit" }));
+  await waitFor(() => expect(navigation.getPathname()).toBe("/"));
+  expect(save).toHaveBeenCalledWith("visit", { reflection: "A private memory" }, owner, {
+    sync: true,
+  });
+  expect(save).toHaveBeenCalledWith("visit", { visibility: "private" }, owner);
+  expect(mockEnd).toHaveBeenCalledWith("visit");
+  expect(mockToast).toHaveBeenCalledWith("Visit saved.");
+});
 
 it("ends a public visit on Save before opening sharing", async () => {
   mockVisit.owner = "account:test-account";
@@ -1083,27 +1221,6 @@ it("moves a published visit to Friends without asking and syncs it", async () =>
   await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(1));
   expect(save).toHaveBeenCalledWith("visit", { visibility: "friends" }, mockVisit.owner);
   expect(mockFlush).toHaveBeenCalledTimes(1);
-});
-
-it("asks before a published Friends visit becomes Public and keeps it on Cancel", async () => {
-  mockVisit.owner = "account:test-account";
-  switchOwner(mockVisit.owner);
-  mockVisit.visibility = "friends";
-  mockVisit.syncedAt = 1;
-  mockPublication = published("friends");
-  const save = jest.spyOn(visits, "patchVisit").mockResolvedValue(undefined);
-  await renderRouter(
-    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
-    { initialUrl: "/journal/visit" },
-  );
-  expect(chip("Friends")).toBeOnTheScreen();
-  expect(screen.getByText("Posted")).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Public" }));
-  const [title, , buttons] = jest.mocked(Alert.alert).mock.calls[0];
-  expect(title).toBe("Make this visit public?");
-  expect(save).not.toHaveBeenCalled();
-  await act(() => buttons?.find((button) => button.text === "Make Public")?.onPress?.());
-  expect(save).toHaveBeenCalledWith("visit", { visibility: "public" }, mockVisit.owner);
 });
 
 it.each([

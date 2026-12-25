@@ -9,13 +9,7 @@ import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing, Typography } from "@/constants/theme";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import {
-  countryName,
-  formatVisitDate,
-  formatVisitStart,
-  groupHistoryByMonth,
-  placeIdentity,
-} from "@/lib/journal/history";
+import { countryName, formatVisitDate, formatVisitStart, groupHistoryByMonth } from "@/lib/journal/history";
 import { isVisitNew, useSeenVisits } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { useSocialQuery } from "@/lib/social/use-social-query";
@@ -57,7 +51,7 @@ export function VisitRow({
           onPress={() =>
             router.push({
               pathname: "/visit-place",
-              params: { placeKey: placeIdentity(visit).key, name: visit.venueName, venueId: visit.venueId },
+              params: { name: visit.venueName, venueId: visit.venueId },
             })
           }
         />

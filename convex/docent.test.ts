@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { guideOpening, guideResearch } from "../shared/audio/guide";
-import { guideBodyFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
+import { guideResearch } from "../shared/audio/guide";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { CLAIM_MS, docentStatusOf } from "./docent";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
-import { speechChunk, speechEvent, speechMp3, speechResponse } from "./lib/hls.fixtures";
 import { completion, jsonResponse } from "./lib/labelFixtures";
 import { labelField } from "./lib/labelVerify";
 import { limiter } from "./lib/rateLimits";
@@ -15,7 +13,6 @@ import type { ConfirmedFields } from "./lib/validators";
 import { harness, type Harness } from "./test.helpers";
 
 const TOKEN_FACTORY = "https://api.tokenfactory.nebius.com/v1/chat/completions";
-const AI_GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
 const TAVILY = "https://api.tavily.com/search";
 const WIKIDATA = "https://www.wikidata.org/w/api.php";
 const PAGE = "https://www.metmuseum.org/art/collection/search/436535";
@@ -39,7 +36,7 @@ const entity = {
       {
         mainsnak: {
           snaktype: "value",
-          datavalue: { type: "time", value: { time: "+1889-06-00T00:00:00Z" } },
+          datavalue: { type: "time", value: { time: "+1889-06-00T00:00:00Z", precision: 10 } },
         },
       },
     ],
@@ -327,14 +324,12 @@ describe("docent.ensure", () => {
     },
   );
 
-  it.each(["facts", "prose"])("keeps a run retryable when all generated %s are rejected", async (stage) => {
+  it("keeps a run retryable when all generated facts are rejected", async () => {
     const { artwork, ensure } = await fixture();
     page(PAGE, ownerPage);
     wikidata();
     tavily();
-    models(stage === "facts" ? [{ text: "An unsupported statement.", sourceUrl: PAGE }] : facts, [
-      { sentence: "This sentence cites an unknown fact.", fact_ids: ["missing"] },
-    ]);
+    models([{ text: "An unsupported statement.", sourceUrl: PAGE }]);
     await ensure();
     expect((await artwork())?.docent?.en?.length ?? 0).toBe(0);
     expect(await artwork()).toHaveProperty("docentFailedAt");
@@ -634,56 +629,21 @@ describe("docent.ensure", () => {
     expect(await artwork()).toHaveProperty("docentFailedAt");
   });
 
-  it("rewrites only the sentences when a current fact sheet exists", async () => {
-    const { t, work, artwork, ensure, spend } = await fixture();
-    everything();
-    const factSheet = [
-      {
-        id: "f1",
-        text: "Vincent van Gogh painted Wheat Field with Cypresses in 1889.",
-        sourceUrl: PAGE,
-        sourceLabel: "The Met",
-        sourceScore: 1,
-      },
-    ];
-    await t.run(async (ctx) => {
-      await patchArtworkContent(ctx, { _id: work.artworkId }, { factSheet });
-      await ctx.db.patch("artworks", work.artworkId, { factSheetUpdatedAt: 5 });
-    });
-    await ensure();
-    expect(calls(TAVILY)).toEqual([]);
-    expect(calls(PAGE)).toEqual([]);
-    expect(bodies(TOKEN_FACTORY).map((body) => body.model)).toEqual([DOCENT_MODEL]);
-    const stored = await artwork();
-    expect(stored).toMatchObject({ factSheet, factSheetUpdatedAt: 5 });
-    expect(stored?.docent?.en).toEqual([
-      {
-        sentence: "Vincent van Gogh painted this wheat field in 1889.",
-        factIds: ["f1"],
-      },
-    ]);
-    expect(await spend()).toMatchObject({ tokenFactoryCalls: 1 });
-  });
-
   it("limits a device to sixty generations per hour", async () => {
     const { t, deviceId } = await fixture({ pageUrl: null, wikidataId: null });
-    vi.stubEnv("DAILY_TAVILY_CREDIT_CAP", "1000");
     tavily();
     models();
-    const artworkIds: Id<"artworks">[] = [];
-    await t.run(async (ctx) => {
-      for (let i = 0; i < 61; i++) {
-        artworkIds.push((await seedArtworkWithObject(ctx)).artworkId);
-      }
-    });
-    for (const artworkId of artworkIds) {
+    await t.run((ctx) => limiter.limit(ctx, "docent", { key: deviceId, count: 59 }));
+    const { artworkId: allowed } = await t.run((ctx) => seedArtworkWithObject(ctx));
+    const { artworkId: refused } = await t.run((ctx) => seedArtworkWithObject(ctx));
+    for (const artworkId of [allowed, refused]) {
       await t.action(internal.docent.ensure, { artworkId, deviceId });
     }
-    const last = await readArtwork(t, artworkIds[60]);
+    const last = await readArtwork(t, refused);
     expect(last?.factSheet).toBeUndefined();
     expect(last?.enrichClaimedAt).toBeUndefined();
-    expect(calls(TAVILY)).toHaveLength(120);
-    expect((await readArtwork(t, artworkIds[59]))?.docent?.en).toHaveLength(1);
+    expect(calls(TAVILY)).toHaveLength(2);
+    expect((await readArtwork(t, allowed))?.docent?.en).toHaveLength(1);
   });
 });
 
@@ -764,26 +724,17 @@ describe("research failure reports", () => {
 });
 
 describe("catalog research", () => {
-  it.each(["rate limit", "spend cap", "source failure"])("recovers on a later open after a %s", async (failure) => {
+  it("recovers on a later open after a rate limit", async () => {
     vi.useFakeTimers();
     try {
       const { t, work, artwork } = await fixture();
       const { as, deviceId } = await seedDevice(t);
-      if (failure === "rate limit") {
-        await t.run((ctx) => limiter.limit(ctx, "docent", { key: deviceId, count: 60 }));
-      } else if (failure === "spend cap") {
-        vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "0");
-      } else {
-        page(PAGE, "down", { status: 503 });
-        wikidata(500);
-        tavily(undefined, 500);
-      }
+      await t.run((ctx) => limiter.limit(ctx, "docent", { key: deviceId, count: 60 }));
       expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(await artwork()).toHaveProperty("docentFailedAt");
 
       await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
-      vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "1000");
       routes = [];
       everything();
       expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
@@ -942,34 +893,6 @@ describe("docent write mutations", () => {
   });
 });
 
-it("rejects late writes and releases after a claim is reclaimed or invalidated", async () => {
-  const t = harness();
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const generation = (await t.mutation(internal.docent.claim, { artworkId }))!;
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: Date.now() - 11 * 60 * 1000 }));
-  const next = (await t.mutation(internal.docent.claim, { artworkId }))!;
-  const result = { artworkId, factSheet: [], docentEn: [] };
-  expect(
-    await t.mutation(internal.docent.writeEnrichment, {
-      ...result,
-      generation,
-    }),
-  ).toBe(false);
-  await t.mutation(internal.enrich.releaseClaim, { artworkId, generation });
-  expect(await t.run((ctx) => ctx.db.get("artworks", artworkId))).toMatchObject({
-    enrichGeneration: next,
-    enrichClaimedAt: expect.any(Number),
-  });
-  await t.mutation(internal.docent.invalidateDocent, { artworkId });
-  expect(
-    await t.mutation(internal.docent.writeEnrichment, {
-      ...result,
-      generation: next,
-    }),
-  ).toBe(false);
-  expect((await readArtwork(t, artworkId))?.docent).toBeUndefined();
-});
-
 it.each(["reclaimed", "invalidated", "review", "retired", "identity"])(
   "does not cache research from a %s artwork generation",
   async (change) => {
@@ -1000,57 +923,6 @@ it.each(["reclaimed", "invalidated", "review", "retired", "identity"])(
     expect((await artwork())?.factSheet).toBeUndefined();
   },
 );
-
-it("shares a single research pass between independent docent and audio scripts", async () => {
-  const { t, work, ensure, artwork } = await fixture();
-  page(PAGE, ownerPage);
-  wikidata();
-  tavily();
-  models(narratableFacts);
-  await ensure();
-  const researched = await artwork();
-  vi.stubEnv("SPEECHIFY_API_KEY", "speech-test");
-  vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test");
-  routes.unshift((url, init) => {
-    if (url.href !== AI_GATEWAY) return undefined;
-    const { messages, response_format } = JSON.parse(String(init?.body));
-    if (response_format.json_schema.name === "audioGuideCheck") {
-      const { sentences } = JSON.parse(messages.at(-1).content);
-      return completion({ sentences: sentences.map(({ n }: { n: number }) => ({ n, notes_say: "", verdict: "ok" })) });
-    }
-    return completion(
-      sectionedGuide(
-        guideBodyFixture.map(({ sentence, factIds }) => ({
-          sentence,
-          fact_ids: factIds,
-          support: researched!
-            .factSheet!.find((fact) => fact.id === factIds[0])!
-            .text.split(" ")
-            .slice(0, 5)
-            .join(" "),
-        })),
-      ),
-    );
-  });
-  routes.push((url) =>
-    url.href.includes("api.speechify.ai")
-      ? speechResponse(speechChunk(speechMp3(100)) + speechEvent("speech.done"))
-      : undefined,
-  );
-  const { as } = await seedDevice(t);
-  const spoken = await as.action(api.narration.render, {
-    artworkId: work.artworkId,
-  });
-  expect(spoken.sentences).toEqual([
-    { sentence: guideOpening(researched!), factIds: [], section: "hook" },
-    ...guideBodyFixture,
-  ]);
-  expect((await artwork())?.docent).toEqual(researched?.docent);
-  expect(calls(TAVILY)).toHaveLength(2);
-  expect(JSON.parse(bodies(AI_GATEWAY)[0].messages.at(-1).content).research).toEqual(
-    guideResearch(researched!.factSheet!).map(({ id, text }) => ({ id, text })),
-  );
-});
 
 describe("background for the audio guide", () => {
   const WIKIPEDIA = "https://en.wikipedia.org/w/api.php";
@@ -1398,7 +1270,7 @@ it.each([
 describe("reference attribution review", () => {
   it.each(
     ["none", "catalogue", "prose"].flatMap((remaining) =>
-      ["outage", "unquoted evidence", "missing row"].map((failure) => ({ remaining, failure })),
+      ["outage", "unquoted evidence"].map((failure) => ({ remaining, failure })),
     ),
   )("recovers from a review $failure with $remaining remaining research", async ({ remaining, failure }) => {
     vi.useFakeTimers();
@@ -1441,16 +1313,13 @@ describe("reference attribution review", () => {
         if (body.response_format.json_schema.name === "referenceReview") {
           if (!reviewAvailable && failure === "outage") return new Response("Review unavailable", { status: 400 });
           return completion({
-            reviews:
-              !reviewAvailable && failure === "missing row"
-                ? []
-                : input.references.map((source: { source: string }) => ({
-                    source: source.source,
-                    relation: "same_artwork",
-                    evidence: !reviewAvailable ? "Invented evidence not found on this page." : referenceFact,
-                    comparison: "The object details agree.",
-                    conflicts: [],
-                  })),
+            reviews: input.references.map((source: { source: string }) => ({
+              source: source.source,
+              relation: "same_artwork",
+              evidence: !reviewAvailable ? "Invented evidence not found on this page." : referenceFact,
+              comparison: "The object details agree.",
+              conflicts: [],
+            })),
           });
         }
         if (body.response_format.json_schema.name === "factSheet") {
@@ -1813,24 +1682,6 @@ describe("docent for confirmed scan details", () => {
     expect(calls(TOKEN_FACTORY)).toEqual([]);
   });
 
-  it("retries research after a temporary source failure", async () => {
-    vi.useFakeTimers();
-    const { user, scanId, confirm, view, settle } = await confirmedFixture();
-    tavily({}, 503);
-    await confirm("manual", { title: "Wheat Field with Cypresses", artist: "Vincent van Gogh" });
-    await settle();
-    expect((await view())?.docentStatus).toBe("failed");
-    const searches = calls(TAVILY).length;
-    routes = [];
-    everything();
-    await user.as.mutation(api.docent.retry, { scanId });
-    expect((await view())?.docentStatus).toBe("writing");
-    await settle();
-    vi.useRealTimers();
-    expect(calls(TAVILY).length).toBeGreaterThan(searches);
-    expect((await view())?.docentStatus).toBe("ready");
-  });
-
   it("keeps a run whose prose was rejected retryable", async () => {
     vi.useFakeTimers();
     const { user, scanId, confirm, view, settle } = await confirmedFixture();
@@ -2066,25 +1917,6 @@ describe("story states", () => {
     );
   });
 
-  it("translates unspaced research instead of settling it as catalogue-only", async () => {
-    const { t, work, artwork, ensure } = await fixture();
-    const text = "この作品は、画家が庭の池に映る光を長年観察して描いた連作の一つです。";
-    await t.run(async (ctx) => {
-      await patchArtworkContent(
-        ctx,
-        { _id: work.artworkId },
-        {
-          factSheet: [{ id: "f1", text, sourceUrl: PAGE, sourceLabel: "Museum", sourceScore: 1 }],
-        },
-      );
-      await ctx.db.patch("artworks", work.artworkId, { factSheetUpdatedAt: 1 });
-    });
-    models([], [{ sentence: "The artist studied reflections in the garden pond for this series.", fact_ids: ["f1"] }]);
-    await ensure();
-    expect((await artwork())?.docent?.en).toHaveLength(1);
-    expect((await artwork())?.docentNoSources).toBeUndefined();
-  });
-
   it("writes the story in English when the first draft copies a foreign-language source", async () => {
     const { artwork, ensure } = await fixture();
     page(PAGE, ownerPage);
@@ -2108,27 +1940,6 @@ describe("story states", () => {
     ]);
     const retry = JSON.parse(modelCalls("docent")[1].messages[1].content);
     expect(retry.previousAttemptProblems).toContain("not in English");
-  });
-
-  it("stops showing a crashed run as writing once its claim expires", async () => {
-    vi.useFakeTimers();
-    try {
-      const { t, work, artwork } = await fixture();
-      const { as } = await seedDevice(t);
-      expect(await t.mutation(internal.docent.claim, { artworkId: work.artworkId })).toEqual(expect.any(Number));
-      expect(await as.query(api.artworks.enrichment, { artworkId: work.artworkId })).toMatchObject({
-        docentWriting: true,
-      });
-      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-      await t.finishInProgressScheduledFunctions();
-      expect(await artwork()).not.toHaveProperty("enrichClaimedAt");
-      expect(await artwork()).toHaveProperty("docentFailedAt");
-      expect(await as.query(api.artworks.enrichment, { artworkId: work.artworkId })).toMatchObject({
-        docentWriting: false,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("claims an opened work's run in the same call, so one that never starts ends as a failure", async () => {

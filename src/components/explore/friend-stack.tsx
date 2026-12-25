@@ -6,6 +6,9 @@ import { Gallery } from "@/constants/theme";
 import { friendNames } from "@/lib/explore/exhibition-timing";
 import type { ExploreFriend } from "@/lib/explore/types";
 
+/** The line height of the names, which take up to two lines. */
+export const FRIEND_NAMES_LINE = 18;
+
 /** Overlapping avatars (three, or `avatars`) and the friends' names; the enclosing control speaks for it. */
 export function FriendStack({
   friends,
@@ -47,6 +50,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 6 },
   stack: { flexDirection: "row" },
   ring: { borderColor: Gallery.paper },
-  names: { fontSize: 13, lineHeight: 18, color: Gallery.ink, flexShrink: 1 },
+  names: { fontSize: 13, lineHeight: FRIEND_NAMES_LINE, color: Gallery.ink, flexShrink: 1 },
   large: { fontSize: 15, lineHeight: 20 },
 });

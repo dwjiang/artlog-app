@@ -374,6 +374,44 @@ def test_an_addition_answers_to_its_imported_artworks_rights(merged_corpus, delt
     ]
 
 
+@pytest.mark.parametrize(
+    ("survivor_rights", "alias_artwork", "thumbnail"),
+    [
+        ("public_domain", "wikidata:Q7", "https://commons.test/7-small.jpg"),
+        # The alias answers to the imported public-domain artwork, but its survivor is still in copyright.
+        ("in_copyright", "art:1", None),
+    ],
+)
+def test_a_new_survivor_takes_its_alias_thumbnail_only_when_public_domain(
+    delta_package, survivor_rights, alias_artwork, thumbnail
+):
+    work = {"title": "Haystacks", "artist": "Claude Monet"}
+    row = {"ownerKey": "museum:3", "accession": "7", "source": "corpus", "sourceId": "7"}
+    out, _ = delta_package(
+        artworks=[
+            {**work, "key": "aic:7", "rightsStatus": survivor_rights},
+            {**work, "key": alias_artwork, "rightsStatus": "public_domain"},
+        ],
+        objects=[
+            {**row, "key": "aic:7", "artworkKey": "aic:7", "pageUrl": "https://aic.test/7"},
+            {
+                **row,
+                "key": "wikidata:Q7",
+                "artworkKey": alias_artwork,
+                "imageRef": "https://commons.test/7.jpg",
+                "thumbnailUrl": "https://commons.test/7-small.jpg",
+                "pageUrl": "https://wikidata.test/Q7",
+            },
+        ],
+        placements=[],
+        axes={"wikidata:Q7": 3},
+    )
+
+    objects = {row["key"]: row for row in read_jsonl(out / "objects.jsonl")}
+    assert objects["wikidata:Q7"]["mergedIntoKey"] == "aic:7"
+    assert objects["aic:7"].get("thumbnailUrl") == thumbnail
+
+
 def test_feed_rows_cannot_alias_an_object_outside_the_imported_packages(delta_package):
     with pytest.raises(ValueError, match="outside the imported packages"):
         delta_package(

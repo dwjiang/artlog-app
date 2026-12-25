@@ -36,7 +36,14 @@ type EvidenceInput = {
   asOfDate: string;
   museums: {
     id?: string;
-    museum: { museumId: string; name: string; timeZone: string; sourceUrls: string[]; venueNames?: string[] };
+    museum: {
+      museumId: string;
+      name: string;
+      timeZone: string;
+      sourceUrls: string[];
+      venueNames?: string[];
+      country?: string;
+    };
     pages: { url: string; checkedAt: number; text: string; sha256: string }[];
   }[];
 };

@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { reportError } from "@/lib/observability";
 import { withTimeout } from "@/lib/with-timeout";
 
-import { getLookAround, isExpectedLookAroundError } from "../../../modules/look-around/src";
+import { getLookAround, isExpectedLookAroundError, isLookAroundStorageError } from "../../../modules/look-around/src";
 
 // Apple draws its Maps logo at a fixed size, so a larger still shows it smaller once fitted to the same spot. Small
 // spots keep the small still, where a smaller logo would stop being legible.
@@ -42,15 +42,6 @@ function fail(job: Job) {
   for (const onFailure of job.onFailure) onFailure();
 }
 
-function isFullVolumeWrite(cause: unknown): boolean {
-  return (
-    cause instanceof Error
-    && "code" in cause
-    && cause.code === "ERR_UNEXPECTED"
-    && /\b(?:couldn['’]t|could not) be saved because the volume is (?:out of space|full)\b/i.test(cause.message)
-  );
-}
-
 function takeNext() {
   if (Date.now() < storageRetryAt) {
     // Do not cache a temporary storage failure as permanently missing imagery.
@@ -75,7 +66,7 @@ function takeNext() {
           for (const listener of listeners) listener();
         },
         (cause: unknown) => {
-          if (isFullVolumeWrite(cause)) {
+          if (isLookAroundStorageError(cause)) {
             const now = Date.now();
             if (now >= storageRetryAt) {
               storageRetryAt = now + STORAGE_RETRY_MS;

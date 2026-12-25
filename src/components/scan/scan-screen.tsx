@@ -14,7 +14,7 @@ import {
 import { AppState, StyleSheet, View, useWindowDimensions } from "react-native";
 import Animated, { Keyframe, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useOrientation, usePhotoOutput } from "react-native-vision-camera";
+import { useCameraPermission, useOrientation, usePhotoOutput } from "react-native-vision-camera";
 
 import { MINI_PLAYER_HEIGHT } from "@/components/audio/mini-player";
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -64,7 +64,7 @@ export function ScanScreen() {
   const { fontScale } = useWindowDimensions();
   const stackRetryActions = fontScale > 1.4;
   // The camera is the only place the museum sheet opens on its own: once per undecided spot, when the camera comes up.
-  const { status: venueStatus, options: venueOptions, promptChooser } = useVenue();
+  const { status: venueStatus, options: venueOptions, promptChooser, keepLocated } = useVenue();
   const audioInset = listening ? MINI_PLAYER_HEIGHT + 16 : 0;
   const isFocused = useIsFocused();
   const { visitId } = useLocalSearchParams<{ visitId?: string }>();
@@ -170,6 +170,10 @@ export function ScanScreen() {
     const subscription = AppState.addEventListener("change", setAppState);
     return () => subscription.remove();
   }, []);
+  // A chosen visit names the museum, and without a camera nothing can be scanned.
+  const { hasPermission } = useCameraPermission();
+  const usesLocation = active && !visitId && (hasPermission || !!demoVideo);
+  useEffect(() => (usesLocation ? keepLocated() : undefined), [usesLocation, keepLocated]);
   useEffect(() => {
     // Opening a sheet takes focus away and cancels an unfinished capture. The judges' demo leaves the museum to the
     // venue pill, so the viewfinder is ready on arrival.
@@ -192,7 +196,12 @@ export function ScanScreen() {
             <OverlayCaption hint={retryHint}>{message}</OverlayCaption>
           </Animated.View>
         ) : (
-          <CaptureFeedback controller={capture.controller} detecting={detecting} busy={busy} />
+          <CaptureFeedback
+            controller={capture.controller}
+            detecting={detecting}
+            busy={busy}
+            picking={phase === "capturing" && source === "library"}
+          />
         )}
         {failedImport ? (
           <View style={[styles.retryActions, stackRetryActions && styles.stackedRetryActions]}>

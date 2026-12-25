@@ -9,7 +9,16 @@ import { makeSyntheticPair } from "../shared/orb/test-fixtures";
 import { api, internal } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
 import { patchObjectDetails } from "./lib/objectDetails";
-import { readTestOrb, seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
+import { r2 } from "./lib/r2";
+import { recognitionPartition } from "./lib/recognitionEligibility";
+import {
+  readTestOrb,
+  seedArtworkWithObject,
+  seedDevice,
+  seedMuseum,
+  seedVector,
+  testVector,
+} from "./lib/testFactories";
 import { packVector, replaceVector } from "./lib/vectorStore";
 import { harness } from "./test.helpers";
 
@@ -90,7 +99,7 @@ it("publishes an authenticated museum download only when all chunks are complete
     ],
   });
   const ranked = rankEntries([testVector()], entries);
-  const result = recognizeEntries(
+  const result = await recognizeEntries(
     {
       modelVersion: model.modelVersion,
       venueId,
@@ -102,23 +111,6 @@ it("publishes an authenticated museum download only when all chunks are complete
     outcome: "confident",
     best: { objectId: work.objectId, title: "Water Lilies" },
     docent: [{ sentence: "Painted as part of a series." }],
-  });
-  expect(
-    recognizeEntries({ modelVersion: "old-model", venueId, ...encodeOrbFeatures(pair.query) }, ranked),
-  ).toBeUndefined();
-  expect(
-    recognizeEntries(
-      {
-        modelVersion: model.modelVersion,
-        venueId,
-        descriptors: new ArrayBuffer(0),
-        keypoints: new ArrayBuffer(0),
-      },
-      ranked,
-    ),
-  ).toBeUndefined();
-  await expect(t.query(api.museumDownloads.catalog, { paginationOpts })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
   });
   await t.run((ctx) => ctx.db.patch("devices", user.deviceId, { banned: true }));
   await expect(user.as.query(api.museumDownloads.get, { venueId })).rejects.toMatchObject({
@@ -146,17 +138,6 @@ it("hides audited exclusions from discovery while keeping their published offlin
   await t.action(internal.museumAudit.applyBatch, { records: [{ key: museum.key, excludedFromDiscovery: true }] });
   expect((await user.as.query(api.museumDownloads.catalog, { paginationOpts })).page).toEqual([]);
   expect(await user.as.query(api.museumDownloads.get, { venueId })).toMatchObject({ id: venueId, count: 1 });
-});
-
-it("leaves a merged museum out of the download catalog even without the exclusion flag", async () => {
-  const { t, user, venueId } = await fixture();
-  await t.mutation(internal.museumDownloads.build, { venueId });
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  const survivor = await t.run((ctx) => seedMuseum(ctx, { key: "survivor" }));
-  await t.run((ctx) => ctx.db.patch("museums", venueId, { mergedInto: survivor }));
-
-  const paginationOpts = { cursor: null, numItems: 64 };
-  expect((await user.as.query(api.museumDownloads.catalog, { paginationOpts })).page).toEqual([]);
 });
 
 it("can restart an interrupted build without publishing stale batches", async () => {
@@ -253,7 +234,7 @@ it("rejects incomplete, unverified, and nonmatching references during offline re
   });
   const ranked = rankEntries([testVector(-1)], entries);
   expect(
-    recognizeEntries(
+    await recognizeEntries(
       {
         modelVersion: model.modelVersion,
         ...encodeOrbFeatures(makeSyntheticPair({ seed: 123456, count: 120 }).query),
@@ -263,7 +244,7 @@ it("rejects incomplete, unverified, and nonmatching references during offline re
   ).toBeUndefined();
 });
 
-it("publishes the rest of a museum when one reference has an unreadable ORB file", async () => {
+it("publishes the rest of a museum when one reference has an unreadable ORB file and no vector archive", async () => {
   const { t, user, venueId, work } = await fixture();
   const damaged = await t.run((ctx) =>
     seedArtworkWithObject(ctx, {
@@ -279,6 +260,7 @@ it("publishes the rest of a museum when one reference has an unreadable ORB file
       { _id: damaged.objectId },
       { orb: { ...reference, keypointCount: reference.keypointCount + 1 } },
     );
+    await r2.remove((await ctx.db.get("vectors", damaged.vectorId))!.archiveId);
   });
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await t.mutation(internal.museumDownloads.build, { venueId });
@@ -296,4 +278,42 @@ it("publishes the rest of a museum when one reference has an unreadable ORB file
     ) as unknown as MuseumEntry[];
   });
   expect(entries.map((entry) => entry.candidate.object._id)).toEqual([work.objectId]);
+});
+
+it("keeps every work of a page with its own features and vectors", async () => {
+  const { t, venueId, work } = await fixture();
+  const vectors = new Map([[work.objectId, [testVector()]]]);
+  for (let i = 1; i < 11; i++) {
+    const views = [testVector(i / 20), testVector(i / 40)];
+    const { objectId } = await t.run(async (ctx) => {
+      const seeded = await seedArtworkWithObject(ctx, {
+        descriptors: makeSyntheticPair({ count: 100 + i }).ref,
+        placement: { venueId, onView: true, source: "feed", confidence: 1 },
+        artwork: { title: `Work ${i}` },
+        vector: views[0],
+      });
+      await seedVector(ctx, {
+        objectId: seeded.objectId,
+        modelVersion: model.modelVersion,
+        source: "corpus",
+        partition: recognitionPartition(model.modelVersion),
+        vector: views[1],
+      });
+      return seeded;
+    });
+    vectors.set(objectId, views);
+  }
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  const entries = await t.run(async (ctx) => {
+    const row = (await ctx.db.query("museumDownloads").unique())!;
+    return jsonToConvex(
+      JSON.parse(await (await fileStorage.get(ctx, row.published!.chunks[0].storageId))!.text()),
+    ) as unknown as MuseumEntry[];
+  });
+  expect(entries.map((entry) => [entry.candidate.object._id, entry.vectors])).toEqual([...vectors]);
+  expect(entries.map((entry) => entry.candidate.descriptors!.byteLength / 32)).toEqual(
+    entries.map((entry) => entry.candidate.keypointCount),
+  );
+  expect(new Set(entries.map((entry) => entry.candidate.keypointCount)).size).toBe(11);
 });

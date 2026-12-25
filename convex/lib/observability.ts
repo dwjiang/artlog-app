@@ -36,6 +36,7 @@ const expectedCodes = new Set([
   "identity_unresolved",
   "unknown_candidate",
   "unauthenticated",
+  "sign_in_required",
   "device_banned",
   "device_not_registered",
   "device_not_attested",
@@ -58,6 +59,7 @@ const expectedCodes = new Set([
   "invalid_wall",
   "conflict",
   "profile_required",
+  "username_taken",
   "sync_scope_changed",
   "claim_required",
   "invalid_scan",
@@ -134,6 +136,8 @@ const diagnosticCodes = new Set([
   "photo_file_missing",
   "storage_failed",
   "attest_failed",
+  "purge_stalled",
+  "object_revert_stalled",
 ]);
 const errorTypes = new Set([
   "Error",
@@ -272,7 +276,7 @@ export async function reportBackendError(
     const safeCode = code && diagnosticCodes.has(code) ? code : undefined;
     const safeReason =
       reason
-      && /^(http_[45]\d\d|bad_response|bad_json|schema|truncated|timeout|network|fetch_failed|invalid_output|sources_unavailable|no_facts|prose_rejected|catalogue_only|first_segment_timeout|invalid_client|invalid_grant|size|decode|unconfigured)$/.test(
+      && /^(http_[2-5]\d\d|empty_page|redirect_off_host|too_many_redirects|api_error|bad_commons_response|invalid_language|bad_response|bad_json|schema|truncated|timeout|network|fetch_failed|invalid_output|sources_unavailable|no_facts|prose_rejected|catalogue_only|first_segment_timeout|invalid_client|invalid_grant|size|decode|unconfigured)$/.test(
         reason,
       )
         ? reason

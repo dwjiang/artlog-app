@@ -57,6 +57,9 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const [chosenAudience, setAudience] = useState<VisitAudienceFilterValue>("all");
   const [visitCount, setVisitCount] = useState<number>();
   const args = profileId && !session.offline ? { profileId: profileId as Id<"profiles"> } : "skip";
+  // The wall, visits, and In common are read alongside the profile and drawn once it arrives. Reads leave in hook order:
+  // the profile first, so nothing delays the name, and In common before the wall it would push down. Keep them out of
+  // child components, whose effects React runs before this screen's.
   const profile = useSocialQuery(api.profiles.getPublic, args, session.key);
   const own = session.profileId === profileId;
   const relationship = useSocialQuery(
@@ -71,7 +74,12 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
       ? router.push({ pathname: "/people", params: { filter: "friends" } })
       : router.push({ pathname: "/profile-friends", params: { profileId } });
   const blocking = useBlock(session);
-  const wall = useSocialQuery(api.walls.getPublic, profile.data && !blocked ? args : "skip", session.key);
+  const inCommon = useSocialQuery(
+    api.suggestions.inCommonWith,
+    session.status === "ready" && !own && !blocked ? args : "skip",
+    session.key,
+  );
+  const wall = useSocialQuery(api.walls.getPublic, blocked ? "skip" : args, session.key);
   const behindBar = useWallBehindBar();
   const shownWall = tab === "wall" && !blocked && !wall.error && profile.data ? wall.data : undefined;
   const wallpaper = shownWall ?? { color: Gallery.paper };
@@ -98,7 +106,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const audience = audienceGone ? "all" : chosenAudience;
   const visits = useCursorPages(
     api.sharedVisits.listByProfile,
-    canReadVisits ? { profileId: profileId as Id<"profiles">, ...(audience === "all" ? {} : { audience }) } : "skip",
+    args !== "skip" && !blocked ? { ...args, ...(audience === "all" ? {} : { audience }) } : "skip",
     session.key,
     visitPage,
     visitId,
@@ -137,10 +145,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
         {!profileId || profile.data === null ? (
           <SocialState
             action="Back to Home"
-            onAction={() => {
-              router.dismissAll();
-              router.navigate("/");
-            }}
+            onAction={() => router.dismissTo("/")}
             title="Profile unavailable."
             detail="This public profile is no longer available."
           />
@@ -168,7 +173,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   // Unrequested pages don't keep the header loading while pagination is idle.
   const countingVisits = !person || (canReadVisits && audience === "all" && visits.loading && !visits.error);
   return (
-    <GestureHandlerRootView style={socialStyles.root}>
+    // The background belongs on the scroll view: with it on this wrapper, the page can open under the transparent bar.
+    <GestureHandlerRootView style={{ flex: 1 }}>
       {focused && darkWall && behindBar.status && <StatusBar style="light" />}
       {own && (
         <Stack.Toolbar placement="right">
@@ -211,6 +217,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
       )}
       <SafeAreaScrollView
         ref={scrollRef}
+        style={socialStyles.root}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
         bounces={!room.empty || !!pull.refreshControl}
@@ -252,7 +259,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
                 <ProfileActionsSkeleton />
               ))}
           </ProfileHeader>
-          {person && !own && !blocked && <InCommonSection profileId={person.profileId} session={session} />}
+          {person && !own && !blocked && inCommon.data && <InCommonSection data={inCommon.data} />}
         </View>
         {blocked && person && <SocialState title={`You blocked ${person.name}.`} icon="hand.raised" />}
         {/* The scroll view's top edge sits under the transparent bar, so a see-through spacer the bar's height puts the

@@ -41,7 +41,7 @@ async function registerAndAttest(fns: DeviceFunctions, progress: SetupProgress):
   });
   const appAttest = getAppAttest();
   // Every backend this phone signs in to shares the saved key id, so attesting on one can overwrite the id another
-  // already holds. The server attests one key per device, and that key remains on the phone.
+  // already holds. The server attests one key per device; signing replaces it if the phone no longer holds that key.
   if (result.attestedKeyId !== undefined && result.attestedKeyId !== storedKeyId) {
     progress.step = "save_key";
     await installationStorage.setItem(APP_ATTEST_KEY_ID, result.attestedKeyId);

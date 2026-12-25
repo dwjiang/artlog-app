@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { createContext, memo, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 
@@ -8,7 +7,8 @@ import { selectAllArtworkPhotos, selectArtworkEncounters } from "@/db/repos/artw
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { settings as settingsTable } from "@/db/schema";
-import { getLocalOwner, subscribeOwnerChange, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
+import { useLiveQuery } from "@/db/use-live-query";
+import { getLocalOwner, subscribeOwnerSwitch, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
 import { widgetCollection, type PreparedWidgetArtwork, type WidgetArtwork } from "./widget-collection";
@@ -16,10 +16,15 @@ import { createWidgetPublisher } from "./widget-publisher";
 import { readWidgetSettings, widgetSettingsKey, type WidgetSettings } from "./widget-settings";
 import {
   clearWidgetCollection,
-  prepareWidgetArtwork,
   prepareWidgetFont,
-  pruneWidgetImages,
-  writeWidgetManifest,
+  prepareWidgetPhoto,
+  pruneWidgetPhotos,
+  readPublishedWidget,
+  readWidgetEntries,
+  reloadWidget,
+  removeWidgetPhotos,
+  widgetBuild,
+  writePublishedWidget,
 } from "./widget-storage";
 
 function readOwnerWidgetSettings(owner: string): WidgetSettings {
@@ -52,7 +57,8 @@ function useWidgetQueries(owner: string) {
 
 type WidgetData = ReturnType<typeof useWidgetQueries>;
 
-// Drizzle keeps errors and timestamps until remount. Only the reader should restart on sign-in or retry.
+// A mounted reader keeps its rows, timestamp and error until it reads again. Only the reader should restart on sign-in or
+// retry.
 const WidgetDataReader = memo(function WidgetDataReader({
   owner,
   onData,
@@ -88,9 +94,14 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
   const [revision, refresh] = useState(0);
   const [publisher] = useState(() =>
     createWidgetPublisher({
-      prepare: prepareWidgetArtwork,
-      write: writeWidgetManifest,
-      prune: pruneWidgetImages,
+      build: widgetBuild,
+      read: readPublishedWidget,
+      readEntries: readWidgetEntries,
+      prepare: prepareWidgetPhoto,
+      write: writePublishedWidget,
+      reload: reloadWidget,
+      remove: removeWidgetPhotos,
+      prune: pruneWidgetPhotos,
       currentOwner: getLocalOwner,
     }),
   );
@@ -103,8 +114,10 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
   );
   const chosen = useMemo(
     () =>
-      data ? widgetCollection(owner, data.works, data.visits, data.encounters, data.photos, preferences.source) : [],
-    [owner, data, preferences.source],
+      data && preferences.source.kind !== "collection"
+        ? widgetCollection(owner, data.works, data.visits, data.encounters, data.photos, preferences.source)
+        : allArtworks,
+    [owner, data, preferences.source, allArtworks],
   );
   // A chosen visit or artwork that is gone shows the whole collection; the stored choice stays, so a relinked visit
   // comes back.
@@ -122,6 +135,18 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
     });
     return () => subscription.remove();
   }, []);
+  useEffect(
+    () =>
+      subscribeOwnerSwitch(() => {
+        publisher.forget();
+        try {
+          clearWidgetCollection();
+        } catch {
+          /* The next collection refresh retries unavailable native storage. */
+        }
+      }),
+    [publisher],
+  );
   useEffect(() => {
     if (queryError) reportError(queryError, "widget.publish", { level: "warning", data: { stage: "query" } });
   }, [queryError]);
@@ -135,10 +160,11 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
         if (cancelled) return;
         stage = "publish";
         const result = await publisher.publish(owner, artworks, preferences);
-        if (!cancelled && result) {
-          setPrepared(result);
-          setPublishFailed(false);
-        }
+        if (cancelled || !result) return;
+        setPrepared(result.ready);
+        stage = "photos";
+        if (result.failure) throw result.failure;
+        setPublishFailed(false);
       } catch (error) {
         if (cancelled) return;
         reportError(error, "widget.publish", {
@@ -168,15 +194,19 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
         .run();
       setPreferences(next);
       setUnsaved(undefined);
-    } catch {
+    } catch (error) {
+      reportError(error, "settings.widget.save");
       setUnsaved(next);
     }
   };
   const update = (patch: Partial<WidgetSettings>) => save({ ...preferences, ...patch });
-  const ready = prepared.flatMap((artwork) => {
-    const current = artworks.find((row) => row.id === artwork.id);
-    return current ? [{ ...artwork, ...current }] : [];
-  });
+  const ready = useMemo(() => {
+    const artworksById = new Map(artworks.map((artwork) => [artwork.id, artwork]));
+    return prepared.flatMap((artwork) => {
+      const current = artworksById.get(artwork.id);
+      return current ? [{ ...artwork, ...current }] : [];
+    });
+  }, [prepared, artworks]);
   return {
     owner,
     preferences,
@@ -212,17 +242,6 @@ export function WidgetProvider({ children }: { children: ReactNode }) {
     setData(undefined);
     setAttempt((current) => current + 1);
   });
-  useEffect(
-    () =>
-      subscribeOwnerChange(() => {
-        try {
-          clearWidgetCollection();
-        } catch {
-          /* The next collection refresh retries unavailable native storage. */
-        }
-      }),
-    [],
-  );
   return (
     <WidgetContext key={installation} value={value}>
       <WidgetDataReader key={`${owner}:${attempt}`} owner={owner} onData={setData} />

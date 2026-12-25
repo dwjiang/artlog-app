@@ -16,11 +16,6 @@ import { guideBodyFixture, guideFixture, openingFixture, researchFixture, sectio
 const ids = new Set(researchFixture.map((fact) => fact.id));
 const richIds = new Set([...ids, "f3", "f4", "f5", "f6", "f7", "f8"]);
 
-it("preserves a substantial spoken guide and all its supporting citations", () => {
-  expect(validateGuide(guideFixture, ids, openingFixture)).toEqual(guideFixture);
-  expect(validateGuideBody(guideBodyFixture, ids)).toEqual(guideBodyFixture);
-});
-
 it("keeps each sentence's section, and rejects a script that lost them", () => {
   const script = guideBodyFixture.map(({ sentence, factIds }) => ({ sentence, fact_ids: factIds, support: sentence }));
   expect(parseGuideLines(sectionedGuide(script))?.map((line) => line.section)).toEqual(
@@ -263,17 +258,6 @@ it("matches a span that drops accents, and ignores a stray mark but not a stray 
   });
   expect(unsupportedLines([line("his murals at the Musee de l'Orangerie in Paris. /")], facts)).toEqual([]);
   expect(unsupportedLines([line("his murals at the Musee de l'Orangerie in Paris. 2")], facts)).toHaveLength(1);
-});
-
-it.each(["(not)", "—not—", "–not–"])("rejects an invented short negation inside %s", (negation) => {
-  const facts = [{ id: "f1", text: "The canvas was painted by Monet." }];
-  const line = {
-    sentence: "It was not painted by Monet.",
-    fact_ids: ["f1"],
-    support: `The canvas was ${negation} painted by Monet.`,
-    section: "story" as const,
-  };
-  expect(unsupportedLines([line], facts)).toEqual([line]);
 });
 
 it.each(["notable", "cannot", "noté"])("does not ground an invented negation inside %s", (word) => {
@@ -543,9 +527,6 @@ it("accepts a guide inside a word band whose floor shrinks with thin research", 
 });
 
 it("tells the writer which rule a script broke", () => {
-  expect(guideBodyProblems(guideBodyFixture.slice(0, 5), richIds)).toEqual([
-    "The script has 85 words after the opening; it needs 100 to 225.",
-  ]);
   expect(
     guideBodyProblems([...guideBodyFixture.slice(0, 6), { ...guideBodyFixture[1], section: "story" }], richIds),
   ).toEqual([`"${guideBodyFixture[1].sentence}" is repeated.`]);

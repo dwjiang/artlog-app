@@ -1,5 +1,5 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from "expo-router";
+import { StackActions, type ParamListBase } from "expo-router/react-navigation";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 
@@ -12,10 +12,13 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { editSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
+import { matchesSearch } from "@/lib/journal/query";
 import { reportError } from "@/lib/observability";
+import { normalizeSearch } from "@/shared/journal/limits";
 
 import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
@@ -66,6 +69,7 @@ function Editor({ work }: { work: SavedWork }) {
   const leave = useDiscardEditsGuard({
     edited: touched ? () => hasChanges(readDraft()) : hasChanges(draft),
   });
+  const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const [search, setSearch] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [mergingInto, setMergingInto] = useState<string>();
@@ -79,12 +83,13 @@ function Editor({ work }: { work: SavedWork }) {
       reportError(works.error, "collection.merge-destinations.load");
     }
   }, [works.error]);
+  const query = normalizeSearch(search);
   const matches = works.data.filter(
     (target) =>
       target.owner === work.owner
       && target.localId !== work.localId
       && target.deletedAt === null
-      && `${target.title} ${target.artist}`.toLowerCase().includes(search.toLowerCase()),
+      && matchesSearch([target.title, target.artist], query),
   );
   const merge = async (target: SavedWork) => {
     setMergingInto(target.localId);
@@ -96,12 +101,25 @@ function Editor({ work }: { work: SavedWork }) {
     if (outcome.kind === "offline") {
       setError("Connect to the internet to merge artworks.");
     } else if (merged) {
-      leave(() =>
-        router.replace({
-          pathname: "/saved/[savedId]",
-          params: { savedId: target.localId },
-        }),
-      );
+      // The person may have moved on or covered this page meanwhile. Swap the duplicate's topmost page by its key,
+      // because `router.replace` would swap whatever screen is in front.
+      const { key, index, routes } = navigation.getState();
+      const page = routes
+        .slice(0, index + 1)
+        .findLast(
+          ({ name, params }) =>
+            (name === "identify-artwork" || name === "saved/[savedId]")
+            && (params as { savedId?: string } | undefined)?.savedId === work.localId,
+        );
+      if (page) {
+        leave(() =>
+          navigation.dispatch({
+            ...StackActions.replace("saved/[savedId]", { savedId: target.localId }),
+            source: page.key,
+            target: key,
+          }),
+        );
+      }
     } else if (outcome.kind === "failed") {
       setError("Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.");
     }
@@ -132,11 +150,12 @@ function Editor({ work }: { work: SavedWork }) {
         style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five }}
       >
         <SavedWorkImage path={work.cropPath} title={work.title} contain style={{ width: "100%", height: 185 }} />
         <SavedRecognition work={work} disabled={merging} onBusyChange={setRecognizing} onAccepted={() => leave()} />
-        <FieldsForm {...formProps} editable={!busy} maxLength={500} onFocus={() => setTouched(true)} />
+        <FieldsForm {...formProps} editable={!busy} onFocus={() => setTouched(true)} />
         <View style={{ ...GroupedPanel, paddingVertical: Spacing.two, gap: Spacing.two }}>
           <GalleryButton
             label="This is an artwork I already saved"
@@ -165,9 +184,7 @@ function Editor({ work }: { work: SavedWork }) {
                 <ListSkeleton label="Loading artworks…" rows={3} />
               ) : matches.length === 0 ? (
                 <Text style={{ color: Gallery.muted }}>
-                  {search
-                    ? "No matching artworks. Try another title or artist."
-                    : "No other saved artworks to combine."}
+                  {query ? "No matching artworks. Try another title or artist." : "No other saved artworks to combine."}
                 </Text>
               ) : null}
               {matches.map((target) => (

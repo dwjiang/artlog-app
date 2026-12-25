@@ -1,12 +1,12 @@
-import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
-import { listSavedWorks } from "@/db/repos/saved-works";
+import { selectPhotoLinks } from "@/db/repos/artwork-album";
+import { selectSavedWorkIds } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner, subscribeOwnerChange } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
 import { randomWallStyle } from "@/shared/wall/defaults";
 
 import type { WallDraft } from "./wall-layout";
-import type { WallState } from "./wall-repository";
+import { sameWall, type WallState } from "./wall-repository";
 
 export const privateWallKey = (owner: string) => `wall:${owner}`;
 
@@ -15,13 +15,15 @@ export async function readPrivateWall(owner: string): Promise<WallDraft | undefi
   const stored = await getSetting(privateWallKey(owner));
   if (!stored) return;
   const wall = JSON.parse(stored) as WallDraft;
+  const saveIds = wall.items.map((item) => item.saveLocalId);
+  const photoIds = wall.items.flatMap((item) => item.photoLocalId ?? []);
   const saved = new Set(
-    listSavedWorks(owner)
+    selectSavedWorkIds(saveIds, owner)
       .all()
       .map((work) => work.localId),
   );
   const photos = new Set(
-    selectAllArtworkPhotos(owner)
+    selectPhotoLinks(photoIds, owner)
       .all()
       .map((photo) => `${photo.savedLocalId}:${photo.localId}`),
   );
@@ -78,7 +80,7 @@ export function createLocalWallRepository() {
       await setSetting(privateWallKey(current.owner), JSON.stringify(wall));
       current.check();
     }
-    update({ acknowledged: wall });
+    if (!sameWall(wall, state.acknowledged)) update({ acknowledged: wall });
   }
   async function publishLayout() {
     if (state.pending) throw new Error("A wall update is in progress");

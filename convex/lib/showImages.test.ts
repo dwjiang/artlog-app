@@ -68,15 +68,6 @@ describe("show pictures", () => {
     expect(requests).not.toContain("https://tickets.example/tides");
   });
 
-  it("reads a show's own page directly when only that show cites it", async () => {
-    const { images } = lookUp(
-      { [TIDES_PAGE]: { body: page("/media/tides.png") }, [`${HOME}/media/tides.png`]: PICTURE },
-      { due: [{ title: "Tides of Light", sourceUrl: TIDES_PAGE }] },
-    );
-
-    expect(await images).toEqual([{ imageUrl: `${HOME}/media/tides.png` }]);
-  });
-
   it.each([`${LISTING}/`, `${HOME}/whats-on`])(
     "follows a single show's detail link when extraction cites the redirected listing %s",
     async (sourceUrl) => {
@@ -176,12 +167,86 @@ describe("show pictures", () => {
     }
   });
 
+  it("compares with the www home page, whatever the shows' order, when the recorded address does not load", async () => {
+    const paper = { ...PAPER, sourceUrl: "https://learn.museum.example/paper" };
+    const site: Record<string, Reply> = {
+      ...ownPages,
+      "https://museum.example/robots.txt": "network error",
+      [`${HOME}/`]: { body: page(TIDES_IMAGE) },
+      "https://learn.museum.example/": { body: page("https://cdn.museum.example/learn.jpg") },
+      [paper.sourceUrl]: { body: page(PAPER_IMAGE) },
+    };
+
+    const mainFirst = lookUp(site, { website: "http://museum.example", due: [TIDES, paper] });
+    expect(await mainFirst.images).toEqual(["none", { imageUrl: PAPER_IMAGE }]);
+    const subdomainFirst = lookUp(site, { website: "http://museum.example", due: [paper, TIDES] });
+    expect(await subdomainFirst.images).toEqual([{ imageUrl: PAPER_IMAGE }, "none"]);
+  });
+
+  it("recognizes a relative site picture when the other www or bare address stands in for the home page", async () => {
+    const { images } = lookUp(
+      {
+        [`${HOME}/`]: { status: 503 },
+        "https://museum.example/": { body: page("/share.jpg") },
+        [TIDES_PAGE]: { body: page("/share.jpg") },
+        [`${HOME}/share.jpg`]: PICTURE,
+      },
+      { due: [{ ...TIDES, sourceUrl: TIDES_PAGE }] },
+    );
+
+    expect(await images).toEqual(["none"]);
+  });
+
+  it("leaves out a relative picture that shows on the www and bare addresses share", async () => {
+    const tides = { ...TIDES, sourceUrl: "https://museum.example/exhibitions/tides" };
+    const paper = { ...PAPER, sourceUrl: PAPER_PAGE };
+    const share = { www: `${HOME}/share.jpg`, bare: "https://museum.example/share.jpg" };
+    const site: Record<string, Reply> = {
+      [`${HOME}/`]: { body: page() },
+      [tides.sourceUrl]: { body: page("/share.jpg") },
+      [paper.sourceUrl]: { body: page("/share.jpg") },
+      [share.www]: PICTURE,
+      [share.bare]: PICTURE,
+    };
+
+    expect(await lookUp(site, { due: [tides, paper] }).images).toEqual(["none", "none"]);
+    const checked = [{ sourceUrl: paper.sourceUrl, imageUrl: share.www }];
+    expect(await lookUp(site, { due: [tides], checked }).images).toEqual(["none"]);
+    expect(await lookUp(site, { due: [tides] }).images).toEqual([{ imageUrl: share.bare }]);
+  });
+
+  it.each<[string, Reply]>([
+    ["is missing", { status: 404 }],
+    ["redirects to the museum's", { status: 301, location: `${HOME}/` }],
+    ["has another picture", { body: page("https://cdn.museum.example/learn.jpg") }],
+  ])("waits for the museum's home page when the one on a show's subdomain %s", async (_case, reply) => {
+    const subdomain = "https://learn.museum.example";
+    const share = "https://cdn.museum.example/share.jpg";
+    const due = [
+      { ...TIDES, sourceUrl: TIDES_PAGE },
+      { ...PAPER, sourceUrl: `${subdomain}/paper` },
+    ];
+    const site: Record<string, Reply> = {
+      [`${subdomain}/`]: reply,
+      [TIDES_PAGE]: { body: page(share) },
+      [`${subdomain}/paper`]: { body: page(PAPER_IMAGE) },
+      [share]: PICTURE,
+      [PAPER_IMAGE]: PICTURE,
+    };
+
+    const down = lookUp({ ...site, [`${HOME}/`]: { status: 503 } }, { due });
+    expect(await down.images).toEqual(["unavailable", "unavailable"]);
+    const up = lookUp({ ...site, [`${HOME}/`]: { body: page(share) } }, { due });
+    expect(await up.images).toEqual(["none", { imageUrl: PAPER_IMAGE }]);
+  });
+
   it("finds no picture for a show without a page or preview of its own we may read", async () => {
     const cases: Record<string, Reply>[] = [
       { [LISTING]: { body: page(undefined, "<h2>Tides of Light</h2>") } },
       { [TIDES_PAGE]: { status: 403 } },
       { [TIDES_PAGE]: { status: 404 } },
       { [TIDES_PAGE]: { body: page() } },
+      { [TIDES_PAGE]: { body: page(TIDES_IMAGE, "x".repeat(3 * 1024 * 1024)) } },
       { [TIDES_PAGE]: { status: 301, location: "https://tickets.example/tides" } },
       { [`${HOME}/robots.txt`]: { type: "text/plain", body: "User-agent: artlog-bot\nDisallow: /exhibitions/" } },
     ];
@@ -191,9 +256,12 @@ describe("show pictures", () => {
     }
   });
 
-  it("rejects pictures that are small, vector, missing or not images", async () => {
+  it("rejects pictures that are small, oversized, vector, missing or not images", async () => {
+    const oversized = new Uint8Array(5 * 1024 * 1024 + 1);
+    oversized.set(png(1200, 630));
     const cases: Reply[] = [
       { type: "image/png", body: png(120, 120) },
+      { type: "image/png", body: oversized },
       { type: "image/svg+xml", body: "<svg/>" },
       { status: 404 },
       { type: "text/html", body: "<html>Not found</html>" },
@@ -216,8 +284,10 @@ describe("show pictures", () => {
       const { images } = lookUp({ ...ownPages, ...site }, { due: [TIDES, PAPER] });
       expect(await images).toEqual(["unavailable", { imageUrl: PAPER_IMAGE }]);
     }
-    const { images } = lookUp({ ...ownPages, [LISTING]: { status: 503 } }, { due: [TIDES, PAPER] });
-    expect(await images).toEqual(["unavailable", "unavailable"]);
+    for (const url of [LISTING, `${HOME}/`]) {
+      const { images } = lookUp({ ...ownPages, [url]: { status: 503 } }, { due: [TIDES, PAPER] });
+      expect(await images).toEqual(["unavailable", "unavailable"]);
+    }
   });
 
   it.each([HOME, "https://cdn.museum.example"])("retries temporary robots.txt failures at %s", async (origin) => {

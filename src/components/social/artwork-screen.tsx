@@ -58,10 +58,7 @@ export function ArtworkScreen({ kind, itemId, postId }: { kind: string; itemId: 
         ) : unavailable ? (
           <SocialState
             action="Back to Home"
-            onAction={() => {
-              router.dismissAll();
-              router.navigate("/");
-            }}
+            onAction={() => router.dismissTo("/")}
             title="Artwork unavailable."
             detail="This artwork is no longer shared."
           />

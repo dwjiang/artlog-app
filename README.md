@@ -3,7 +3,7 @@
 **Point your iPhone at a painting. Artlog tells you what it is and the story behind it, then
 remembers your visit.**
 
-![Artlog identifies Van Gogh’s Wheat Field with Cypresses and highlights the audio guide transcript as it plays. Other screens show nearby exhibitions, a show at SFMOMA, a gallery wall, visit notes and friends’ artwork photos.](docs/screenshots/app-screenshots.jpg)
+![Artlog screenshots on pastel backgrounds, opening with a wall of famous paintings. The app scans and identifies Van Gogh’s Wheat Field with Cypresses, then highlights the audio guide transcript as it plays. Other screens show nearby museums, a show at SFMOMA, a gallery wall, visit notes and a shared visit.](docs/screenshots/app-screenshots.jpg)
 
 Artlog is an iPhone app for museum visitors, built for the Nebius x NVIDIA Global AI Hackathon
 (Best Apps and Agents track). It is open source under the [AGPL-3.0](LICENSE).
@@ -190,8 +190,10 @@ or rebuild the catalog, see the [technical overview](docs/technical-overview.md)
 - **Wall-label photos stay on your phone.** Only the text is sent.
 - **Location stays on your phone.** Artlog uses it to find the museum you're in and sends only
   the museum you pick. If no nearby museum is in its list, Apple's map search gets the area.
-- **Sharing is small and reversible.** When you save a confirmed work, a crop of at most 256 px
-  is shared so other visitors see a thumbnail. You can withdraw it in Settings.
+- **Sharing is small.** When you save a confirmed work, a crop of at most 256 px is shared so other
+  visitors see a thumbnail, without your name. You can't withdraw a single crop. Deleting your data
+  or account in Settings deletes the crops you shared, along with your collection. The label details
+  and fingerprint can stay in the shared index, no longer linked to you.
 - **Saved photos are backed up privately.** When you save a work, a smaller copy goes to Artlog's
   cloud so you can restore it. Camera and location data are removed first.
 - **Crash reports leave out your content.** Reports from the released app go to Sentry with no

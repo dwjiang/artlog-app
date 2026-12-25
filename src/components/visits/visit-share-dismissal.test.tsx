@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { Alert, Text, View, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, Text, View, type AlertButton } from "react-native";
 
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import type { useVisitSharing } from "@/lib/visits/use-visit-sharing";
@@ -44,8 +44,7 @@ jest.mock("@/lib/visits/use-visit-sharing", () => ({
     }) as unknown as ReturnType<typeof useVisitSharing>,
 }));
 jest.mock("react-native-sortables", () => ({ __esModule: true, default: { Grid: () => null } }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({
-  ...jest.requireActual("drizzle-orm/expo-sqlite"),
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: [] }),
 }));
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => jest.fn() }));
@@ -69,7 +68,7 @@ const open = async () => {
       index: () => <Text>Home</Text>,
       "visit-share/[visitId]/_layout": VisitShareLayout,
       "visit-share/[visitId]/index": VisitShareScreen,
-      "visit-share/[visitId]/photos": () => <View />,
+      "visit-share/[visitId]/photos": () => <Text>Photos</Text>,
       "visit-share/[visitId]/companions": () => <View />,
     },
     { initialUrl: "/" },
@@ -79,14 +78,17 @@ const open = async () => {
   return view;
 };
 
-// The native header's Cancel isn't rendered under Jest; it calls `router.dismiss()`.
-it("dismisses the whole flow from Cancel while the draft is as it opened", async () => {
-  const view = await open();
-  await act(() => router.dismiss());
-  expect(view.getPathname()).toBe("/");
-  expect(alert).not.toHaveBeenCalled();
+it("runs the Reduce Motion fade under the finger when swiping back to Share Visit", async () => {
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+  await open();
+  await act(() => router.push("/visit-share/visit/photos"));
+  let page = screen.getByText("Photos");
+  while (page.parent && page.props.stackAnimation === undefined) page = page.parent;
+  expect(page).toHaveProp("stackAnimation", "fade");
+  expect(page).toHaveProp("customAnimationOnSwipe", true);
 });
 
+// The native header's Cancel isn't rendered under Jest; it calls `router.dismiss()`.
 it("asks before Cancel dismisses the whole flow with a changed draft, and dismisses it on Discard", async () => {
   const view = await open();
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));

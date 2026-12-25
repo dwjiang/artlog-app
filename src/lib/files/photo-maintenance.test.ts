@@ -4,7 +4,6 @@ const mockSettings = new Map<string, string>();
 const mockFiles = new Map<string, string[]>();
 const mockSaved = jest.fn();
 const mockKeep = jest.fn();
-const mockForget = jest.fn();
 const mockCleanup = jest.fn();
 const mockReportError = jest.fn();
 jest.mock("@/db/repos/settings", () => ({
@@ -15,8 +14,7 @@ jest.mock("@/db/repos/settings", () => ({
 }));
 jest.mock("@/db/repos/kept-photos", () => ({ listKeptPhotos: () => mockSaved() }));
 jest.mock("./kept-photos", () => ({
-  keepPhotos: (...args: unknown[]) => mockKeep(...args),
-  forgetRemovedPhotos: () => mockForget(),
+  keepStoredPhotos: (...args: unknown[]) => mockKeep(...args),
 }));
 jest.mock("./camera-temp", () => ({ cleanupCameraTempFiles: () => mockCleanup() }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
@@ -51,13 +49,16 @@ beforeEach(() => {
   mockSettings.clear();
   mockSaved.mockReturnValue([]);
   mockKeep.mockResolvedValue(new Set());
-  mockForget.mockResolvedValue(undefined);
 });
 
-it("processes all 113 existing originals once per pass, deduplicating saved references and preserving label kinds", async () => {
-  const originals = Array.from({ length: 113 }, (_, index) => `${index}.jpeg`);
-  mockFiles.set("photos", [...originals, "unrelated.txt"]);
-  mockFiles.set("labels", ["private-label.jpg"]);
+/** The originals an earlier version listed on this iPhone and has not kept yet. */
+function listOriginals(names: string[]) {
+  const originals = names.map((name) => ({ path: `photos/${name}`, kind: "full" }));
+  mockSettings.set("existing-photo-originals", JSON.stringify(originals));
+}
+
+it("processes all 113 listed originals once per pass, deduplicating saved references and preserving label kinds", async () => {
+  listOriginals(Array.from({ length: 113 }, (_, index) => `${index}.jpeg`));
   mockSaved.mockReturnValue([
     { path: "photos/0.jpeg", kind: "full" },
     { path: "photos/1.jpeg", kind: "label" },
@@ -68,11 +69,18 @@ it("processes all 113 existing originals once per pass, deduplicating saved refe
   const photos = mockKeep.mock.calls[0][0];
   expect(photos).toHaveLength(114);
   expect(photos).toContainEqual({ path: "photos/1.jpeg", kind: "label" });
-  expect(photos).not.toContainEqual(expect.objectContaining({ path: "labels/private-label.jpg" }));
 });
 
-it("resumes the original snapshot on later launches but only adds new photos once saved", async () => {
-  mockFiles.set("photos", ["old.jpg"]);
+it("leaves an unsaved scan alone, even right after erasing the app's data", async () => {
+  await maintainStoredPhotos();
+  mockSettings.clear();
+  mockFiles.set("photos", ["unsaved.jpg"]);
+  await maintainStoredPhotos();
+  expect(mockKeep.mock.calls).toEqual([[[]], [[]]]);
+});
+
+it("resumes the listed originals on later launches but only adds new photos once saved", async () => {
+  listOriginals(["old.jpg"]);
   mockKeep.mockResolvedValueOnce(new Set(["photos/old.jpg"]));
   await maintainStoredPhotos();
   mockFiles.set("photos", ["old.jpg", "unsaved.jpg", "kept.jpg"]);
@@ -84,14 +92,13 @@ it("resumes the original snapshot on later launches but only adds new photos onc
   ]);
 });
 
-it("drops originals from the snapshot once kept or gone, then forgets receipts for removed photos", async () => {
-  mockFiles.set("photos", ["kept.jpg", "held.jpg", "gone.jpg"]);
+it("drops listed originals once kept or gone", async () => {
+  listOriginals(["kept.jpg", "held.jpg", "gone.jpg"]);
   mockKeep.mockResolvedValueOnce(new Set(["photos/held.jpg"]));
   await maintainStoredPhotos();
   expect(JSON.parse(mockSettings.get("existing-photo-originals")!)).toEqual([
     { path: "photos/held.jpg", kind: "full" },
   ]);
-  expect(mockForget).toHaveBeenCalledTimes(1);
   await maintainStoredPhotos();
   expect(mockKeep.mock.calls[1][0]).toEqual([{ path: "photos/held.jpg", kind: "full" }]);
 });

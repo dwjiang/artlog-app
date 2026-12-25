@@ -215,8 +215,7 @@ export function LeaderboardScreen() {
                     } else if (metric === "visits") {
                       router.push("/visit-add");
                     } else {
-                      router.dismissAll();
-                      router.navigate("/scan");
+                      router.dismissTo("/scan");
                     }
                   }}
                 />

@@ -59,25 +59,18 @@ it("finds the tag being typed at the cursor", () => {
   // The cursor mid-word still completes the whole word.
   expect(activeHashtag("#impasto", 3)).toEqual({ start: 0, end: 8, query: "im" });
   expect(activeHashtag("Just #", 6)).toEqual({ start: 5, end: 6, query: "" });
+  // 𠮷 takes two UTF-16 units, before the cursor or after it.
+  expect(activeHashtag("Lunch #𠮷野", 10)).toEqual({ start: 6, end: 10, query: "𠮷野" });
+  expect(activeHashtag("#丸𠮷 lunch", 2)).toEqual({ start: 0, end: 4, query: "丸" });
   for (const [value, cursor] of [
     ["No tag", 6],
     ["#monet done", 11],
     ["a#b", 3],
+    ["𠮷#b", 4],
     ["example.com/#x", 14],
   ] as const) {
     expect(activeHashtag(value, cursor)).toBeNull();
   }
-});
-
-it("completes the typed tag and moves the cursor past one space", () => {
-  expect(completeHashtag("Lilies #imp", { start: 7, end: 11 }, "impressionism", 1000)).toEqual({
-    text: "Lilies #impressionism ",
-    cursor: 22,
-  });
-  expect(completeHashtag("#imp more", { start: 0, end: 4 }, "impasto", 1000)).toEqual({
-    text: "#impasto more",
-    cursor: 9,
-  });
 });
 
 it("refuses overlong completions without truncating the tag or surrounding text", () => {

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
+from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_FIELDS, ORB_MAX_KEYPOINTS
 from .orb import DESCRIPTOR_BYTES, KEYPOINT_BYTES
 
 
@@ -34,12 +34,7 @@ class Features:
     def __init__(self, directory: Path):
         self.directory = directory
         self.manifest = json.loads((directory / "manifest.json").read_text())
-        for field, expected in (
-            ("modelVersion", MODEL_VERSION),
-            ("inputSize", INPUT_SIZE),
-            ("embeddingDim", EMBEDDING_DIM),
-            ("orbMaxKeypoints", ORB_MAX_KEYPOINTS),
-        ):
+        for field, expected in MODEL_FIELDS.items():
             if self.manifest.get(field) != expected:
                 raise ValueError(f"Feature manifest {field} must equal {expected}")
         drift = self.manifest.get("driftCheck", {})

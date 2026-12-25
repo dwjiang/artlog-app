@@ -25,19 +25,19 @@ function GuestAvatar() {
 }
 
 export function SettingsScreen() {
-  const { account } = useAccount();
+  const { account, signedIn } = useAccount();
   const session = useSocialSession();
   const { data: profile } = useSocialQuery(
     api.profiles.mine,
-    account?.linked && session.status === "ready" ? {} : "skip",
+    signedIn && session.status === "ready" ? {} : "skip",
     session.key,
   );
   const detail = (section: string) => () => router.push({ pathname: "/settings-detail", params: { section } });
-  const accountName = account?.linked ? (profile?.name ?? "Your Artlog account") : "Your Collection";
-  const accountDetail = account?.linked
+  const accountName = signedIn ? (profile?.name ?? "Your Artlog account") : "Your Collection";
+  const accountDetail = signedIn
     ? profile
       ? `@${profile.username}`
-      : account.email
+      : (account?.email ?? (session.offline ? "Offline" : undefined))
     : "Automatic backup for this iPhone";
   return (
     <SafeAreaScrollView
@@ -49,11 +49,11 @@ export function SettingsScreen() {
         <MotionPressable
           accessibilityRole="button"
           accessibilityLabel={accountName}
-          accessibilityHint={account?.linked ? "Manage your Artlog account" : "Manage your data"}
+          accessibilityHint={signedIn ? "Manage your Artlog account" : "Manage your data"}
           onPress={detail("account")}
           style={{ flexDirection: "row", alignItems: "center", gap: 13 }}
         >
-          {account?.linked || account === undefined ? (
+          {signedIn ? (
             <ProfileAvatar name={profile?.name} photoUrl={profile?.photoUrl} avatar={profile?.avatar} size={52} />
           ) : (
             <GuestAvatar />
@@ -75,7 +75,7 @@ export function SettingsScreen() {
             accessible={false}
           />
         </MotionPressable>
-        {!account?.linked && (
+        {!signedIn && (
           <>
             <ThemedText style={{ fontSize: 15, lineHeight: 22 }} themeColor="textSecondary">
               Sign in to share your wall and connect with friends.
@@ -93,9 +93,7 @@ export function SettingsScreen() {
         <SettingsRow label="General" icon="gearshape" onPress={detail("general")} />
         <SettingsRow label="Notifications" icon="bell" tone="peach" onPress={detail("notifications")} />
         <SettingsRow label="Widgets" icon="square.grid.2x2" tone="mint" onPress={() => router.push("/widgets")} />
-        {account?.linked && (
-          <SettingsRow label="Leaderboards" icon="trophy" tone="butter" onPress={detail("leaderboards")} />
-        )}
+        {signedIn && <SettingsRow label="Leaderboards" icon="trophy" tone="butter" onPress={detail("leaderboards")} />}
       </SettingsGroup>
       <SettingsGroup title="Legal">
         <SettingsRow label="About" icon="info.circle" tone="lilac" onPress={detail("about")} />
@@ -118,7 +116,7 @@ export function SettingsScreen() {
         <SettingsRow label="Send Feedback" icon="envelope" onPress={() => router.push("/send-feedback")} />
       </SettingsGroup>
       <ThemedText variant="metadata" themeColor="textSecondary" style={{ textAlign: "center" }}>
-        Artlog · Version {Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? "Unknown"}
+        Artlog · Version {Constants.expoConfig?.version ?? "Unknown"}
       </ThemedText>
       {__DEV__ && (
         <SettingsGroup title="Developer">

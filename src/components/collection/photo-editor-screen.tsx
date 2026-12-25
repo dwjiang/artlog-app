@@ -1,5 +1,4 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, Keyboard, View } from "react-native";
 
@@ -14,6 +13,7 @@ import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { editArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { ArtworkPhoto } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
 import { useLocalOwner } from "@/lib/account/owner-store";
@@ -88,6 +88,7 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
   const destinations = works.data.filter(
     (work) => work.owner === photo.owner && work.localId !== photo.savedLocalId && work.deletedAt === null,
   );
+  const navigation = useNavigation();
   const execute = (
     action: "save" | "move" | "delete",
     patch: Parameters<typeof editArtworkPhoto>[1],
@@ -95,7 +96,8 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
   ) => {
     try {
       editArtworkPhoto(photo.localId, patch, photo.owner);
-      leave();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused()) leave();
     } catch (cause) {
       reportError(cause, "collection.photo.update", { data: { action, retry } });
       showErrorToast("Couldn’t update this photo.", () => execute(action, patch, true));

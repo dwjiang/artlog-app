@@ -43,13 +43,6 @@ describe("exhibition status", () => {
     });
   });
 
-  it("gives the closing date of a show that is on view for a while", () => {
-    expect(exhibitionStatus(show("a", "2026-08-20", "2027-01-18"), TODAY)).toEqual({
-      tone: "muted",
-      label: "Until Jan 18",
-    });
-  });
-
   it("prefers the countdown for a short show that opened recently", () => {
     expect(exhibitionStatus(show("a", "2026-10-01", "2026-10-10"), TODAY).label).toBe("Ends in 6 days");
   });
@@ -68,12 +61,28 @@ describe("exhibition status", () => {
       label: "Closed Oct 3",
     });
   });
+
+  it.each([
+    ["2026-04-17", "2027-10-03", "Until Oct 3"],
+    ["2026-04-17", "2027-10-04", "Until Oct 4, 2027"],
+    ["2026-04-17", "2028-01-02", "Until Jan 2, 2028"],
+    ["2028-01-05", "2028-04-02", "Opens Jan 5, 2028"],
+    ["2025-06-01", "2025-10-05", "Closed Oct 5"],
+    ["2025-06-01", "2025-10-04", "Closed Oct 4, 2025"],
+  ])("gives the year only for a date a year or more away, for a run from %s to %s", (startsOn, endsOn, label) => {
+    expect(exhibitionStatus(show("a", startsOn, endsOn), TODAY).label).toBe(label);
+  });
 });
 
 describe("exhibition dates", () => {
   it("spans the viewing period, or gives only the closing date the museum lists", () => {
     expect(exhibitionDates(show("a", "2026-09-22", "2026-11-20"))).toBe("Sep 22 – Nov 20, 2026");
     expect(exhibitionDates(show("a", undefined, "2027-01-18"))).toBe("Through Jan 18, 2027");
+  });
+
+  it("gives the opening year of a run of a year or more", () => {
+    expect(exhibitionDates(show("a", "2026-10-17", "2027-02-28"))).toBe("Oct 17 – Feb 28, 2027");
+    expect(exhibitionDates(show("a", "2026-04-17", "2028-01-02"))).toBe("Apr 17, 2026 – Jan 2, 2028");
   });
 });
 

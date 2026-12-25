@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 
@@ -7,6 +6,7 @@ import { CropEditor } from "@/components/scan/crop-editor";
 import { ThemedText } from "@/components/themed-text";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { selectSavedWork } from "@/db/repos/saved-works";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { saveEditedArtworkCrop } from "@/lib/capture/edit-crop";
 import { reportError } from "@/lib/observability";

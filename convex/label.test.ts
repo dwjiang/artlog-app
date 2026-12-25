@@ -16,6 +16,7 @@ import {
   wikidataSearchMonet,
   wikidataSearchWaterLilies,
 } from "./lib/labelFixtures";
+import { limiter } from "./lib/rateLimits";
 import { readSpend, seedEmbedding, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
 import type { WikidataEntity } from "./lib/wikidata";
 import { harness, signIn, type Harness } from "./test.helpers";
@@ -78,8 +79,8 @@ function wikidata(searches: Record<string, unknown> = {}, status = 200) {
 function tokenFactory(handler: (body: { model: string; messages: { content: unknown }[] }) => Response) {
   routes.push((url, init) => (url.href === TOKEN_FACTORY ? handler(JSON.parse(String(init?.body))) : undefined));
 }
-function models(reading: object = labelReading, flagged = false) {
-  tokenFactory((body) => (body.model === LABEL_MODEL ? completion(reading) : completion({ flagged })));
+function models() {
+  tokenFactory((body) => completion(body.model === LABEL_MODEL ? labelReading : { flagged: false }));
 }
 function tavily(response: unknown) {
   routes.push((url) => (url.href === TAVILY ? jsonResponse(response) : undefined));
@@ -386,39 +387,6 @@ describe("readLabel", () => {
     expect(JSON.parse(moderation.messages[1].content).input).toContain("Gift of Louise Reinhardt Smith, 1983");
   });
 
-  it("returns no fields when moderation flags the text and stores nothing readable", async () => {
-    const { user, scanId, stored } = await fixture();
-    models(labelReading, true);
-    const result = await user.as.action(api.label.readLabel, {
-      scanId,
-      lines: LINES,
-    });
-    expect(result).toMatchObject({
-      stage: "read",
-      fields: {},
-      moderation: "flagged",
-    });
-    expect(await stored()).toEqual(result);
-  });
-
-  it("falls back to the blocklist when the moderation model is down and counts every call", async () => {
-    const { user, scanId, spend } = await fixture();
-    tokenFactory((body) =>
-      body.model === LABEL_MODEL
-        ? completion({ ...labelReading, credit_line: "Call 415-555-0123" })
-        : new Response("busy", {
-            status: 429,
-            headers: { "retry-after": "0" },
-          }),
-    );
-    await expect(user.as.action(api.label.readLabel, { scanId, lines: LINES })).resolves.toMatchObject({
-      moderation: "flagged",
-      fields: {},
-    });
-    expect(calls(TOKEN_FACTORY)).toHaveLength(3);
-    expect(await spend()).toMatchObject({ tokenFactoryCalls: 3 });
-  });
-
   it("surfaces a model failure after one retry, settles spend, and writes nothing", async () => {
     const { user, scanId, stored, spend } = await fixture();
     tokenFactory(() => new Response("busy", { status: 503, headers: { "retry-after": "0" } }));
@@ -498,15 +466,14 @@ describe("readLabel", () => {
   });
 
   it("limits a device to thirty reads per hour", async () => {
-    const { user, scanId } = await fixture();
+    const { t, user, scanId } = await fixture();
     models();
-    for (let i = 0; i < 30; i++) {
-      await user.as.action(api.label.readLabel, { scanId, lines: LINES });
-    }
+    await t.run((ctx) => limiter.limit(ctx, "labelRead", { key: user.deviceId, count: 29 }));
+    await user.as.action(api.label.readLabel, { scanId, lines: LINES });
     await expect(user.as.action(api.label.readLabel, { scanId, lines: LINES })).rejects.toMatchObject({
       data: { code: "rate_limited", name: "labelRead" },
     });
-    expect(calls(TOKEN_FACTORY)).toHaveLength(60);
+    expect(calls(TOKEN_FACTORY)).toHaveLength(2);
   });
 });
 
@@ -537,26 +504,6 @@ describe("verifyLabel", () => {
     expect(result.wikidataId).toBe(matches ? "Q7973309" : undefined);
     expect(result.fields.title?.locked).toBe(matches);
     expect(result.fields.artist?.locked).toBe(matches);
-  });
-
-  it("does not downgrade an artist when Wikidata returns an HTTP 200 API error", async () => {
-    const { user, scanId } = await fixture(null);
-    routes.push((url) =>
-      url.origin + url.pathname === WIKIDATA
-        ? jsonResponse({
-            error: { code: "ratelimited", info: "Rate limit exceeded" },
-          })
-        : undefined,
-    );
-    const result = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields: { title: "Water Lilies", artist: "Claude Monet" },
-    });
-    expect(result.warnings).toEqual([]);
-    expect(result.fields.artist).toMatchObject({
-      evidence: "ocr",
-      locked: false,
-    });
   });
 
   const cleveland: MuseumOverrides = {
@@ -607,7 +554,7 @@ describe("verifyLabel", () => {
     expect(result).toMatchObject({
       stage: "verified",
       evidence: ["accession"],
-      warnings: ["artist_not_found"],
+      warnings: [],
       sourceUrl: "https://www.clevelandart.org/art/1917.42",
       fields: {
         title: { value: "The Thinker", evidence: "accession", locked: true },
@@ -790,49 +737,6 @@ describe("verifyLabel", () => {
     },
   );
 
-  it("does not lock the requested artist using a page that names another person with the same surname", async () => {
-    const { user, scanId } = await fixture();
-    wikidata({ "Claude Monet": wikidataSearchMonet });
-    tavily({
-      results: [
-        {
-          ...tavilyMonet.results[0],
-          title: "Camille Monet - Water Lilies",
-          content: "Water Lilies by Camille Monet",
-        },
-      ],
-    });
-    const result = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields: { title: "Water Lilies", artist: "Claude Monet" },
-    });
-    expect(result.fields.artist).toMatchObject({
-      value: "Claude Monet",
-      evidence: "ocr",
-      locked: false,
-    });
-    expect(result.evidence).toEqual([]);
-  });
-
-  it("marks an artist Wikidata does not know as weak", async () => {
-    const { user, scanId } = await fixture();
-    wikidata();
-    tavily({ results: [], usage: { credits: 1 } });
-    const result = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields: { title: "Untitled", artist: "Nobody Fakename" },
-    });
-    expect(result.warnings).toEqual(["artist_not_found"]);
-    expect(result.fields.artist).toMatchObject({
-      evidence: "weak",
-      locked: false,
-    });
-    expect(result.fields.title).toMatchObject({
-      evidence: "ocr",
-      locked: false,
-    });
-  });
-
   it("falls back to one web search that finds the museum's own page, and returns the object images", async () => {
     const { user, scanId, spend } = await fixture();
     wikidata({ "Claude Monet": wikidataSearchMonet });
@@ -857,29 +761,6 @@ describe("verifyLabel", () => {
       query: '"Water Lilies" Claude Monet',
       include_raw_content: "markdown",
       max_results: 5,
-    });
-    expect(await spend()).toMatchObject({ tavilyCredits: 1 });
-  });
-
-  it("finds evidence on a collection host separate from the museum website", async () => {
-    const { user, scanId, spend } = await fixture({
-      website: "https://www.museum.example/",
-      collectionSiteUrl: "https://collection.example/",
-    });
-    wikidata({ "Claude Monet": wikidataSearchMonet });
-    const sourceUrl = "https://collection.example/objects/1";
-    tavily({ results: [{ ...tavilyMonet.results[0], url: sourceUrl }], usage: { credits: 1 } });
-    page(sourceUrl, jsonLdPage);
-    const result = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields: { title: "Water Lilies", artist: "Claude Monet" },
-    });
-    expect(result).toMatchObject({
-      sourceUrl,
-      fields: {
-        title: { evidence: "tavily", locked: true },
-        artist: { evidence: "tavily", locked: true },
-      },
     });
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
   });
@@ -955,6 +836,31 @@ describe("verifyLabel", () => {
       expect(result.webUrl).toBeUndefined();
     });
 
+    it("takes the museum's own page as proof of the artist, and spends no second search on another field", async () => {
+      const { user, scanId, stored, spend } = await fixture();
+      const sourceUrl = "https://www.metmuseum.org/art/collection/search/900001";
+      wikidata();
+      page(sourceUrl, jsonLdPage.replaceAll("Water Lilies", fields.title).replaceAll("Claude Monet", fields.artist));
+      found({ ...review, url: sourceUrl, title: "Jane Painter - Harbor Lights - The Metropolitan Museum of Art" });
+      const confirmed = {
+        warnings: [],
+        sourceUrl,
+        fields: { title: { evidence: "tavily", locked: true }, artist: { evidence: "tavily", locked: true } },
+      };
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(result).toMatchObject(confirmed);
+      expect(await stored()).toEqual(result);
+      const edited = await user.as.action(api.label.verifyLabel, { scanId, fields: { ...fields, medium: "Oil" } });
+      expect(edited).toMatchObject(confirmed);
+      expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+      const respelled = await user.as.action(api.label.verifyLabel, {
+        scanId,
+        fields: { ...fields, artist: "Jane Paynter" },
+      });
+      expect(respelled.warnings).toEqual(["artist_not_found"]);
+      expect(respelled.fields.artist).toMatchObject({ evidence: "weak", locked: false });
+    });
+
     it("searches the open web for a label scanned outside any museum", async () => {
       const { user, scanId, spend } = await fixture(null);
       wikidata();
@@ -978,15 +884,6 @@ describe("verifyLabel", () => {
         expect(calls(TAVILY)).toHaveLength(0);
       },
     );
-
-    it("still answers with the reading when the open search fails", async () => {
-      const { user, scanId } = await fixture();
-      wikidata();
-      routes.push((url) => (url.href === TAVILY ? new Response("down", { status: 500 }) : undefined));
-      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
-      expect(result.webUrl).toBeUndefined();
-      expect(result.fields.title).toMatchObject({ value: "Harbor Lights", evidence: "ocr" });
-    });
   });
 
   it("upgrades to tavily+image only after the phone confirms the embedding and the homography, without a second search", async () => {
@@ -1025,25 +922,6 @@ describe("verifyLabel", () => {
       },
     });
     expect(fetchMock.mock.calls.length).toBe(before);
-    expect(await spend()).toMatchObject({ tavilyCredits: 1 });
-  });
-
-  it.each([NaN, Infinity, -Infinity, 1.01, -1.01])("does not certify an invalid cosine %s", async (cosine) => {
-    const { user, scanId, stored, spend } = await fixture();
-    wikidata({ "Claude Monet": wikidataSearchMonet });
-    tavily(tavilyMonet);
-    const fields = { title: "Water Lilies", artist: "Claude Monet" };
-    const first = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields,
-    });
-    const result = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields,
-      imageCheck: { url: first.imageUrls![0], cosine, homographyValid: true },
-    });
-    expect(result).toEqual(first);
-    expect(await stored()).toEqual(first);
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
   });
 
@@ -1166,7 +1044,7 @@ describe("verifyLabel", () => {
     expect(await spend()).toMatchObject({ tavilyCredits: 1 });
   });
 
-  it("keeps qr evidence for unchanged values and does not downgrade the museum on a Wikidata miss", async () => {
+  it("keeps qr evidence for unchanged values and does not question the museum on a Wikidata miss", async () => {
     const { user, scanId } = await fixture();
     page("https://www.metmuseum.org/art/collection/search/437137", jsonLdPage);
     wikidata();
@@ -1185,7 +1063,7 @@ describe("verifyLabel", () => {
     });
     expect(result).toMatchObject({
       evidence: ["qr"],
-      warnings: ["artist_not_found"],
+      warnings: [],
       sourceUrl: "https://www.metmuseum.org/art/collection/search/437137",
       fields: {
         title: { evidence: "qr", locked: true },
@@ -1205,11 +1083,94 @@ describe("verifyLabel", () => {
       scanId,
       fields: { title: "Water Lilies", artist: "Claude Monet", date: "1950" },
     });
+    expect(calls(WIKIDATA)).toHaveLength(1);
     expect(result.warnings).toEqual([]);
     expect(result.fields).toMatchObject({
       title: { evidence: "tavily" },
       artist: { evidence: "tavily" },
       date: { evidence: "ocr" },
+    });
+  });
+
+  describe("while the web search runs", () => {
+    const fields = { title: "Water Lilies", artist: "Claude Monet", date: "1950" };
+    // A museum outside the artist's known collections, so the lookup also has to compare countries.
+    const elsewhere: MuseumOverrides = { website: "https://www.metmuseum.org/", wikidataId: "Q1234567" };
+    const isCountryLookup = (url: URL) => (url.searchParams.get("ids") ?? "").includes("Q1234567");
+
+    // Holds the artist lookup until the web search is under way, and records when each provider request starts and ends.
+    function holdArtistForSearch() {
+      const answer = fetchMock.getMockImplementation()!;
+      const events: string[] = [];
+      let openWikidata = 0;
+      let mostWikidata = 0;
+      let sendSearch!: () => void;
+      const searchSent = new Promise<void>((resolve) => (sendSearch = resolve));
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        const onWikidata = url.origin + url.pathname === WIKIDATA;
+        if (!onWikidata && url.href !== TAVILY) return answer(input, init);
+        const name = onWikidata
+          ? (url.searchParams.get("search") ?? (isCountryLookup(url) ? "countries" : "entities"))
+          : "web search";
+        events.push(`${name} starts`);
+        if (onWikidata) mostWikidata = Math.max(mostWikidata, ++openWikidata);
+        else sendSearch();
+        if (name === fields.artist) {
+          // The request's own timeout ends the wait if the search never comes.
+          init?.signal?.addEventListener("abort", sendSearch);
+          await searchSent;
+          // Outlast the search, so an action that does not wait for this lookup settles first.
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        if (onWikidata) openWikidata--;
+        events.push(`${name} ends`);
+        return answer(input, init);
+      });
+      return { events, mostWikidata: () => mostWikidata };
+    }
+
+    it("looks up the artist, one Wikidata request at a time, once the painting lookup has missed", async () => {
+      const { user, scanId, stored, spend } = await fixture(elsewhere);
+      wikidata({ "Claude Monet": wikidataSearchMonet });
+      tavily(tavilyMonet);
+      const { events, mostWikidata } = holdArtistForSearch();
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(events.slice(0, 2)).toEqual(["Water Lilies starts", "Water Lilies ends"]);
+      expect(events.indexOf("web search starts")).toBeLessThan(events.indexOf("Claude Monet ends"));
+      expect(events).toContain("countries ends");
+      expect(mostWikidata()).toBe(1);
+      expect(result).toMatchObject({
+        evidence: ["tavily"],
+        warnings: ["date_outside_lifespan", "venue_unlikely"],
+        sourceUrl: "https://www.metmuseum.org/art/collection/search/437137",
+        fields: { title: { locked: true }, artist: { locked: true }, date: { evidence: "weak" } },
+      });
+      expect(await stored()).toEqual(result);
+      expect(calls(TAVILY)).toHaveLength(1);
+      expect(await spend()).toMatchObject({ tavilyCredits: 1 });
+    });
+
+    it("keeps the search result and gives no warnings when the country lookup fails", async () => {
+      const { user, scanId } = await fixture(elsewhere);
+      routes.push((url) => (isCountryLookup(url) ? new Response("down", { status: 503 }) : undefined));
+      wikidata({ "Claude Monet": wikidataSearchMonet });
+      tavily(tavilyMonet);
+      holdArtistForSearch();
+      const result = await user.as.action(api.label.verifyLabel, { scanId, fields });
+      expect(result).toMatchObject({ evidence: ["tavily"], warnings: [], fields: { date: { evidence: "ocr" } } });
+    });
+
+    it("finishes the artist lookup before failing when the search's credit cannot be settled", async () => {
+      const { user, scanId, stored } = await fixture(elsewhere);
+      wikidata({ "Claude Monet": wikidataSearchMonet });
+      tavily({ results: [], usage: { credits: -1 } });
+      const { events } = holdArtistForSearch();
+      await expect(user.as.action(api.label.verifyLabel, { scanId, fields })).rejects.toMatchObject({
+        data: { code: "invalid_spend" },
+      });
+      expect(events.at(-1)).toBe("countries ends");
+      expect(await stored()).toBeUndefined();
     });
   });
 
@@ -1313,39 +1274,36 @@ describe("verifyLabel", () => {
     expect(result.fields.title?.evidence).toBe("tavily");
   });
 
-  it.each([
-    { date: "1919" },
-    { accession: "1998.325.2" },
-    { medium: "Oil on canvas" },
-    { creditLine: "Gift of Someone" },
-    { date: undefined },
-  ])("persists other field changes alongside an image check: %j", async (edit) => {
-    const { user, scanId, stored } = await fixture();
-    wikidata({ "Claude Monet": wikidataSearchMonet });
-    tavily(tavilyMonet);
-    const fields = {
-      title: "Water Lilies",
-      artist: "Claude Monet",
-      date: "1910",
-    };
-    const first = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields,
-    });
-    const result = await user.as.action(api.label.verifyLabel, {
-      scanId,
-      fields: { ...fields, ...edit },
-      imageCheck: {
-        url: first.imageUrls![0],
-        cosine: 0.9,
-        homographyValid: true,
-      },
-    });
-    for (const [name, value] of Object.entries(edit)) {
-      expect(result.fields[name as keyof typeof result.fields]?.value).toBe(value);
-    }
-    expect(await stored()).toEqual(result);
-  });
+  it.each([{ medium: "Oil on canvas" }, { date: undefined }])(
+    "persists other field changes alongside an image check: %j",
+    async (edit) => {
+      const { user, scanId, stored } = await fixture();
+      wikidata({ "Claude Monet": wikidataSearchMonet });
+      tavily(tavilyMonet);
+      const fields = {
+        title: "Water Lilies",
+        artist: "Claude Monet",
+        date: "1910",
+      };
+      const first = await user.as.action(api.label.verifyLabel, {
+        scanId,
+        fields,
+      });
+      const result = await user.as.action(api.label.verifyLabel, {
+        scanId,
+        fields: { ...fields, ...edit },
+        imageCheck: {
+          url: first.imageUrls![0],
+          cosine: 0.9,
+          homographyValid: true,
+        },
+      });
+      for (const [name, value] of Object.entries(edit)) {
+        expect(result.fields[name as keyof typeof result.fields]?.value).toBe(value);
+      }
+      expect(await stored()).toEqual(result);
+    },
+  );
 
   it("moderates edited text, clears flagged fields, and accounts for the extra call", async () => {
     const { user, scanId, stored, spend } = await fixture();

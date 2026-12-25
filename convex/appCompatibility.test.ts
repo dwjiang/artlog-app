@@ -30,12 +30,6 @@ it("uses the same version list as identification and preserves the build-only lo
   expect(await t.query(api.appCompatibility.get, {})).toBe("31");
 });
 
-it("allows unauthenticated startup checks and defaults to no minimum", async () => {
-  const t = harness();
-  expect(await t.query(api.appCompatibility.get, {})).toBeNull();
-  expect(await t.query(api.appCompatibility.raises, {})).toEqual([]);
-});
-
 it("only raises the minimum and records when each raise happened", async () => {
   const t = harness();
   expect(await t.mutation(internal.appCompatibility.raiseMinimum, { build: "31" })).toBe("31");

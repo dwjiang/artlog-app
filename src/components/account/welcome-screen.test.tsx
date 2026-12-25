@@ -232,6 +232,27 @@ it("moves on without asking again when a permission is already answered", async 
   expect(await screen.findByLabelText("Step 2 of 5")).toBeOnTheScreen();
 });
 
+it("ignores a second tap on a button whose page is already sliding away", async () => {
+  mockCamera = { hasPermission: false, canRequestPermission: false };
+  await render(<WelcomeScreen />);
+  const tapTwice = async (name: string, next: string) => {
+    const button = screen.getByRole("button", { name });
+    await fireEvent.press(button);
+    expect(await screen.findByLabelText(next)).toBeOnTheScreen();
+    await fireEvent.press(button);
+    expect(screen.getByLabelText(next)).toBeOnTheScreen();
+  };
+  await tapTwice("Get started", "Step 1 of 5");
+  await tapTwice("Continue", "Step 2 of 5");
+  await tapTwice("Continue", "Step 3 of 5");
+  await tapTwice("Continue", "Step 4 of 5");
+  await tapTwice("Not Now", "Step 5 of 5");
+  expect(mockRequestPhotos).toHaveBeenCalledTimes(1);
+  expect(mockRequestLocation).toHaveBeenCalledTimes(1);
+  expect(await settings.getSetting("welcome-seen")).toBeUndefined();
+  expect(mockBack).not.toHaveBeenCalled();
+});
+
 it("prefills the saved name when onboarding is reopened, and clears it when emptied", async () => {
   await setLocalProfileName("Alex");
   await render(<WelcomeScreen />);
@@ -373,18 +394,6 @@ it("saves a chosen photo with the name, and keeps the name page usable when Phot
   await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
   expect(savePicture).toHaveBeenCalledWith({ kind: "photo", uri: "file:///cache/me.jpg" });
   expect(await getLocalProfileName()).toBe("Alex");
-});
-
-it("saves a picked painting with the name", async () => {
-  await render(<WelcomeScreen />);
-  await reachNamePage();
-  await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Senecio, Paul Klee" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-  await fireEvent.changeText(screen.getByLabelText("Name"), "Alex");
-  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-  expect(await settings.getSetting("local-profile-avatar")).toBe("klee");
 });
 
 it("rolls another painting for the profile picture, never the one already showing", async () => {

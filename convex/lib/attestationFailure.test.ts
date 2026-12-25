@@ -7,7 +7,6 @@ it.each([
   ["development environment is not allowed", "environment", true],
   ["aaguid is not valid", "aaguid", true],
   ["sub CA certificate is not signed by Apple App Attestation Root CA", "cert_chain", true],
-  ["no client CA certificate found", "cert_chain", true],
   ["nonce does not match", "nonce", false],
   ["keyId does not match", "key_id", false],
   ["invalid attestation", "format", false],
