@@ -56,6 +56,8 @@ it.each([
   "scan_restarted",
   "invalid_photo",
   "unauthenticated",
+  "sign_in_required",
+  "username_taken",
   "invalid_attestation",
   "key_mismatch",
   "batch_too_large",
