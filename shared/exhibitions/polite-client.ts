@@ -17,6 +17,8 @@ const ROBOT = "artlog-bot";
 const HOST_GAP_MS = 1000;
 const TIMEOUT_MS = 15_000;
 const MAX_ROBOTS_BYTES = 3 * 1024 * 1024;
+// RFC 9309 has crawlers read at least the first 500 KiB of rules; parsed rules take several times their size in memory.
+const ROBOTS_RULES_BYTES = 500 * 1024;
 const MAX_REDIRECTS = 3;
 
 /**
@@ -124,12 +126,12 @@ export function politeClient({
     const url = new URL("/robots.txt", origin);
     try {
       let current = url;
-      let response = await get(url, "text/plain", MAX_ROBOTS_BYTES);
+      let response = await get(url, "text/plain", MAX_ROBOTS_BYTES, HOST_GAP_MS, ROBOTS_RULES_BYTES);
       for (let hop = 0; hop < MAX_REDIRECTS && response.status >= 300 && response.status < 400; hop++) {
         const location = response.headers.get("location");
         if (!location) break;
         current = new URL(location, current);
-        response = await get(current, "text/plain", MAX_ROBOTS_BYTES);
+        response = await get(current, "text/plain", MAX_ROBOTS_BYTES, HOST_GAP_MS, ROBOTS_RULES_BYTES);
       }
       if (response.status >= 200 && response.status < 300) {
         const html = response.headers.get("content-type")?.includes("text/html");
