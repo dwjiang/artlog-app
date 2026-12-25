@@ -5,10 +5,6 @@ import type { BrowsedProfile } from "@/lib/social/types";
 
 import { ProfileFriendsScreen } from "./profile-friends-screen";
 
-jest.mock("convex/react", () => ({
-  ...jest.requireActual("convex/react"),
-  useMutation: () => jest.fn(),
-}));
 jest.mock("expo-router", () => {
   const { Text } = jest.requireActual("react-native");
   return {

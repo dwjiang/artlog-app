@@ -53,12 +53,7 @@ function pieces(count: number): Piece[] {
 export function Confetti({ height }: { height: number }) {
   const [burst] = useState(() => pieces(70));
   return (
-    <View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={StyleSheet.absoluteFill}
-    >
+    <View pointerEvents="none" accessibilityElementsHidden style={StyleSheet.absoluteFill}>
       {burst.map((piece, index) => (
         <Animated.View
           key={index}

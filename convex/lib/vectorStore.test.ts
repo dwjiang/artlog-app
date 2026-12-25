@@ -9,7 +9,14 @@ import { fileStorage } from "./fileStorage";
 import { r2 } from "./r2";
 import { recognitionPartition } from "./recognitionEligibility";
 import { seedArtworkWithObject, seedMuseum, seedVector, testVector } from "./testFactories";
-import { deleteVector, packVector, readVector, replaceVector, VECTOR_ARCHIVE_GRACE_MS } from "./vectorStore";
+import {
+  deleteVector,
+  packVector,
+  readVector,
+  replaceArchivedVector,
+  VECTOR_ARCHIVE_GRACE_MS,
+  vectorHash,
+} from "./vectorStore";
 import { searchRecordId } from "./vectorSyncQueue";
 
 it("archives imported vectors without a persistent or queued corpus payload in Convex", async () => {
@@ -53,8 +60,10 @@ it("keeps the original archive on unchanged imports and rejects corrupt archive 
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));
   const { archiveId } = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
   const row = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
-  const { _id, _creationTime: _time, contentHash: _hash, ...identity } = row;
-  await t.run((ctx) => replaceVector(ctx, row, { ...identity, vector: testVector() }));
+  const { _id, _creationTime: _time, ...fields } = row;
+  await t.run(async (ctx) =>
+    replaceArchivedVector(ctx, row, { ...fields, contentHash: await vectorHash(testVector()) }),
+  );
   expect((await t.run((ctx) => ctx.db.get("vectors", _id)))?.archiveId).toBe(archiveId);
   await r2.put(archiveId, packVector(testVector(0.8)));
   await expect(t.run((ctx) => readVector(ctx, row))).rejects.toThrow("vector_archive_invalid");
@@ -67,13 +76,13 @@ it("changes partitions without copying the archive and rejects old search identi
   await t.run(async (ctx) => {
     const venueId = await seedMuseum(ctx);
     const row = (await ctx.db.get("vectors", work.vectorId))!;
-    await replaceVector(ctx, row, {
+    await replaceArchivedVector(ctx, row, {
       archiveId,
+      contentHash: row.contentHash,
       objectId: row.objectId,
       modelVersion: row.modelVersion,
       source: "user",
       partition: recognitionPartition(row.modelVersion, venueId),
-      vector: testVector(),
     });
     const updated = (await ctx.db.get("vectors", row._id))!;
     expect(updated.archiveId).toBe(archiveId);
@@ -132,8 +141,9 @@ describe("archive retention", () => {
         await t.run((ctx) => deleteVector(ctx, row));
       } else {
         const archiveId = await t.action((ctx) => fileStorage.store(ctx, packVector(testVector(0.8))));
-        const { _id, _creationTime: _time, contentHash: _hash, ...identity } = row;
-        await t.run((ctx) => replaceVector(ctx, row, { ...identity, archiveId, vector: testVector(0.8) }));
+        const { _id, _creationTime: _time, ...fields } = row;
+        const contentHash = await vectorHash(testVector(0.8));
+        await t.run((ctx) => replaceArchivedVector(ctx, row, { ...fields, archiveId, contentHash }));
       }
       vi.setSystemTime(Date.now() + VECTOR_ARCHIVE_GRACE_MS - 1);
       await t.mutation(internal.files.expire, {});

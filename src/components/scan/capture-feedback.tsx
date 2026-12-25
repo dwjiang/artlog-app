@@ -73,12 +73,7 @@ export function CaptureOutline({ controller, preview }: { controller: CaptureCon
     })
     .join(" ");
   return (
-    <View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={StyleSheet.absoluteFill}
-    >
+    <View pointerEvents="none" accessibilityElementsHidden style={StyleSheet.absoluteFill}>
       <Canvas style={StyleSheet.absoluteFill}>
         {holding && <Path path={outline} color={Gallery.highlight} style="stroke" strokeWidth={1} opacity={0.45} />}
         <Path
@@ -131,12 +126,7 @@ export function CaptureShutter({
       busy={busy}
       onPress={onPress}
     >
-      <View
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={styles.ring}
-      >
+      <View pointerEvents="none" accessibilityElementsHidden style={styles.ring}>
         <Canvas style={StyleSheet.absoluteFill}>
           <Path path={ring} color={Gallery.accent} style="stroke" strokeWidth={3} strokeCap="round" end={progress} />
         </Canvas>

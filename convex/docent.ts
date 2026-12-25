@@ -729,42 +729,27 @@ export function scanDocentStatus(confirmed: ConfirmedDetails): DocentStatus {
   return confirmed.docentClaimedAt === undefined ? "failed" : "writing";
 }
 
-async function claimScanDocent(
-  ctx: MutationCtx,
-  scanId: Id<"scans">,
-  confirmed: ConfirmedDetails,
-  now = Date.now(),
-): Promise<number | null> {
-  if (
-    !confirmed.fields.artist
-    || confirmed.docent?.length
-    || confirmed.docentUnavailable
-    || (confirmed.docentClaimedAt !== undefined && confirmed.docentClaimedAt > now - CLAIM_MS)
-  ) {
-    return null;
-  }
-  const { generation } = confirmed;
-  await ctx.db.patch("scans", scanId, {
-    confirmed: { ...confirmed, docentClaimedAt: now, docentFailedAt: undefined },
-  });
-  await ctx.scheduler.runAfter(CLAIM_MS, internal.docent.expireScanClaim, { scanId, generation, claimedAt: now });
-  return now;
-}
-
 /** Claims a confirmed scan's private docent run and schedules it; a live claim means a run is already writing. */
 export async function startScanDocent(
   ctx: MutationCtx,
   scan: Pick<Doc<"scans">, "_id" | "deviceId">,
   confirmed: ConfirmedDetails,
 ): Promise<void> {
-  const claimedAt = await claimScanDocent(ctx, scan._id, confirmed);
-  if (claimedAt === null) return;
-  await ctx.scheduler.runAfter(0, internal.docent.ensureForScan, {
-    scanId: scan._id,
-    deviceId: scan.deviceId,
-    generation: confirmed.generation,
-    claimedAt,
+  const claimedAt = Date.now();
+  if (
+    !confirmed.fields.artist
+    || confirmed.docent?.length
+    || confirmed.docentUnavailable
+    || (confirmed.docentClaimedAt !== undefined && confirmed.docentClaimedAt > claimedAt - CLAIM_MS)
+  ) {
+    return;
+  }
+  await ctx.db.patch("scans", scan._id, {
+    confirmed: { ...confirmed, docentClaimedAt: claimedAt, docentFailedAt: undefined },
   });
+  const claim = { scanId: scan._id, generation: confirmed.generation, claimedAt };
+  await ctx.scheduler.runAfter(CLAIM_MS, internal.docent.expireScanClaim, claim);
+  await ctx.scheduler.runAfter(0, internal.docent.ensureForScan, { ...claim, deviceId: scan.deviceId });
 }
 
 const scanTarget = v.object({
@@ -774,12 +759,14 @@ const scanTarget = v.object({
   wikidataId: v.optional(v.string()),
 });
 
+// Generation identifies the confirmed details. Retries of those details have distinct claim times.
+const scanClaim = v.object({ scanId: v.id("scans"), generation: v.number(), claimedAt: v.number() });
+
 export const claimScan = internalMutation({
-  args: { scanId: v.id("scans"), generation: v.number(), claimedAt: v.optional(v.number()) },
+  args: scanClaim.fields,
   returns: v.union(
     v.null(),
     v.object({
-      claimedAt: v.number(),
       target: scanTarget,
       cachedFactSheet: v.optional(v.array(factSheetEntry)),
       pageUrl: v.optional(v.string()),
@@ -793,10 +780,8 @@ export const claimScan = internalMutation({
     const confirmed = scan?.confirmed;
     const artist = confirmed?.fields.artist;
     if (!scan || !confirmed || !artist || confirmed.generation !== generation) return null;
-    // Only a job scheduled without a claim can acquire one here. An expired job cannot restart itself.
-    if (claimedAt !== undefined && confirmed.docentClaimedAt !== claimedAt) return null;
-    const held = claimedAt ?? (await claimScanDocent(ctx, scanId, confirmed));
-    if (held === null) return null;
+    // An expired job cannot restart itself.
+    if (confirmed.docentClaimedAt !== claimedAt) return null;
     const { fields } = confirmed;
     const flow = scan.labelFlow;
     // The verifier's Wikidata item and pages name the label it read, so edits to the work drop them.
@@ -808,7 +793,6 @@ export const claimScan = internalMutation({
     const venue = scan.venueId ? await ctx.db.get("museums", scan.venueId) : null;
     const owner = venue && !(await isVenueOptedOut(ctx, venue)) ? venue : null;
     return {
-      claimedAt: held,
       target: {
         title: fields.title,
         artist,
@@ -823,9 +807,6 @@ export const claimScan = internalMutation({
     };
   },
 });
-
-// Generation identifies the confirmed details. Retries of those details have distinct claim times.
-const scanClaim = v.object({ scanId: v.id("scans"), generation: v.number(), claimedAt: v.number() });
 
 async function claimedDetails(ctx: MutationCtx, { scanId, generation, claimedAt }: Infer<typeof scanClaim>) {
   const confirmed = (await ctx.db.get("scans", scanId))?.confirmed;
@@ -905,17 +886,11 @@ export const failScan = internalMutation({
 // Scheduled when the owner confirms a scan's details and by retry. Research that finds nothing to
 // cite settles as unavailable; any other run that writes nothing stays retryable.
 export const ensureForScan = internalAction({
-  args: {
-    scanId: v.id("scans"),
-    deviceId: v.id("devices"),
-    generation: v.number(),
-    claimedAt: v.optional(v.number()),
-  },
+  args: { ...scanClaim.fields, deviceId: v.id("devices") },
   returns: v.null(),
-  handler: async (ctx, { scanId, deviceId, generation, claimedAt }) => {
-    const context = await ctx.runMutation(internal.docent.claimScan, { scanId, generation, claimedAt });
+  handler: async (ctx, { deviceId, ...claim }) => {
+    const context = await ctx.runMutation(internal.docent.claimScan, claim);
     if (!context) return null;
-    const claim = { scanId, generation, claimedAt: context.claimedAt };
     let written = false;
     let unavailable = false;
     try {

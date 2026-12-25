@@ -21,7 +21,6 @@ const render = (ui: ReactElement) => renderView(ui, { wrapper: GestureHandlerRoo
 jest.mock("react-native-reanimated", () => ({
   __esModule: true,
   cubicBezier: (...points: number[]) => points,
-  createAnimatedComponent: (component: unknown) => component,
   default: {
     View: jest.requireActual("react-native").View,
     createAnimatedComponent: (component: unknown) => component,

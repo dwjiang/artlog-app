@@ -88,7 +88,6 @@ const createArgs = {
   localId: v.string(),
   venueId: scanFields.venueId,
   visitId: scanFields.visitId,
-  gallery: scanFields.gallery,
   modelVersion: v.string(),
   capturedAt: v.number(),
   cropCorners: scanFields.cropCorners,
@@ -443,7 +442,7 @@ export const confirm = mutation({
     const trimmed = trimConfirmed(fields);
     const previous = scan.confirmed;
     if (scan.linked) await dropLinkedView(ctx, scanId);
-    // "Right now" follows the recognised or linked work; confirmed details never get a card (rightNow.applyCard).
+    // A stored "Right now" card follows the recognised or linked work, never the owner's own details.
     if (previous?.source === source && sameFields(previous.fields, trimmed)) {
       if (scan.linked) await ctx.db.patch("scans", scanId, { linked: undefined, rightNow: undefined });
       return null;

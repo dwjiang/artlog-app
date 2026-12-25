@@ -25,7 +25,6 @@ export const Gallery = {
   fill: "#F0F3F7",
   avatar: "#E1E7F2",
   accent: "#254FD4",
-  accentPressed: "#1F42B3",
   highlight: "#E8EDFC",
   segmentTrack: "#F0F3F7",
   segmentSelection: "#FFFFFF",
@@ -36,7 +35,6 @@ export const Gallery = {
   destructive: "#B42318",
   softBorder: "#DCE1E8",
   accentBorder: "#C4D0F4",
-  sage: "#CDD0CA",
   colors: WALL_COLORS,
   pastels: Pastels,
   /** Missing-picture tiles, each with a deeper tone for its symbol. */
@@ -48,13 +46,11 @@ export const Colors = {
     text: Gallery.ink,
     background: Gallery.groupedBackground,
     backgroundElement: Gallery.surface,
-    backgroundSelected: Gallery.highlight,
     textSecondary: Gallery.muted,
     accent: Gallery.accent,
     success: Gallery.success,
     warning: Gallery.warning,
     error: Gallery.destructive,
-    controlBorder: Gallery.controlBorder,
     separator: Gallery.separator,
     overlayScrim: "rgba(17, 17, 17, 0.72)",
     overlayText: "#FFFFFF",
@@ -80,8 +76,6 @@ export type ThemeColor = keyof typeof Colors.light;
 export const Fonts = {
   sans: "system-ui",
   display: "SpaceGrotesk-SemiBold",
-  serif: "ui-serif",
-  rounded: "ui-rounded",
   mono: "ui-monospace",
 } as const;
 
@@ -123,7 +117,6 @@ export const Spacing = {
 } as const;
 
 export const Radius = {
-  artwork: 0,
   thumbnail: 2,
   button: 6,
   input: 6,
@@ -194,7 +187,6 @@ export const LargeTitleHeader = {
 } as const satisfies NativeStackNavigationOptions;
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
-export const MaxContentWidth = 800;
 /**
  * `maxFontSizeMultiplier` for compact bars such as the mini player and the visit band. Like the navigation and tab bars,
  * they follow every standard text size, then stop growing at accessibility sizes so their lines still fit.

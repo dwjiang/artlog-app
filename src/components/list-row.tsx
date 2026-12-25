@@ -64,7 +64,6 @@ export function ListRow({
     ? ({
         style: styles.passive,
         accessibilityElementsHidden: true,
-        importantForAccessibility: "no-hide-descendants",
       } as const)
     : undefined;
   const content = (

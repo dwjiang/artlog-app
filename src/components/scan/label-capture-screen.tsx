@@ -536,12 +536,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
           contentInsetAdjustmentBehavior="never"
           contentContainerStyle={[styles.cameraOverlay, overlayPadding, { paddingBottom: bottom + Spacing.three }]}
         >
-          <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={styles.guideArea}
-          >
+          <View pointerEvents="none" accessibilityElementsHidden style={styles.guideArea}>
             <View style={styles.guide}>
               <View style={[styles.guideCorner, styles.topLeft]} />
               <View style={[styles.guideCorner, styles.topRight]} />

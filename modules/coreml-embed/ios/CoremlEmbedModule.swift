@@ -34,12 +34,7 @@ public final class CoremlEmbedModule: Module {
 
     Constants {
       let manifest = try? self.embedder.get().manifest
-      return [
-        "modelVersion": manifest?.modelVersion,
-        "inputSize": manifest?.inputSize,
-        "embeddingDim": manifest?.embeddingDim,
-        "weightsSha256": manifest?.weightsSha256,
-      ]
+      return ["modelVersion": manifest?.modelVersion]
     }
 
     OnCreate {
@@ -61,7 +56,7 @@ public final class CoremlEmbedModule: Module {
 
     AsyncFunction("warmUp") { () -> [String: Any] in
       let result = try self.run { try $0.warmUp() }
-      return ["loadMs": result.loadMs, "predictMs": result.predictMs, "alreadyLoaded": result.alreadyLoaded]
+      return ["loadMs": result.loadMs, "predictMs": result.predictMs]
     }.runOnQueue(inferenceQueue)
 
     AsyncFunction("embed") { (path: String) -> [Float] in

@@ -105,7 +105,7 @@ export function VisitPrivacyNote() {
       }}
     >
       <VisitSymbol name="lock" size={12} color={Gallery.muted} />
-      <Text style={[visitStyles.fine, { flexShrink: 1, textAlign: "center" }]}>
+      <Text style={[visitStyles.caption, { flexShrink: 1, textAlign: "center" }]}>
         Your visits are private until you choose to share one.
       </Text>
     </View>
@@ -154,7 +154,6 @@ export const visitStyles = StyleSheet.create({
   content: { ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five },
   sheetContent: { ...PanelLayout, paddingTop: Spacing.four, paddingBottom: Spacing.content },
   section: { padding: 20, gap: 12 },
-  title: { ...Typography.display, color: Gallery.ink },
   heading: { ...Typography.section, color: Gallery.ink },
   body: { fontSize: 17, lineHeight: 25, color: Gallery.ink },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
@@ -173,13 +172,11 @@ export const visitStyles = StyleSheet.create({
     justifyContent: "center",
   },
   moreLabel: { fontSize: 13, color: Gallery.muted },
-  fine: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   reflection: {
     ...Typography.body,
     color: Gallery.ink,
     padding: 0,
     minHeight: 104,
-    textAlignVertical: "top",
   },
   error: { fontSize: 15, lineHeight: 22, color: Gallery.destructive },
 });

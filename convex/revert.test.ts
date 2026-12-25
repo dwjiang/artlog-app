@@ -773,7 +773,7 @@ it("backs off while a dependency waits, parks a ban that never settles, and resu
     });
     return jobId;
   });
-  await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+  await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
   expect(
     await t.query(internal.revert.removalProgress, {
       deviceId: alice.deviceId,
@@ -898,7 +898,7 @@ it("re-schedules parked rebuilds and scan cleanup when a stalled ban is resumed"
     await ctx.db.insert("removalDependencies", { jobId, scanId });
     return { contributionId, objectId, jobId };
   });
-  await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+  await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(
     await t.query(internal.revert.removalProgress, {
@@ -986,7 +986,7 @@ describe("device removal job chain", () => {
     const { t, jobId, progress } = await waitingRemoval(29);
     await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
     expect(await progress()).toMatchObject({ phase: "stalled", settleAttempts: 30 });
-    await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+    await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
     expect(await progress()).toMatchObject({ phase: "stalled", settleAttempts: 30 });
   });
 
@@ -996,7 +996,7 @@ describe("device removal job chain", () => {
     vi.stubGlobal("fetch", sentry);
     try {
       const { t, alice, jobId, progress } = await waitingRemoval(29);
-      await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+      await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
       await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
       expect(await progress()).toMatchObject({ phase: "stalled" });
       const events = sentry.mock.calls.map(([, init]) => String(init?.body));

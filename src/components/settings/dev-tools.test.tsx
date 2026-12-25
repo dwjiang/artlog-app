@@ -50,7 +50,6 @@ beforeEach(() => {
   mockWarmUp.mockResolvedValue({
     loadMs: 4100.4,
     predictMs: 66.2,
-    alreadyLoaded: false,
   });
 });
 
@@ -116,10 +115,7 @@ it("exports the calibration embeddings, showing progress while it runs and the r
     }),
   ).toBeOnTheScreen();
   await act(async () => {
-    finish({
-      fileUri: "file:///cache/calibration/iphone-embeddings.json",
-      report: { count: 2, embedMedianMs: 66.44, device: "iPhone17,1" },
-    });
+    finish({ report: { count: 2, embedMedianMs: 66.44, device: "iPhone17,1" } });
   });
   expect(screen.getByText("Calibration: 2 embeddings · median 66.4 ms · iPhone17,1")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Export calibration embeddings" })).toBeEnabled();

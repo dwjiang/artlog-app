@@ -41,10 +41,9 @@ describe("open-web page selection", () => {
     title,
     content,
     score,
-    images: [],
   });
   const pick = (label: Parameters<typeof selectWebPage>[1], ...results: TavilyResult[]) =>
-    selectWebPage({ images: [], results }, label, ["museum.example"]);
+    selectWebPage({ results }, label, ["museum.example"]);
   const booster = { title: "Booster", artist: "Robert Rauschenberg", date: "1967" };
   const harbor = { title: "Harbor Lights", artist: "Jane Painter", date: "1994" };
   const range = { title: "Night at Sea", artist: "Jane Painter", date: "1917/19" };
@@ -239,7 +238,7 @@ describe("Tavily evidence selection with recorded responses", () => {
         "@type": "VisualArtwork",
         name: source === "metadata" ? title : painting,
         creator: "Georges Seurat",
-        image: sketch.images[0],
+        image: sketch.images![0],
       };
       fetchMock.mockResolvedValueOnce(
         new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
@@ -261,7 +260,7 @@ describe("Tavily evidence selection with recorded responses", () => {
       "@type": "VisualArtwork",
       name: title,
       creator: "Georges Seurat",
-      image: sketch.images[0],
+      image: sketch.images![0],
     };
     fetchMock.mockResolvedValueOnce(
       new Response(`<script type="application/ld+json">${JSON.stringify(node)}</script>`),
@@ -273,7 +272,7 @@ describe("Tavily evidence selection with recorded responses", () => {
     );
     expect(evidence).toEqual({
       sourceUrl: sketch.url,
-      imageUrls: [sketch.images[0]],
+      imageUrls: [sketch.images![0]],
     });
   });
 

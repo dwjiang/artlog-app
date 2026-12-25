@@ -1,6 +1,5 @@
 import { embedder } from "@/lib/embed/embedder";
 import { filePath } from "@/lib/file-uri";
-import { recognizeOfflineCapture } from "@/lib/museum-downloads/recognize-capture";
 import { reportError } from "@/lib/observability";
 import { captureStore } from "@/lib/queue/queue";
 import model from "@/shared/model/model-version.json";
@@ -64,14 +63,10 @@ export const captureOptions: CaptureOptions = {
   modelVersion: model.modelVersion,
 };
 
-export const defaultStages: Pick<
-  CaptureDependencies,
-  "warper" | "triage" | "embedder" | "orb" | "store" | "recognizeOffline"
-> = {
+export const defaultStages: Pick<CaptureDependencies, "warper" | "triage" | "embedder" | "orb" | "store"> = {
   warper,
   triage,
   embedder,
   orb,
   store: captureStore,
-  recognizeOffline: recognizeOfflineCapture,
 };

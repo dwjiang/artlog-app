@@ -15,12 +15,11 @@ import { useVisits } from "@/lib/journal/use-visits";
 import { VisitMessage, VisitPage } from "./visit-ui";
 
 export function VisitPlaceScreen() {
-  const { name, venueId } = useLocalSearchParams<{ name: string; venueId: string }>();
+  const { name: title, venueId } = useLocalSearchParams<{ name: string; venueId: string }>();
   const { visits, loading, error } = useVisits();
   const matches = visits.filter((visit) => visit.venueId === venueId);
-  // Museum names outgrow a one-line large title, so the name wraps in the page and moves to the bar on scroll.
-  const title = name || matches[0]?.venueName || "Visits by Museum";
   const location = matches[0]?.location;
+  // Museum names outgrow a one-line large title, so the name wraps in the page and moves to the bar on scroll.
   const { onHeadingLayout, onScroll } = useScrollTitle(title);
   return (
     <>
@@ -59,7 +58,7 @@ export function VisitPlaceScreen() {
               <Text variant="pageTitle" accessibilityRole="header" onLayout={onHeadingLayout}>
                 {title}
               </Text>
-              {!!location && location !== title && <Text style={{ color: Gallery.muted }}>{location}</Text>}
+              {!!location && <Text style={{ color: Gallery.muted }}>{location}</Text>}
               <View
                 style={{
                   flexDirection: "row",

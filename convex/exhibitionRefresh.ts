@@ -827,22 +827,3 @@ export const recordCheck = internalMutation({
     return null;
   },
 });
-
-/** Creates the schedule for museums whose listings were imported before it existed, one page per run. */
-export const backfill = internalMutation({
-  args: { cursor: v.union(v.string(), v.null()) },
-  returns: v.null(),
-  handler: async (ctx, { cursor }) => {
-    const { page, isDone, continueCursor } = await ctx.db
-      .query("exhibitionSources")
-      .withIndex("by_museumId")
-      .paginate({ cursor, numItems: 200 });
-    for (const { _id, _creationTime, ...source } of page) {
-      if (source.status !== "validated" || (await refreshRow(ctx, source.museumId))) continue;
-      const museum = await ctx.db.get("museums", source.museumId);
-      if (museum) await syncRefresh(ctx, museum, source);
-    }
-    if (!isDone) await ctx.scheduler.runAfter(0, internal.exhibitionRefresh.backfill, { cursor: continueCursor });
-    return null;
-  },
-});

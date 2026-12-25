@@ -128,13 +128,11 @@ contains no private key and supports regression coverage.
 Museum search combines MapKit category and natural-language candidates; a
 museum-only category filter can omit valid museums.
 
-## Tavily and Right now
+## Tavily
 
-Keep `FLAG_RIGHT_NOW=off`: recent timestamps and high retrieval scores do not
-establish semantic grounding. Fabricated artist queries received confident
-answers in the evaluation, and an answer contradicted its cited source. The
-0.60 retrieval cutoff is not a factuality score. Complete-source-sentence and
-explicit-event-date checks are conservative acceptance guards.
+Recent timestamps and high retrieval scores do not establish semantic
+grounding. Fabricated artist queries received confident answers in the
+evaluation, and an answer contradicted its cited source.
 
 Museum-scoped searches found all ten tested title/artist pairs, but top-level
 images were wrong in two cases and canonical pages sometimes ranked fifth.
@@ -142,7 +140,6 @@ Search proposes evidence; embedding and homography confirm images. Exact host
 checks remain necessary for museum URLs; a provider's external-link setting
 alone does not establish host membership.
 
-Region-domain filtering constrains publishers, not the location of an event.
 Empty outcomes and concurrent misses need the same caching/coalescing treatment
 as successful results. Response-reported usage and provider billing are separate
 measurements; reconcile them before making cost claims.
@@ -188,8 +185,7 @@ become 453 correct and six incorrect, and soft counts become six correct and two
 incorrect. Accepted recall stays 459/937; confident precision changes from
 458/464 to 453/459. This demonstrates an abstention tradeoff, not an accuracy gain.
 The replay uses saved retrieval and geometry, so it does not measure the corrected
-perspective verifier or fresh image inference. Offline packages expose only confident
-results, so ambiguity reduces offline coverage rather than displaying soft choices.
+perspective verifier or fresh image inference.
 Tentative visitor identities require verified geometry even for sparse references;
 this can withhold correct low-texture suggestions. Established low-texture references
 retain their similarity-and-venue confidence rule.
@@ -214,9 +210,7 @@ not independently measure those hard unknowns. Its candidate-row format also omi
 queries with zero retained candidates from query-level denominators, and object-level
 splits do not guarantee separation of different objects depicting the same artwork.
 Legacy training inputs without a declared model version still lack verified provenance.
-Online retrieval and training keep 20 grouped objects from 32 vector hits, while
-offline packages rank 32 objects;
-that candidate-pool difference remains uncalibrated.
+Online retrieval and training keep 20 grouped objects from 32 vector hits.
 
 The fitted object-penalty coefficient is zero. Stored hub and rejection penalties
 therefore do not affect this calibrator's probabilities. A penalty cannot gain an

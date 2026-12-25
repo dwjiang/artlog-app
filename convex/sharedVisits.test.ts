@@ -9,7 +9,7 @@ import { api, internal } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
 import { compareHistory, PAGE_BYTES } from "./lib/sharedPublications";
 import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { harness } from "./test.helpers";
+import { harness, removeSave } from "./test.helpers";
 
 const notFound = { data: { code: "not_found" } };
 const conflict = { data: { code: "conflict" } };
@@ -98,10 +98,7 @@ it("rejects forged selections and private visits", async () => {
       saveLocalIds: [anotherVisit.saves[0].localId],
     }),
   ).rejects.toMatchObject(notFound);
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: draft.saves[0].localId,
-  });
+  await removeSave(t, a, draft.saves[0].localId);
   await expect(a.as.action(api.sharedVisits.publish, draft.selection)).rejects.toMatchObject(notFound);
 });
 
@@ -170,7 +167,7 @@ it("keeps a private note private until the wider post and its note exclusion com
     audience: "private",
     reflection,
   });
-  const before = await owner.as.query(api.visits.detail, { scope: owner.scope, localId: visit.localId });
+  const before = (await t.run((ctx) => ctx.db.get("visits", visit._id)))!;
   const update = { ...selection, revision, reflection, expectedAudience: "private" as const, withoutReflection: true };
   await owner.as.mutation(internal.sharedVisits.preparePublication, update);
   await expect(t.query(api.sharedVisits.get, { postId: postId! })).rejects.toMatchObject(notFound);
@@ -404,10 +401,7 @@ it("updates dates atomically, leaves shared text unchanged, and retains a post a
     reflection: "Shared text",
     revision: 2,
   });
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: draft.saves[0].localId,
-  });
+  await removeSave(t, a, draft.saves[0].localId);
   const post = await a.as.query(api.sharedVisits.get, {
     postId: state.postId!,
   });

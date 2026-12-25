@@ -424,8 +424,7 @@ export default defineSchema({
     leasedUntil: v.optional(v.number()),
   })
     .index("by_museumId", ["museumId"])
-    .index("by_dueAt", ["dueAt"])
-    .index("by_region_dueAt", ["region", "dueAt"]),
+    .index("by_dueAt", ["dueAt"]),
 
   // Request slots belong to the fetch host, including robots and redirects, across every refresh worker.
   exhibitionFetchHosts: defineTable({ host: v.string(), nextAt: v.number() }).index("by_host", ["host"]),
@@ -490,8 +489,7 @@ export default defineSchema({
     descriptors: v.number(),
   }).index("by_shard", ["shard"]),
 
-  // "Right now" cache keyed by artist and region. A row with `pendingAt` set is being fetched; the
-  // scans listed in `waiting` receive the card when it lands, so concurrent misses spend one credit.
+  // Unused. The table stays while a deployment may still hold rows.
   artistContext: defineTable({
     artistId: v.string(),
     region: v.string(),

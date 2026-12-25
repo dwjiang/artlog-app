@@ -5,17 +5,6 @@ import { Gallery, Spacing, Typography } from "@/constants/theme";
 export const socialStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingBottom: Spacing.four },
-  section: {
-    paddingHorizontal: Spacing.content,
-    paddingVertical: Spacing.four,
-    gap: Spacing.three,
-  },
-  gate: {
-    flexGrow: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingBottom: Spacing.four,
-  },
   state: {
     paddingHorizontal: Spacing.content,
     paddingVertical: Spacing.five,
@@ -23,7 +12,6 @@ export const socialStyles = StyleSheet.create({
     alignItems: "center",
     width: "100%",
   },
-  title: { ...Typography.section, color: Gallery.ink, textAlign: "center" },
   body: {
     ...Typography.secondary,
     color: Gallery.muted,

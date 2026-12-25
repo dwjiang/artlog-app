@@ -132,11 +132,7 @@ export function PaintingReveal({
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       <Animated.View style={[StyleSheet.absoluteFill, backgroundStyle]}>{background()}</Animated.View>
       {geometry && (
-        <Animated.View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[StyleSheet.absoluteFill, liftedBackgroundStyle]}
-        >
+        <Animated.View accessibilityElementsHidden style={[StyleSheet.absoluteFill, liftedBackgroundStyle]}>
           {background(LIFTED_BLUR)}
           <View style={[StyleSheet.absoluteFill, styles.wash]} />
         </Animated.View>

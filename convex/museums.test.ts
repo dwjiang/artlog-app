@@ -63,7 +63,6 @@ it("confirms a POI, inherits the nearest seeded region, and records its collecti
     key: expect.stringMatching(/^poi:/),
     seedSource: "poi",
     region: "nearby",
-    platform: "emuseum",
     collectionSiteUrl: expect.any(String),
   });
   expect((await t.query(internal.ingest.counts, {})).museums).toBe(1);
@@ -284,7 +283,6 @@ it("probes again later after a temporary failure and records the site it then fi
   await t.finishAllScheduledFunctions(() => vi.runAllTimers());
   expect(await t.run((ctx) => ctx.db.get("museums", venueId))).toMatchObject({
     collectionSiteUrl: "https://museum.example/",
-    platform: "emuseum",
   });
 });
 

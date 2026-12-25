@@ -18,16 +18,10 @@ public extension LetterboxResult {
   /**
    * Create a new instance of `LetterboxResult`.
    */
-  init(cropPath: String, contentBounds: CropContentBounds, usedQuad: [RectPoint], meanColor: [Double]) {
+  init(cropPath: String, contentBounds: CropContentBounds, usedQuad: [RectPoint]) {
     self.init(std.string(cropPath), contentBounds, { () -> bridge.std__vector_RectPoint_ in
       var __vector = bridge.create_std__vector_RectPoint_(usedQuad.count)
       for __item in usedQuad {
-        __vector.push_back(__item)
-      }
-      return __vector
-    }(), { () -> bridge.std__vector_double_ in
-      var __vector = bridge.create_std__vector_double_(meanColor.count)
-      for __item in meanColor {
         __vector.push_back(__item)
       }
       return __vector
@@ -47,10 +41,5 @@ public extension LetterboxResult {
   @inline(__always)
   var usedQuad: [RectPoint] {
     return self.__usedQuad.map({ __item in __item })
-  }
-  
-  @inline(__always)
-  var meanColor: [Double] {
-    return self.__meanColor.map({ __item in __item })
   }
 }

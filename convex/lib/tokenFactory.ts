@@ -26,11 +26,10 @@ export type ChatJsonRequest<T> = {
   temperature?: number;
 };
 
-export type TokenUsage = { promptTokens: number; completionTokens: number };
+type TokenUsage = { promptTokens: number; completionTokens: number };
 
-// `calls` counts every request sent, including the retry, for spend reconciliation; `usage` is what
-// the provider reported for the request that answered.
-export type ChatJsonResponse<T> = { value: T; calls: number; usage?: TokenUsage };
+// `calls` counts every request sent, including the retry, for spend reconciliation.
+export type ChatJsonResponse<T> = { value: T; calls: number };
 
 // Each request may retry once. Count on dispatch so a cancelled round still pays for in-flight work.
 export async function reserveChat(ctx: ActionCtx, requests: number) {
@@ -243,10 +242,6 @@ export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () =>
       "tokenFactory usage",
       JSON.stringify({ model: request.model, schema: request.schemaName, ...usage, ms: Date.now() - started, calls }),
     );
-    return {
-      value: parseCompletion(json, request.parse, calls, request.schemaName, completionDiagnostics),
-      calls,
-      usage,
-    };
+    return { value: parseCompletion(json, request.parse, calls, request.schemaName, completionDiagnostics), calls };
   }
 }

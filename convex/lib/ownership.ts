@@ -78,13 +78,6 @@ export function findOwnedSave(ctx: ReadCtx, owner: JournalOwner, localId: string
     .withIndex("by_owner_localId", (q) => q.eq("owner", owner).eq("localId", localId))
     .unique();
 }
-export async function requireOwnedVisit(ctx: ReadCtx, owner: JournalOwner, id: Id<"visits">) {
-  const visit = await ctx.db.get("visits", id);
-  if (!visit || !sameOwner(visit.owner, owner)) {
-    throw new ConvexError({ code: "not_found" });
-  }
-  return visit;
-}
 export async function requireOwnedSave(ctx: ReadCtx, owner: JournalOwner, localId: string) {
   const save = await findOwnedSave(ctx, owner, localId);
   if (!save || save.deletedAt !== undefined) {
