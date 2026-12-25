@@ -189,10 +189,12 @@ export async function deleteSave(
   owner: JournalOwner,
   deviceId: Id<"devices">,
   save: Doc<"collections">,
+  mergedInto?: Id<"collections">,
 ): Promise<Doc<"collections">> {
   if (save.deletedAt !== undefined) return save;
   await ctx.db.patch("collections", save._id, {
     deletedAt: Date.now(),
+    mergedInto,
     ...(await saveStamps(ctx, owner, deviceId, save)),
   });
   const deleted = (await ctx.db.get("collections", save._id))!;

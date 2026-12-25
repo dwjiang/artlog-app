@@ -2,6 +2,8 @@ import { ConvexError, v } from "convex/values";
 
 import { albumEncounter, albumPhoto, validateAlbumEncounter, validateAlbumPhoto } from "../shared/collection/album";
 import { isRevision, LIMITS, utf8Bytes } from "../shared/journal/limits";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { invalidateAlbumPhoto } from "./lib/albumMedia";
 import { deleteUnreferencedAlbumPhoto } from "./lib/collectionPhotos";
@@ -11,6 +13,12 @@ import { advancePublicationRevision } from "./lib/publicationUpdates";
 import { limitDevice } from "./lib/rateLimits";
 import { mergeSavedRecognition } from "./lib/savedRecognition";
 import schema from "./schema";
+
+/** The save now holding what was filed under this one: itself, or where a chain of merges ends. */
+async function mergeSurvivor(ctx: MutationCtx, save: Doc<"collections">): Promise<Doc<"collections">> {
+  const target = save.mergedInto && (await ctx.db.get("collections", save.mergedInto));
+  return target ? mergeSurvivor(ctx, target) : save;
+}
 
 export const sync = mutation({
   args: {
@@ -39,8 +47,8 @@ export const sync = mutation({
     }
     for (const input of args.photos) {
       validateAlbumPhoto(input);
-      const save = await findOwnedSave(ctx, owner, input.savedLocalId);
-      if (!save) throw new ConvexError({ code: "not_found" });
+      const named = await findOwnedSave(ctx, owner, input.savedLocalId);
+      if (!named) throw new ConvexError({ code: "not_found" });
       if (input.visitLocalId && !(await findOwnedVisit(ctx, owner, input.visitLocalId))) {
         throw new ConvexError({ code: "not_found" });
       }
@@ -52,10 +60,16 @@ export const sync = mutation({
         throw new ConvexError({ code: "invalid_photo" });
       }
       if (existing?.deletedAt !== undefined) continue;
+      let save = await mergeSurvivor(ctx, named);
+      // A deleted save takes only its own photos with it, never one that already moved to another save.
+      if (save.deletedAt !== undefined && existing) {
+        save = (await ctx.db.get("collections", existing.saveId)) ?? save;
+      }
       const deletedAt = save.deletedAt ?? input.deletedAt;
+      // A photo sent under a save it is not kept in still gets a new version, so the reply moves the phone's copy.
       if (
         existing
-        && existing.saveId === save._id
+        && existing.savedLocalId === input.savedLocalId
         && existing.visitLocalId === input.visitLocalId
         && existing.kind === input.kind
         && existing.caption === input.caption
@@ -77,6 +91,7 @@ export const sync = mutation({
       }
       const fields = {
         ...input,
+        savedLocalId: save.localId,
         // The first visit assignment wins, including over stale offline edits that still carry no visit.
         visitLocalId: existing?.visitLocalId ?? input.visitLocalId,
         caption: input.caption,
@@ -98,14 +113,19 @@ export const sync = mutation({
     }
     for (const { note: _note, ...input } of args.encounters) {
       validateAlbumEncounter(input);
-      const save = await findOwnedSave(ctx, owner, input.savedLocalId);
+      const named = await findOwnedSave(ctx, owner, input.savedLocalId);
       const visit = await findOwnedVisit(ctx, owner, input.visitLocalId);
-      if (!save || !visit) throw new ConvexError({ code: "not_found" });
+      if (!named || !visit) throw new ConvexError({ code: "not_found" });
+      const save = await mergeSurvivor(ctx, named);
+      // A phone stamps a deleted save's own time on its visit links; any other time is the person's removal.
+      const removedAt = input.deletedAt === named.deletedAt ? undefined : input.deletedAt;
+      // Removing the merged-away save from a visit does not remove the survivor, which may be there in its own right.
+      if (save._id !== named._id && removedAt !== undefined) continue;
       const existing = await ctx.db
         .query("artworkEncounters")
         .withIndex("by_save_visit", (q) => q.eq("saveId", save._id).eq("visitId", visit._id))
         .unique();
-      const deletedAt = save.deletedAt ?? visit.deletedAt ?? input.deletedAt;
+      const deletedAt = save.deletedAt ?? visit.deletedAt ?? removedAt;
       if (existing && existing.deletedAt === deletedAt) {
         continue;
       }
@@ -123,6 +143,7 @@ export const sync = mutation({
       }
       const fields = {
         ...input,
+        savedLocalId: save.localId,
         deletedAt,
         owner,
         saveId: save._id,
@@ -269,7 +290,7 @@ export const merge = mutation({
         changeVersion: await nextChangeVersion(ctx, owner),
       });
       await mergeSavedRecognition(ctx, source._id, target._id);
-      await deleteSave(ctx, owner, device._id, source);
+      await deleteSave(ctx, owner, device._id, source, target._id);
     }
     return {
       saves: [(await ctx.db.get("collections", source._id))!, (await ctx.db.get("collections", target._id))!],
