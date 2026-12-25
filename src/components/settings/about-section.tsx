@@ -35,7 +35,7 @@ export function AboutSection() {
           Artlog
         </ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
-          Version {Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? "Unknown"}
+          Version {Constants.expoConfig?.version ?? "Unknown"}
         </ThemedText>
       </View>
       <View accessibilityElementsHidden style={{ height: 220 }}>
