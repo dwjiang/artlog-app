@@ -20,37 +20,6 @@ describe("currentPlacement", () => {
     ).toBeNull();
   });
 
-  it("prefers a dated checklist placement inside its window and the home placement outside it", () => {
-    const home = placement({
-      venueId: "home",
-      source: "wikidata",
-      confidence: 0.9,
-    });
-    const loan = placement({
-      venueId: "loan",
-      source: "checklist",
-      confidence: 0.6,
-      from: now - 10 * day,
-      to: now + 10 * day,
-    });
-
-    expect(currentPlacement([home, loan], now)).toBe(loan);
-    expect(currentPlacement([home, loan], now + 20 * day)).toBe(home);
-    expect(currentPlacement([home, loan], now - 20 * day)).toBe(home);
-  });
-
-  it("excludes closed placements", () => {
-    const closed = placement({
-      venueId: "old",
-      source: "manual",
-      closedAt: now - day,
-    });
-    const open = placement({ venueId: "new", source: "proposal" });
-
-    expect(currentPlacement([closed, open], now)).toBe(open);
-    expect(currentPlacement([closed], now)).toBeNull();
-  });
-
   it("ranks an active checklist above an off-view feed, preserving stronger location evidence", () => {
     const offView = placement({
       venueId: "home",

@@ -14,6 +14,7 @@ import { requireDevice } from "./lib/auth";
 import { narrationEntry, renderedNarration, scriptCurrent } from "./lib/narrationCache";
 import { readObjectDetails } from "./lib/objectDetails";
 import { eligibleObjectRecord } from "./lib/recognitionEligibility";
+import { thumbnailLink } from "./lib/thumbnailSource";
 import {
   docentSentence,
   docentStatus,
@@ -64,7 +65,7 @@ export const enrichment = query({
         }
         const details = await readObjectDetails(ctx, object);
         if (!details?.thumbnailUrl) continue;
-        thumbnailUrl = details.thumbnailUrl;
+        thumbnailUrl = thumbnailLink(details.thumbnailUrl);
         break;
       }
     }

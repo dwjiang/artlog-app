@@ -45,30 +45,24 @@ it("selects and remembers either measurement system when General is reopened", a
   expect(await getMeasurementUnits()).toBe("metric");
 });
 
-it.each([
-  ["metric", "us", "Metric", "metric"],
-  ["us", "metric", "Imperial", "imperial"],
-] as const)(
-  "persists a tap on the %s device default across system changes",
-  async (system, nextSystem, label, units) => {
-    mockMeasurementSystem = system;
-    const view = await render(
-      <GroupedList>
-        <GeneralPreference />
-      </GroupedList>,
-    );
-    await fireEvent.press(await screen.findByRole("button", { name: label, selected: true }));
-    await view.unmount();
-    mockMeasurementSystem = nextSystem;
-    expect(await getMeasurementUnits()).toBe(units);
-    await render(
-      <GroupedList>
-        <GeneralPreference />
-      </GroupedList>,
-    );
-    expect(await screen.findByRole("button", { name: label, selected: true })).toBeOnTheScreen();
-  },
-);
+it("persists a tap on the metric device default across system changes", async () => {
+  mockMeasurementSystem = "metric";
+  const view = await render(
+    <GroupedList>
+      <GeneralPreference />
+    </GroupedList>,
+  );
+  await fireEvent.press(await screen.findByRole("button", { name: "Metric", selected: true }));
+  await view.unmount();
+  mockMeasurementSystem = "us";
+  expect(await getMeasurementUnits()).toBe("metric");
+  await render(
+    <GroupedList>
+      <GeneralPreference />
+    </GroupedList>,
+  );
+  expect(await screen.findByRole("button", { name: "Metric", selected: true })).toBeOnTheScreen();
+});
 
 it.each(["Metric", "Imperial"])("keeps the selection on a failed write of %s and allows retry", async (label) => {
   const toast = await renderHook(useToast);

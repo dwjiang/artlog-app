@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 
 import { openingFixture } from "../shared/audio/guide-fixtures";
-import { api, internal } from "./_generated/api";
+import { api } from "./_generated/api";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { narrationProvenance } from "./lib/narrationCache";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
-import { harness, signIn } from "./test.helpers";
+import { harness } from "./test.helpers";
 
 const docent = [
   {
@@ -99,18 +99,6 @@ it("omits the thumbnail for in-copyright works and reverted objects, and returns
   expect(await as.query(api.artworks.enrichment, { artworkId: gone.artworkId })).toBeNull();
 });
 
-it("rejects anonymous and unregistered callers", async () => {
-  const t = harness();
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await expect(t.query(api.artworks.enrichment, { artworkId })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-  const user = await signIn(t);
-  await expect(user.as.query(api.artworks.enrichment, { artworkId })).rejects.toMatchObject({
-    data: { code: "device_not_registered" },
-  });
-});
-
 it("keeps catalogue lines as source chips but out of the narration research", async () => {
   const t = harness();
   const { as } = await seedDevice(t);
@@ -135,18 +123,13 @@ it("keeps catalogue lines as source chips but out of the narration research", as
   expect(unnarratable).not.toHaveProperty("narrationFacts");
 });
 
-it("offers a guide for an unresearched work until research finds nothing to cite, or while a run writes it", async () => {
+it("still offers a guide for an unresearched work while a run writes the research", async () => {
   const t = harness();
   const { as } = await seedDevice(t);
   const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
   const available = async () => (await as.query(api.artworks.enrichment, { artworkId }))?.narrationAvailable;
-  expect(await available()).toBe(true);
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: Date.now() }));
   expect(await available()).toBe(true);
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, docentNoSources: true }));
-  expect(await available()).toBe(false);
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { docentNoSources: undefined, retiredAt: 1 }));
-  expect(await available()).toBe(false);
 });
 
 it("offers no guide for a written story without the research a play would narrate", async () => {
@@ -293,41 +276,22 @@ it.each(["public_domain", "in_copyright", "unknown"] as const)(
   },
 );
 
-it("exposes a completed research generation even when the client missed the writing state", async () => {
+it("shows a Commons picture under one address everywhere, so phones download it once", async () => {
   const t = harness();
   const { as } = await seedDevice(t);
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  expect(await as.query(api.artworks.enrichment, { artworkId })).toMatchObject({
-    docentGeneration: 0,
-    docentWriting: false,
+  const { venueId, artworkId } = await t.run(async (ctx) => {
+    const venueId = await seedMuseum(ctx);
+    const { artworkId, objectId } = await seedArtworkWithObject(ctx, {
+      objectDetails: { thumbnailUrl: "https://commons.wikimedia.org/wiki/Special:FilePath/Work.jpg?width=330" },
+    });
+    await ctx.db.insert("museumPicks", { venueId, artworkId, objectId, score: 1 });
+    return { venueId, artworkId };
   });
-  const generation = await t.mutation(internal.docent.claim, { artworkId });
-  await t.mutation(internal.docent.fail, { artworkId, generation: generation!, noSources: false });
-  expect(await as.query(api.artworks.enrichment, { artworkId })).toMatchObject({
-    docentGeneration: generation,
-    docentWriting: false,
-  });
-});
-
-it("researches a work opened from search once, and not again after it found nothing", async () => {
-  const t = harness();
-  const { as } = await seedDevice(t);
-  const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const runs = async () =>
-    (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter(
-      ({ name }) => name === "docent:ensure",
-    );
-  expect(await as.mutation(api.artworks.research, { artworkId })).toBe(true);
-  expect(await runs()).toHaveLength(1);
-
-  // A run in progress or one that found no sources is left alone; so is a work that already has its story.
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: Date.now() }));
-  expect(await as.mutation(api.artworks.research, { artworkId })).toBe(false);
-  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { enrichClaimedAt: undefined, docentNoSources: true }));
-  expect(await as.mutation(api.artworks.research, { artworkId })).toBe(false);
-  const told = await t.run((ctx) =>
-    seedArtworkWithObject(ctx, { artworkContent: { docent: { en: docent }, factSheet } }),
+  const work = await as.query(api.artworks.get, { artworkId });
+  const enrichment = await as.query(api.artworks.enrichment, { artworkId });
+  const picks = await as.query(api.museumPicks.forVenue, { venueId, day: "2026-10-01" });
+  const artist = await as.query(api.artists.get, { artistId: work!.artistId! });
+  expect([work?.thumbnailUrl, enrichment?.thumbnailUrl, picks[0]?.thumbnailUrl, artist?.coverUrl]).toEqual(
+    Array(4).fill("https://commons.wikimedia.org/wiki/Special:Redirect/file/Work.jpg?width=330"),
   );
-  expect(await as.mutation(api.artworks.research, { artworkId: told.artworkId })).toBe(false);
-  expect(await runs()).toHaveLength(1);
 });

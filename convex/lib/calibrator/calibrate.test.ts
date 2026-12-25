@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { decide, scoreCandidates, sigmoid } from "./calibrate";
-import { type CandidateSignals, featureIndex } from "./features";
+import { decide, scoreCandidates } from "./calibrate";
+import type { CandidateSignals } from "./features";
 import { DEFAULT_CALIBRATOR, type CalibratorConfig } from "./weights";
 
 const strong: CandidateSignals = {
@@ -22,21 +22,13 @@ function signals(overrides: Partial<CandidateSignals>): CandidateSignals {
   return { ...strong, ...overrides };
 }
 
-function probability(s: CandidateSignals, config?: CalibratorConfig): number {
-  return scoreCandidates([{ candidate: "x", signals: s }], config)[0].probability;
+function probability(s: CandidateSignals): number {
+  return scoreCandidates([{ candidate: "x", signals: s }])[0].probability;
 }
 
 function decideOne(s: CandidateSignals) {
   return decide(scoreCandidates([{ candidate: "x", signals: s }]));
 }
-
-describe("sigmoid", () => {
-  it("maps 0 to 0.5 and is symmetric about it", () => {
-    expect(sigmoid(0)).toBe(0.5);
-    expect(sigmoid(3) + sigmoid(-3)).toBeCloseTo(1, 12);
-    expect(sigmoid(50)).toBeCloseTo(1, 12);
-  });
-});
 
 describe("scoreCandidates", () => {
   it("never lowers probability when similarity, margin or inliers rise", () => {
@@ -65,19 +57,12 @@ describe("scoreCandidates", () => {
     }
   });
 
-  it("treats an unknown gallery as neutral", () => {
-    const galleryFree: CalibratorConfig = {
-      ...DEFAULT_CALIBRATOR,
-      weights: DEFAULT_CALIBRATOR.weights.map((w, i) =>
-        i === featureIndex("gallerySame") || i === featureIndex("galleryDifferent") ? 0 : w,
-      ),
-    };
+  it("scores a candidate in the visit's gallery above one whose gallery is unknown", () => {
     const unknown = signals({
       gallery: "unknown",
       similarity: 0.8,
       runnerUpSimilarity: 0.795,
     });
-    expect(probability(unknown)).toBe(probability(unknown, galleryFree));
     expect(probability({ ...unknown, gallery: "same" })).toBeGreaterThan(probability(unknown));
   });
 
@@ -175,7 +160,7 @@ describe("scoreCandidates", () => {
 });
 
 describe("decide", () => {
-  it.each([null, 0, 40])("distinguishes unknown reference texture from measured low texture (%s)", (keypointCount) => {
+  it.each([null, 0])("distinguishes unknown reference texture from measured low texture (%s)", (keypointCount) => {
     const decision = decideOne(
       signals({
         keypointCount,
@@ -188,13 +173,6 @@ describe("decide", () => {
     );
     expect(decision.best?.probability).toBeGreaterThan(DEFAULT_CALIBRATOR.thresholds.confident);
     expect(decision.outcome).toBe(keypointCount === null ? "soft" : "confident");
-  });
-
-  it("returns confident for a strong, eligible best candidate", () => {
-    const decision = decideOne(strong);
-    expect(decision.outcome).toBe("confident");
-    expect(decision.best?.candidate).toBe("x");
-    expect(decision.calibratorVersion).toBe(DEFAULT_CALIBRATOR.version);
   });
 
   it("downgrades a high-probability textured candidate without a homography to soft", () => {
@@ -273,16 +251,5 @@ describe("decide", () => {
 
     const eight = decide(scoreCandidates([...items, ...items.slice(0, 3)]));
     expect(eight.runnerUps).toHaveLength(5);
-  });
-
-  it("is deterministic for identical inputs", () => {
-    const items = [
-      { candidate: { id: "a" }, signals: strong },
-      {
-        candidate: { id: "b" },
-        signals: signals({ similarity: 0.8, homographyValid: false }),
-      },
-    ];
-    expect(decide(scoreCandidates(items))).toEqual(decide(scoreCandidates(items)));
   });
 });

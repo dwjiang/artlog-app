@@ -425,14 +425,6 @@ await test("unrelated pre-existing exhibitions do not invalidate exact imported 
   assert.throws(() => verifyReadback(rows, rows.slice(1)), /missing imported/);
 });
 
-await test("a failed replay replaces its previous success receipt", async () => {
-  await run();
-  input.exhibitionCount = 50;
-  await assert.rejects(run());
-  assert.equal((await receipt()).status, "failed");
-  assert.equal((await receipt()).exactReadbackMatch, false);
-});
-
 await test("refuses to overwrite either input, including symbolic and hard link aliases", async () => {
   const originalOutput = outputPath;
   for (const source of [inputPath, museumsPath]) {

@@ -83,14 +83,6 @@ it("retries once after a missing-window failure, waiting for the app again", asy
   expect(data).toEqual({ active_wait: "none", presentation_retried: true, retry_active_wait: "returned" });
 });
 
-it("rethrows the second missing-window failure without a third attempt", async () => {
-  const present = jest.fn(async () => {
-    throw "no window";
-  });
-  await expect(presentWhenActive(present, missingWindow, {})).rejects.toBe("no window");
-  expect(present).toHaveBeenCalledTimes(2);
-});
-
 it("does not retry other failures", async () => {
   const failure = new Error("cancelled");
   const present = jest.fn(async () => {

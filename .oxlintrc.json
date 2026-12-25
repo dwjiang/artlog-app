@@ -102,6 +102,10 @@
                 "group": ["**/_generated/server"],
                 "importNames": ["mutation", "internalMutation"],
                 "message": "Import mutations from convex/functions so file counts, retention, and visibility remain transactional."
+              },
+              {
+                "group": ["@aws-sdk/*"],
+                "message": "Sign storage URLs with convex/lib/r2, which loads faster. The SDK is installed only so convex:compat can load older builds' backends."
               }
             ]
           }

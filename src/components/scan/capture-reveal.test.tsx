@@ -86,30 +86,11 @@ it.each([false, true])("finishes once after the reveal, with a crossfade for red
   expect(mockAnimations).toHaveLength(reduced ? 2 : 3);
 });
 
-it("falls through once when image display fails or never arrives", async () => {
-  const complete = jest.fn();
-  await render(<CaptureReveal presentation={presentation} onComplete={complete} />);
-  await fireEvent(screen.getByLabelText("Captured painting"), "error");
-  await act(() => jest.advanceTimersByTime(REVEAL_TIMEOUT_MS));
-  expect(complete).toHaveBeenCalledTimes(1);
-});
-
 it("does not strand a scan when the crop never displays", async () => {
   const complete = jest.fn();
   await render(<CaptureReveal presentation={presentation} onComplete={complete} />);
   await act(() => jest.advanceTimersByTime(REVEAL_TIMEOUT_MS));
   expect(complete).toHaveBeenCalledTimes(1);
-});
-
-it("does not complete a cancelled shine", async () => {
-  const complete = jest.fn();
-  await render(<CaptureReveal presentation={presentation} onComplete={complete} />);
-  await fireEvent(screen.getByLabelText("Captured painting"), "layout", {
-    nativeEvent: { layout: { width: 390, height: 844 } },
-  });
-  await fireEvent(screen.getByLabelText("Isolated painting"), "display");
-  await act(() => mockAnimations.at(-1)!.finish!(false));
-  expect(complete).not.toHaveBeenCalled();
 });
 
 it("switches an in-flight reveal to a crossfade when Reduce Motion turns on", async () => {

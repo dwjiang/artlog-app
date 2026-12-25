@@ -292,20 +292,6 @@ export const publishAfterImageWait = internalAction({
     ),
 });
 
-/** Explore lists shows and due listing reads under their museum's region, so a region change moves them too. */
-export async function moveMuseumRegion(ctx: MutationCtx, museumId: Id<"museums">, region: string): Promise<void> {
-  const shows = await ctx.db
-    .query("exhibitions")
-    .withIndex("by_museum_title", (q) => q.eq("museumId", museumId))
-    .collect();
-  for (const show of shows) await ctx.db.patch("exhibitions", show._id, { region });
-  const refresh = await ctx.db
-    .query("exhibitionRefreshes")
-    .withIndex("by_museumId", (q) => q.eq("museumId", museumId))
-    .unique();
-  if (refresh) await ctx.db.patch("exhibitionRefreshes", refresh._id, { region });
-}
-
 export const upsertBatch = internalAction({
   args: batchArgs,
   returns: exhibitionBatchResult,
@@ -327,18 +313,16 @@ function currentAtMuseum(ctx: QueryCtx, museumId: Id<"museums">, asOf: number) {
 
 const pictureSettled = (row: Doc<"exhibitions">) => row.imageCheckedAt !== undefined || !row.imagePending;
 
-async function visibleMuseum(
-  ctx: QueryCtx,
-  cache: Map<Id<"museums">, Doc<"museums"> | null>,
-  id: Id<"museums">,
-  includeExcluded = false,
-) {
-  if (!cache.has(id)) {
-    const museum = await ctx.db.get("museums", id);
-    cache.set(id, museum && !(await isVenueOptedOut(ctx, museum)) ? museum : null);
-  }
-  const museum = cache.get(id)!;
-  return museum && (includeExcluded || listedInDiscovery(museum)) ? museum : null;
+async function visibleMuseum(ctx: QueryCtx, id: Id<"museums">, includeExcluded = false) {
+  const museum = await ctx.db.get("museums", id);
+  if (!museum || (await isVenueOptedOut(ctx, museum))) return null;
+  return includeExcluded || listedInDiscovery(museum) ? museum : null;
+}
+
+/** The museums that may be shown, each read once, in the order their IDs first appear. */
+async function visibleMuseums(ctx: QueryCtx, ids: Id<"museums">[], includeExcluded = false) {
+  const museums = await Promise.all([...new Set(ids)].map((id) => visibleMuseum(ctx, id, includeExcluded)));
+  return museums.filter((museum) => museum !== null);
 }
 
 async function buildCatalog(
@@ -349,38 +333,41 @@ async function buildCatalog(
     includeExcluded = false,
     withDescriptions = false,
   }: { museumIds?: Id<"museums">[]; includeExcluded?: boolean; withDescriptions?: boolean } = {},
-) {
-  const cache = new Map<Id<"museums">, Doc<"museums"> | null>();
-  const catalog: Infer<typeof exploreRegionCatalog> = { museums: [], exhibitions: [] };
-  async function addMuseum(id: Id<"museums">) {
-    const fresh = !cache.has(id);
-    const museum = await visibleMuseum(ctx, cache, id, includeExcluded);
-    if (museum && fresh) {
-      catalog.museums.push({
-        museumId: museum._id,
-        name: museum.name,
-        city: museum.city ?? null,
-        lat: museum.lat,
-        lng: museum.lng,
-      });
-    }
-    return museum;
+): Promise<Infer<typeof exploreRegionCatalog>> {
+  const museums = await visibleMuseums(ctx, [...museumIds, ...rows.map((row) => row.museumId)], includeExcluded);
+  const visible = new Set(museums.map((museum) => museum._id));
+  return {
+    museums: museums.map((museum) => ({
+      museumId: museum._id,
+      name: museum.name,
+      city: museum.city ?? null,
+      lat: museum.lat,
+      lng: museum.lng,
+    })),
+    exhibitions: rows
+      .filter((row) => visible.has(row.museumId))
+      .map((row) => ({
+        exhibitionId: row._id,
+        museumId: row.museumId,
+        title: row.title,
+        sourceUrl: row.sourceUrl,
+        ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl }),
+        ...(row.category === undefined ? {} : { category: row.category }),
+        ...(withDescriptions && row.description !== undefined ? { description: row.description } : {}),
+        viewingPeriods: row.viewingPeriods,
+      })),
+  };
+}
+
+async function placeRegion(ctx: QueryCtx, region: string, asOf: number): Promise<Infer<typeof exploreRegion> | null> {
+  const hidden = new Set<Id<"museums">>();
+  for await (const row of currentInRegion(ctx, region, asOf)) {
+    if (!pictureSettled(row) || hidden.has(row.museumId)) continue;
+    const museum = await visibleMuseum(ctx, row.museumId);
+    if (museum) return { region, lat: museum.lat, lng: museum.lng };
+    hidden.add(row.museumId);
   }
-  for (const id of museumIds) await addMuseum(id);
-  for (const row of rows) {
-    if (!(await addMuseum(row.museumId))) continue;
-    catalog.exhibitions.push({
-      exhibitionId: row._id,
-      museumId: row.museumId,
-      title: row.title,
-      sourceUrl: row.sourceUrl,
-      ...(row.imageUrl === undefined ? {} : { imageUrl: row.imageUrl }),
-      ...(row.category === undefined ? {} : { category: row.category }),
-      ...(withDescriptions && row.description !== undefined ? { description: row.description } : {}),
-      viewingPeriods: row.viewingPeriods,
-    });
-  }
-  return catalog;
+  return null;
 }
 
 /** Regions with a show not yet closed, each placed at a visible museum showing one. */
@@ -389,26 +376,19 @@ export const regions = query({
   returns: v.array(exploreRegion),
   handler: async (ctx, { asOf }) => {
     if (!isTimestamp(asOf)) invalidMetadata();
-    const museums = new Map<Id<"museums">, Doc<"museums"> | null>();
-    const result: Infer<typeof exploreRegion>[] = [];
+    const names: string[] = [];
     // Skips from one region to the next along the index instead of reading every show.
     let next = await ctx.db.query("exhibitions").withIndex("by_region_finalEndAt").first();
     while (next) {
       const { region } = next;
-      for await (const row of currentInRegion(ctx, region, asOf)) {
-        if (!pictureSettled(row)) continue;
-        const museum = await visibleMuseum(ctx, museums, row.museumId);
-        if (museum) {
-          result.push({ region, lat: museum.lat, lng: museum.lng });
-          break;
-        }
-      }
+      names.push(region);
       next = await ctx.db
         .query("exhibitions")
         .withIndex("by_region_finalEndAt", (q) => q.gt("region", region))
         .first();
     }
-    return result;
+    const placed = await Promise.all(names.map((region) => placeRegion(ctx, region, asOf)));
+    return placed.filter((region) => region !== null);
   },
 });
 
@@ -430,13 +410,8 @@ export const discoverableMuseumIds = query({
   handler: async (ctx, { region, museumIds }) => {
     if (region !== undefined && (!region || region.length > 100)) invalidMetadata();
     if (museumIds.length > MAX_BATCH_SIZE) throw new ConvexError({ code: "batch_too_large" });
-    const cache = new Map<Id<"museums">, Doc<"museums"> | null>();
-    const visible: Id<"museums">[] = [];
-    for (const id of new Set(museumIds)) {
-      const museum = await visibleMuseum(ctx, cache, id);
-      if (museum && (region === undefined || museum.region === region)) visible.push(id);
-    }
-    return visible;
+    const visible = await visibleMuseums(ctx, museumIds);
+    return visible.filter((museum) => region === undefined || museum.region === region).map((museum) => museum._id);
   },
 });
 

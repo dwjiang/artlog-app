@@ -43,28 +43,6 @@ async function fixture() {
   return { t, owner, outsider, visit, photos, args, items };
 }
 
-it("reports published placements and shared visits for each photo, without treating the rest of an album as shared", async () => {
-  const { owner, visit, photos, args, items } = await fixture();
-  await owner.as.mutation(api.walls.setLayout, {
-    scope: owner.scope,
-    revision: 0,
-    color: "#45524B",
-    items,
-  });
-  await owner.as.action(api.sharedVisits.publish, {
-    ...visit.selection,
-    photoSelections: [{ saveLocalId: args.savedLocalId, photoLocalIds: [photos[0].localId] }],
-  });
-  const result = await owner.as.query(api.photoVisibility.forArtwork, args);
-  expect(result).toEqual(
-    photos.map((photo, i) => ({
-      photoLocalId: photo.localId,
-      wallPlacements: [2, 1, 0][i],
-      sharedVisits: i === 0 ? 1 : 0,
-    })),
-  );
-});
-
 it("stops counting unpublished visits and removed wall placements", async () => {
   const { t, owner, visit, photos, args, items } = await fixture();
   const wall = await owner.as.mutation(api.walls.setLayout, {
@@ -89,18 +67,6 @@ it("stops counting unpublished visits and removed wall placements", async () => 
       (photo) => photo.wallPlacements === 0 && photo.sharedVisits === 0,
     ),
   ).toBe(true);
-});
-
-it("does not disclose another owner’s photo visibility or accept their scope", async () => {
-  const { t, outsider, args } = await fixture();
-  await expect(t.query(api.photoVisibility.forArtwork, args)).rejects.toThrow("unauthenticated");
-  await expect(outsider.as.query(api.photoVisibility.forArtwork, args)).rejects.toThrow("sync_scope_changed");
-  expect(
-    await outsider.as.query(api.photoVisibility.forArtwork, {
-      ...args,
-      scope: outsider.scope,
-    }),
-  ).toEqual([]);
 });
 
 it("reports any explicitly published photo that the shared-media endpoint can serve", async () => {

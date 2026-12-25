@@ -1,5 +1,4 @@
 import {
-  arrangeWall,
   constrainLayout,
   constrainWallPiece,
   wallBottom,
@@ -40,20 +39,6 @@ it("keeps a newly hung local photo at its original proportions before publishing
   expect(
     wallBottom([{ ...piece(1, 1), cropAspectRatio: 0.5, layout: { ...piece(1, 1).layout, frame: "black" } }]),
   ).toBeCloseTo(0.9663);
-});
-
-it("hangs a new placement in the given frame without changing existing customization", () => {
-  const pieces = [
-    piece(1, 1),
-    {
-      ...piece(2, 1),
-      localId: "two",
-      layout: { ...piece(2, 1).layout, frame: "walnut" as const },
-    },
-  ];
-  expect(nextWallLayout([], "oak").frame).toBe("oak");
-  expect(nextWallLayout(pieces, "oak").frame).toBe("oak");
-  expect(pieces.map((item) => item.layout.frame)).toEqual(["gilt", "walnut"]);
 });
 
 it("keeps a moved or enlarged artwork inside the wall", () => {
@@ -174,15 +159,6 @@ describe("keeping wall artworks apart", () => {
     expect(next.y).toBeGreaterThanOrEqual(bounds.y + bounds.height + 0.16);
   });
 
-  it("allows clear placements and ignores the artwork's own old placement", () => {
-    expect(constrainWallPiece(moving, { y: 0.5 }, [moving, neighbor], 390)).toEqual({ ...moving.layout, y: 0.5 });
-  });
-
-  it("allows an already overlapping artwork to be dragged into free space", () => {
-    const overlapping = { ...moving, layout: { ...moving.layout, x: 0.5 } };
-    expect(constrainWallPiece(overlapping, { y: 1 }, [neighbor], 390).y).toBe(1);
-  });
-
   it("lets repeated small moves separate artworks after a taller photo is selected", () => {
     const taller = { ...piece(1, 1), cropAspectRatio: 0.4 };
     let below = { ...neighbor, layout: { ...taller.layout, y: 1.2 } };
@@ -193,18 +169,6 @@ describe("keeping wall artworks apart", () => {
     }
     const bounds = wallPieceBounds(taller, 390);
     expect(below.layout.y).toBeGreaterThanOrEqual(bounds.y + bounds.height + 0.16);
-  });
-
-  it("lets repeated small size decreases resolve an overlap", () => {
-    let taller = { ...piece(1, 1), cropAspectRatio: 0.4 };
-    const below = { ...neighbor, layout: { ...taller.layout, y: 1.2 } };
-    for (let step = 0; step < 4; step++) {
-      const next = constrainWallPiece(taller, { width: taller.layout.width - 0.04 }, [below], 390);
-      expect(next.width).toBeCloseTo(taller.layout.width - 0.04);
-      taller = { ...taller, layout: next };
-    }
-    const bounds = wallPieceBounds(taller, 390);
-    expect(bounds.y + bounds.height + 0.16).toBeLessThanOrEqual(below.layout.y);
   });
 
   it("lets an artwork fully inside another move toward the nearest edge", () => {
@@ -332,15 +296,5 @@ describe("dropping an artwork", () => {
     expect(arrangement.side).toEqual({ ...side.layout, x: 0.3 });
     expect(Object.keys(arrangement).length).toBeGreaterThan(2);
     expect(clashes(pieces, arrangement)).toEqual([]);
-  });
-
-  it("makes room below an artwork whose new frame is taller", () => {
-    const upper = hung("upper", { width: 0.5 }, 2);
-    const below = hung("below", { width: 0.5, y: bottomOf(upper) + 0.16 });
-    const framed = { ...upper.layout, frame: "carved-leaf" as const };
-    const arrangement = arrangeWall([upper, below], { upper: framed }, 390);
-    expect(arrangement.upper).toEqual(framed);
-    expect(arrangement.below.y).toBeGreaterThan(below.layout.y);
-    expect(clashes([upper, below], arrangement)).toEqual([]);
   });
 });

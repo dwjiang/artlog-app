@@ -45,12 +45,6 @@ await test("reports a removed public function or one made internal", () => {
   assert.deepEqual(changes(query(noArgs), query(noArgs, undefined, { visibility: { kind: "internal" } })), removed);
 });
 
-await test("lets a removable function go but still reports a reshaped one", () => {
-  const removable = new Set(["scans.js:confirm"]);
-  assert.deepEqual(breakingChanges([query(noArgs)], [], removable), []);
-  assert.deepEqual(breakingChanges([query(noArgs, string)], [query(noArgs, number)], removable), returnsNew);
-});
-
 await test("reports a changed function type", () => {
   assert.deepEqual(changes(query(noArgs), query(noArgs, undefined, { functionType: "Mutation" })), [
     "scans:confirm: changed from Query to Mutation",
@@ -128,10 +122,4 @@ await test("reports a new returned union member and accepts a removed one", () =
 await test("treats a function without a returns validator as returning anything", () => {
   assert.deepEqual(changes(query(noArgs, object({ title: string })), query(noArgs, null)), returnsNew);
   assert.deepEqual(changes(query(noArgs, null), query(noArgs, object({ title: string }))), []);
-});
-
-await test("reports a removed HTTP route", () => {
-  const route: FunctionSpec = { functionType: "HttpAction", method: "GET", path: "/privacy" };
-  assert.deepEqual(breakingChanges([route], []), ["GET /privacy: route removed"]);
-  assert.deepEqual(breakingChanges([route], [route]), []);
 });

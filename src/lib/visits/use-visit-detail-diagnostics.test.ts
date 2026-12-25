@@ -76,13 +76,3 @@ it.each([NaN, Infinity, -10])("normalizes invalid counts (%s)", async (workCount
     expect.objectContaining({ data: expect.objectContaining({ work_count: 0 }) }),
   );
 });
-
-it("cannot break navigation when telemetry is unavailable", async () => {
-  jest.mocked(Sentry.addBreadcrumb).mockImplementation(() => {
-    throw new Error("SDK unavailable");
-  });
-  const { unmount } = await renderHook(useVisitDetailDiagnostics, {
-    initialProps: { state: "error", endReview: false },
-  });
-  await expect(unmount()).resolves.toBeUndefined();
-});

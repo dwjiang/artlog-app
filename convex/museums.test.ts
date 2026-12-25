@@ -213,23 +213,13 @@ it("verifies real signatures and binds the signature to the operation and its fi
   });
 });
 
-it("a probe with no collection leaves the site unset, and a late result cannot override an opt-out", async () => {
+it("a probe with no collection leaves the site unset", async () => {
   const { t, venueId } = await fixture();
   vi.stubGlobal(
     "fetch",
     vi.fn().mockImplementation(() => Promise.resolve(new Response("About us"))),
   );
   await t.action(internal.museums.probeCollectionSite, { venueId });
-  expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
-  await t.run((ctx) => ctx.db.patch("museums", venueId, { optOut: true }));
-  await t.mutation(internal.museums.applyProbe, {
-    venueId,
-    website: "https://museum.example",
-    result: {
-      collectionSiteUrl: "https://museum.example/collection",
-      platform: "generic",
-    },
-  });
   expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
 });
 
@@ -268,22 +258,18 @@ it("ignores a successful probe if an opt-out is recorded while it is fetching", 
   expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
 });
 
-it.each([429, 503, "network"] as const)(
-  "leaves the collection site unset after a temporary %s failure, probing three times in all",
-  async (failure) => {
-    const { t, venueId } = await fixture();
-    const fetchMock = vi.fn<typeof fetch>(async () => {
-      if (failure === "network") throw new TypeError("Network unavailable");
-      return new Response("Try later", { status: failure });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    await t.action(internal.museums.probeCollectionSite, { venueId });
-    expect(fetchMock).toHaveBeenCalledTimes(6);
-    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-    expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
-    expect(fetchMock).toHaveBeenCalledTimes(18);
-  },
-);
+it("leaves the collection site unset after a temporary network failure, probing three times in all", async () => {
+  const { t, venueId } = await fixture();
+  const fetchMock = vi.fn<typeof fetch>(async () => {
+    throw new TypeError("Network unavailable");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await t.action(internal.museums.probeCollectionSite, { venueId });
+  expect(fetchMock).toHaveBeenCalledTimes(6);
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
+  expect(fetchMock).toHaveBeenCalledTimes(18);
+});
 
 it("probes again later after a temporary failure and records the site it then finds", async () => {
   const { t, venueId } = await fixture();

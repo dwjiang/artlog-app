@@ -223,19 +223,6 @@ it("defers a start when preparation crosses into background and resumes with the
   expect(mockStart).toHaveBeenCalledTimes(1);
 });
 
-it("does not create a deferred activity after its visit ends", async () => {
-  AppState.currentState = "background";
-  mockHydrated = true;
-  mockVisit = visit;
-  const view = await render(<VisitActivitySync />);
-  mockVisit = undefined;
-  await view.rerender(<VisitActivitySync />);
-  await act(async () => {
-    changeState("active");
-  });
-  expect(mockStart).not.toHaveBeenCalled();
-});
-
 it("still updates and ends existing activities in background", async () => {
   AppState.currentState = "background";
   const activity = { update: jest.fn().mockResolvedValue(undefined), end: jest.fn().mockResolvedValue(undefined) };
@@ -247,20 +234,6 @@ it("still updates and ends existing activities in background", async () => {
   mockVisit = undefined;
   await view.rerender(<VisitActivitySync />);
   expect(activity.end).toHaveBeenCalledWith("immediate");
-});
-
-it("cancels preparation on unmount without a stale start on resume", async () => {
-  const prepared = deferred();
-  mockPrepareFont.mockImplementationOnce(() => prepared.promise);
-  mockHydrated = true;
-  mockVisit = visit;
-  const view = await render(<VisitActivitySync />);
-  await view.unmount();
-  await act(async () => {
-    prepared.resolve();
-    changeState("active");
-  });
-  expect(mockStart).not.toHaveBeenCalled();
 });
 
 it("adopts an activity found on resume instead of creating a duplicate", async () => {

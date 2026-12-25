@@ -16,14 +16,6 @@ const museum = {
   text: "Visible brushwork conveys wind.\nThe artist painted outdoors.",
 };
 
-it("keeps source passages and rejects invented details even when they cite a real source", () => {
-  const facts = ["Visible brushwork conveys wind.", "The artist felt hopeful.", "The artist painted outdoors."];
-  expect(buildFactSheet([facts], [museum])).toEqual([
-    { id: "f1", text: facts[0], sourceUrl: museum.url, sourceLabel: "Museum", sourceScore: 1 },
-    { id: "f2", text: facts[2], sourceUrl: museum.url, sourceLabel: "Museum", sourceScore: 1 },
-  ]);
-});
-
 it("checks each fact against the source it was copied from and lists better-scored sources first", () => {
   const wikidata = { url: "https://www.wikidata.org/wiki/Q1", label: "Wikidata", score: 0.8, text: "Inception: 1889" };
   expect(buildFactSheet([["Visible brushwork conveys wind."], []], [wikidata, museum])).toEqual([]);

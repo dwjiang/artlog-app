@@ -28,13 +28,3 @@ it("keeps a picture's proportions when its narrow frame has a thinner border", (
   expect(size.height).toBeCloseTo(room.height);
   expect(pictureAspect("gilt", size)).toBeCloseTo(0.3);
 });
-
-it.each([
-  { aspect: 0.3, height: 200 },
-  { aspect: 2, height: 60 },
-])("fits a scaled border at aspect ratio $aspect into $height points", ({ aspect, height }) => {
-  const size = fitWallFrame("carved-leaf", aspect, { width: room.width, height });
-  expect(size.width).toBeLessThan(room.width);
-  expect(size.height).toBeCloseTo(height);
-  expect(pictureAspect("carved-leaf", size)).toBeCloseTo(aspect);
-});

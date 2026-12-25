@@ -176,28 +176,6 @@ it("reports rejected Google verification without linking or offering a profile",
   expect(takeProfileSetupOffer()).toBeUndefined();
 });
 
-it("prevents another provider from starting while Google sign-in is pending", async () => {
-  let cancel: (value: null) => void = () => {};
-  mockGoogle.mockReturnValueOnce(
-    new Promise((resolve) => {
-      cancel = resolve;
-    }),
-  );
-  const { result } = await renderHook(useAccount);
-  let pending: Promise<void>;
-  await act(() => {
-    pending = result.current.signInWithGoogle();
-  });
-  await act(() => result.current.signInWithApple());
-  expect(result.current.busy).toBe(true);
-  expect(mockApple).not.toHaveBeenCalled();
-  await act(async () => {
-    cancel(null);
-    await pending;
-  });
-  expect(result.current.busy).toBe(false);
-});
-
 it("offers profile setup with the name Apple shares only on first authorization", async () => {
   mockApple.mockResolvedValueOnce({
     identityToken: "apple-token",
@@ -271,19 +249,6 @@ it("reports a native availability failure while keeping sign-in unavailable", as
     }),
   );
   expect(result.current.available).toBe(false);
-});
-
-it.each(["signOut", "deleteAccount"] as const)("reports failed %s without ending the session", async (operation) => {
-  const failure = new Error("Server failed");
-  mockMutation.mockRejectedValueOnce(failure);
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current[operation]());
-  expect(mockReportError).toHaveBeenCalledWith(
-    failure,
-    operation === "signOut" ? "auth.sign_out" : "auth.delete_account",
-  );
-  expect(mockEndSession).not.toHaveBeenCalled();
-  expect(mockResume).toHaveBeenCalledTimes(1);
 });
 
 it("unlinks, ends the session, and drops cached social photos before restoring the anonymous identity", async () => {

@@ -1,3 +1,4 @@
+import { compareText } from "@/shared/compare-text";
 import { isCountryRegion } from "@/shared/sources/region-country";
 
 import { exhibitionsByTiming, isClosed, isRunning, isUpcoming, type ExhibitionTiming } from "./exhibition-timing";
@@ -10,7 +11,7 @@ const current = (data: ExploreCatalog, exhibition: Exhibition) =>
 export function friendPicks(data: ExploreCatalog): Exhibition[] {
   return data.exhibitions
     .filter((exhibition) => exhibition.friends.length > 0 && current(data, exhibition))
-    .sort((a, b) => b.friends.length - a.friends.length || a.endsOn.localeCompare(b.endsOn));
+    .sort((a, b) => b.friends.length - a.friends.length || compareText(a.endsOn, b.endsOn));
 }
 
 /**
@@ -43,10 +44,10 @@ export function nearbyMuseums(data: ExploreCatalog) {
 export function savedExhibitions(data: ExploreCatalog, ids: ReadonlySet<string>) {
   const saved = data.exhibitions.filter((exhibition) => ids.has(exhibition.id));
   return {
-    current: saved.filter((exhibition) => current(data, exhibition)).sort((a, b) => a.endsOn.localeCompare(b.endsOn)),
+    current: saved.filter((exhibition) => current(data, exhibition)).sort((a, b) => compareText(a.endsOn, b.endsOn)),
     closed: saved
       .filter((exhibition) => isClosed(exhibition, data.today))
-      .sort((a, b) => b.endsOn.localeCompare(a.endsOn)),
+      .sort((a, b) => compareText(b.endsOn, a.endsOn)),
   };
 }
 

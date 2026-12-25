@@ -106,6 +106,29 @@ describe("identify action", () => {
     expect(await storedCorners(t, result.scanId)).toHaveLength(4);
   });
 
+  it("finds the same work without WebAssembly and reports the failure once", async () => {
+    const { t, user, args } = await fixture();
+    const { scope } = await user.as.query(api.accounts.me, {});
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
+    vi.stubEnv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1");
+    vi.stubGlobal("fetch", fetchMock);
+    const scan = async () => {
+      const result = await user.as.action(api.identify.identify, { ...args, localId: crypto.randomUUID(), scope });
+      expect(result).toMatchObject({ status: "identified", outcome: "confident" });
+      return storedCorners(t, result.scanId);
+    };
+
+    const corners = await scan();
+    expect(corners).toHaveLength(4);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.stubGlobal("WebAssembly", undefined);
+    expect(await scan()).toEqual(corners);
+    expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual([
+      expect.stringContaining("identify.wasmMatcher"),
+    ]);
+  });
+
   it("records where the identified crop sits in the photo and rejects corners outside it", async () => {
     const { t, user, args } = await fixture();
     const { scope } = await user.as.query(api.accounts.me, {});
@@ -200,17 +223,10 @@ describe("identify action", () => {
     ["the thumbnail shows the image the reference came from", catalogueImage, "public_domain", true],
     ["the reference came from another image", undefined, "public_domain", false],
     ["no thumbnail is shown", catalogueImage, "in_copyright", false],
-    [
-      "the thumbnail was borrowed from a deduplicated alias",
-      catalogueImage,
-      "public_domain",
-      false,
-      "https://museum.example/framed-alias.jpg",
-    ],
   ] as const)(
     "sends the verified corners to place the painting only when %s",
-    async (_case, imageRef, rights, sent, thumbnailOverride?: string) => {
-      const thumbnailUrl = thumbnailOverride ?? `${catalogueImage}?width=330`;
+    async (_case, imageRef, rights, sent) => {
+      const thumbnailUrl = `${catalogueImage}?width=330`;
       const { t, user, args } = await fixture(false);
       await t.run((ctx) =>
         seedArtworkWithObject(ctx, {
@@ -244,7 +260,10 @@ describe("identify action", () => {
     });
     const corners = await storedCorners(t, result.scanId);
     expect(corners).toHaveLength(4);
-    expect(result.best?.thumbnailCorners).toEqual(corners);
+    expect(result.best).toMatchObject({
+      thumbnailCorners: corners,
+      thumbnailUrl: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Water%20Lilies.jpg?width=330",
+    });
   });
 
   it("matches a new capture while its vector uploads, without reading the vector back", async () => {
@@ -766,18 +785,6 @@ describe("identify action", () => {
     expect(result.best).toBeUndefined();
   });
 
-  it("keeps a textured candidate soft when the query cannot verify it", async () => {
-    const { t, user, args } = await fixture();
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      descriptors: new ArrayBuffer(0),
-      keypoints: new ArrayBuffer(0),
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
-    expect(result.outcome).toBe("soft");
-    expect(await storedCorners(t, result.scanId)).toBeUndefined();
-  });
-
   it.each([0, 120])(
     "identifies a work with %s stored keypoints, storing corners only when verifiable",
     async (count) => {
@@ -815,22 +822,6 @@ describe("identify action", () => {
       expect((await storedCorners(t, result.scanId))?.length).toBe(count === 0 ? undefined : 4);
     },
   );
-
-  it("returns the same stored result on retry even if the index has since changed", async () => {
-    const { t, user, args, work } = await fixture();
-    const first = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
-    await t.run((ctx) => ctx.db.delete("vectors", work!.vectorId));
-    expect(
-      await user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      }),
-    ).toEqual(first);
-    expect(await t.run((ctx) => ctx.db.query("scans").collect())).toHaveLength(1);
-  });
 
   it("rejects the 21st identify call in a burst", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);

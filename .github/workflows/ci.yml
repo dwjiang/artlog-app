@@ -17,11 +17,10 @@ permissions:
   contents: read
 
 jobs:
-  changes:
+  # Runs for documentation too, since the format check covers Markdown.
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
+    timeout-minutes: 15
     steps:
       - &checkout
         uses: actions/checkout@v7
@@ -30,24 +29,6 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 && github.ref || '' }}
           # A pull request's merge commit and its base, for the documentation and backend diffs.
           fetch-depth: 2
-      - name: Detect changes beyond documentation
-        id: diff
-        env:
-          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-        run: |
-          # A base outside the shallow clone fails the diff, which counts as code.
-          if git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude)docs' ':(exclude,glob)**/*.md'; then
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  # Runs for documentation too, since the format check covers Markdown.
-  checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - *checkout
       - &verify-head
         name: Verify the merge still tests the original head
         if: github.event_name == 'pull_request'
@@ -58,17 +39,13 @@ jobs:
             echo "::error::The head changed. Use the CI run for the latest commit."
             exit 1
           fi
-      - &setup-node
-        uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup
         with:
-          node-version: 26
-          package-manager-cache: false
-      - run: npm ci
+          save: "true"
       # Type-aware lint resolves the website's imports.
       - run: npm ci --prefix www
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm run test:scripts
       # Pull requests that change what the deploy workflow watches must keep installed app builds working; the
       # deploy workflow repeats this check on main. See docs/operations/app-updates.md.
       - name: Detect backend changes
@@ -85,36 +62,81 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: npm run convex:compat
 
-  app-tests:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+  script-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - *checkout
       - *verify-head
-      - *setup-node
-      - run: npm ci
+      - uses: ./.github/actions/setup
+      - run: npm run test:scripts
+
+  # Each shard checks for code changes itself; waiting for another job to do it costs about 15 seconds.
+  app-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - *checkout
+      - *verify-head
+      - &detect-code
+        name: Detect changes beyond documentation
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          # A base outside the shallow clone fails the diff, which counts as code.
+          if git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude)docs' ':(exclude,glob)**/*.md'; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+      - &setup-for-code
+        uses: ./.github/actions/setup
+        if: steps.diff.outputs.code != 'false'
       # The widget test renders in the bundle an Xcode build otherwise creates.
       - run: node ./scripts/build-bundle.mjs "$GITHUB_WORKSPACE"
+        if: steps.diff.outputs.code != 'false'
         working-directory: node_modules/expo-widgets
-      - run: npm run test:app
+      # Babel copies the SQL migrations into the modules that import them, and Jest's own cache key misses that, so the
+      # key must name every file whose content ends up in another file's transform.
+      - uses: actions/cache/restore@v6
+        id: transforms
+        if: steps.diff.outputs.code != 'false'
+        with:
+          path: ${{ runner.temp }}/jest
+          key: jest-${{ hashFiles('package.json', 'package-lock.json', 'babel.config.js', 'src/**/*.sql') }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: jest-${{ hashFiles('package.json', 'package-lock.json', 'babel.config.js', 'src/**/*.sql') }}-${{ matrix.shard }}-
+      - run: npm run test:app -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./jest.sequencer.js --cacheDirectory="$RUNNER_TEMP/jest"
+        if: steps.diff.outputs.code != 'false'
+      # Pull requests can read what main saves, but not the reverse.
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && steps.diff.outputs.code != 'false'
+        with:
+          path: ${{ runner.temp }}/jest
+          key: ${{ steps.transforms.outputs.cache-primary-key }}
 
   convex-tests:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - *checkout
       - *verify-head
-      - *setup-node
-      - run: npm ci
-      - run: npm run test:convex
+      - *detect-code
+      - *setup-for-code
+      - run: npm run test:convex -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        if: steps.diff.outputs.code != 'false'
 
   # Use this job name for the required check on main. GitHub accepts a skipped required job, so it always runs.
   ci:
-    needs: [changes, checks, app-tests, convex-tests]
+    needs: [checks, script-tests, app-tests, convex-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

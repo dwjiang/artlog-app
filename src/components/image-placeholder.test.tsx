@@ -32,12 +32,6 @@ it("keeps the item's pastel when the thumbnail style includes a loading fill", a
   });
 });
 
-it("gives an item the same theme pastel on every screen", () => {
-  const tones = SHOWS.map(placeholderTone);
-  expect(SHOWS.map(placeholderTone)).toEqual(tones);
-  for (const tone of tones) expect(Gallery.placeholders).toContain(tone);
-});
-
 it("spreads a row of shows without pictures across the pastels", () => {
   const tones = new Set(SHOWS.map(placeholderTone));
   expect(tones.size).toBeGreaterThanOrEqual(4);

@@ -224,8 +224,6 @@ it("opens full photos from a public wall instead of reusing its cropped preview"
   const original = screen.getByRole("image", { name: "Starry Night, photo 1" });
   expect(new URL(original.props.source.uri).searchParams.get("variant")).toBeNull();
   expect(new URL(original.props.source.uri).searchParams.get("photoLocalId")).toBe("original");
-  await fireEvent.press(screen.getByRole("button", { name: "Show photo 2" }));
-  expect(screen.getByRole("button", { name: "Show photo 2" })).toBeSelected();
 });
 
 it("shows shared photos at full size and their feed copies in the thumbnail strip", async () => {

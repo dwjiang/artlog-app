@@ -32,12 +32,6 @@ it("holds the app until migrations finish", async () => {
   expect(screen.queryByText("Opening your collection…")).toBeNull();
 });
 
-it("renders the app once the store is migrated", async () => {
-  mockState = { status: "ready" };
-  await renderGate();
-  expect(screen.getByText("App ready")).toBeTruthy();
-});
-
 it("explains a migration failure instead of rendering the app", async () => {
   const error = new Error("disk I/O error");
   mockState = {

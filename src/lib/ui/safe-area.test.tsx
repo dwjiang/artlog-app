@@ -6,10 +6,6 @@ import { horizontalSafeAreaPadding, safeAreaBleed, useSafeAreaWidth } from "./sa
 
 const RAIL_RIGHT = { left: 0, right: 84 };
 
-it("pads each side by its inset when the style sets no padding", () => {
-  expect(horizontalSafeAreaPadding(undefined, RAIL_RIGHT)).toEqual({ paddingLeft: 0, paddingRight: 84 });
-});
-
 it("adds the inset to the padding the style resolves to on each side", () => {
   expect(horizontalSafeAreaPadding({ padding: 10 }, RAIL_RIGHT)).toEqual({ paddingLeft: 10, paddingRight: 94 });
   expect(

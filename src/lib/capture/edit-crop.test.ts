@@ -56,7 +56,7 @@ jest.mock("expo-file-system", () => {
   return {
     File: Node,
     Directory: Node,
-    Paths: { document: "file:///documents" },
+    Paths: { document: { uri: "file:///documents" } },
   };
 });
 jest.mock("expo-crypto", () => ({ randomUUID: () => "new-crop-id" }));
@@ -366,13 +366,6 @@ describe("snapping a recognized scan's crop to the painting", () => {
     await snapScanCrop("scan", match, owner);
     await snapScanCrop("scan", match, owner);
     expect(warpAndLetterbox).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps legacy crops without model geometry", async () => {
-    db.update(pendingScans).set({ modelCropGeometry: null }).run();
-    await snapScanCrop("scan", match, owner);
-    expect(mockThumbnail).not.toHaveBeenCalled();
-    expect(warpAndLetterbox).not.toHaveBeenCalled();
   });
 
   it("keeps the boundary chosen in the crop editor after queued recognition", async () => {

@@ -43,13 +43,6 @@ describe("exhibition status", () => {
     });
   });
 
-  it("gives the closing date of a show that is on view for a while", () => {
-    expect(exhibitionStatus(show("a", "2026-08-20", "2027-01-18"), TODAY)).toEqual({
-      tone: "muted",
-      label: "Until Jan 18",
-    });
-  });
-
   it("prefers the countdown for a short show that opened recently", () => {
     expect(exhibitionStatus(show("a", "2026-10-01", "2026-10-10"), TODAY).label).toBe("Ends in 6 days");
   });

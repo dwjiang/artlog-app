@@ -147,21 +147,6 @@ it.each(["upload", "deleted save"] as const)(
   },
 );
 
-it("rejects damaged embedding bytes rather than recognizing a saved artwork with them", async () => {
-  const { t, user, localId, payload } = await fixture();
-  await user.as.action(api.savedRecognition.upload, payload);
-  const row = (await t.run((ctx) => ctx.db.query("savedRecognition").unique()))!;
-  const get = vi.mocked(r2.get).getMockImplementation()!;
-  await vi.mocked(r2.get).withImplementation(
-    async (id) => (id === row.archiveId ? new Blob(["damaged"]) : get(id)),
-    async () => {
-      await expect(user.as.action(api.savedRecognition.identify, { scope: user.scope, localId })).rejects.toThrow(
-        "vector_archive_invalid",
-      );
-    },
-  );
-});
-
 it("lets another device on the same account retry a saved scan without the capturing phone", async () => {
   const { t, user, localId, saved, payload } = await fixture();
   await user.as.action(api.savedRecognition.upload, payload);

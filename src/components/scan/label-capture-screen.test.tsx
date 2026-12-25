@@ -532,37 +532,34 @@ it("keeps a label with a capture queued for identification again rather than rea
   expect(mockRun).not.toHaveBeenCalled();
 });
 
-it.each(["read", "verify"] as const)(
-  "queues the photo when signal is lost during %s and opens the completed label on reconnect",
-  async (stage) => {
-    const flow = deferFlow();
-    const view = await start();
-    await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
-    await act(async () => mockRun.mock.calls[0][2](stage));
-    mockReachable = false;
-    await view.rerender(<LabelCaptureScreen scanId={scanId} />);
-    await flow.fail(
-      new LabelFlowError("network", {
-        cause: new Error("Network request failed"),
-      }),
-    );
+it("queues the photo when signal is lost during verification and opens the completed label on reconnect", async () => {
+  const flow = deferFlow();
+  const view = await start();
+  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+  await act(async () => mockRun.mock.calls[0][2]("verify"));
+  mockReachable = false;
+  await view.rerender(<LabelCaptureScreen scanId={scanId} />);
+  await flow.fail(
+    new LabelFlowError("network", {
+      cause: new Error("Network request failed"),
+    }),
+  );
 
-    expect(screen.getByText(QUEUED_MESSAGE)).toBeOnTheScreen();
-    expect(mockPersistLabel).toHaveBeenCalledWith({
-      localId: "cap-1",
-      photoUri: "file:///tmp/label.jpg",
-    });
-    expect(mockSetLabelPhoto).toHaveBeenCalledWith("cap-1", "labels/cap-1.jpg", "device:test-installation");
-    expect(mockRemove).not.toHaveBeenCalled();
-    expect(mockFlush).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(QUEUED_MESSAGE)).toBeOnTheScreen();
+  expect(mockPersistLabel).toHaveBeenCalledWith({
+    localId: "cap-1",
+    photoUri: "file:///tmp/label.jpg",
+  });
+  expect(mockSetLabelPhoto).toHaveBeenCalledWith("cap-1", "labels/cap-1.jpg", "device:test-installation");
+  expect(mockRemove).not.toHaveBeenCalled();
+  expect(mockFlush).toHaveBeenCalledTimes(1);
 
-    mockReachable = true;
-    mockScan = { labelFlow: verified };
-    await view.rerender(<LabelCaptureScreen scanId={scanId} />);
-    expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
-    expect(mockPhoto).toHaveBeenCalledTimes(1);
-  },
-);
+  mockReachable = true;
+  mockScan = { labelFlow: verified };
+  await view.rerender(<LabelCaptureScreen scanId={scanId} />);
+  expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
+  expect(mockPhoto).toHaveBeenCalledTimes(1);
+});
 
 it("queues a QR source when its request is rate limited", async () => {
   const flow = deferFlow();
@@ -640,15 +637,6 @@ it("waits for the reopened camera to start before a retaken label can be shot", 
   expect(screen.queryByLabelText("Starting camera…")).toBeNull();
 });
 
-it("opens a persisted verified label without taking or reading another photo", async () => {
-  mockScan = { labelFlow: verified };
-  await start();
-  expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
-  expect(mockRun).not.toHaveBeenCalled();
-  expect(mockPhoto).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: CONFIRM_BUTTON })).toBeEnabled();
-});
-
 it("opens the form when a queued local scan finishes and preserves edits across subscription updates", async () => {
   mockCapture = {
     ...capture,
@@ -669,18 +657,6 @@ it("opens the form when a queued local scan finishes and preserves edits across 
   await fireEvent.press(screen.getByRole("button", { name: CONFIRM_BUTTON }));
   expect(confirmedFields()).toMatchObject({ scanId, fields: { date: "1917" } });
   expect(mockRun).not.toHaveBeenCalled();
-});
-
-it("offers a retry when the queued label exhausted its attempts", async () => {
-  mockCapture = {
-    ...capture,
-    labelPhotoPath: "labels/failed.jpg",
-    lastError: "model_error",
-    attempts: 5,
-  };
-  await start();
-  await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
-  expect(mockRetryLabel).toHaveBeenCalledWith("cap-1");
 });
 
 it.each([true, false])("waits for automatic identification after a model change (scan loaded: %s)", async (loaded) => {

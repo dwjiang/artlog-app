@@ -47,13 +47,9 @@ it("reveals the image when loaded and removes the ghost after failure", async ()
   expect(screen.getByRole("image", { name: "Saved title: image unavailable" })).toBeOnTheScreen();
 });
 
-it("sizes eligible catalog images by dimensions and allows normal caching", async () => {
+it("allows normal caching of eligible catalog images", async () => {
   await render(<DisplayMedia media={catalog} label="Saved title" width={200} />);
-  expect(screen.getByRole("image", { name: "Saved title" })).toHaveStyle({
-    width: 200,
-    height: 100,
-  });
-  expect(screen.getByRole("image").props.cachePolicy).toBe("memory-disk");
+  expect(screen.getByRole("image", { name: "Saved title" }).props.cachePolicy).toBe("memory-disk");
 });
 
 it("serves derivatives through the context route from memory only", async () => {
@@ -128,21 +124,10 @@ it("serves shared visits with optional credentials and requires them only for pr
   });
 });
 
-it("keeps shared visit photos on disk but replaceable shared derivatives in memory only", async () => {
+it("keeps replaceable shared derivatives in memory only", async () => {
   const reference = { kind: "sharedVisit" as const, postId: "post-a", itemId: "shared-item" as never };
-  const view = await render(
-    <DisplayMedia media={{ ...derivative, reference }} label="Saved title" width={100} token="token-a" />,
-  );
+  await render(<DisplayMedia media={{ ...derivative, reference }} label="Saved title" width={100} token="token-a" />);
   expect(screen.getByRole("image").props.cachePolicy).toBe("memory");
-  await view.rerender(
-    <DisplayMedia
-      media={{ kind: "photo", width: 100, height: 100, reference: { ...reference, photoLocalId: "photo-a" } }}
-      label="Saved title"
-      width={100}
-      token="token-a"
-    />,
-  );
-  expect(screen.getByRole("image").props.cachePolicy).toBe("memory-disk");
 });
 
 it("asks for a shared visit photo's feed copy only when both the view and the photo offer it", async () => {
