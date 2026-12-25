@@ -110,6 +110,35 @@ describe("friends", () => {
     await ada.as.mutation(api.friendships.block, { scope: ada.scope, profileId: ben.profileId });
     expect(await ben.as.query(api.wantToSee.friends, {})).toEqual([]);
   });
+
+  it("lists the newest saves of a full friends list, up to the 8,192 rows one answer may hold", async () => {
+    const t = harness();
+    const ada = await socialUser(t, "Ada");
+    const ben = await socialUser(t, "Ben");
+    const friends = 165;
+    const shows = await seedShows(t, 50);
+    await t.run(async (ctx) => {
+      const { _id, _creationTime, ...profile } = (await ctx.db.get("profiles", ben.profileId))!;
+      for (let index = 0; index < friends; index++) {
+        await ctx.db.insert("friendships", {
+          firstProfileId: ada.profileId,
+          secondProfileId: await ctx.db.insert("profiles", profile),
+          requesterId: ada.profileId,
+          state: "accepted",
+          revision: 1,
+          updatedAt: 0,
+        });
+      }
+      const owner = { kind: "account" as const, accountId: ben.accountId };
+      for (const [savedAt, exhibitionId] of shows.entries()) {
+        await ctx.db.insert("exhibitionSaves", { owner, exhibitionId, savedAt });
+      }
+    });
+
+    const times = (await ada.as.query(api.wantToSee.friends, {})).map((save) => save.savedAt);
+    const newest = Array.from({ length: 50 * friends }, (_, index) => 49 - Math.floor(index / friends));
+    expect(times).toEqual(newest.slice(0, 8192));
+  });
 });
 
 describe("accounts", () => {

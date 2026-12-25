@@ -69,6 +69,7 @@ export async function runCapture(
     const {
       painting: prepared,
       vector,
+      features: alreadyRead,
       alternates,
     } = await chooseCrop(
       crops,
@@ -94,7 +95,7 @@ export async function runCapture(
           level: "warning",
         });
       });
-    const features = await timed("orb", () => deps.orb.extract(cropUri));
+    const features = alreadyRead ?? (await timed("orb", () => deps.orb.extract(cropUri)));
     step = "context";
     const { venueId, visitId, visitLocalId } = await context;
     checkCurrent();
