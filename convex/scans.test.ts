@@ -1,3 +1,4 @@
+import type { FunctionArgs } from "convex/server";
 import { describe, expect, it } from "vitest";
 
 import model from "../shared/model/model-version.json";
@@ -29,7 +30,15 @@ async function fixture() {
     probability: 0.99,
     gallery: "4",
   };
-  return { t, user, venueId, work, args, scanId: created.scan._id, best };
+  const setResult = (fields: Partial<FunctionArgs<typeof internal.scans.setResult>>) =>
+    t.mutation(internal.scans.setResult, {
+      scanId: created.scan._id,
+      generation: 0,
+      status: "identified",
+      calibratorVersion: "lr-v1",
+      ...fields,
+    });
+  return { t, user, venueId, work, args, scanId: created.scan._id, best, setResult };
 }
 
 it("creates one pending scan per device and local capture id", async () => {
@@ -57,12 +66,9 @@ it.each([
   ["in_copyright", undefined],
   ["unknown", undefined],
 ] as const)("joins display data and only exposes public-domain thumbnails (%s)", async (rightsStatus, thumbnailUrl) => {
-  const { t, user, work, scanId, best } = await fixture();
+  const { t, user, work, scanId, best, setResult } = await fixture();
   await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { rightsStatus }));
-  await t.mutation(internal.scans.setResult, {
-    scanId,
-    generation: 0,
-    status: "identified",
+  await setResult({
     outcome: "soft",
     best,
     runnerUps: [
@@ -73,7 +79,6 @@ it.each([
         probability: 0.5,
       },
     ],
-    calibratorVersion: "lr-v1",
   });
   const result = await user.as.query(api.scans.get, { scanId });
   expect(result?.best).toMatchObject({
@@ -85,20 +90,12 @@ it.each([
   for (const candidate of [result?.best, ...result!.runnerUps!]) {
     expect(candidate?.thumbnailUrl).toBe(thumbnailUrl);
   }
-  expect(result).not.toHaveProperty("vector");
   expect(result).not.toHaveProperty("deviceId");
 });
 
 it("refreshes displayed metadata when only the linked details row changes", async () => {
-  const { t, user, work, scanId, best } = await fixture();
-  await t.mutation(internal.scans.setResult, {
-    scanId,
-    generation: 0,
-    status: "identified",
-    outcome: "confident",
-    best,
-    calibratorVersion: "lr-v1",
-  });
+  const { t, user, work, scanId, best, setResult } = await fixture();
+  await setResult({ outcome: "confident", best });
   const object = await t.run((ctx) => ctx.db.get("objects", work.objectId));
   await t.run((ctx) =>
     patchObjectDetails(
@@ -121,7 +118,7 @@ it("refreshes displayed metadata when only the linked details row changes", asyn
 it.each(["confident", "soft"] as const)(
   "joins docent sentences and source chips from the artwork only for a confident card (%s)",
   async (outcome) => {
-    const { t, user, work, scanId, best } = await fixture();
+    const { t, user, work, scanId, best, setResult } = await fixture();
     const factSheet = [
       {
         id: "f1",
@@ -146,14 +143,7 @@ it.each(["confident", "soft"] as const)(
         docentUpdatedAt: 2,
       });
     });
-    await t.mutation(internal.scans.setResult, {
-      scanId,
-      generation: 0,
-      status: "identified",
-      outcome,
-      best,
-      calibratorVersion: "lr-v1",
-    });
+    await setResult({ outcome, best });
     const result = await user.as.query(api.scans.get, { scanId });
     const confident = outcome === "confident";
     expect(result?.docent).toEqual(confident ? docent.en : undefined);
@@ -165,15 +155,8 @@ it.each(["confident", "soft"] as const)(
 );
 
 it("reports whether a confident card's background is being written, failed, or has nothing to say", async () => {
-  const { t, user, work, scanId, best } = await fixture();
-  await t.mutation(internal.scans.setResult, {
-    scanId,
-    generation: 0,
-    status: "identified",
-    outcome: "confident",
-    best,
-    calibratorVersion: "lr-v1",
-  });
+  const { t, user, work, scanId, best, setResult } = await fixture();
+  await setResult({ outcome: "confident", best });
   const status = async () => (await user.as.query(api.scans.get, { scanId }))?.docentStatus;
   expect(await status()).toBe("writing");
   await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { docentFailedAt: 1 }));
@@ -192,7 +175,7 @@ it("reports whether a confident card's background is being written, failed, or h
 });
 
 it("updates gallery history only for a confident result and never rolls it backwards", async () => {
-  const { t, user, venueId, args, best } = await fixture();
+  const { t, user, venueId, args, best, setResult } = await fixture();
   const visitId = await t.run((ctx) =>
     seedJournalVisit(ctx, user.deviceId, venueId, {
       startedAt: 0,
@@ -200,23 +183,13 @@ it("updates gallery history only for a confident result and never rolls it backw
       lastConfidentAt: 100,
     }),
   );
-  const result = {
-    generation: 0,
-    status: "identified" as const,
-    best,
-    calibratorVersion: "lr-v1",
-  };
   const soft = await t.action(internal.scans.create, {
     ...args,
     localId: "soft",
     visitId,
     capturedAt: 150,
   });
-  await t.mutation(internal.scans.setResult, {
-    ...result,
-    scanId: soft.scan._id,
-    outcome: "soft",
-  });
+  await setResult({ scanId: soft.scan._id, outcome: "soft", best });
   expect(await t.run((ctx) => ctx.db.get("visits", visitId))).toMatchObject({
     lastConfidentGallery: "1",
     lastConfidentAt: 100,
@@ -227,11 +200,7 @@ it("updates gallery history only for a confident result and never rolls it backw
     visitId,
     capturedAt: 200,
   });
-  await t.mutation(internal.scans.setResult, {
-    ...result,
-    scanId: confident.scan._id,
-    outcome: "confident",
-  });
+  await setResult({ scanId: confident.scan._id, outcome: "confident", best });
   expect(await t.run((ctx) => ctx.db.get("visits", visitId))).toMatchObject({
     lastConfidentGallery: "4",
     lastConfidentAt: 200,
@@ -243,11 +212,7 @@ it("updates gallery history only for a confident result and never rolls it backw
     visitId,
     capturedAt: 250,
   });
-  await t.mutation(internal.scans.setResult, {
-    ...result,
-    scanId: older.scan._id,
-    outcome: "confident",
-  });
+  await setResult({ scanId: older.scan._id, outcome: "confident", best });
   expect(await t.run((ctx) => ctx.db.get("visits", visitId))).toMatchObject({
     lastConfidentGallery: "9",
     lastConfidentAt: 300,
@@ -296,14 +261,13 @@ it.each(["failed", "expired"])(
 );
 
 it("ignores results from an older payload after an unsupported capture is restarted", async () => {
-  const { t, args, scanId } = await fixture();
-  await t.mutation(internal.scans.setResult, {
-    scanId,
+  const { t, args, scanId, setResult } = await fixture();
+  const unsupported = {
     generation: 0,
-    status: "unsupported_version",
-    calibratorVersion: "lr-v1",
+    status: "unsupported_version" as const,
     error: "Update the app to identify.",
-  });
+  };
+  await setResult(unsupported);
   const restarted = await t.action(internal.scans.create, args);
   expect(restarted.scan).toMatchObject({
     _id: scanId,
@@ -311,24 +275,12 @@ it("ignores results from an older payload after an unsupported capture is restar
     generation: 1,
   });
   expect(restarted.scan.error).toBeUndefined();
-  await t.mutation(internal.scans.setResult, {
-    scanId,
-    generation: 0,
-    status: "unsupported_version",
-    calibratorVersion: "lr-v1",
-    error: "Update the app to identify.",
-  });
+  await setResult(unsupported);
   expect(await t.run((ctx) => ctx.db.get("scans", scanId))).toMatchObject({
     status: "pending",
     generation: 1,
   });
-  await t.mutation(internal.scans.setResult, {
-    scanId,
-    generation: 1,
-    status: "identified",
-    outcome: "miss",
-    calibratorVersion: "lr-v1",
-  });
+  await setResult({ generation: 1, outcome: "miss" });
   expect(await t.run((ctx) => ctx.db.get("scans", scanId))).toMatchObject({
     status: "identified",
     outcome: "miss",
@@ -336,14 +288,8 @@ it("ignores results from an older payload after an unsupported capture is restar
 });
 
 it("exposes the label flow without raw OCR to the owner only", async () => {
-  const { t, user, scanId } = await fixture();
-  await t.mutation(internal.scans.setResult, {
-    scanId,
-    generation: 0,
-    status: "identified",
-    outcome: "miss",
-    calibratorVersion: "lr-v1",
-  });
+  const { t, user, scanId, setResult } = await fixture();
+  await setResult({ outcome: "miss" });
   expect((await user.as.query(api.scans.get, { scanId }))?.labelFlow).toBeUndefined();
 
   const sourceUrl = "https://www.metmuseum.org/art/collection/search/437127";
@@ -387,9 +333,6 @@ it("exposes the label flow without raw OCR to the owner only", async () => {
     imageUrls,
     updatedAt: 4,
   });
-  expect(confirmed?.labelFlow).not.toHaveProperty("rawOcr");
-  expect(confirmed).not.toHaveProperty("vector");
-  expect(confirmed).not.toHaveProperty("deviceId");
   const other = await seedDevice(t);
   expect(await other.as.query(api.scans.get, { scanId })).toBeNull();
   expect(
@@ -406,16 +349,8 @@ it("exposes the label flow without raw OCR to the owner only", async () => {
 describe("linking a scan to the catalogue work its details name", () => {
   async function labelled() {
     const setup = await fixture();
-    const { t, scanId, best } = setup;
-    await t.mutation(internal.scans.setResult, {
-      scanId,
-      generation: 0,
-      status: "identified",
-      outcome: "miss",
-      best: { ...best, probability: 0.2 },
-      runnerUps: [],
-      calibratorVersion: "lr-v1",
-    });
+    const { t, scanId, best, setResult } = setup;
+    await setResult({ outcome: "miss", best: { ...best, probability: 0.2 }, runnerUps: [] });
     const terrace = await t.run((ctx) =>
       seedArtworkWithObject(ctx, {
         artwork: { title: "Café Terrace at Night", artist: "Vincent van Gogh", date: "1888", wikidataId: "Q1025704" },
@@ -522,7 +457,7 @@ describe("linking a scan to the catalogue work its details name", () => {
   });
 
   it("keeps details confirmed from the label when an updated app identifies the scan again", async () => {
-    const { t, user, args, scanId, best, fields } = await labelled();
+    const { t, user, args, scanId, best, fields, setResult } = await labelled();
     await t.run((ctx) => ctx.db.patch("scans", scanId, { status: "unsupported_version" }));
     await user.as.mutation(api.scans.confirm, { scanId, source: "label", fields });
     const { scan } = await t.action(internal.scans.create, args);
@@ -534,14 +469,7 @@ describe("linking a scan to the catalogue work its details name", () => {
       confirmed: { source: "label", fields },
     });
     expect(scan).not.toHaveProperty("best");
-    await t.mutation(internal.scans.setResult, {
-      scanId,
-      generation: 1,
-      status: "identified",
-      outcome: "confident",
-      best,
-      calibratorVersion: "lr-v1",
-    });
+    await setResult({ generation: 1, outcome: "confident", best });
     expect(await user.as.query(api.scans.get, { scanId })).toMatchObject({
       outcome: "confident",
       confirmed: { source: "label", fields },

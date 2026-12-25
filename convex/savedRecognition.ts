@@ -15,7 +15,7 @@ import { requireJournalOwner, requireOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { findSavedRecognition } from "./lib/savedRecognition";
 import { embedding, embeddingArchive } from "./lib/validators";
-import { readVector, retainVectorArchive, vectorHash, withVectorArchives } from "./lib/vectorStore";
+import { readVector, retainVectorArchive, vectorHash, withVectorArchive } from "./lib/vectorStore";
 import { displayCandidate, joinCandidate } from "./scans";
 import schema from "./schema";
 
@@ -83,7 +83,7 @@ export const upload = action({
       const orb = await storeOrb(ctx, args.descriptors, args.keypoints);
       try {
         const contentHash = await vectorHash(args.vector);
-        await withVectorArchives(ctx, [{ vector: args.vector }], ([archiveId]) =>
+        await withVectorArchive(ctx, args.vector, (archiveId) =>
           ctx.runMutation(internal.savedRecognition.attach, {
             ...saved,
             sourceLocalId: args.sourceLocalId,
