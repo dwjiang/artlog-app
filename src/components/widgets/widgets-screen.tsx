@@ -179,7 +179,7 @@ export function WidgetsScreen() {
               <LoadingRing accessibilityLabel="Preparing your widget" />
             </View>
           )}
-          {!loading && !syncing && prepared.length === 0 && (
+          {!loading && !syncing && !error && prepared.length === 0 && (
             <Text variant="secondary" themeColor="textSecondary" style={{ marginTop: 16 }}>
               {allArtworks.length === 0
                 ? "Save a painting to see it in your widget."
