@@ -24,6 +24,8 @@ public final class CoremlEmbedModule: Module {
   private let embedder = Result { try ModelBundle.embedder() }
   // Model loading and prediction must not occupy Expo's shared async queue (including SecureStore).
   private let inferenceQueue = DispatchQueue(label: "app.artlog.coreml-embed", qos: .userInitiated)
+  // Its own queue, so an early load that never returns does not block the scans behind it.
+  private let loadAheadQueue = DispatchQueue(label: "app.artlog.coreml-embed.load-ahead", qos: .userInitiated)
 
   public func definition() -> ModuleDefinition {
     Name("CoremlEmbed")
@@ -38,10 +40,9 @@ public final class CoremlEmbedModule: Module {
       ]
     }
 
-    // Shares the queue and its priority with `embed`, so a scan that arrives during the load waits only for what is left of it.
-    AsyncFunction("load") {
-      try self.run { try $0.load() }
-    }.runOnQueue(inferenceQueue)
+    AsyncFunction("loadAhead") {
+      try self.run { try $0.loadAhead() }
+    }.runOnQueue(loadAheadQueue)
 
     AsyncFunction("warmUp") { () -> [String: Any] in
       let result = try self.run { try $0.warmUp() }

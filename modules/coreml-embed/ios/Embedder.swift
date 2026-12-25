@@ -76,9 +76,12 @@ final class Embedder {
     self.init(modelURL: modelsDirectory.appendingPathComponent("\(manifest.modelName).mlmodelc"), manifest: manifest)
   }
 
+  /// Reads the model without holding the lock, so if this never returns, `embed` can still load the model itself.
   /// The first prediction after a load is no slower than later ones, so loading is all a scan needs done ahead.
-  func load() throws {
-    _ = try loadedModel()
+  func loadAhead() throws {
+    guard lock.withLock({ model == nil }) else { return }
+    let loaded = try readModel()
+    lock.withLock { model = model ?? loaded }
   }
 
   func warmUp() throws -> WarmUpResult {
@@ -104,19 +107,22 @@ final class Embedder {
     lock.lock()
     defer { lock.unlock() }
     if let model { return (model, true) }
+    let model = try readModel()
+    self.model = model
+    return (model, false)
+  }
+
+  private func readModel() throws -> MLModel {
     guard FileManager.default.fileExists(atPath: modelURL.path) else {
       throw EmbedError.modelMissing("\(modelURL.lastPathComponent) is not bundled; run `git lfs pull` and rebuild")
     }
     let configuration = MLModelConfiguration()
     configuration.computeUnits = Self.computeUnits
-    let model: MLModel
     do {
-      model = try MLModel(contentsOf: modelURL, configuration: configuration)
+      return try MLModel(contentsOf: modelURL, configuration: configuration)
     } catch {
       throw EmbedError.coreML(phase: "load", error: error as NSError)
     }
-    self.model = model
-    return (model, false)
   }
 
   private func predict(_ model: MLModel, buffer: CVPixelBuffer) throws -> [Float] {
