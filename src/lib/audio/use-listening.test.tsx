@@ -48,7 +48,7 @@ const track = (artworkId: string, title: string): ListeningTrack => ({
 
 it("re-renders what surrounds the player when a track loads, queues or clears, not on every position update", async () => {
   const controller = new ListeningController({
-    render: async () => ({ uri: "file:///audio.mp3", sentences: [], renderId: "render-1" }),
+    render: async () => ({ uri: "file:///audio.mp3", sentences: [], renderId: "render-1", live: false }),
     cancel: jest.fn(),
     configure: async () => {},
     create: () => player,

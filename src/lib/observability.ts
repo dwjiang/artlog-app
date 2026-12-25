@@ -5,7 +5,7 @@ import { appStateLabel } from "./app-state";
 import { isTransientError } from "./network-error";
 import { lastNetworkSignal } from "./network-state";
 
-type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
+export type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
 type ReportOptions = {
   level?: "warning" | "error";
   data?: DiagnosticData;
