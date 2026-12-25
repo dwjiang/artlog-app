@@ -694,6 +694,27 @@ it("directs guests to sign in before sharing", async () => {
   });
 });
 
+/** Wires a real controller over the visit's artworks, each with a photo to share, in place of the fixed state. */
+function startLiveSharing(getState: () => Promise<ShareState>, token: () => string | null = () => "token") {
+  const controller = createVisitSharingController({
+    visitLocalId: "visit",
+    saveLocalIds: () => mockVisit.works.map((work) => work.localId),
+    photoSelections: () =>
+      mockVisit.works.map(({ localId }) => ({ saveLocalId: localId, photoLocalIds: [`${localId}-photo`] })),
+    transport: { getState, publish: mockController.publish },
+    capture: () => ({ owner: "account:a", scope: "scope", token: token(), isCurrent: () => true }),
+    subscribeOwner: () => () => {},
+    flush: async () => {},
+  });
+  const useLiveSharing = () => ({
+    ...useSyncExternalStore(controller.subscribe, controller.getSnapshot),
+    controller,
+    token: token(),
+  });
+  mockLiveSharing = useLiveSharing;
+  return controller;
+}
+
 describe("loading the sharing session", () => {
   let token: string | null;
   let getState: jest.Mock<Promise<ShareState>>;
@@ -723,20 +744,7 @@ describe("loading the sharing session", () => {
     getState = jest
       .fn<Promise<ShareState>, unknown[]>()
       .mockRejectedValue(new ConvexError({ code: "profile_required" }));
-    controller = createVisitSharingController({
-      visitLocalId: "visit",
-      saveLocalIds: () => ["save"],
-      transport: { getState, publish: jest.fn() },
-      capture: () => ({ owner: "account:a", scope: "scope", token, isCurrent: () => true }),
-      subscribeOwner: () => () => {},
-      flush: async () => {},
-    });
-    const useLiveSharing = () => ({
-      ...useSyncExternalStore(controller.subscribe, controller.getSnapshot),
-      controller,
-      token,
-    });
-    mockLiveSharing = useLiveSharing;
+    controller = startLiveSharing(getState, () => token);
   });
   afterEach(() => controller.dispose());
 
@@ -1081,6 +1089,12 @@ describe("leaving Share visit before posting", () => {
   beforeEach(() => {
     alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
+  const openDraft = async () => {
+    const controller = startLiveSharing(async () => mockSharing.acknowledged!);
+    const view = await render(<VisitShareLayout />);
+    await waitFor(() => expect(controller.getSnapshot().draft).not.toBeNull());
+    return view;
+  };
 
   it("closes without asking while the draft is as it opened", async () => {
     await render(<VisitShareLayout />);
@@ -1094,7 +1108,7 @@ describe("leaving Share visit before posting", () => {
     ["a typed note", () => fireEvent.changeText(screen.getByLabelText("Notes"), "Stayed for the blue.")],
     ["a left-out artwork", () => fireEvent.press(screen.getByRole("checkbox", { name: "Share Water Lilies" }))],
   ])("asks before Cancel or a swipe throws away %s", async (_edit, edit) => {
-    await render(<VisitShareLayout />);
+    await openDraft();
     await edit();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
@@ -1103,6 +1117,18 @@ describe("leaving Share visit before posting", () => {
     await act(() => discardButton("Discard Edits").onPress?.());
     expect(mockDismiss).toHaveBeenCalledTimes(1);
     expect(mockController.publish).not.toHaveBeenCalled();
+  });
+
+  it("closes without asking once every change is undone", async () => {
+    mockVisit.works = [...mockVisit.works, { ...mockVisit.works[0], localId: "rock", title: "The Rock" }];
+    await openDraft();
+    for (const name of ["Friends", "Public"]) await fireEvent.press(screen.getByRole("button", { name }));
+    const lilies = { name: "Share Water Lilies" };
+    await fireEvent.press(screen.getByRole("checkbox", { ...lilies, checked: true }));
+    await fireEvent.press(screen.getByRole("checkbox", { ...lilies, checked: false }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockDismiss).toHaveBeenCalledTimes(1);
   });
 
   it("closes without asking when the sharing state refused the edit", async () => {
@@ -1117,7 +1143,7 @@ describe("leaving Share visit before posting", () => {
 
   it("asks after friends were picked on Went with", async () => {
     mockPage = "companions";
-    const view = await render(<VisitShareLayout />);
+    const view = await openDraft();
     await fireEvent.press(screen.getByRole("checkbox", { name: "Maya Chen" }));
     mockPage = "index";
     await view.rerender(<VisitShareLayout />);

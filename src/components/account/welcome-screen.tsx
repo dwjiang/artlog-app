@@ -66,6 +66,8 @@ const HEADER_HEIGHT = Spacing.two + 44;
 /** The inset between the floating sheet and the screen's edges. */
 const SHEET_GUTTER = Spacing.two;
 const PILL = Radius.full;
+/** How long a page holds still under a second tap meant for the page before it: its slide, then a moment to look. */
+const ARRIVAL_MS = 700;
 
 /** The word each step's headline sets on its pastel block. */
 const KEY_WORDS = { camera: "Scan", photos: "photo.", location: "museum." } as const;
@@ -109,6 +111,7 @@ export function WelcomeScreen() {
   const namePage = count - 1;
   const steps = count - 1;
   const finishing = useRef(false);
+  const arriving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(closing.current), []);
   const onScroll = useAnimatedScrollHandler({
@@ -124,6 +127,10 @@ export function WelcomeScreen() {
   }));
   // Pages change only through their buttons, so a swipe can never pass a permission without an answer.
   const goTo = (page: number) => {
+    clearTimeout(arriving.current);
+    arriving.current = setTimeout(() => {
+      arriving.current = undefined;
+    }, ARRIVAL_MS);
     pager.current?.scrollTo({ x: page * width, animated: !reduced });
     setIndex(page);
     setReached((furthest) => Math.max(furthest, page));
@@ -147,9 +154,9 @@ export function WelcomeScreen() {
     if (step) await access.answer(step);
     advance();
   };
-  // A page's buttons stay tappable while it slides away, when a second tap would act on the page after it.
+  // A second tap can land on the page still sliding away, or on the button that takes its place.
   const actOn = (page: number, action: () => void) => {
-    if (page === index) action();
+    if (page === index && !arriving.current) action();
   };
   useEffect(() => {
     // Signed in on the sign-in page: a new account continues into profile setup, an existing one is done.
@@ -315,7 +322,7 @@ export function WelcomeScreen() {
                 disabled={localProfile.loading || celebrating}
                 busy={saving}
                 busyLabel="Saving…"
-                onPress={() => void finish()}
+                onPress={() => actOn(namePage, () => void finish())}
               />
             }
             renderRow={(avatarRef) => (

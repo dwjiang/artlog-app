@@ -52,7 +52,7 @@ function centerOnPhone(resolve: VenueView["resolve"], map: RefObject<AppleMaps.M
 export function ExploreMapScreen() {
   const explore = useExplore();
   const { bottom, left, right } = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [mapHeight, setMapHeight] = useState(height * (1 - PANEL));
   const [selected, setSelected] = useState<string>();
   const [cityMap, setCityMap] = useState<CityMap>();
@@ -72,7 +72,7 @@ export function ExploreMapScreen() {
   const museums = [...nearby].sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   const canSelect = Number.parseInt(String(Platform.Version), 10) >= 18;
   // Framed on the first page alone, so pins added as the list scrolls never move the map.
-  const framing = museumMapCamera(all.slice(0, PAGE), mapHeight / height);
+  const framing = museumMapCamera(all.slice(0, PAGE), mapHeight / height, width / mapHeight);
   const camera = shown.camera.owner === "framing" ? framing : shown.camera.position;
   const holdCamera = () =>
     setCityMap((previous) => {

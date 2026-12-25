@@ -6,6 +6,20 @@ import { Pressable, Text } from "react-native";
 import { ListeningProvider } from "./listening-provider";
 import { useListening } from "./use-listening";
 
+// The app runs this file through the React Compiler and Jest does not. The compiler caches by what a value reads, not
+// by the dependencies a memo lists, which decides who gets a new player.
+jest.mock("./listening-provider", () => {
+  const { transformFileSync } = jest.requireActual<typeof import("@babel/core")>("@babel/core");
+  const { compileFunction } = jest.requireActual<typeof import("node:vm")>("node:vm");
+  const filename = require.resolve("./listening-provider");
+  const { code } = transformFileSync(filename, {
+    caller: { name: "babel-jest", supportsReactCompiler: true } as never,
+  })!;
+  if (!code?.includes("react/compiler-runtime")) throw new Error("The React Compiler skipped the provider");
+  const module = { exports: {} };
+  compileFunction(code, ["require", "module", "exports"], { filename })(require, module, module.exports);
+  return module.exports;
+});
 let mockOwner = "device:one";
 const mockCancel = jest.fn();
 const mockMounted = jest.fn();
@@ -34,6 +48,7 @@ function Screen() {
   return (
     <>
       <Text>{audio.current?.work.title ?? "No playback"}</Text>
+      <Text>{`${audio.history.length} in History`}</Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Listen"
@@ -87,6 +102,10 @@ it("clears private playback and pending synthesis when the owner changes without
     </ListeningProvider>,
   );
   expect(screen.getByText("No playback")).toBeOnTheScreen();
+  expect(screen.getByText("0 in History")).toBeOnTheScreen();
   expect(mockCancel).toHaveBeenCalled();
+  // A screen that stayed mounted, such as the tabs with their mini player, follows the next owner's playback too.
+  await fireEvent.press(screen.getByRole("button", { name: "Listen" }));
+  expect(screen.getByText("First owner’s artwork")).toBeOnTheScreen();
   expect(mockMounted).toHaveBeenCalledTimes(1);
 });

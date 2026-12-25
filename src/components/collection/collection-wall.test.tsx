@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Image, ScrollView, StyleSheet, Text, type ScrollViewInstance } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
+import { scrollViewHolding } from "@/components/scroll-view.testing";
 import { editArtworkPhoto } from "@/db/repos/artwork-album";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork, getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
@@ -12,6 +13,7 @@ import { getSetting, setSetting } from "@/db/repos/settings";
 import type { SavedWork } from "@/db/schema";
 import { switchOwner } from "@/lib/account/owner-store";
 import { scheduleRemoval, undoRemoval, useRemovedWorkIds } from "@/lib/collection/pending-removals";
+import { useToastLift } from "@/lib/ui/toast";
 import { createLocalWallRepository } from "@/lib/wall/local-wall-repository";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import type { OwnerWall, WallTransport } from "@/lib/wall/wall-transport";
@@ -122,7 +124,8 @@ jest.mock("./wall-gallery", () => {
     ),
   };
 });
-jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+let mockFocused = true;
+jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("./wall-profile-sheet", () => {
   const { Text } = jest.requireActual("react-native");
   return {
@@ -184,6 +187,7 @@ it("surfaces a local collection load failure on the wall instead of hiding it in
 beforeEach(() => {
   jest.clearAllMocks();
   mockCollectionError = undefined;
+  mockFocused = true;
   mockToken = "token";
   switchOwner("account:a", "scope-a");
   mockTransport.getMine.mockResolvedValue(published);
@@ -492,12 +496,39 @@ it("saves each color, frame, and placement edit using the latest acknowledged re
   );
 });
 
+it("floats toasts above the editing tools only while the wall is being edited and focused", async () => {
+  const lift = await renderHook(useToastLift);
+  const view = await openWall();
+  const layout = (height: number) => ({ nativeEvent: { layout: { height } } });
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent(screen.getByRole("button", { name: "Add art" }), "layout", layout(136));
+  expect(lift.result.current?.height).toBe(34 + 136);
+
+  await fireEvent.press(screen.getByRole("button", { name: "Wallpaper" }));
+  await fireEvent(screen.getByRole("header", { name: "Wallpaper" }), "layout", layout(400));
+  expect(lift.result.current?.height).toBe(400);
+
+  mockFocused = false;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  expect(lift.result.current).toBeUndefined();
+  mockFocused = true;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+  expect(lift.result.current).toBeUndefined();
+});
+
 it("retains a failed edit until an explicit retry saves it", async () => {
   await openWall();
   mockTransport.setLayout.mockRejectedValueOnce(new Error("Network request failed"));
   await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
   await chooseWallColor("Burgundy");
   expect(await screen.findByRole("alert")).toHaveTextContent(/Your wall change was not saved/);
+  // Pinned with Done, so it shows however far down the wall the edit was.
+  const wallScroll = scrollViewHolding(screen.getByLabelText("Collection wall"));
+  for (const control of [screen.getByRole("alert"), screen.getByRole("button", { name: "Retry saving" })]) {
+    expect(scrollViewHolding(control)).not.toBe(wallScroll);
+  }
   expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Add art" })).toBeDisabled();
   expect(mockTransport.setLayout).toHaveBeenCalledTimes(1);
@@ -871,6 +902,30 @@ it("never re-reads the wall over an unsaved change, so its save error stays unti
     layoutDraft: { color: "#6C2F2B" },
     loading: false,
   });
+});
+
+it("drops a failed read's error once another screen saves the wall, but not the error of its own unsaved change", async () => {
+  const { result } = await renderHook(() => useCollectionWall([]));
+  const other = await renderHook(() => useCollectionWall([]));
+  await waitFor(() => expect(result.current.loading || other.result.current.loading).toBe(false));
+  const saveElsewhere = () =>
+    act(async () => {
+      const { repository } = other.result.current;
+      repository.setLayoutDraft({ color: "#45524B", items: [] });
+      await repository.publishLayout();
+    });
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await act(() => result.current.refresh());
+  expect(result.current.error).toBe("Your wall could not load. Check your connection and try again.");
+  await saveElsewhere();
+  expect(result.current).toMatchObject({ error: undefined, draft: { color: "#45524B" } });
+
+  await act(async () => {
+    result.current.repository.setLayoutDraft({ color: "#6C2F2B", items: [] });
+    result.current.setError("Your wall change was not saved.");
+  });
+  await saveElsewhere();
+  expect(result.current.error).toBe("Your wall change was not saved.");
 });
 
 it("re-reads a signed-out wall on focus after another screen changed it", async () => {
@@ -1396,6 +1451,23 @@ it("releases a cancelled artwork addition and lets the same owner retry in a new
   } finally {
     getSize.mockRestore();
   }
+});
+
+it("closes the artwork picker for a page opened over it, and leaves Add ready for the return", async () => {
+  const view = await openWall();
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Wall" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+  expect(screen.getByRole("header", { name: "Add Artworks" })).toBeOnTheScreen();
+
+  mockFocused = false;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  expect(screen.queryByRole("header", { name: "Add Artworks" })).toBeNull();
+
+  mockFocused = true;
+  await view.rerender(<CollectionWall works={libraryWorks} onEditingChange={jest.fn()} />);
+  expect(screen.queryByRole("header", { name: "Add Artworks" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Add art" }));
+  expect(screen.getByRole("header", { name: "Add Artworks" })).toBeOnTheScreen();
 });
 
 it("says when artworks could not be added, and adds them on the next try", async () => {

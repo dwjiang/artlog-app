@@ -26,6 +26,7 @@ jest.mock("convex/react", () => ({
 let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
 jest.mock("expo-router", () => ({
   router: { back: () => (mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: mockBack }) : mockBack()) },
+  useRouter: () => ({ dismissTo: jest.fn() }),
   usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
     mockGuard = { prevented, onPrevented };
     return () => {
@@ -86,6 +87,7 @@ beforeEach(() => {
   mockMine.mockReturnValue(profile);
   mockNetwork = { isConnected: true };
   mockAccountLoaded = true;
+  mockGuard = { prevented: false };
   switchOwner("account:a", "scope-a");
 });
 
@@ -106,6 +108,16 @@ it("keeps a profile draft and its pending save when startup sync restores the sa
   expect(screen.getByLabelText("Name")).toHaveDisplayValue("Alex Chen");
   expect(screen.getByLabelText("Bio")).toHaveTextContent("Art in the city.");
   await act(() => finish(profile));
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("opens offline below the sheet's title, with a Cancel that closes it", async () => {
+  mockNetwork = { isConnected: false };
+  await render(<EditProfileScreen />);
+  let around = screen.getByRole("header", { name: "You’re offline." }).parent;
+  while (around && around.type !== "RCTScrollView") around = around.parent;
+  expect(around?.props.contentInsetAdjustmentBehavior).toBe("automatic");
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
@@ -470,6 +482,21 @@ describe("with unsaved edits", () => {
     await act(() => alertButton("Discard Edits").onPress?.());
     expect(mockBack).toHaveBeenCalledTimes(1);
     expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("asks before Cancel leaves an undone name unsaved, since a save without a reply may have made it public", async () => {
+    mockSave.mockRejectedValue(new Error("Connection lost while action was in flight"));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await fireEvent.changeText(screen.getByLabelText("Name"), profile.name);
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).toHaveBeenCalledTimes(1);
+    // The undo's own save can lose its reply too.
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(mockBack).not.toHaveBeenCalled();
   });
 
   it("asks before a guest's typed name is thrown away, but not once it's saved", async () => {
