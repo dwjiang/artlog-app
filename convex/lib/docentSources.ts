@@ -116,7 +116,7 @@ export async function wikidataSummary(entity: WikidataEntity): Promise<string> {
     if (kind === "item") {
       values = itemValues(entity, property).flatMap((id) => (labels[id] ? [entityLabel(labels[id]) ?? id] : []));
     } else if (kind === "time") {
-      values = yearValues(entity, property).map(String);
+      values = yearValues(entity, property).map((year) => (year < 0 ? `${-year} BCE` : String(year)));
     } else if (kind === "string") {
       values = stringValues(entity, property);
     } else if (kind === "monolingual") {

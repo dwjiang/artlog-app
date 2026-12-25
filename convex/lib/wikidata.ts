@@ -22,6 +22,8 @@ const IN_COLLECTIONS = "P6379";
 const COUNTRY = "P17";
 // Names spelled alike in many languages are often stored only under this code, with no English label.
 export const MULTILINGUAL = "mul";
+// Wikidata's precision code for a date known to the year; lower codes are decades, centuries and beyond.
+const YEAR_PRECISION = 9;
 
 type Claim = {
   rank?: string;
@@ -296,10 +298,13 @@ export function quantityValues(entity: WikidataEntity, property: string): Quanti
   });
 }
 
+/** Exact years only: a date known to the decade or century is stored as one of its years. */
 export function yearValues(entity: WikidataEntity, property: string): number[] {
   return values(entity, property).flatMap((value) => {
-    const time = value && typeof value === "object" ? (value as { time?: unknown }).time : undefined;
-    const match = typeof time === "string" ? /^([+-])(\d{1,16})-/.exec(time) : null;
+    if (!value || typeof value !== "object") return [];
+    const { time, precision } = value as { time?: unknown; precision?: unknown };
+    if (typeof time !== "string" || typeof precision !== "number" || precision < YEAR_PRECISION) return [];
+    const match = /^([+-])(\d{1,16})-/.exec(time);
     return match ? [Number(match[2]) * (match[1] === "-" ? -1 : 1)] : [];
   });
 }
