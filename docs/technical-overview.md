@@ -231,84 +231,24 @@ uv run python -m pipeline.seed_venues --countries US,FI --out out/   # or --all 
 cp out/venues.db ../../assets/venues.db      # the app must ship the venue table exported from the deployment it talks to
 ```
 
-Continue with the rebuild steps below. The model export and corpus metadata are required for
-both a 1,000-object pilot and the full index; the commands include every stage through import.
-
 ## Rebuild the index from scratch
 
-After the backend and jobs setup above, start in `scripts/data/` on an Apple silicon Mac with `uv`
-installed, and choose where the build keeps its files with `export SCRATCH_DIR="$PWD/scratch"`.
-The commands below build and import a 1,000-object pilot. For the full corpus, omit
-`--limit 1000` in step 4 and add `--full` to the import in step 5. If a pilot already exists,
-use a new `SCRATCH_DIR` and repeat step 3 before starting the full build: checkpoints cannot
-mix pilot and full runs.
-`scripts/data/README.md` covers setup and common workflows; each job's `--help` lists its flags.
+After the backend and jobs setup above, export `SCRATCH_DIR` as in the
+[jobs guide](../scripts/data/README.md#setup), then run these steps in order on an Apple silicon Mac:
 
-1. **Export the model** ([scripts/model/README.md](../scripts/model/README.md)). Recreates the
-   int8 weights and writes `fakequant_state.pt`, which gives the index the phone's rounding.
-   Exporting takes about 20 s after the 546 MB checkpoint download. From `scripts/data/`:
-
-   ```sh
-   cd ../model
-   uv sync
-   uv run python export_coreml.py --out out/
-   cd ../data
-   ```
-
-   This leaves the tracked iOS model unchanged. Run `scripts/model/compile-model.sh` from the
-   repository root only when replacing the app's compiled model, then commit its LFS files and manifest.
-
-2. **Seed venues**, if not done above:
-   `uv run python -m pipeline.seed_venues --all --out out/`, then
-   `cp out/venues.db ../../assets/venues.db`. The full seed contains 42,452 museums and galleries
-   with coordinates and a website from Wikidata; an 8.6 MB SQLite the app bundles. A smaller seed
-   needs at least `--countries US,FI`: the import in step 5 stops if an object's museum is not
-   seeded, and the sources in step 3 include the Finnish National Gallery.
-3. **Corpus metadata**, from `scripts/data/`:
-
-   ```sh
-   uv run python -m pipeline.sources.fetch --met --aic --aic-live --cma --fng
-   uv run python -m pipeline.sources.fetch --wikidata
-   uv run python -m pipeline.build_metadata --sources met,aic,wikidata,cma,fng
-   ```
-
-   A paintings-only build from the Met, Chicago and Wikidata gave about 405k artworks, 410k
-   objects and 296k placements with `rightsStatus` and `multiplicity`. The other flat works these
-   commands fetch from the Met and Wikidata, plus Cleveland and the Finnish National Gallery, add
-   to that. The Met's per-object API at one request per second takes about a day.
-
-4. **Download, drift-check, embed**:
-
-   ```sh
-   uv run python -m pipeline.build_index --stage download,drift,embed --limit 1000
-   ```
-
-   Every build checks the job model against the committed iPhone reference (mean cosine 0.997,
-   min 0.993, thresholds 0.99 and 0.97). One shard of up to 10,000 images exists at a time
-   and is deleted once embedded; no image outlives the build. The Commons images of a
-   paintings-only build take about 1.6 days of wall clock at the Wikimedia robot policy's rate, and
-   the other flat works add to that (embedding runs at about 65 images/s on an M5 Pro). Compute
-   cost $0 locally.
-
-5. **Dedupe and import**. The import writes to the deployment in `CONVEX_URL` and needs its R2
-   and Pinecone variables set:
-
-   ```sh
-   uv run python -m pipeline.build_index --stage dedupe
-   uv run python -m pipeline.push --in "$SCRATCH_DIR/merged"
-   ```
-
-   Sample exports and imports require no penalty artifacts; the importer assigns zero
-   hub penalties. A development/preview sample can contain 1,000 surviving objects
-   across sources, retaining alternate views and related metadata.
-   See [the import workflow](../scripts/data/README.md#small-corpus-for-development-and-previews).
-
-6. **Enrichment:** run the [batch fact-sheet and docent worker](../scripts/data/README.md#enrichment)
-   with local `AI_GATEWAY_API_KEY` and `TAVILY_API_KEY` settings to populate the cache.
-   When a work has no description, the app generates and caches the missing research
-   and prose on identification (`docent.ensure`). Empty cached research
-   is rebuilt; valid research is reused when only the paragraph is missing. The batch worker
-   includes missing descriptions on contributed and currently on-view artworks.
+1. [Export the model](../scripts/model/README.md#export-compile-track). The index build loads its
+   `fakequant_state.pt`, which gives the index the phone's rounding.
+2. [Seed venues](../scripts/data/README.md#venue-seed-and-bundled-database) if not done above, with
+   at least `--countries US,FI`: the import stops if an object's museum is not seeded.
+3. [Build the corpus metadata](../scripts/data/README.md#1-corpus-metadata). The Met's per-object
+   API at one request per second takes about a day.
+4. [Build the index](../scripts/data/README.md#2-index-build). The Commons downloads of a full build
+   take more than a day; embedding runs at about 65 images/s on an M5 Pro.
+5. [Dedupe](../scripts/data/README.md#3-dedupe).
+6. Import [a 1,000-object sample](../scripts/data/README.md#small-corpus-for-development-and-previews)
+   or, with `--full`, [the whole corpus](operations/corpus-imports.md).
+7. [Enrich](../scripts/data/README.md#enrichment) to fill the research and story cache ahead of use.
+   Otherwise the app generates missing research and prose on identification (`docent.ensure`).
 
 Provider calls share deployment-level daily caps. Tavily searches reserve one credit;
 advanced reference extraction reserves up to two credits for five URLs.
@@ -320,7 +260,7 @@ Journal data has one canonical Convex owner: `{ kind: "device", deviceId }` befo
 linking, or `{ kind: "account", accountId }` after linking. The authenticated device resolves
 that owner; a client `scope` from `accounts.me` only rejects requests from a stale session.
 SQLite uses the installation ID for anonymous ownership before registration, and account IDs
-for linked ownership. Composite owner/UUID keys and foreign keys isolate visits, saves, notes,
+for linked ownership. Composite owner/UUID keys and foreign keys isolate visits, saves
 and pending captures. Label drafts, checkpoints, current visits and photo work use the same local owner.
 
 Apple sign-in creates neither a profile nor a publication. Linking records a claim target;
@@ -343,7 +283,7 @@ Checkpoints are owner-scoped monotonic change versions, independent of wall cloc
 edits use server last-write stamps (`updatedAt`, `updatedBy`); photo arrivals advance the change
 version without changing those edit stamps. Clients discard responses from previous scopes.
 Private JPEG transfer uses authenticated `/collection-photo?scope=…&localId=…&kind=photo|crop`
-GET/POST, with a 10 MiB limit; the client cannot attach arbitrary storage IDs.
+GET/POST (`kind=photo` also needs `photoId`), with a 10 MiB limit; the client cannot attach arbitrary storage IDs.
 
 Public profiles expose selected identity, biography and display media while keeping
 account and device identifiers private. Artwork projections expose catalog metadata
@@ -377,7 +317,7 @@ Run these commands from the repository root:
 npm run typecheck                                    # tsc --noEmit
 npm run lint                                         # oxlint, plus an oxfmt format check
 npm run format                                       # format code, JSON, Markdown and TOML with oxfmt
-npm test                                             # Jest (src/, modules/, shared/), Vitest + convex-test (convex/), model validation tests
+npm test                                             # Jest (src/, modules/, shared/), Vitest + convex-test (convex/), Node script tests
 (cd scripts/data && uv run pytest -q && uv run ruff check .)   # Python jobs
 npx convex dev --once                                # push backend functions to your deployment
 npx convex codegen                                   # after a schema or function-signature change; commit convex/_generated/
@@ -386,7 +326,7 @@ npm run licenses:generate                            # after dependency changes:
 ```
 
 Layout: `src/` (Expo Router app; pure logic under `src/lib/`, Drizzle + expo-sqlite under
-`src/db/`), `modules/` (native modules `vision-rect`, `coreml-embed`, `poi-search`), `convex/`
+`src/db/`), `modules/` (native modules), `convex/`
 (backend, pure libraries under `convex/lib/`), [`scripts/data/`](../scripts/data/README.md) (Python data
 pipeline), `shared/` (contracts shared by phone, backend and jobs), `scripts/model/` (CoreML export),
 [`scripts/model/benchmark/`](../scripts/model/benchmark/README.md) (iPhone model measurements),
