@@ -19,7 +19,6 @@ const MIN_TILES = 4;
 const TILE_HEIGHT = 104;
 const GAP = 10;
 
-/** Popular tags as artwork tiles, or as chips while there are too few to fill the grid. */
 export function PopularTags({ tags, onOpen }: { tags: PopularTag[]; onOpen: (tag: string) => void }) {
   const { fontScale } = useWindowDimensions();
   const width = useSafeAreaWidth();

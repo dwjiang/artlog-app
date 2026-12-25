@@ -11,7 +11,7 @@ import { useMemo, useState } from "react";
 import { useReportError } from "@/hooks/use-report-error";
 
 import { CURSOR_PAGE_SIZE, readCursorPages, type CursorPage } from "./cursor-pages";
-import { useQueryBatchRefresh, useQueryRefresh } from "./use-query-refresh";
+import { useQueryBatchRefresh } from "./use-query-refresh";
 
 type Query = FunctionReference<"query", "public">;
 
@@ -92,9 +92,9 @@ export function useCursorPages<Q extends Query, T = PageItem<Q>>(
   const [state, setState] = useState(initial);
   const current = state.key === key ? state : initial;
   if (state.key !== key) setState(current);
-  const retry = useQueryRefresh(
+  const retry = useQueryBatchRefresh(
     query,
-    args === "skip" ? "skip" : ({ ...args, cursor: null, limit: firstPageSize } as FunctionArgs<Q>),
+    args === "skip" ? [] : [{ ...args, cursor: null, limit: firstPageSize } as FunctionArgs<Q>],
     scope,
   );
   const enabled = args !== "skip" && !retry.refreshing;

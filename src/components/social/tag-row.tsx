@@ -2,7 +2,6 @@ import { ListIcon, ListRow } from "@/components/list-row";
 
 export const postCount = (count: number) => `${count} ${count === 1 ? "post" : "posts"}`;
 
-/** A tag in a grouped list, with its public post count. */
 export function TagRow({
   tag,
   count,
@@ -15,7 +14,6 @@ export function TagRow({
 }: {
   tag: string;
   count: number;
-  /** The typed part of the tag, highlighted in the title. */
   query?: string;
   first?: boolean;
   last?: boolean;

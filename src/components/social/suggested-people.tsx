@@ -61,7 +61,6 @@ function ReasonVisual({ reason, token, size }: { reason: SuggestionReason; token
   }
 }
 
-/** One line saying why a person is suggested, led by the mutual friends, artwork or symbol it names. */
 export function SuggestionReasonLine({
   reason,
   token,
@@ -141,7 +140,6 @@ function SuggestionHeading({
   );
 }
 
-/** The suggestion rows under a “Suggested” heading, for the Friends screen and an empty Friends feed. */
 export function SuggestionList({
   people,
   seeAll,

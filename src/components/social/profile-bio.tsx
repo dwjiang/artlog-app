@@ -8,10 +8,9 @@ import type { Mention } from "@/lib/social/types";
 
 import { TaggedText } from "./tagged-text";
 
-export function ProfileBio({ text, mentions }: { text?: string; mentions?: readonly Mention[] }) {
+export function ProfileBio({ text, mentions }: { text: string; mentions?: readonly Mention[] }) {
   const [expanded, setExpanded] = useState(false);
   const [long, setLong] = useState(false);
-  if (!text) return null;
   return (
     <View style={{ gap: 4, alignSelf: "stretch", alignItems: "center" }}>
       <Text

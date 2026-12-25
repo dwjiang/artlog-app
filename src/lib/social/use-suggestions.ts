@@ -11,9 +11,6 @@ import type { Suggestion } from "./types";
 import { useSocialQuery } from "./use-social-query";
 import type { SocialSession } from "./use-social-session";
 
-/** Every status keeps the person out of the list; a failed restore returns to `dismissed`, a failed dismiss drops out. */
-type HiddenSuggestion = "dismissing" | "dismissed" | "restoring";
-
 // Suggestions sit above Home's Friends feed only until there are enough friends for the feed to carry the screen.
 const FEW_FRIENDS = 5;
 
@@ -39,11 +36,8 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
   // Hides are scoped to the owner, not `session.key`, and writes are never aborted: after a network change or a closed
   // screen each still ends in its confirmation or retry toast. Only a new owner drops them unanswered.
   const identity = useOwnerIdentityGeneration();
-  const [hidden, setHidden] = useState<{ identity: number; byId: ReadonlyMap<string, HiddenSuggestion> }>({
-    identity,
-    byId: new Map(),
-  });
-  const currentHidden = hidden.identity === identity ? hidden : { identity, byId: new Map<string, HiddenSuggestion>() };
+  const [hidden, setHidden] = useState<{ identity: number; ids: ReadonlySet<string> }>({ identity, ids: new Set() });
+  const currentHidden = hidden.identity === identity ? hidden : { identity, ids: new Set<string>() };
   if (hidden.identity !== identity) setHidden(currentHidden);
   // Handlers can run from an earlier render, so the one-write-per-person guard can't read state.
   const writing = useRef(new Set<string>());
@@ -55,29 +49,28 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
     if (session.status !== "ready" || !token || !scope) return;
     if (!owner.isOwnerCurrent() || writing.current.has(write)) return;
     writing.current.add(write);
-    const settle = (status?: HiddenSuggestion) =>
+    const hide = (hiding: boolean) =>
       setHidden((previous) => {
         if (previous.identity !== identity) return previous;
-        const byId = new Map(previous.byId);
-        if (status) byId.set(profileId, status);
-        else byId.delete(profileId);
-        return { identity, byId };
+        const ids = new Set(previous.ids);
+        if (hiding) ids.add(profileId);
+        else ids.delete(profileId);
+        return { identity, ids };
       });
-    settle(action === "dismiss" ? "dismissing" : "restoring");
+    if (action === "dismiss") hide(true);
     try {
       // Bind each write and its Undo/Retry to the initiating account, including after a reconnect.
       await convexHttpClient(token).mutation(api.suggestions[action], { profileId, scope }, { skipQueue: true });
       if (!owner.isOwnerCurrent()) return;
       if (action === "restore") {
-        settle();
+        hide(false);
       } else {
-        settle("dismissed");
         showToast("Suggestion hidden.", { label: "Undo", onPress: () => void change(person, "restore", owner) });
       }
     } catch (cause) {
       if (!owner.isOwnerCurrent()) return;
       reportError(cause, `suggestions.${action}`);
-      settle(action === "dismiss" ? undefined : "dismissed");
+      if (action === "dismiss") hide(false);
       showErrorToast(
         socialErrorMessage(cause)
           ?? (action === "dismiss" ? "Couldn’t hide this suggestion." : "Couldn’t restore this suggestion."),
@@ -87,10 +80,10 @@ export function useSuggestions(session: SocialSession, { needed = true } = {}) {
       writing.current.delete(write);
     }
   };
-  const hiddenProfileIds = [...currentHidden.byId.keys()];
+  const hiddenProfileIds = [...currentHidden.ids];
   return {
     people: (keeping ? kept.people : (query.data?.people ?? [])).filter(
-      (person) => !currentHidden.byId.has(person.profile.profileId),
+      (person) => !currentHidden.ids.has(person.profile.profileId),
     ),
     hiddenProfileIds,
     fewFriends: query.data !== undefined && query.data.friendCount < FEW_FRIENDS,

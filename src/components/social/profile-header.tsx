@@ -205,7 +205,6 @@ export function MutualFriends({ friends, onPress }: { friends: PublicProfile[]; 
   );
 }
 
-/** The friendship action while someone else's profile loads. */
 export function ProfileActionsSkeleton() {
   return (
     <LoadingSkeleton label="Loading profile actions…">

@@ -6,14 +6,6 @@ import { captureOwner } from "@/lib/account/owner-store";
 import { convexHttpClient } from "@/lib/convex-http-client";
 import { reportError } from "@/lib/observability";
 
-export function useQueryRefresh<Q extends FunctionReference<"query", "public">>(
-  query: Q,
-  args: FunctionArgs<Q> | "skip",
-  scope: string,
-) {
-  return useQueryBatchRefresh(query, args === "skip" ? [] : [args], scope);
-}
-
 export function useQueryBatchRefresh<Q extends FunctionReference<"query", "public">>(
   query: Q,
   args: FunctionArgs<Q>[],
