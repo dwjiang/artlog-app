@@ -1,6 +1,8 @@
 import * as Notifications from "expo-notifications";
 
+import { isYearApart } from "@/lib/explore/exhibition-timing";
 import type { Exhibition } from "@/lib/explore/types";
+import { calendarDate } from "@/shared/journal/limits";
 
 export const EXHIBITION_REMINDER_PREFIX = "exhibition-";
 
@@ -35,12 +37,19 @@ export function reminderTimes({ startsOn, endsOn }: Pick<ReminderShow, "startsOn
   return times;
 }
 
-/** "Thursday, Oct 23", or "Oct 23" when `short`, for a reminder time on the phone's clock. */
-export const reminderDay = (at: number, { short = false } = {}) =>
-  new Intl.DateTimeFormat(
-    "en-US",
-    short ? { month: "short", day: "numeric" } : { weekday: "long", month: "short", day: "numeric" },
-  ).format(at);
+/**
+ * "Thursday, Oct 23", or "Oct 23" when `short`, for a reminder time on the phone's clock; a year or more from `now`,
+ * the year follows.
+ */
+export function reminderDay(at: number, { short = false, now = Date.now() } = {}): string {
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: short ? undefined : "long",
+    month: "short",
+    day: "numeric",
+    year: isYearApart(calendarDate(now, timeZone), calendarDate(at, timeZone)) ? "numeric" : undefined,
+  }).format(at);
+}
 
 export function exhibitionReminders(
   { id, title, startsOn, endsOn, museum }: ReminderShow,
