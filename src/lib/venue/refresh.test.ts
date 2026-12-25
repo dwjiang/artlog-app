@@ -58,11 +58,14 @@ it("follows pages from each checkpoint until the server has no more", async () =
   expect(deps.applyChanges).toHaveBeenCalledTimes(2);
 });
 
-it("skips the network entirely within 30 days of the last check", async () => {
+it("skips the network entirely within 30 days of the last check, unless the server calls the table too far behind", async () => {
   deps.getCheckedAt.mockResolvedValue(1_000_000 - 30 * DAY_MS + 1);
   await expect(refreshVenueTable(deps)).resolves.toBe("skipped");
   expect(deps.fetchChanges).not.toHaveBeenCalled();
   expect(deps.setCheckedAt).not.toHaveBeenCalled();
+
+  await expect(refreshVenueTable(deps, { behind: true })).resolves.toBe("updated");
+  expect(deps.setCheckedAt).toHaveBeenCalledWith(1_000_000);
 });
 
 it("checks again once 30 days have passed", async () => {
