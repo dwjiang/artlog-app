@@ -176,7 +176,8 @@ async function deleteUnreferencedCrop(
   cropStorageId: Id<"files">,
   deviceId: Id<"devices">,
 ): Promise<void> {
-  const crop = await fileStorage.getMetadata(ctx, cropStorageId);
+  // A retry's crop is still pending: its bytes are only checked once a submission is authorized.
+  const crop = await findFile(ctx, cropStorageId);
   if (!crop || crop.uploadOwner !== deviceId || crop.contentType !== CROP_CONTENT_TYPE || crop.size > MAX_CROP_BYTES) {
     return;
   }
