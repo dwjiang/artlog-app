@@ -27,12 +27,18 @@ class Writer:
         self.values = {stage: {} for stage in STAGES}
         self.readbacks = []
         self.after_commit = False
+        self.museums = {"museum:1", "museum:2", "museum:3"}
 
     def query(self, name, args=None):
         if name == "vectorSync:status":
             return {"ready": True, "failed": False}
         if name == "ingest:counts":
-            return {"museums": 1, **{s: len(self.stored[s]) for s in STAGES[:-1]}}
+            return {
+                "museums": len(self.museums),
+                **{s: len(self.stored[s]) for s in STAGES[:-1]},
+            }
+        if name == "ingest:exportVenues":
+            return {"page": [{"key": key} for key in sorted(self.museums)], "isDone": True}
         if name == "ingest:countExisting":
             return sum(
                 json.dumps(row, sort_keys=True) in self.stored[args["table"]]
@@ -252,7 +258,7 @@ def test_order_batches_metadata_without_vectors_and_multiview(merged_corpus):
     assert max(len(rows) for stage, rows in writer.calls if stage == "vectors") == 100
     assert result["countsMatch"]
     assert result["actual"] == {
-        "museums": 1,
+        "museums": 3,
         "artworks": 1002,
         "objects": 1003,
         "placements": 1002,
@@ -567,6 +573,17 @@ def test_preflight_resume_refuses_changed_baseline_before_any_write(merged_corpu
     with pytest.raises(ValueError, match="baseline changed"):
         push(directory, writer)
     assert writer.calls == []
+
+
+def test_missing_museums_are_named_before_any_write_and_the_push_resumes_once_seeded(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    writer.museums.remove("museum:1")
+    with pytest.raises(ValueError, match="museum:1"):
+        push(directory, writer)
+    assert writer.calls == []
+    writer.museums.add("museum:1")
+    assert push(directory, writer)["countsMatch"]
 
 
 def test_additions_import_after_checking_the_imported_rows_they_point_at(delta_package, tmp_path):
