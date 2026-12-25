@@ -4,10 +4,15 @@ const mockWrite = jest.fn();
 const mockReload = jest.fn();
 const mockCopy = jest.fn();
 const mockDownload = jest.fn();
+jest.mock("expo-crypto", () => ({
+  CryptoDigestAlgorithm: {},
+  digestStringAsync: async (_algorithm: string, value: string) => value.split("\0")[1],
+}));
 jest.mock("expo-widgets", () => ({ widgetsDirectory: "shared" }));
 jest.mock("./artlog-widget", () => ({ artlogWidget: { reload: () => mockReload() } }));
 jest.mock("expo-asset", () => ({ Asset: { fromModule: () => ({ downloadAsync: () => mockDownload() }) } }));
 jest.mock("expo-file-system", () => ({
+  Paths: { document: { uri: "documents" } },
   Directory: class {
     uri: string;
     constructor(...parts: (string | { uri: string })[]) {
@@ -40,12 +45,13 @@ jest.mock("expo-file-system", () => ({
 const font = "shared/artlog/space-grotesk-semibold.ttf";
 
 // The shared copy lives in module state, so each test loads a fresh module.
+let prepareWidgetArtwork: typeof import("./widget-storage").prepareWidgetArtwork;
 let prepareWidgetFont: typeof import("./widget-storage").prepareWidgetFont;
 let writeWidgetManifest: typeof import("./widget-storage").writeWidgetManifest;
 
 beforeEach(() => {
   jest.isolateModules(() => {
-    ({ prepareWidgetFont, writeWidgetManifest } =
+    ({ prepareWidgetArtwork, prepareWidgetFont, writeWidgetManifest } =
       jest.requireActual<typeof import("./widget-storage")>("./widget-storage"));
   });
   mockFiles.clear();
@@ -66,6 +72,16 @@ it("tries again after a failed copy", async () => {
   await expect(prepareWidgetFont()).rejects.toThrow("Widget font is unavailable");
   await prepareWidgetFont();
   expect(mockFiles.has(font)).toBe(true);
+});
+
+it("tells whether the crop or a photo standing in for it was copied", async () => {
+  const work = { id: "art", title: "Water Lilies", artist: "Monet", paths: ["crop", "photo"] };
+  for (const name of ["photo", "crop"]) mockFiles.add(`shared/artlog/${name}.jpg`).add(`shared/artlog/${name}.json`);
+  mockRead.mockReturnValue('{"aspect":1.5}');
+  mockFiles.add("documents/photo");
+  expect(await prepareWidgetArtwork(work, "one")).toMatchObject({ uri: "shared/artlog/photo.jpg", fallback: true });
+  mockFiles.add("documents/crop");
+  expect(await prepareWidgetArtwork(work, "one")).toMatchObject({ uri: "shared/artlog/crop.jpg", fallback: false });
 });
 
 const manifest = "shared/artlog/collection.json";

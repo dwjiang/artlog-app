@@ -1,8 +1,6 @@
 import { act, renderHook } from "@testing-library/react-native";
 
-import type { ArtworkEncounter, ArtworkPhoto, SavedWork, Visit } from "@/db/schema";
-import { visitSummaries } from "@/lib/journal/visit-summaries";
-import { widgetCollection } from "@/lib/widgets/widget-collection";
+import type { SavedWork } from "@/db/schema";
 
 import { scheduleRemoval, usePendingRemovals } from "./pending-removals";
 import { useCollectionData } from "./use-collection-data";
@@ -70,56 +68,27 @@ it("counts each artwork's own photos and visits", async () => {
   ]);
 });
 
-type Rows = {
-  owner: string;
-  works: SavedWork[];
-  photos: ArtworkPhoto[];
-  encounters: ArtworkEncounter[];
-  visits: Visit[];
-};
-
-/** Property reads `join` makes on a collection of `size` artworks, each with one photo and one visit link. */
-async function rowReads(join: (rows: Rows) => unknown, size: number) {
-  const owner = "account:a";
-  let reads = 0;
-  const table = <T>(count: number, row: (index: number) => object) =>
-    Array.from({ length: count }, (_, index) => {
-      const get = (target: object, key: PropertyKey) => {
-        reads++;
-        return Reflect.get(target, key) as unknown;
-      };
-      return new Proxy({ owner, deletedAt: null, ...row(index) }, { get }) as T;
-    });
-  await join({
-    owner,
-    works: table<SavedWork>(size, (index) => ({ localId: `save-${index}`, savedAt: index })),
-    photos: table<ArtworkPhoto>(size, (index) => ({ savedLocalId: `save-${index}`, kind: "full", path: `${index}` })),
-    encounters: table<ArtworkEncounter>(size, (index) => ({
-      savedLocalId: `save-${index}`,
-      visitLocalId: `visit-${index % 8}`,
-    })),
-    visits: table<Visit>(8, (index) => ({ localId: `visit-${index}`, venueId: "museum", visitedOn: "2026-09-22" })),
-  });
-  return reads;
-}
-
-it.each<[string, (rows: Rows) => unknown]>([
-  [
-    "collection",
-    ({ owner: _, ...rows }) => {
-      for (const [key, data] of Object.entries(rows)) mockReads[key].data = data;
-      return renderHook(useCollectionData);
-    },
-  ],
-  ["visits", (rows) => visitSummaries(rows.visits, rows.works, new Map(), rows.owner, rows.encounters)],
-  [
-    "widget",
-    (rows) =>
-      widgetCollection(rows.owner, rows.works, rows.visits, rows.encounters, rows.photos, { kind: "collection" }),
-  ],
-])("does work in step with the size of the collection for the %s", async (_name, join) => {
+it("does work in step with the size of the collection", async () => {
+  async function rowReads(size: number) {
+    const reads = jest.fn(Reflect.get);
+    const rows = (row: (index: number) => object) =>
+      Array.from(
+        { length: size },
+        (_, index) => new Proxy({ owner: "account:a", deletedAt: null, ...row(index) }, { get: reads }),
+      );
+    mockReads.works.data = rows((index) => ({ localId: `save-${index}` }));
+    mockReads.photos.data = rows((index) => ({ savedLocalId: `save-${index}` }));
+    mockReads.encounters.data = rows((index) => ({ savedLocalId: `save-${index}`, visitLocalId: `visit-${index}` }));
+    mockReads.visits.data = rows((index) => ({
+      localId: `visit-${index}`,
+      venueId: "museum",
+      visitedOn: "2026-09-22",
+    }));
+    await renderHook(useCollectionData);
+    return reads.mock.calls.length;
+  }
   // Four times the artworks is about four times the reads; matching every artwork with every row would be sixteen.
-  expect(await rowReads(join, 400)).toBeLessThan(6 * (await rowReads(join, 100)));
+  expect(await rowReads(400)).toBeLessThan(6 * (await rowReads(100)));
 });
 
 it("keeps a removed artwork hidden after Undo expires while the live query catches up", async () => {

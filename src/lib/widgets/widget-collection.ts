@@ -14,6 +14,8 @@ export type WidgetArtwork = {
 export type PreparedWidgetArtwork = WidgetArtwork & {
   uri: string;
   aspect: number;
+  /** A photo that should be shown instead could not be read. */
+  fallback?: boolean;
 };
 
 export function widgetCollection(

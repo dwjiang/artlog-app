@@ -43,22 +43,29 @@ it("publishes only the latest source when image preparation overlaps", async () 
   expect(prune).toHaveBeenCalledTimes(1);
 });
 
-it("never restores another account’s images after an owner change", async () => {
-  const loading = deferred();
-  const write = jest.fn();
-  let owner = "one";
-  const publisher = createWidgetPublisher({
-    currentOwner: () => owner,
-    prepare: () => loading.promise,
-    write,
-    prune: jest.fn(),
-  });
-  const pending = publisher.publish("one", [art], defaultWidgetSettings);
-  owner = "two";
-  loading.resolve(ready);
-  await pending;
-  expect(write).not.toHaveBeenCalled();
-});
+it.each(["an owner change", "a sign-in attempt that keeps the owner"])(
+  "never restores images that were deleted by %s",
+  async (reason) => {
+    const loading = deferred();
+    const write = jest.fn();
+    let owner = "one";
+    const publisher = createWidgetPublisher({
+      currentOwner: () => owner,
+      prepare: () => loading.promise,
+      write,
+      prune: jest.fn(),
+    });
+    const pending = publisher.publish(owner, [art], defaultWidgetSettings);
+    if (reason === "an owner change") owner = "two";
+    else publisher.forget();
+    loading.resolve(ready);
+    expect(await pending).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+
+    expect(await publisher.publish(owner, [art], defaultWidgetSettings)).toEqual([ready]);
+    expect(write).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("replaces deleted or unavailable art with a settings link and clears old images", async () => {
   const write = jest.fn();
@@ -95,10 +102,22 @@ it("leaves the widget alone until something it shows has changed", async () => {
   publisher.forget();
   await publisher.publish("one", [art, withoutPhoto], { ...defaultWidgetSettings, color: "sage" }, 1);
   expect(write).toHaveBeenCalledTimes(5);
+
+  // A write that fails halfway leaves neither the old nor the new widget.
+  write.mockImplementationOnce(() => {
+    throw new Error("No space left on device");
+  });
+  await expect(publisher.publish("one", [art], defaultWidgetSettings, 1)).rejects.toThrow("No space left on device");
+  await publisher.publish("one", [art, withoutPhoto], { ...defaultWidgetSettings, color: "sage" }, 1);
+  expect(write).toHaveBeenCalledTimes(7);
 });
 
 it.each<[string, Partial<Parameters<typeof createWidgetPublisher>[0]>]>([
   ["a photo could not be read", { prepare: jest.fn(async () => ready).mockResolvedValueOnce(undefined as never) }],
+  [
+    "another photo stood in for the crop",
+    { prepare: jest.fn(async () => ready).mockResolvedValueOnce({ ...ready, fallback: true } as never) },
+  ],
   [
     "the widget could not be written",
     {

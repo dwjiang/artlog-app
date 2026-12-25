@@ -105,6 +105,25 @@ it("orders photos by the shown visit, then capture time, then as stored, and ski
   ]);
 });
 
+it("does work in step with the size of the collection", () => {
+  function rowReads(size: number) {
+    const reads = jest.fn(Reflect.get);
+    const rows = <T extends object>(row: T, fields: (index: number) => Partial<T>) =>
+      Array.from({ length: size }, (_, index) => new Proxy({ ...row, ...fields(index) }, { get: reads }));
+    widgetCollection(
+      "a",
+      rows(works[0], (index) => ({ localId: `${index}` })),
+      visits,
+      rows(encounters[0], (index) => ({ savedLocalId: `${index}` })),
+      rows<ArtworkPhoto>({ ...photos[0], kind: "full" }, (index) => ({ savedLocalId: `${index}` })),
+      { kind: "collection" },
+    );
+    return reads.mock.calls.length;
+  }
+  // Four times the artworks is about four times the reads; matching every artwork with every row would be sixteen.
+  expect(rowReads(400)).toBeLessThan(6 * rowReads(100));
+});
+
 it("yields nothing for a selected visit or painting that is unavailable", () => {
   expect(
     widgetCollection("a", works, visits, encounters, photos, {

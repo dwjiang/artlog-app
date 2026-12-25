@@ -19,8 +19,9 @@ export function createWidgetPublisher(dependencies: {
     cancel() {
       generation++;
     },
-    /** The widget was emptied behind the publisher's back, so the next publish has to write it again. */
+    /** The widget and its images were deleted: stop a publish that counts on them, and write the next one in full. */
     forget() {
+      generation++;
       published = undefined;
     },
     async publish(
@@ -49,8 +50,9 @@ export function createWidgetPublisher(dependencies: {
           : [widgetPresentation(undefined, settings)],
       );
       dependencies.prune(ready);
-      // A photo that could not be read gets another try with the next change.
-      if (ready.length === artworks.filter((artwork) => artwork.paths.length > 0).length) published = { key, ready };
+      // An artwork without its first photo gets another try with the next change.
+      const complete = ready.filter((artwork) => !artwork.fallback).length;
+      if (complete === artworks.filter((artwork) => artwork.paths.length > 0).length) published = { key, ready };
       return ready;
     },
   };

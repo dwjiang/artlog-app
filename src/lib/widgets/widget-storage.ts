@@ -39,7 +39,7 @@ export async function prepareWidgetArtwork(
       try {
         const aspect: unknown = JSON.parse(info.textSync()).aspect;
         if (typeof aspect === "number" && Number.isFinite(aspect) && aspect > 0) {
-          return { ...artwork, uri: target.uri, aspect };
+          return { ...artwork, uri: target.uri, aspect, fallback: path !== artwork.paths[0] };
         }
       } catch {
         /* Rebuild incomplete cached metadata from the original photo. */
@@ -61,7 +61,7 @@ export async function prepareWidgetArtwork(
       await new File(result.uri).move(target);
       const aspect = loaded.width / loaded.height;
       info.writeSync(JSON.stringify({ aspect }));
-      return { ...artwork, uri: target.uri, aspect };
+      return { ...artwork, uri: target.uri, aspect, fallback: path !== artwork.paths[0] };
     } catch {
       /* A damaged or unavailable photo must not block the remaining collection. */
     } finally {

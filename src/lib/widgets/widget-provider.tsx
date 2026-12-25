@@ -187,10 +187,13 @@ function useWidgetState(owner: string, data: WidgetData, retryQueries: () => voi
     }
   };
   const update = (patch: Partial<WidgetSettings>) => save({ ...preferences, ...patch });
-  const ready = prepared.flatMap((artwork) => {
-    const current = artworks.find((row) => row.id === artwork.id);
-    return current ? [{ ...artwork, ...current }] : [];
-  });
+  const ready = useMemo(() => {
+    const artworksById = new Map(artworks.map((artwork) => [artwork.id, artwork]));
+    return prepared.flatMap((artwork) => {
+      const current = artworksById.get(artwork.id);
+      return current ? [{ ...artwork, ...current }] : [];
+    });
+  }, [prepared, artworks]);
   return {
     owner,
     preferences,
