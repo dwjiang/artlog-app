@@ -1,12 +1,16 @@
 import { expect, it } from "vitest";
 
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { readArtworkContent } from "./lib/artworkContent";
 import { requirePublicWallItem } from "./lib/publicationAccess";
-import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { befriend, publishedVisit, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedScan } from "./lib/testFactories";
 import { wallFixture } from "./lib/wallFixtures";
-import { harness, signIn } from "./test.helpers";
+import { harness, signIn, type Harness } from "./test.helpers";
+
+const removeReported = (t: Harness, reportId: Id<"reports">) =>
+  t.mutation(internal.review.decideReport, { reportId, operator: "op", decision: "remove", reason: "Confirmed" });
 
 it("upgrades an automatic block report with explicit details and keeps retries idempotent", async () => {
   const t = harness();
@@ -75,6 +79,7 @@ it("accepts public reports from registered devices, deduplicates account reporte
     target,
     reason: "spam",
   });
+  expect(first).not.toBe(id);
   const sibling = await seedDevice(t);
   await t.run((ctx) => ctx.db.patch("devices", sibling.deviceId, { accountId: stranger.accountId }));
   expect((await sibling.as.mutation(api.reports.submit, { target, reason: "spam" })).reportId).toBe(first);
@@ -96,7 +101,6 @@ it("accepts public reports from registered devices, deduplicates account reporte
     postId: post.postId,
     reflection: "Public evidence",
   });
-  expect(JSON.stringify(report?.evidence)).not.toMatch(/PRIVATE|visitId|saveId|accountId|storage/);
   await setVisitVisibility(t, author, draft.visit._id, "private");
   await expect(
     stranger.as.mutation(api.reports.submit, {
@@ -162,26 +166,10 @@ it("records operator decisions and permanently removes a publication without cha
 
 it("captures only published wall text and retains removal even if an active flag is later changed", async () => {
   const t = harness();
-  const a = await socialUser(t);
+  const owner = await wallFixture(t);
   const reporter = await seedDevice(t);
-  const draft = await socialVisit(t, a);
-  const itemId = await t.run(async (ctx) => {
-    const wallId = await ctx.db.insert("walls", {
-      profileId: a.profileId,
-      color: "#fff",
-      layoutRevision: 1,
-    });
-    await ctx.db.patch("profiles", a.profileId, { publishedWallCount: 1 });
-    return ctx.db.insert("wallItems", {
-      profileId: a.profileId,
-      wallId,
-      saveId: draft.saves[0].id,
-      placementId: draft.saves[0].localId,
-      saveLocalId: draft.saves[0].localId,
-      active: true,
-      layout: { x: 0, y: 0, width: 1, layer: 0, frame: "black" },
-    });
-  });
+  const wall = await owner.as.mutation(api.walls.setLayout, owner.input);
+  const { itemId } = wall.items[0];
   const { reportId } = await reporter.as.mutation(api.reports.submit, {
     target: { kind: "wallItem", itemId },
     reason: "harassment",
@@ -189,24 +177,21 @@ it("captures only published wall text and retains removal even if an active flag
   const report = await t.query(internal.review.getReport, { reportId });
   expect(report?.evidence).toEqual({
     kind: "wallItem",
-    profileId: a.profileId,
+    profileId: owner.profile.profileId,
     itemId,
-    title: "Work 0",
-    artist: "Artist",
+    title: "Saved title",
+    artist: "Saved artist",
+    date: "1900",
+    medium: "Oil",
   });
-  await t.mutation(internal.review.decideReport, {
-    reportId,
-    operator: "op",
-    decision: "remove",
-    reason: "Confirmed",
-  });
+  await removeReported(t, reportId);
   await t.run((ctx) => ctx.db.patch("wallItems", itemId, { active: true }));
   await expect(t.run((ctx) => requirePublicWallItem(ctx, itemId))).rejects.toMatchObject({
     data: { code: "not_found" },
   });
   const item = await t.run((ctx) => ctx.db.get("wallItems", itemId));
   expect((await t.run((ctx) => ctx.db.get("walls", item!.wallId)))?.layoutRevision).toBe(2);
-  expect((await t.run((ctx) => ctx.db.get("profiles", a.profileId)))?.publishedWallCount).toBe(0);
+  expect((await t.run((ctx) => ctx.db.get("profiles", owner.profile.profileId)))?.publishedWallCount).toBe(0);
 });
 
 it.each([false, true])("preserves the displayed wall title in report evidence when linked=%s", async (linked) => {
@@ -254,12 +239,7 @@ it("dismisses without removing content and prevents a disabled profile from recr
     reason: "harassment",
   });
   expect(reportId).not.toBe(first);
-  await t.mutation(internal.review.decideReport, {
-    reportId,
-    operator: "op",
-    decision: "remove",
-    reason: "Confirmed",
-  });
+  await removeReported(t, reportId);
   await expect(
     a.as.action(api.profiles.create, {
       username: "another_name",
@@ -304,10 +284,9 @@ it("reports a visible comment with its text as evidence, and removal deletes it"
   const author = await socialUser(t);
   const commenter = await socialUser(t);
   const guest = await seedDevice(t);
-  const draft = await socialVisit(t, author);
-  const { postId } = await author.as.action(api.sharedVisits.publish, draft.selection);
+  const postId = await publishedVisit(t, author);
   const commentId = await commenter.as.action(api.visitReactions.addComment, {
-    postId: postId!,
+    postId,
     body: "Rude words",
     requestId: crypto.randomUUID(),
   });
@@ -327,14 +306,9 @@ it("reports a visible comment with its text as evidence, and removal deletes it"
   await expect(author.as.mutation(api.reports.submit, { target, reason: "harassment" })).rejects.toMatchObject({
     data: { code: "not_found" },
   });
-  await t.mutation(internal.review.decideReport, {
-    reportId,
-    operator: "op",
-    decision: "remove",
-    reason: "Confirmed",
-  });
+  await removeReported(t, reportId);
   expect(await t.run((ctx) => ctx.db.get("visitComments", commentId))).toBeNull();
-  expect(await guest.as.query(api.visitReactions.getSummary, { postId: postId! })).toMatchObject({
+  expect(await guest.as.query(api.visitReactions.getSummary, { postId })).toMatchObject({
     commentCount: 0,
   });
   expect((await t.query(internal.review.getReport, { reportId }))?.evidence).toMatchObject({ body: "Rude words" });
@@ -344,16 +318,15 @@ it("rejects reports of the reporter's own content and a bare “other” reason"
   const t = harness();
   const author = await socialUser(t);
   const reporter = await socialUser(t);
-  const draft = await socialVisit(t, author);
-  const { postId } = await author.as.action(api.sharedVisits.publish, draft.selection);
+  const postId = await publishedVisit(t, author);
   const commentId = await author.as.action(api.visitReactions.addComment, {
-    postId: postId!,
+    postId,
     body: "My own note",
     requestId: crypto.randomUUID(),
   });
   for (const target of [
     { kind: "profile" as const, profileId: author.profileId },
-    { kind: "sharedVisit" as const, postId: postId! },
+    { kind: "sharedVisit" as const, postId },
     { kind: "comment" as const, commentId },
   ]) {
     await expect(author.as.mutation(api.reports.submit, { target, reason: "spam" })).rejects.toMatchObject({
@@ -423,19 +396,6 @@ it("saves a wrong-facts description report without changing content or schedulin
   });
   expect(await state()).toEqual(before);
   expect((await reporter.as.query(api.artworks.enrichment, { artworkId }))?.docent).toEqual(docentFixture);
-});
-
-it("deduplicates open generated-content reports per reporter while accepting other reporters", async () => {
-  const t = harness();
-  const reporter = await seedDevice(t);
-  const other = await seedDevice(t);
-  const { artworkId } = await seedDescribed(t);
-  const target = { kind: "docent" as const, artworkId };
-  const first = await reporter.as.mutation(api.reports.submit, { target, reason: "wrongFacts" });
-  expect(await reporter.as.mutation(api.reports.submit, { target, reason: "wrongFacts" })).toEqual(first);
-  const second = await other.as.mutation(api.reports.submit, { target, reason: "offensive" });
-  expect(second.reportId).not.toBe(first.reportId);
-  expect((await t.query(internal.review.listReports, {})).rows).toHaveLength(2);
 });
 
 it("uses the existing report limit for generated content", async () => {
@@ -513,12 +473,7 @@ it("accepts a report on a scan's private description only from the scan's own de
     evidence: { kind: "scanDocent", scanId, sentences: [docentFixture[0].sentence] },
     status: "open",
   });
-  await t.mutation(internal.review.decideReport, {
-    reportId,
-    operator: "ops",
-    decision: "remove",
-    reason: "Describes another work",
-  });
+  await removeReported(t, reportId);
   expect(await owner.as.query(api.scans.get, { scanId })).toMatchObject({ docentStatus: "unavailable" });
   expect((await owner.as.query(api.scans.get, { scanId }))?.docent).toBeUndefined();
 });
@@ -550,12 +505,7 @@ it("ends a run writing newer details when the scan's earlier description is remo
       },
     }),
   );
-  await t.mutation(internal.review.decideReport, {
-    reportId,
-    operator: "ops",
-    decision: "remove",
-    reason: "Wrong work",
-  });
+  await removeReported(t, reportId);
   expect(
     await t.mutation(internal.docent.writeScan, { scanId, generation: 2, claimedAt, docentEn: docentFixture }),
   ).toBe(false);

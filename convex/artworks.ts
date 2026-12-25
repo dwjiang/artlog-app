@@ -2,7 +2,7 @@ import { type Infer, v } from "convex/values";
 
 import { guideOpening, guideResearch } from "../shared/audio/guide";
 import { catalogSearchText } from "../shared/catalog/text";
-import { pageArgs, pagination } from "../shared/journal/contracts";
+import { journalSnapshot, pageArgs, pageFields, pagination } from "../shared/journal/contracts";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
@@ -15,19 +15,10 @@ import { narrationEntry, renderedNarration, scriptCurrent } from "./lib/narratio
 import { readObjectDetails } from "./lib/objectDetails";
 import { eligibleObjectRecord } from "./lib/recognitionEligibility";
 import { thumbnailLink } from "./lib/thumbnailSource";
-import {
-  docentSentence,
-  docentStatus,
-  factChip,
-  guideSentence,
-  rightsStatus,
-  snapshotFields,
-  toFactChip,
-} from "./lib/validators";
+import { docentSentence, docentStatus, factChip, guideSentence, rightsStatus, toFactChip } from "./lib/validators";
 import { narrationResearch, scriptFailed } from "./narration";
 import { joinCandidate } from "./scans";
 
-// Artwork-level enrichment for a saved work: the snapshot never changes, this can.
 export const enrichment = query({
   args: { artworkId: v.id("artworks") },
   returns: v.union(
@@ -72,8 +63,8 @@ export const enrichment = query({
     const content = await readArtworkContent(ctx, artwork);
     const research = narrationResearch(artwork, content);
     const narrationFacts = research === "ready" ? guideResearch(content?.factSheet ?? []) : [];
-    const rendered = narrationFacts.length > 0 ? await renderedNarration(ctx, artwork) : null;
     const entry = narrationFacts.length > 0 ? await narrationEntry(ctx, artworkId) : null;
+    const rendered = await renderedNarration(ctx, entry, artwork);
     // The script shows as soon as it is written, before its audio; a claimed row without one is being written.
     const script = entry && scriptCurrent(entry, artwork) ? entry : null;
     return {
@@ -120,16 +111,12 @@ export const backfillSearchFields = internalMutation({
 // A work can hang in several places; looking past a few objects for a picture isn't worth the reads.
 const OBJECTS_PER_WORK = 8;
 
-export const catalogArtwork = snapshotFields.extend({
+export const catalogArtwork = journalSnapshot.extend({
   artworkId: v.id("artworks"),
   thumbnailUrl: v.optional(v.string()),
 });
 export type CatalogArtwork = Infer<typeof catalogArtwork>;
-export const catalogArtworkPage = v.object({
-  page: v.array(catalogArtwork),
-  cursor: v.union(v.string(), v.null()),
-  isDone: v.boolean(),
-});
+export const catalogArtworkPage = v.object({ page: v.array(catalogArtwork), ...pageFields });
 
 /** A catalog work as search and its page show it, from its first eligible object; null once it can't be shown. */
 export async function projectCatalogArtwork(ctx: QueryCtx, artwork: Doc<"artworks">): Promise<CatalogArtwork | null> {
@@ -185,7 +172,6 @@ export const search = query({
   },
 });
 
-/** A catalog work's page: its details and the artist page they link to. */
 export const get = query({
   args: { artworkId: v.id("artworks") },
   returns: v.union(v.null(), catalogArtwork.extend({ artistId: v.optional(v.id("artists")) })),

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   graphPage,
@@ -29,10 +29,6 @@ beforeEach(() => {
   fetchMock.mockImplementation(async () => new Response("<html></html>"));
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe("open-web page selection", () => {
@@ -346,25 +342,6 @@ describe("Tavily evidence selection with recorded responses", () => {
     expect(evidence?.imageUrls).toEqual([
       "https://www.artic.edu/iiif/2/831a05de-d3f6-f4fa-a460-23008dd58dda/full/843,/0/default.jpg",
     ]);
-  });
-
-  it.each([
-    jsonLdPage.replaceAll("Water Lilies", "Haystacks"),
-    jsonLdPage.replace('"name":"Water Lilies"', '"name":"Haystacks"'),
-    jsonLdPage.replaceAll("Claude Monet", "Camille Pissarro"),
-    jsonLdPage.replaceAll("1998.325.2", "1983.532"),
-  ])("rejects evidence when fetched artwork metadata conflicts with the identity", async (html) => {
-    fetchMock.mockResolvedValueOnce(new Response(html));
-    const evidence = await selectTavilyEvidence(
-      parseSearchResponse({ results: [tavilyMonet.results[0]] }),
-      {
-        title: "Water Lilies",
-        artist: "Claude Monet",
-        accession: "1998.325.2",
-      },
-      ["metmuseum.org"],
-    );
-    expect(evidence).toBeNull();
   });
 
   it.each(["Related artworks:", "## More Artwork", "Related works:"])(

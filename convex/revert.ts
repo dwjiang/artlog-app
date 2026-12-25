@@ -13,7 +13,6 @@ import { revokeContributionMedia } from "./lib/displayMedia";
 import { fileStorage } from "./lib/fileStorage";
 import { patchObjectDetails, readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced } from "./lib/orbStorage";
 import { evidenceDeviceIds, loadProposalEvidence } from "./lib/proposalEvidence";
 import { deleteVector } from "./lib/vectorStore";
 import { dropLinkedView } from "./linkedViews";
@@ -45,9 +44,6 @@ export async function beginRevert(ctx: MutationCtx, object: Doc<"objects">, reas
     thumbnailStorageId: undefined,
     ...(details?.thumbnailStorageId ? { imageRef: undefined } : {}),
   });
-  if (details?.thumbnailStorageId && (await fileStorage.getMetadata(ctx, details.thumbnailStorageId))) {
-    await fileStorage.delete(ctx, details.thumbnailStorageId);
-  }
   // Convex runs a scheduled mutation exactly once, so cleanup does not depend on the caller surviving.
   await ctx.scheduler.runAfter(0, internal.revert.cleanupObjectPage, { objectId: object._id });
 }
@@ -103,7 +99,7 @@ async function cleanupPage(
       const reference = await readObjectOrb(ctx, object);
       if (reference) {
         await patchObjectDetails(ctx, object, { orb: undefined });
-        await deleteOrbIfUnreferenced(ctx, reference.storageId);
+        await fileStorage.delete(ctx, reference.storageId);
         await bumpCounter(ctx, "descriptors", -1);
       }
       return null;
@@ -822,13 +818,14 @@ export const applyOptOut = internalMutation({
   },
 });
 
+const venueStepArgs = {
+  venueId: v.id("museums"),
+  optOutId: v.id("optOuts"),
+  cursor: cursorArg,
+  revision: v.number(),
+};
 export const revertVenueFeedback = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: cursorArg,
-    revision: v.number(),
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const target = { kind: "venue", venueId, optOutId } as const;
@@ -855,12 +852,7 @@ export const revertVenueFeedback = internalMutation({
 });
 
 export const revertVenueLinkedViews = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: cursorArg,
-    revision: v.number(),
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const target = { kind: "venue", venueId, optOutId } as const;
@@ -882,12 +874,7 @@ export const revertVenueLinkedViews = internalMutation({
 });
 
 export const revertVenueObjects = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: v.union(v.string(), v.null()),
-    revision: v.number(),
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const current = await rightsRevision(ctx, { kind: "venue", venueId, optOutId }, revision);

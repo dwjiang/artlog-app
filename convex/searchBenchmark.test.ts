@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
@@ -11,10 +11,6 @@ import { harness } from "./test.helpers";
 beforeEach(() => {
   vi.stubEnv("PINECONE_API_KEY", "test-secret");
   vi.stubEnv("PINECONE_INDEX_HOST", "test.svc.us-east-1.pinecone.io");
-});
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
 });
 
 it("measures both venue and global searches while excluding incorrectly partitioned IDs", async () => {

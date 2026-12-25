@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { politeClient } from "../../shared/exhibitions/polite-client";
 import { png } from "./showImageFixtures";
@@ -48,8 +48,6 @@ const ownPages = {
   [TIDES_IMAGE]: PICTURE,
   [PAPER_IMAGE]: PICTURE,
 };
-
-afterEach(() => vi.restoreAllMocks());
 
 describe("show pictures", () => {
   it("takes each show's picture from the page its listing links under the show's title", async () => {
@@ -130,9 +128,13 @@ describe("show pictures", () => {
   });
 
   it("treats a page several shows cite as a listing even when discovery did not record it", async () => {
-    const { images } = lookUp(ownPages, { listingUrls: [], due: [TIDES], checked: [{ sourceUrl: LISTING }] });
+    const banner = "https://cdn.museum.example/listing.jpg";
+    const { images } = lookUp(
+      { [LISTING]: { body: page(banner, "<h2>Tides of Light</h2>") }, [banner]: PICTURE },
+      { listingUrls: [], due: [TIDES], checked: [{ sourceUrl: LISTING }] },
+    );
 
-    expect(await images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+    expect(await images).toEqual(["none"]);
   });
 
   it("leaves out pictures the home page, the listing or several shows also offer", async () => {

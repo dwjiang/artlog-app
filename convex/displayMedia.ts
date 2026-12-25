@@ -2,21 +2,15 @@ import { ConvexError, v } from "convex/values";
 
 import { catalogMedia, validateMedia, wallItemMediaContext } from "../shared/social/contracts";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { httpAction, internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { referencedPhotoFile } from "./lib/albumMedia";
-import {
-  contributionSource,
-  isCurrentAsset,
-  resolveDisplayAsset,
-  revokeContributionMedia,
-  revokeSaveMedia,
-} from "./lib/displayMedia";
+import { contributionSource, resolveDisplayAsset, revokeContributionMedia, revokeSaveMedia } from "./lib/displayMedia";
 import { fileStorage, retainFile } from "./lib/fileStorage";
 import { reportBackendError, reportMissingStoredFile } from "./lib/observability";
 import { requirePublicWallItem } from "./lib/publicationAccess";
 import schema from "./schema";
-import { serveSharedMedia } from "./sharedMedia";
 
 export const registerCatalog = internalMutation({
   args: {
@@ -149,14 +143,6 @@ export const attach = internalMutation({
     return true;
   },
 });
-export const discard = internalMutation({
-  args: { storageId: v.id("files") },
-  returns: v.null(),
-  handler: async (ctx, { storageId }) => {
-    await fileStorage.delete(ctx, storageId);
-    return null;
-  },
-});
 export const revokeSave = internalMutation({
   args: { saveId: v.id("collections") },
   returns: v.null(),
@@ -186,9 +172,7 @@ export const findForWallItem = internalQuery({
     }
     if (context.variant || context.cropRevision !== undefined) throw new ConvexError({ code: "not_found" });
     const asset = await resolveDisplayAsset(ctx, save);
-    return asset?.source.kind === "derivative" && (await isCurrentAsset(ctx, save, asset))
-      ? (asset.storageId ?? null)
-      : null;
+    return asset?.source.kind === "derivative" ? (asset.storageId ?? null) : null;
   },
 });
 const PARAMS = {
@@ -231,12 +215,16 @@ export const download = httpAction(async (ctx, request) => {
       ...(params.get("variant") ? { variant: params.get("variant") } : {}),
       ...(cropRevision !== undefined ? { cropRevision } : {}),
     } as never;
-    if (kind !== "wallItem") return await serveSharedMedia(ctx, context, params.has("size") ? "feed" : undefined);
-    const storageId = await ctx.runQuery(internal.displayMedia.findForWallItem, { context });
+    const authorize = (): Promise<Id<"files"> | null> =>
+      kind === "wallItem"
+        ? ctx.runQuery(internal.displayMedia.findForWallItem, { context })
+        : ctx.runQuery(internal.sharedMedia.authorize, { context, size: params.has("size") ? "feed" : undefined });
+    const storageId = await authorize();
     const blob = storageId ? await fileStorage.get(ctx, storageId) : null;
-    const current = (await ctx.runQuery(internal.displayMedia.findForWallItem, { context })) === storageId;
+    // Recheck after fetching the bytes so a revocation during storage IO is honored.
+    const current = (await authorize()) === storageId;
     if (!blob || !current) {
-      if (storageId && !blob && current) await reportMissingStoredFile("displayMedia.download", "wallItem");
+      if (storageId && !blob && current) await reportMissingStoredFile("displayMedia.download", kind!);
       throw new ConvexError({ code: "not_found" });
     }
     return new Response(blob, {

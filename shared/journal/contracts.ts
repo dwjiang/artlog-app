@@ -17,6 +17,7 @@ export const journalSnapshot = v.object({
   medium: v.optional(v.string()),
   institution: v.optional(v.string()),
 });
+export type SnapshotFields = Infer<typeof journalSnapshot>;
 export const visitVisibility = v.union(v.literal("private"), v.literal("friends"), v.literal("public"));
 export type VisitVisibility = Infer<typeof visitVisibility>;
 export const journalVisit = v.object({
@@ -50,6 +51,8 @@ export const pageArgs = {
   cursor: v.optional(v.union(v.string(), v.null())),
   limit: v.optional(v.number()),
 };
+/** What every paged result carries beside its `page`. */
+export const pageFields = { cursor: v.union(v.string(), v.null()), isDone: v.boolean() };
 export function pagination(input: { cursor?: string | null; limit?: number }) {
   const limit = input.limit ?? LIMITS.page;
   if (

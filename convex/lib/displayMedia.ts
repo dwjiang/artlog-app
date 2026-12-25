@@ -29,7 +29,6 @@ export async function contributionSource(ctx: QueryCtx, save: Doc<"collections">
     || !contribution
     || !(await eligibleContribution(ctx, contribution))
     || contribution.deviceId !== scan.deviceId
-    || contribution.status === "rejected"
     || contribution.displayMediaRevokedAt !== undefined
     || !contribution.cropStorageId
     || !(await fileStorage.getMetadata(ctx, contribution.cropStorageId))
@@ -42,11 +41,7 @@ export async function contributionSource(ctx: QueryCtx, save: Doc<"collections">
   };
 }
 
-export async function isCurrentAsset(
-  ctx: QueryCtx,
-  save: Doc<"collections">,
-  asset: Doc<"mediaAssets">,
-): Promise<boolean> {
+async function isCurrentAsset(ctx: QueryCtx, save: Doc<"collections">, asset: Doc<"mediaAssets">): Promise<boolean> {
   if (save.deletedAt !== undefined || asset.saveId !== save._id || asset.revokedAt !== undefined) {
     return false;
   }

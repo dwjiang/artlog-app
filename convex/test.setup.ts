@@ -29,3 +29,5 @@ vi.mock("./lib/vectorSearch", () => ({
 }));
 
 afterEach(() => vi.mocked(searchVectorIndex).mockReset());
+// Vitest's config restores spies, env vars and globals, but not timers or a `vi.fn` a test gave another implementation.
+afterEach(() => vi.useRealTimers());

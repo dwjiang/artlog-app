@@ -60,7 +60,6 @@ async function eligibleAnchor(ctx: QueryCtx, object: Doc<"objects">): Promise<Do
   return null;
 }
 
-// A vector already on the entry this close to the submission is the same photo, not a second view.
 export async function replayArchives(
   ctx: QueryCtx,
   row: Pick<Doc<"contributions">, "modelVersion">,
@@ -179,15 +178,7 @@ export async function publishContribution(
   ) {
     throw new ConvexError({ code: "contributions_changed" });
   }
-  if (object) {
-    const own = await ctx.db
-      .query("contributions")
-      .withIndex("by_object_device", (q) =>
-        q.eq("indexedObjectId", object!._id).eq("deviceId", row.deviceId).eq("status", "tentative"),
-      )
-      .first();
-    if (own) throw new ConvexError({ code: "duplicate_entry" });
-  } else {
+  if (!object) {
     const artworkId = await ctx.db.insert("artworks", {
       key: `community:${row._id}`,
       identityStatus: "tentative",

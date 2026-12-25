@@ -5,9 +5,7 @@ import { env } from "../_generated/server";
 import { MODERATION_MAX_TOKENS, MODERATION_PROMPT, MODERATION_SCHEMA, parseModeration } from "./labelPrompt";
 import { reportBackendError } from "./observability";
 import { mentions } from "./textMatch";
-import { chatJson } from "./tokenFactory";
-
-export type ModerationResult = { flagged: boolean; calls: number };
+import type { ChatJsonRequest } from "./tokenFactory";
 
 // Personal-information shapes a wall label rarely carries. A phone number starts neither inside a longer number nor
 // with a year, so accession numbers like 1978.412.1254 do not match.
@@ -34,16 +32,21 @@ export function blocklistFlags(text: string): boolean {
   );
 }
 
-export async function checkText(values: (string | null | undefined)[]): Promise<ModerationResult> {
+// `ask` is undefined only when no model call was reserved: without a moderation model or any text.
+export async function checkText(
+  ask: (<T>(request: ChatJsonRequest<T>) => Promise<T>) | undefined,
+  values: (string | null | undefined)[],
+): Promise<"clear" | "flagged"> {
   const text = values
     .map((value) => value?.trim() ?? "")
     .filter(Boolean)
     .join("\n");
-  if (!text) return { flagged: false, calls: 0 };
+  if (!text) return "clear";
+  const blocklistVerdict = () => (blocklistFlags(text) ? "flagged" : "clear");
   const model = env.MODERATION_MODEL;
-  if (!model) return { flagged: blocklistFlags(text), calls: 0 };
+  if (!ask || !model) return blocklistVerdict();
   try {
-    const { value, calls } = await chatJson({
+    const { flagged } = await ask({
       model,
       system: MODERATION_PROMPT,
       user: JSON.stringify({ input: text, schema: MODERATION_SCHEMA }),
@@ -52,12 +55,11 @@ export async function checkText(values: (string | null | undefined)[]): Promise<
       maxTokens: MODERATION_MAX_TOKENS,
       parse: parseModeration,
     });
-    return { flagged: value.flagged, calls };
+    return flagged ? "flagged" : "clear";
   } catch (error) {
     await reportBackendError(error, "moderation.checkText");
-    const calls = error instanceof ConvexError && typeof error.data.calls === "number" ? error.data.calls : 0;
     console.warn("Moderation model unavailable; falling back to the blocklist", error);
-    return { flagged: blocklistFlags(text), calls };
+    return blocklistVerdict();
   }
 }
 

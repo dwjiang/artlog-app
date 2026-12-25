@@ -7,6 +7,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
 import { DEMO_BOT_ISSUER } from "./demoBot";
+import { sha256Hex } from "./sha256";
 
 /** The signed-in Convex Auth user. The demo bot's service token names no user, so it reads as signed out. */
 export async function authUserId(ctx: { auth: Auth }): Promise<Id<"users"> | null> {
@@ -21,9 +22,8 @@ export async function requireAuthUserId(ctx: QueryCtx | MutationCtx | ActionCtx)
 }
 
 /** The anonymous sign-in account of a phone's random 256-bit credential; only this hash is stored on the server. */
-export async function anonymousAccountId(secret: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+export function anonymousAccountId(secret: string): Promise<string> {
+  return sha256Hex(secret);
 }
 
 export async function findDeviceForUser(

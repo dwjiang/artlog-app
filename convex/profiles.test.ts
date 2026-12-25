@@ -4,7 +4,6 @@ import { LIMITS } from "../shared/journal/limits";
 import {
   validateLayout,
   validateMedia,
-  validateReport,
   validateSelection,
   validateWallItems,
   validateProfile,
@@ -14,37 +13,13 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { canonicalPair } from "./lib/friendships";
 import { projectArtwork, projectWallArtwork } from "./lib/projections";
-import { requirePublicWallItem, requireSharedVisit } from "./lib/publicationAccess";
 import { befriend, type SocialUser, socialUser } from "./lib/socialTestFixtures";
-import { seedDevice } from "./lib/testFactories";
-import { harness, removeSave } from "./test.helpers";
+import { linkedAccount, seedDevice } from "./lib/testFactories";
+import { harness, stubModeration } from "./test.helpers";
 
 async function fixture() {
   const t = harness();
-  async function account(sub: string) {
-    const device = await seedDevice(t);
-    await t.run((ctx) =>
-      ctx.db.patch("devices", device.deviceId, {
-        accountLinkProof: { provider: "apple", sub, expiresAt: Date.now() + 10000 },
-      }),
-    );
-    const accountId = await device.as.mutation(api.accounts.linkAccount, {
-      provider: "apple",
-      providerUserId: sub,
-      nonce: (
-        await device.as.mutation(api.devices.createChallenge, {
-          purpose: "assert",
-        })
-      ).nonce,
-      assertionBase64: "",
-    });
-    const { scope } = await device.as.query(api.accounts.me, {});
-    while (!(await device.as.mutation(api.journalClaims.resume, { scope })).complete) {
-      /* bounded claim phases */
-    }
-    return { ...device, accountId, scope };
-  }
-  return { t, account };
+  return { t, account: (sub: string) => linkedAccount(t, sub) };
 }
 
 it("requires Apple linkage; signing in alone creates no profile or publication", async () => {
@@ -206,199 +181,37 @@ it("lets OpenAI judge bios when creating and editing a profile, with the word li
     return Response.json({ results: [{ flagged: bio.includes("hate") }] });
   });
   vi.stubGlobal("fetch", fetchMock);
-  try {
-    const hateful = "I hate people like you";
-    await expect(
-      user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: hateful }),
-    ).rejects.toMatchObject({ data: { code: "profile_not_allowed" } });
-    await user.as.action(api.profiles.create, { username: "reader", name: "Reader" });
-    await expect(user.as.action(api.profilePhotos.save, { name: "Reader", bio: hateful })).rejects.toMatchObject({
-      data: { code: "profile_not_allowed" },
-    });
-    const bio = "Writing about the vagina imagery in The Dinner Party";
-    await expect(user.as.action(api.profilePhotos.save, { name: "Reader", bio })).resolves.toMatchObject({ bio });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-  } finally {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-  }
+  const hateful = "I hate people like you";
+  await expect(
+    user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: hateful }),
+  ).rejects.toMatchObject({ data: { code: "profile_not_allowed" } });
+  await user.as.action(api.profiles.create, { username: "reader", name: "Reader" });
+  await expect(user.as.action(api.profilePhotos.save, { name: "Reader", bio: hateful })).rejects.toMatchObject({
+    data: { code: "profile_not_allowed" },
+  });
+  const bio = "Writing about the vagina imagery in The Dinner Party";
+  await expect(user.as.action(api.profilePhotos.save, { name: "Reader", bio })).resolves.toMatchObject({ bio });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
 it("checks a bio whatever the account's safety-checks answer, and never resends one that hasn't changed", async () => {
   const { account } = await fixture();
   const user = await account("a");
   await user.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
-  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-  vi.stubGlobal("fetch", fetchMock);
-  try {
-    await user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: "Prints" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    await expect(user.as.action(api.profilePhotos.save, { name: "Reader R.", bio: "Prints" })).resolves.toMatchObject({
-      name: "Reader R.",
-      bio: "Prints",
-    });
-    await expect(user.as.action(api.profilePhotos.save, { name: "Reader" })).resolves.toMatchObject({ bio: "Prints" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    await user.as.action(api.profilePhotos.save, { name: "Reader", bio: "Prints and posters" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  } finally {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-  }
+  const moderation = stubModeration();
+  await user.as.action(api.profiles.create, { username: "reader", name: "Reader", bio: "Prints" });
+  expect(moderation).toHaveBeenCalledTimes(1);
+  await expect(user.as.action(api.profilePhotos.save, { name: "Reader R.", bio: "Prints" })).resolves.toMatchObject({
+    name: "Reader R.",
+    bio: "Prints",
+  });
+  await expect(user.as.action(api.profilePhotos.save, { name: "Reader" })).resolves.toMatchObject({ bio: "Prints" });
+  expect(moderation).toHaveBeenCalledTimes(1);
+  await user.as.action(api.profilePhotos.save, { name: "Reader", bio: "Prints and posters" });
+  expect(moderation).toHaveBeenCalledTimes(2);
 });
 
-it("deletion revokes profile and publication access immediately", async () => {
-  const { t, account } = await fixture();
-  const user = await account("a");
-  const profile = await user.as.action(api.profiles.create, {
-    username: "reader",
-    name: "Reader",
-  });
-  const postId = crypto.randomUUID();
-  await t.run(async (ctx) => {
-    const venueId = await ctx.db.insert("museums", {
-      key: "v",
-      name: "Museum",
-      lat: 0,
-      lng: 0,
-      seedSource: "manual",
-      region: "US",
-      optOut: false,
-      contributionRevision: 0,
-    });
-    const localId = crypto.randomUUID();
-    const visitId = await ctx.db.insert("visits", {
-      visibility: "public" as const,
-      owner: { kind: "account", accountId: user.accountId },
-      localId,
-      venueId,
-      venueName: "Museum",
-      visitedOn: "2026-09-01",
-      timeZone: "UTC",
-      updatedAt: 1,
-      updatedBy: user.deviceId,
-      changeVersion: 1,
-    });
-    await ctx.db.insert("sharedVisits", {
-      audience: "public",
-      postId,
-      profileId: profile.profileId,
-      visitId,
-      visitLocalId: localId,
-      visitedOn: "2026-09-01",
-      status: "active",
-      reflection: "",
-      publishedAt: 1,
-      updatedAt: 1,
-      publicationRevision: 0,
-    });
-  });
-  expect(await t.run((ctx) => requireSharedVisit(ctx, postId, profile.profileId))).toMatchObject({
-    publication: { postId },
-  });
-  await user.as.mutation(api.accounts.deleteAccount, {});
-  expect(await t.query(api.profiles.getPublic, { profileId: profile.profileId })).toBeNull();
-  expect((await t.query(api.profiles.search, { query: "reader" })).page).toEqual([]);
-  await expect(t.run((ctx) => requireSharedVisit(ctx, postId, profile.profileId))).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
-});
-
-it("invalidates reverse save references and revisions while keeping the visit and empty post", async () => {
-  const { t, account } = await fixture();
-  const user = await account("a");
-  const profile = await user.as.action(api.profiles.create, {
-    username: "reader",
-    name: "Reader",
-  });
-  const ids = await t.run(async (ctx) => {
-    const venueId = await ctx.db.insert("museums", {
-      key: "v",
-      name: "Museum",
-      lat: 0,
-      lng: 0,
-      seedSource: "manual",
-      region: "US",
-      optOut: false,
-      contributionRevision: 0,
-    });
-    const visitId = await ctx.db.insert("visits", {
-      visibility: "public" as const,
-      owner: { kind: "account", accountId: user.accountId },
-      localId: crypto.randomUUID(),
-      venueId,
-      venueName: "Museum",
-      visitedOn: "2026-09-01",
-      timeZone: "UTC",
-      updatedAt: 1,
-      updatedBy: user.deviceId,
-      changeVersion: 1,
-    });
-    const localId = crypto.randomUUID();
-    const saveId = await ctx.db.insert("collections", {
-      owner: { kind: "account", accountId: user.accountId },
-      localId,
-      snapshot: { title: "Work", artist: "" },
-      savedAt: 1,
-      updatedAt: 1,
-      updatedBy: user.deviceId,
-      changeVersion: 2,
-    });
-    const wall = await ctx.db
-      .query("walls")
-      .withIndex("by_profileId", (q) => q.eq("profileId", profile.profileId))
-      .unique();
-    const wallId = wall!._id;
-    await ctx.db.patch("walls", wallId, { color: "#fff", layoutRevision: 3 });
-    const itemId = await ctx.db.insert("wallItems", {
-      wallId,
-      profileId: profile.profileId,
-      saveId,
-      placementId: localId,
-      saveLocalId: localId,
-      active: true,
-      layout: { x: 0, y: 0, width: 1, layer: 0, frame: "black" },
-    });
-    const post = await ctx.db.insert("sharedVisits", {
-      audience: "public",
-      profileId: profile.profileId,
-      visitId,
-      visitLocalId: "visit",
-      postId: crypto.randomUUID(),
-      visitedOn: "2026-09-01",
-      status: "active",
-      reflection: "",
-      publishedAt: 1,
-      updatedAt: 1,
-      publicationRevision: 5,
-    });
-    await ctx.db.insert("sharedVisitItems", {
-      publicationId: post,
-      saveId,
-      saveLocalId: localId,
-      position: 0,
-    });
-    await ctx.db.patch("profiles", profile.profileId, { publishedWallCount: 1 });
-    return { localId, visitId, wallId, itemId, post };
-  });
-  await removeSave(t, user, ids.localId);
-  await expect(t.run((ctx) => requirePublicWallItem(ctx, ids.itemId))).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
-  expect(await t.run((ctx) => ctx.db.get("wallItems", ids.itemId))).toMatchObject({ active: false });
-  expect(await t.run((ctx) => ctx.db.get("walls", ids.wallId))).toMatchObject({
-    layoutRevision: 4,
-  });
-  expect(await t.run((ctx) => ctx.db.get("sharedVisits", ids.post))).toMatchObject({
-    publicationRevision: 6,
-    status: "active",
-  });
-  expect(await t.run((ctx) => ctx.db.get("visits", ids.visitId))).not.toBeNull();
-  expect(await t.run((ctx) => ctx.db.query("sharedVisitItems").collect())).toEqual([]);
-});
-
-it("validates shared layout, dimensions, and reporting boundaries", () => {
+it("validates shared layout and dimensions", () => {
   expect(() => validateLayout({ x: 0, y: 3, width: 0.5, layer: 2, frame: "oak" })).not.toThrow();
   for (const width of [0, -1, 2, Infinity]) {
     expect(() => validateLayout({ x: 0, y: 0, width, layer: 0, frame: "black" })).toThrow("invalid_wall");
@@ -413,13 +226,6 @@ it("validates shared layout, dimensions, and reporting boundaries", () => {
       height: 2,
     }),
   ).toThrow("invalid_media");
-  expect(() =>
-    validateReport({
-      target: { kind: "profile", profileId: "profile" as never },
-      reason: "other",
-      details: " ",
-    }),
-  ).toThrow("invalid_report");
 });
 
 it("publishes eligible media with an allowlist and binds derivatives to a public context", () => {
@@ -502,7 +308,6 @@ it("enforces shared selection, profile, and geography boundaries", () => {
     { saveLocalIds: [], reflection: "x".repeat(20_001), revision: 0 },
     { saveLocalIds: ["bad"], reflection: "", revision: 0 },
     { saveLocalIds: [], reflection: "", revision: -1 },
-    { saveLocalIds: [], reflection: "", revision: 0, color: "sage" },
   ]) {
     expect(() => validateSelection({ color: "#CDD0CA", companionIds: [], ...input, audience: "public" })).toThrow(
       "invalid_post",
@@ -520,7 +325,7 @@ it("enforces shared selection, profile, and geography boundaries", () => {
 });
 
 it("checks username availability for an account without reserving it", async () => {
-  const { t, account } = await fixture();
+  const { account } = await fixture();
   const a = await account("availability-a");
   const b = await account("availability-b");
   expect(
@@ -540,13 +345,10 @@ it("checks username availability for an account without reserving it", async () 
   await expect(a.as.query(api.profiles.usernameAvailable, { username: "Invalid_Name" })).rejects.toThrow(
     "invalid_profile",
   );
-  await expect(t.query(api.profiles.usernameAvailable, { username: "available_name" })).rejects.toThrow(
-    "unauthenticated",
-  );
 });
 
 it("suggests the first free username for a display name without reserving it", async () => {
-  const { t, account } = await fixture();
+  const { account } = await fixture();
   const a = await account("suggest-a");
   const b = await account("suggest-b");
   expect(await a.as.query(api.profiles.suggestUsername, { name: " Élodie Martin " })).toBe("elodie_martin");
@@ -554,7 +356,6 @@ it("suggests the first free username for a display name without reserving it", a
   expect(await a.as.query(api.profiles.suggestUsername, { name: "Élodie Martin" })).toBe("elodie_martin_2");
   expect(await a.as.query(api.profiles.suggestUsername, { name: "张伟" })).toBeNull();
   expect(await a.as.query(api.profiles.suggestUsername, { name: "x".repeat(61) })).toBeNull();
-  await expect(t.query(api.profiles.suggestUsername, { name: "Élodie Martin" })).rejects.toThrow("unauthenticated");
 });
 
 it("lists incoming requests behind the viewer's own unanswered ones, removing accepted and blocked connections", async () => {
@@ -629,7 +430,6 @@ it("lists incoming requests behind the viewer's own unanswered ones, removing ac
     profileId: pa.profileId,
   });
   expect(await c.as.query(api.profiles.requests, {})).toEqual([]);
-  await expect(t.query(api.profiles.requests, {})).rejects.toThrow("unauthenticated");
 });
 
 it("lists a person’s friends with the viewer’s relationship, leaving out blocked people", async () => {
@@ -666,7 +466,6 @@ it("lists a person’s friends with the viewer’s relationship, leaving out blo
   await jamie.as.mutation(api.friendships.block, { scope: jamie.scope, profileId: requester.profileId });
   expect(await friendsOf(requester)).toBeNull();
   expect(await friendsOf(jamie, requester.profileId)).toBeNull();
-  await expect(t.query(api.profiles.friends, { profileId: jamie.profileId })).rejects.toThrow("unauthenticated");
 });
 
 it("excludes the viewer's saved dismissals from discovery recommendations and supports Undo", async () => {

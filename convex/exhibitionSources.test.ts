@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
-import { seedMuseum } from "./lib/testFactories";
+import { seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 type Source = Infer<typeof exhibitionSource>;
@@ -161,13 +161,7 @@ describe("exhibition URL metadata storage", () => {
   it.each(["flag", "registry"] as const)("refuses validated listings for a museum opted out via %s", async (kind) => {
     const { t, museumId } = await fixture({ optOut: kind === "flag" });
     if (kind === "registry") {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: Date.now(),
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, museumId));
     }
     await expect(t.action(internal.exhibitionSources.upsertBatch, { records: [validated(museumId)] })).rejects.toThrow(
       "venue_opted_out",

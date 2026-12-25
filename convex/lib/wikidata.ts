@@ -43,56 +43,36 @@ export type WikidataEntity = {
   sitelinks?: Record<string, { title: string }>;
 };
 
-export type SearchHit = { id: string; label?: string; description?: string };
-
 async function call(params: Record<string, string>, api = API, signal?: AbortSignal): Promise<unknown> {
+  const fail = (reason: string) => {
+    const error = new ConvexError({ code: "wikidata_error", reason });
+    rememberWikidataFailure(error, api, params);
+    return error;
+  };
+  let page;
   try {
-    const url = `${api}?${new URLSearchParams({ ...params, format: "json" })}`;
-    let page;
-    try {
-      page = await fetchText(
-        url,
-        { headers: { "User-Agent": userAgent(), Accept: "application/json" }, signal },
-        {
-          timeoutMs: TIMEOUT_MS,
-          maxBytes: MAX_BYTES,
-        },
-      );
-    } catch (error) {
-      const reason =
-        error instanceof ResponseTooLargeError
-          ? "size"
-          : error instanceof Error && error.name === "AbortError"
-            ? "timeout"
-            : "fetch_failed";
-      throw new ConvexError({ code: "wikidata_error", reason });
-    }
-    if (page.status !== 200) {
-      throw new ConvexError({
-        code: "wikidata_error",
-        reason: `http_${page.status}`,
-      });
-    }
-    let json: unknown;
-    try {
-      json = JSON.parse(page.body);
-    } catch {
-      throw new ConvexError({ code: "wikidata_error", reason: "bad_json" });
-    }
-    if (!json || typeof json !== "object" || Array.isArray(json)) {
-      throw new ConvexError({ code: "wikidata_error", reason: "bad_response" });
-    }
-    if ("error" in json || "errors" in json) {
-      throw new ConvexError({ code: "wikidata_error", reason: "api_error" });
-    }
-    return json;
+    page = await fetchText(
+      `${api}?${new URLSearchParams({ ...params, format: "json" })}`,
+      { headers: { "User-Agent": userAgent(), Accept: "application/json" }, signal },
+      { timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES },
+    );
   } catch (error) {
-    if (error instanceof ConvexError) rememberWikidataFailure(error, api, params);
-    throw error;
+    if (error instanceof ResponseTooLargeError) throw fail("size");
+    throw fail(error instanceof Error && error.name === "AbortError" ? "timeout" : "fetch_failed");
   }
+  if (page.status !== 200) throw fail(`http_${page.status}`);
+  let json: unknown;
+  try {
+    json = JSON.parse(page.body);
+  } catch {
+    throw fail("bad_json");
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw fail("bad_response");
+  if ("error" in json || "errors" in json) throw fail("api_error");
+  return json;
 }
 
-export async function searchEntities(term: string, limit = 10): Promise<SearchHit[]> {
+export async function searchEntities(term: string, limit = 10): Promise<string[]> {
   const json = (await call({
     action: "wbsearchentities",
     search: term,
@@ -101,13 +81,7 @@ export async function searchEntities(term: string, limit = 10): Promise<SearchHi
     limit: String(limit),
   })) as { search?: unknown };
   if (!Array.isArray(json.search)) return [];
-  return json.search.flatMap((hit: unknown) => {
-    if (!hit || typeof hit !== "object" || typeof (hit as SearchHit).id !== "string") {
-      return [];
-    }
-    const { id, label, description } = hit as SearchHit;
-    return [{ id, label, description }];
-  });
+  return json.search.flatMap((hit: { id?: unknown } | null) => (typeof hit?.id === "string" ? [hit.id] : []));
 }
 
 export async function getEntities(
@@ -136,13 +110,8 @@ export async function getEntities(
   return entities;
 }
 
-export async function getEntity(
-  id: string,
-  props?: string,
-  languages?: string[],
-  sitelinks?: "languages" | "all",
-): Promise<WikidataEntity | null> {
-  return (await getEntities([id], props, languages, sitelinks))[id] ?? null;
+export async function getEntity(id: string, props?: string, languages?: string[]): Promise<WikidataEntity | null> {
+  return (await getEntities([id], props, languages))[id] ?? null;
 }
 
 // The item that carries this identifier, when exactly one does.
@@ -234,7 +203,6 @@ export function entityLabel(entity: WikidataEntity, language = "en"): string | u
   return (entity.labels?.[language] ?? entity.labels?.[MULTILINGUAL])?.value;
 }
 
-/** Every label and alias the entity carries, in any language. */
 export function entityNames(entity: WikidataEntity): string[] {
   const labels = Object.values(entity.labels ?? {}).map((label) => label.value);
   const aliases = Object.values(entity.aliases ?? {}).flatMap((list) => list.map((alias) => alias.value));

@@ -13,10 +13,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   deployMigrations.splice(0, deployMigrations.length, ...original);
   vi.doUnmock("./migrations");
-  vi.useRealTimers();
 });
 
 it("runs every migration this module defines on deploy", () => {

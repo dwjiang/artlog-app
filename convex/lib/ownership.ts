@@ -22,11 +22,14 @@ export async function resolveOwner(ctx: ReadCtx, scope?: string) {
   }
   return { device, owner, scope: deviceScope(device, owner) };
 }
-export async function isClaimComplete(ctx: ReadCtx, deviceId: Id<"devices">): Promise<boolean> {
-  const claim = await ctx.db
+export function findClaim(ctx: ReadCtx, deviceId: Id<"devices">) {
+  return ctx.db
     .query("journalClaims")
     .withIndex("by_deviceId", (q) => q.eq("deviceId", deviceId))
     .unique();
+}
+export async function isClaimComplete(ctx: ReadCtx, deviceId: Id<"devices">): Promise<boolean> {
+  const claim = await findClaim(ctx, deviceId);
   return !claim || claim.phase === "complete";
 }
 export async function requireClaimComplete(ctx: ReadCtx, deviceId: Id<"devices">): Promise<void> {
@@ -46,14 +49,25 @@ export async function requireAccount(ctx: ReadCtx, scope?: string) {
   }
   return { ...resolved, accountId: resolved.owner.accountId };
 }
+/** The profile row as stored, even one that is inactive or removed. */
+export function findProfile(ctx: ReadCtx, accountId: Id<"accounts">) {
+  return ctx.db
+    .query("profiles")
+    .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
+    .unique();
+}
+/** Like `findProfile`; an inactive or removed profile keeps its username taken. */
+export function findProfileByUsername(ctx: ReadCtx, username: string) {
+  return ctx.db
+    .query("profiles")
+    .withIndex("by_username", (q) => q.eq("username", username))
+    .unique();
+}
 export const isUsableProfile = (profile: Doc<"profiles"> | null | undefined): profile is Doc<"profiles"> =>
   !!profile?.active && !profile.removal;
 export async function requireProfile(ctx: ReadCtx, scope?: string) {
   const account = await requireAccount(ctx, scope);
-  const profile = await ctx.db
-    .query("profiles")
-    .withIndex("by_accountId", (q) => q.eq("accountId", account.accountId))
-    .unique();
+  const profile = await findProfile(ctx, account.accountId);
   if (!isUsableProfile(profile)) {
     throw new ConvexError({ code: "profile_required" });
   }
@@ -116,9 +130,6 @@ export async function optionalProfile(ctx: ReadCtx) {
   const device = await findDeviceForUser(ctx, userId);
   if (device?.banned) throw new ConvexError({ code: "device_banned" });
   if (!device?.accountId) return null;
-  const profile = await ctx.db
-    .query("profiles")
-    .withIndex("by_accountId", (q) => q.eq("accountId", device.accountId!))
-    .unique();
+  const profile = await findProfile(ctx, device.accountId);
   return activeOrNull(ctx, profile);
 }

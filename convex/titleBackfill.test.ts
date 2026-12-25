@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
-import { jsonResponse } from "./lib/labelFixtures";
 import { harness, type Harness } from "./test.helpers";
 
 type Entity = { labels?: Record<string, string>; titles?: [string, string, string?][] };
@@ -14,7 +13,7 @@ const fetchMock = vi.fn<typeof fetch>();
 
 function answer(input: RequestInfo | URL): Response {
   const ids = new URL(String(input)).searchParams.get("ids")?.split("|") ?? [];
-  return jsonResponse({
+  return Response.json({
     entities: Object.fromEntries(
       ids.map((id) => {
         const item = items[id];
@@ -40,10 +39,6 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (input) => answer(input));
   vi.stubGlobal("fetch", fetchMock);
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 // A null Wikidata id seeds a work without one.

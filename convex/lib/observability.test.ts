@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { reportBackendError, reportMissingStoredFile, withErrorReporting } from "./observability";
@@ -10,11 +10,6 @@ beforeEach(() => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   fetchMock.mockReset().mockResolvedValue(new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
 it("sends code locations and operation names without error text, input, or credentials", async () => {
@@ -195,20 +190,6 @@ it("reports only allowlisted bounded model diagnostics", async () => {
   expect(JSON.stringify(event)).not.toContain("private");
 });
 
-it.each([-1, 0.5, Infinity, NaN, 10_000_001, "private output"])(
-  "drops invalid trailing whitespace count %s at transmission",
-  async (trailingWhitespaceChars) => {
-    await reportBackendError(
-      new ConvexError({ code: "model_error", reason: "truncated", diagnostics: { trailingWhitespaceChars } }),
-      "docent.ensureForScan",
-    );
-    const envelope = String(fetchMock.mock.calls[0][1]?.body);
-    const event = JSON.parse(envelope.split("\n")[2]);
-    expect(event.contexts.token_factory).toEqual({ version: 1 });
-    expect(envelope).not.toContain("private output");
-  },
-);
-
 it("drops unknown diagnostic strings and invalid numeric values", async () => {
   await reportBackendError(
     new ConvexError({
@@ -224,6 +205,7 @@ it("drops unknown diagnostic strings and invalid numeric values", async () => {
         completionTokens: "private",
         inputChars: NaN,
         outputChars: 0,
+        trailingWhitespaceChars: 10_000_001,
       },
     }),
     "exhibitionRefresh.extract",

@@ -1,6 +1,7 @@
+import type { SnapshotFields } from "@/shared/journal/contracts";
 import { LIMITS } from "@/shared/journal/limits";
 
-import type { ConfirmedFields, SnapshotFields } from "../../../convex/lib/validators";
+import type { ConfirmedFields } from "../../../convex/lib/validators";
 import type { ResultCandidate, ResultViewState } from "./state";
 
 export const SNAPSHOT_FIELDS = ["title", "artist", "date", "medium", "institution"] as const;

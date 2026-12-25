@@ -2,6 +2,13 @@
 import { register as registerMigrations } from "@convex-dev/migrations/test";
 import { register } from "@convex-dev/rate-limiter/test";
 import { convexTest, type TestConvex } from "convex-test";
+import type {
+  FunctionArgs,
+  FunctionReference,
+  FunctionReturnType,
+  FunctionType,
+  FunctionVisibility,
+} from "convex/server";
 import { v } from "convex/values";
 import { vi } from "vitest";
 
@@ -74,6 +81,26 @@ export async function removeSave(t: Harness, user: Pick<SignedIn, "as"> & { scop
     visits: [],
     saves: [{ localId, visitLocalId, venueId, savedAt, snapshot, deletedAt: Date.now() }],
   });
+}
+
+/** A registered function's raw handler, which Convex leaves out of its published types. */
+export const handlerOf = <Ctx, Ref extends FunctionReference<FunctionType, FunctionVisibility>>(fn: unknown) =>
+  (fn as { _handler: (ctx: Ctx, args: FunctionArgs<Ref>) => Promise<FunctionReturnType<Ref>> })._handler;
+
+/** Points error reports at a fetch mock that returns 200, and hands back that mock. */
+export function stubSentry() {
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  const sentry = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", sentry);
+  return sentry;
+}
+
+/** Turns text moderation on and answers every check with `flagged`; returns the fetch mock that receives them. */
+export function stubModeration(flagged = false) {
+  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+  const moderation = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged }] }));
+  vi.stubGlobal("fetch", moderation);
+  return moderation;
 }
 
 // Runs the promotion pass a runner-up resolution queues for its work and venue. Needs fake timers.

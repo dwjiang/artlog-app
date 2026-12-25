@@ -18,20 +18,9 @@ import { isVenueOptedOut } from "./lib/venueOptOut";
 import schema from "./schema";
 import { recordVenueChanges } from "./venueChanges";
 
-const signedPayload = {
-  nonce: v.string(),
-  assertionBase64: v.string(),
-  payloadJson: v.string(),
-};
 // A website that answers 408, 429 or 5xx, or not at all, is probed again later, a few times at most.
 const PROBE_ATTEMPTS = 3;
 const PROBE_RETRY_MS = 60 * 60 * 1000;
-
-function checkPayload(payloadJson: string, expected: object) {
-  if (payloadJson !== stableStringify(expected)) {
-    throw new ConvexError({ code: "invalid_payload" });
-  }
-}
 
 function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const rad = Math.PI / 180;
@@ -64,26 +53,17 @@ export const confirmPoiVenue = mutation({
     website: v.optional(v.string()),
     lat: v.number(),
     lng: v.number(),
-    ...signedPayload,
+    nonce: v.string(),
+    assertionBase64: v.string(),
+    payloadJson: v.string(),
   },
   returns: v.object({ venueId: v.id("museums"), venue: journalVenue }),
   handler: async (ctx, args) => {
-    const fields = {
-      city: args.city,
-      country: args.country,
-      name: args.name,
-      website: args.website,
-      lat: args.lat,
-      lng: args.lng,
-    };
-    checkPayload(args.payloadJson, {
-      action: "museums.confirmPoiVenue",
-      ...fields,
-    });
-    const device = await requireAttestedWrite(ctx, {
-      ...args,
-      payload: args.payloadJson,
-    });
+    const { nonce, assertionBase64, payloadJson, ...fields } = args;
+    if (payloadJson !== stableStringify({ action: "museums.confirmPoiVenue", ...fields })) {
+      throw new ConvexError({ code: "invalid_payload" });
+    }
+    const device = await requireAttestedWrite(ctx, { nonce, assertionBase64, payload: payloadJson });
     await limitDevice(ctx, "venueConfirm", device._id);
     if (
       !Number.isFinite(args.lat)

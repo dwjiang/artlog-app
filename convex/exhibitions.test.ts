@@ -1,11 +1,11 @@
 import type { Infer } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
 import { discoverableMuseumIds, inRegion, regions } from "./exhibitions";
 import type { exhibitionImport } from "./lib/exhibitionValidators";
-import { seedMuseum } from "./lib/testFactories";
+import { seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 type Import = Infer<typeof exhibitionImport>;
@@ -57,11 +57,6 @@ async function exportedShows(t: Harness) {
 async function exportedShow(t: Harness) {
   return (await exportedShows(t))[0];
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
 
 describe("verified exhibition import", () => {
   it("resolves the deployment's museum key and keeps one row on exact retries", async () => {
@@ -290,13 +285,7 @@ describe("verified exhibition import", () => {
   it.each(["flag", "registry"] as const)("refuses opted-out venues via %s", async (kind) => {
     const { t, museumId } = await fixture({ optOut: kind === "flag" });
     if (kind === "registry") {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: NOW,
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, museumId));
     }
     await expect(t.action(internal.exhibitions.upsertBatch, { records: [exhibition()] })).rejects.toThrow(
       "venue_opted_out",
@@ -533,9 +522,7 @@ describe("Explore region catalog", () => {
       museums: [],
       exhibitions: [],
     });
-    await t.run((ctx) =>
-      ctx.db.insert("optOuts", { target: { kind: "venue", venueId: museumId }, requester: "museum", receivedAt: NOW }),
-    );
+    await t.run((ctx) => seedOptOut(ctx, museumId));
     expect(await t.query(api.exhibitions.byIds, args)).toEqual({ museums: [], exhibitions: [] });
   });
 
@@ -612,18 +599,6 @@ describe("Explore region catalog", () => {
     });
     const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
     expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([["Between Worlds", imageUrl]]);
-  });
-
-  it("returns a show's category when the listing read named one", async () => {
-    const { t } = await fixture({ region: REGION });
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: [lookedUp({ category: "ceramics_craft" }), lookedUp({ title: "Unread" })],
-    });
-    const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
-    expect(exhibitions.map((row) => [row.title, row.category])).toEqual([
-      ["Between Worlds", "ceramics_craft"],
-      ["Unread", undefined],
-    ]);
   });
 
   it("returns a show's description when looked up by ID but leaves it out of region and museum lists", async () => {
@@ -794,11 +769,7 @@ describe("Explore region catalog", () => {
       } else if (kind === "flag") {
         await ctx.db.patch("museums", museumId, { optOut: true });
       } else {
-        await ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: NOW,
-        });
+        await seedOptOut(ctx, museumId);
       }
     });
     expect(await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW })).toEqual({
@@ -813,11 +784,7 @@ describe("Explore region catalog", () => {
     const ids = await t.run(async (ctx) => {
       const flagged = await seedMuseum(ctx, { key: "flagged", region: REGION, optOut: true });
       const registered = await seedMuseum(ctx, { key: "registered", region: REGION });
-      await ctx.db.insert("optOuts", {
-        target: { kind: "venue", venueId: registered },
-        requester: "museum",
-        receivedAt: NOW,
-      });
+      await seedOptOut(ctx, registered);
       const excluded = await seedMuseum(ctx, { key: "excluded", region: REGION, excludedFromDiscovery: true });
       const moved = await seedMuseum(ctx, { key: "moved", region: "london" });
       const deleted = await seedMuseum(ctx, { key: "deleted", region: REGION });
@@ -887,10 +854,7 @@ describe("Explore region catalog", () => {
 
     const optOut = (count: number) =>
       t.run(async (ctx) => {
-        const target = { kind: "venue", venueId: museumId } as const;
-        for (let i = 0; i < count; i++) {
-          await ctx.db.insert("optOuts", { target, requester: "museum", receivedAt: NOW });
-        }
+        for (let i = 0; i < count; i++) await seedOptOut(ctx, museumId);
       });
     await optOut(500);
     expect(await unlisted(1)).toEqual([museumId]);
