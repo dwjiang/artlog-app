@@ -7,8 +7,11 @@ import { chooseCity } from "@/lib/explore/use-explore";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import * as toast from "@/lib/ui/toast";
+import type { DeviceStatus } from "@/lib/use-device-ready";
 import type { VenueRow } from "@/lib/venue/resolve";
+import { forgetMuseumPhotos } from "@/lib/venue/use-museum-photo";
 
+import { cardHeight } from "./__fixtures__/card-height";
 import { bayArea, centralCalifornia, regions, SAN_JOSE, SF_MOMA } from "./__fixtures__/catalog";
 import { EXHIBITION_CARD_WIDTH } from "./exhibition-card";
 import { ExhibitionListScreen } from "./exhibition-list-screen";
@@ -38,6 +41,7 @@ let mockParams: { timing?: string } = {};
 let mockFix: { lat: number; lng: number } | undefined;
 let mockOffline = false;
 let mockFocused = true;
+let mockDeviceStatus: DeviceStatus;
 let mockFailure: Error | undefined;
 let mockRegions: unknown[];
 let mockHome: string | undefined;
@@ -116,7 +120,10 @@ jest.mock("../../../modules/look-around/src", () => ({
   ...jest.requireActual("../../../modules/look-around/src"),
   getLookAround: () => ({ snapshot: mockLookAroundStill, open: mockOpenLookAround }),
 }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
+jest.mock("@/lib/use-device-ready", () => ({
+  useDeviceReady: () => mockDeviceStatus === "ready",
+  useDeviceStatus: () => ({ status: mockDeviceStatus }),
+}));
 jest.mock("@/lib/account/owner-store", () => ({
   useLocalOwner: () => mockOwner,
   useServerScope: () => mockServerScope,
@@ -264,6 +271,21 @@ const menuTitle = (menu: ReturnType<typeof screen.getByRole>) => within(menu).ge
 /** The city menu's location row, named by its title and then any subtitle. */
 const locationRow = (title: string) => screen.getByRole("checkbox", { name: new RegExp(`^${title}( |$)`) });
 
+/** Museums without shows, enough to fill many screens. */
+const galleries = Array.from({ length: 112 }, (_, index): VenueRow => {
+  const id = `gallery-${index + 1}`;
+  return {
+    id: id as VenueRow["id"],
+    key: id,
+    name: `Gallery ${String(index + 1).padStart(2, "0")}`,
+    lat: 37.8,
+    lng: -122.4,
+    website: null,
+    region: "sf-bay-area",
+    city: "San Francisco",
+  };
+});
+
 const neighborVenue = ({ museumId, name, city, lat, lng }: (typeof centralCalifornia.museums)[number]): VenueRow => ({
   id: museumId as VenueRow["id"],
   key: museumId,
@@ -297,6 +319,7 @@ beforeEach(() => {
   mockFix = undefined;
   mockOffline = false;
   mockFocused = true;
+  mockDeviceStatus = "ready";
   AppState.currentState = "active";
   mockFailure = undefined;
   mockRegions = regions;
@@ -313,6 +336,7 @@ beforeEach(() => {
   mockCached = new Map();
   mockNewReadsPending = false;
   mockMuseumPhotos = new Map();
+  forgetMuseumPhotos();
   mockOpenLookAround.mockClear();
   chooseCity(undefined);
 });
@@ -320,6 +344,43 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe("Explore", () => {
+  it.each<DeviceStatus>(["ready", "failed"])(
+    "reads nothing behind another tab until the device check is %s, then stays loaded",
+    async (status) => {
+      mockFocused = false;
+      mockDeviceStatus = "pending";
+      const view = await render(<ExploreScreen />);
+      expect([...mockCached.keys()]).toEqual([]);
+
+      mockDeviceStatus = status;
+      await view.rerender(<ExploreScreen />);
+      expect(card("Tides of Memory")).toBeOnTheScreen();
+
+      // A retried check or a changed account is pending again.
+      mockDeviceStatus = "pending";
+      await view.rerender(<ExploreScreen />);
+      expect(card("Tides of Memory")).toBeOnTheScreen();
+    },
+  );
+
+  it("loads without the device check once its tab is opened, even after an offline launch, and stays loaded", async () => {
+    mockFocused = false;
+    mockDeviceStatus = "pending";
+    mockOffline = true;
+    const view = await render(<ExploreScreen />);
+    mockFocused = true;
+    await view.rerender(<ExploreScreen />);
+    expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
+
+    mockOffline = false;
+    await view.rerender(<ExploreScreen />);
+    expect(card("Tides of Memory")).toBeOnTheScreen();
+
+    mockFocused = false;
+    await view.rerender(<ExploreScreen />);
+    expect(card("Tides of Memory")).toBeOnTheScreen();
+  });
+
   it("switches only the exhibitions row from its heading menu", async () => {
     await render(<ExploreScreen />);
     expect(card("Tides of Memory")).toBeOnTheScreen();
@@ -355,17 +416,7 @@ describe("Explore", () => {
   });
 
   it("lists the city's museums without shows after those with them", async () => {
-    const venue = (index: number): VenueRow => ({
-      id: `gallery-${index}` as VenueRow["id"],
-      key: `gallery-${index}`,
-      name: `Gallery ${String(index).padStart(2, "0")}`,
-      lat: 37.8,
-      lng: -122.4,
-      website: null,
-      region: "sf-bay-area",
-      city: "San Francisco",
-    });
-    mockCityMuseums = { "sf-bay-area": Array.from({ length: 112 }, (_, index) => venue(index + 1)) };
+    mockCityMuseums = { "sf-bay-area": galleries };
     await render(<ExploreScreen />);
 
     const row = await screen.findByTestId("museum-row");
@@ -376,6 +427,33 @@ describe("Explore", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "See all: Museums" }));
     expect(mockPush).toHaveBeenCalledWith("/museums");
+  });
+
+  // A row is as tall as the tallest card drawn, so cards of different heights would resize it as it scrolls.
+  it("draws museums as tall with a location, exhibitions or both", async () => {
+    mockCityMuseums = { "sf-bay-area": galleries };
+    await render(<ExploreScreen />);
+
+    const row = await screen.findByTestId("museum-row");
+    await within(row).findByRole("button", { name: "Gallery 01, San Francisco" });
+    const tile = (name: RegExp) => cardHeight(within(row).getByRole("button", { name }));
+    const both = tile(/^San Francisco Museum of Modern Art, San Francisco, 3 exhibitions/);
+    expect(tile(/^Oakland Museum of California, 1 exhibition/)).toBe(both);
+    expect(tile(/^Gallery 01, San Francisco$/)).toBe(both);
+  });
+
+  it("draws shows as tall with friends as without once a friend wants to see one", async () => {
+    mockOwner = "account:test";
+    await render(<ExploreScreen />);
+    const alone = cardHeight(card("Fog Studies")!);
+
+    mockFriendSaves = [
+      { exhibitionId: "tides", friend: { profileId: "maya", name: "Maya", avatar: "vermeer" }, savedAt: 2 },
+    ];
+    await screen.rerender(<ExploreScreen />);
+
+    expect(cardHeight(card("Tides of Memory")!)).toBeGreaterThan(alone);
+    expect(cardHeight(card("Fog Studies")!)).toBe(cardHeight(card("Tides of Memory")!));
   });
 
   it("keeps local candidates hidden until approved and removes a live opt-out", async () => {

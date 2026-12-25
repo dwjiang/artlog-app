@@ -61,11 +61,11 @@ jest.mock("@/db/repos/visits", () => ({
 }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
+  Paths: { document: { uri: "file:///documents" } },
   File: class {
     uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
     }
     get exists() {
       return !this.uri.includes("missing.jpg");

@@ -29,9 +29,19 @@ async function moveInto(folder: string, uri: string, localId: string): Promise<s
   return `${folder}/${filename}`;
 }
 
-// iOS can move the data container during an update; only resolve its URI when using a file.
+// The names this app gives photos, which need no more encoding than "%". Any other path goes through File.
+const PLAIN_PATH = /^(?:[\w%-][\w%.-]*\/)*[\w%-][\w%.-]*$/;
+let documentsUri: string | undefined;
+
+/**
+ * Where a stored photo is right now. An update or a restore can move the data container, but only while the app is not
+ * running, so the folder is read once per launch.
+ */
 export function captureFileUri(path: string): string {
-  return new File(Paths.document, path).uri;
+  // File parses several URLs in JavaScript for each address, which blocks a long collection for over a second.
+  if (!PLAIN_PATH.test(path)) return new File(Paths.document, path).uri;
+  documentsUri ??= Paths.document.uri.replace(/\/?$/, "/");
+  return documentsUri + path.replaceAll("%", "%25");
 }
 
 export function scanPreviewPath(cropPath: string): string {

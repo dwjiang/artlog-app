@@ -1,3 +1,5 @@
+import { File, Paths } from "expo-file-system";
+
 import { reportError } from "@/lib/observability";
 
 import {
@@ -26,16 +28,17 @@ jest.mock("expo-image-manipulator", () => ({
   },
 }));
 const contentBounds = { x: 0, y: 85, width: 512, height: 341 };
-let mockDocumentsUri = "file:///documents";
+let mockDocumentsUri = "file:///documents/";
 let mockUuid = 0;
 
 jest.mock("expo-crypto", () => ({ randomUUID: () => String(++mockUuid) }));
 
 jest.mock("expo-file-system", () => {
+  const { Paths } = jest.requireActual<typeof import("expo-file-system")>("expo-file-system");
   class Node {
     uri: string;
     constructor(...parts: (string | Node)[]) {
-      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
+      this.uri = Paths.join(...parts.map((part) => (typeof part === "string" ? part : part.uri)));
     }
     get exists() {
       return mockExisting.has(this.uri);
@@ -70,7 +73,7 @@ jest.mock("expo-file-system", () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockExisting.clear();
-  mockDocumentsUri = "file:///documents";
+  mockDocumentsUri = "file:///documents/";
   mockUuid = 0;
   mockCrop.mockReturnValue({
     renderAsync: async () => ({
@@ -88,9 +91,28 @@ it("uses an existing preview, falling back to the recorded crop for legacy or mi
   expect(scanDisplayPath(crop)).toBe(crop);
   mockExisting.add(captureFileUri(scanPreviewPath(crop)));
   expect(scanDisplayPath(crop)).toBe("crops/legacy.preview.jpg");
-  mockDocumentsUri = "file:///new-container/documents";
-  mockExisting.add(captureFileUri(scanPreviewPath(crop)));
-  expect(scanDisplayPath(crop)).toBe("crops/legacy.preview.jpg");
+});
+
+it.each([
+  "photos/5fee61ff-024e-47b0-a1df-bc6354e7cbec.jpg",
+  "collection-photos/account%3Aabc-photo-1_2.jpg",
+  "photos/a b.jpg",
+  "photos/50%.jpg",
+  "photos/%2e%2e/x.jpg",
+  "photos/café.jpg",
+  "photos/a#b?c&d.jpg",
+  "photos/a#b.jpg",
+  "photos/a?b.jpg",
+  "photos/a.jpg\n",
+  "photos//x.jpg",
+  "photos/../crops/x.jpg",
+  "photos/./x.jpg",
+  "photos/.hidden.jpg",
+  "/photos/x.jpg",
+  "file:///old-container/documents/photos/x.jpg",
+  "..",
+])("gives the stored path %s the address expo-file-system gives it", (path) => {
+  expect(captureFileUri(path)).toBe(new File(Paths.document, path).uri);
 });
 
 it("moves the photo and crop into documents named by the capture, keeping extensions", async () => {
@@ -266,11 +288,14 @@ it("finds persisted files after the app data container moves", async () => {
     localId: "cap-1",
     contentBounds,
   });
-  mockDocumentsUri = "file:///new-container/documents";
-  expect(captureFileUri(files.cropPath)).toBe("file:///new-container/documents/crops/cap-1.jpg");
+  mockDocumentsUri = "file:///new-container/documents/";
+  // iOS moves the container only between launches, and a launch loads the app's modules again.
+  jest.resetModules();
+  const relaunched = jest.requireActual<typeof import("./photos")>("./photos");
+  expect(relaunched.captureFileUri(files.cropPath)).toBe("file:///new-container/documents/crops/cap-1.jpg");
   mockExisting.add("file:///new-container/documents/photos/cap-1.jpg");
   mockExisting.add("file:///new-container/documents/crops/cap-1.jpg");
-  deleteCapture(files);
+  relaunched.deleteCapture(files);
   expect(mockDelete.mock.calls).toEqual([
     ["file:///new-container/documents/photos/cap-1.jpg"],
     ["file:///new-container/documents/crops/cap-1.jpg"],

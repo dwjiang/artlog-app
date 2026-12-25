@@ -69,7 +69,8 @@ jest.mock("@/lib/social/use-social-query", () => ({
     refresh: mockRefresh,
   }),
 }));
-jest.mock("expo-crypto", () => ({ randomUUID: () => "request-uuid" }));
+let mockRequests: number;
+jest.mock("expo-crypto", () => ({ randomUUID: () => `request-${++mockRequests}` }));
 jest.mock("@/lib/ui/haptics");
 const mockCopy = jest.fn();
 jest.mock("expo-clipboard", () => ({ setStringAsync: (text: string) => mockCopy(text) }));
@@ -95,6 +96,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   dismissToast();
   mockSocketConnected = true;
+  mockRequests = 0;
   mockSession = {
     scope: "scope-a",
     key: "me",
@@ -214,19 +216,27 @@ it.each([
   expect(shown).toEqual([false]);
 });
 
-it("preserves a failed comment draft and reuses its request ID on retry", async () => {
+it("keeps a failed comment for a retry under the same request ID, and posts the same words again under a new one", async () => {
   mockMutate.mockRejectedValueOnce(new Error("Network"));
   await render(<VisitReactions visit={visit} />);
   await fireEvent.press(screen.getByRole("button", { name: "Open 2 comments" }));
+  const post = () => fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
+  const input = screen.getByLabelText("Add a comment");
   expect(screen.getByRole("button", { name: "Post comment" })).toBeDisabled();
-  await fireEvent.changeText(screen.getByLabelText("Add a comment"), "A familiar favorite.");
-  await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
-  expect(screen.getByLabelText("Add a comment")).toHaveTextContent("A familiar favorite.");
+  await fireEvent.changeText(input, "A familiar favorite.");
+  await post();
+  expect(input).toHaveTextContent("A familiar favorite.");
   expect(screen.getByText("Couldn’t post your comment. Your text is still here.")).toBeOnTheScreen();
   expect(playErrorHaptic).toHaveBeenCalledTimes(1);
-  await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
-  expect(mockMutate.mock.calls[0]).toEqual(mockMutate.mock.calls[1]);
-  expect(screen.getByLabelText("Add a comment")).toHaveTextContent("");
+  await post();
+  expect(input).toHaveTextContent("");
+  await fireEvent.changeText(input, "A familiar favorite.");
+  await post();
+  expect(mockMutate.mock.calls.map(([, { body, requestId }]) => [body, requestId])).toEqual([
+    ["A familiar favorite.", "request-1"],
+    ["A familiar favorite.", "request-1"],
+    ["A familiar favorite.", "request-2"],
+  ]);
 });
 
 it("confirms a posted comment once the thread shows it", async () => {
@@ -500,7 +510,7 @@ it("omits completions that would exceed the comment limit while allowing one tha
   expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", {
     postId: visit.postId,
     body: draft,
-    requestId: "request-uuid",
+    requestId: "request-1",
   });
   jest.useRealTimers();
 });
@@ -531,7 +541,7 @@ it("locks hashtag completion while posting and restores it after a failure", asy
     expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", {
       postId: visit.postId,
       body: "#mon",
-      requestId: "request-uuid",
+      requestId: "request-1",
     });
     await act(() => reject(new Error("Network")));
     expect(screen.getByRole("button", { name: "#monet, 1 post" })).toBeEnabled();
@@ -541,7 +551,7 @@ it("locks hashtag completion while posting and restores it after a failure", asy
     expect(mockMutate).toHaveBeenLastCalledWith("visitReactions:addComment", {
       postId: visit.postId,
       body: "#monet",
-      requestId: "request-uuid",
+      requestId: "request-2",
     });
     expect(input).toHaveTextContent("");
   } finally {
@@ -599,6 +609,73 @@ it("suggests people for a typed handle and completes the chosen one", async () =
   jest.useRealTimers();
 });
 
+it("types a comment without redrawing the thread", async () => {
+  const readBody = jest.fn(() => "Found it.");
+  mockComments = [Object.defineProperty(comment("theirs", "", theirs), "body", { get: readBody })];
+  await render(<VisitReactions visit={visit} openComments />);
+  expect(screen.getByText("Found it.")).toBeOnTheScreen();
+  readBody.mockClear();
+  const input = screen.getByLabelText("Add a comment");
+  for (const text of ["S", "Se", "See"]) {
+    await fireEvent.changeText(input, text);
+    await fireEvent(input, "selectionChange", {
+      nativeEvent: { selection: { start: text.length, end: text.length } },
+    });
+  }
+  expect(input).toHaveTextContent("See");
+  expect(readBody).not.toHaveBeenCalled();
+});
+
+it("gives the thread the room the sheet leaves between its heading and the composer", async () => {
+  mockComments = [comment("theirs", "Found it.", theirs)];
+  await render(<VisitReactions visit={visit} openComments />);
+  const body = screen.getByText("Found it.");
+  // Each layout reaches the nearest view that measures itself: the sheet, its heading, or the composer.
+  const measure = (inside: typeof body, height: number) =>
+    fireEvent(inside, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } });
+  let thread = body;
+  while (thread.type !== "RCTScrollView") thread = thread.parent!;
+
+  await measure(body, 700);
+  await measure(screen.getByRole("header", { name: /^Comments/ }), 64);
+  await measure(screen.getByLabelText("Add a comment"), 90);
+  expect(thread).toHaveStyle({ height: 700 - 64 - 90 });
+  // The keyboard takes its height out of the sheet's.
+  await measure(body, 420);
+  expect(thread).toHaveStyle({ height: 420 - 64 - 90 });
+});
+
+it("keeps an unfinished reply while new comments arrive", async () => {
+  mockComments = [comment("theirs", "Found it.", theirs)];
+  const view = await render(<VisitReactions visit={visit} openComments />);
+  await fireEvent.press(screen.getByText("Reply"));
+  await fireEvent.changeText(screen.getByLabelText("Add a comment"), "@jules See you");
+  mockComments = [...mockComments, comment("later", "So did I.", { ...theirs, profileId: "other", username: "lee" })];
+  await view.rerender(<VisitReactions visit={{ ...visit }} openComments />);
+  expect(screen.getByText("So did I.")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Add a comment")).toHaveTextContent("@jules See you");
+});
+
+it("moves the dates of older comments to the phone's new time zone within a minute", async () => {
+  jest.useFakeTimers({ now: Date.parse("2026-12-24T12:00:00Z") });
+  const { DateTimeFormat } = Intl;
+  let phone = "America/Los_Angeles";
+  const formats = jest
+    .spyOn(Intl, "DateTimeFormat")
+    .mockImplementation((locales, options) => new DateTimeFormat(locales, { timeZone: phone, ...options }));
+  try {
+    mockComments = [{ ...comment("theirs", "Found it.", theirs), createdAt: Date.parse("2026-12-20T02:00:00Z") }];
+    await render(<VisitReactions visit={visit} openComments />);
+    expect(screen.getByText("Dec 19")).toBeOnTheScreen();
+    phone = "Europe/Paris";
+    await act(() => jest.advanceTimersByTime(60_000));
+    expect(screen.getByText("Dec 20")).toBeOnTheScreen();
+  } finally {
+    formats.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
 it("starts a reply with the person's handle, by the Reply link or the touch-and-hold menu", async () => {
   mockComments = [comment("theirs", "Found it.", theirs), comment("mine", "Mine.", { profileId: "me", name: "Me" })];
   await render(<VisitReactions visit={visit} openComments />);
@@ -632,7 +709,7 @@ it("preserves a full draft and explains why a reply cannot be added", async () =
   expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", {
     postId: visit.postId,
     body: draft,
-    requestId: "request-uuid",
+    requestId: "request-1",
   });
 });
 
@@ -651,7 +728,7 @@ it("allows a reply that exactly fits the comment limit after shortening the draf
   expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", {
     postId: visit.postId,
     body: prefix + draft,
-    requestId: "request-uuid",
+    requestId: "request-1",
   });
 });
 

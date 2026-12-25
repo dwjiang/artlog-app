@@ -148,6 +148,8 @@ async function flush(queue: Queue): Promise<unknown> {
   const current = generation;
   const isCurrent = () => generation === current && !paused;
   queue.requested = false;
+  clearTimeout(queue.timer);
+  queue.timer = undefined;
   let failure: unknown;
   queue.running = queue
     .run(session.context, session.token, isCurrent)

@@ -193,12 +193,13 @@ function useNeighborCatalog(home: string | undefined, fix: Coordinate | undefine
 
 /**
  * Browse the chosen city, else the phone's own, else the nearest city with shows to the phone or, without a location
- * fix, to its time zone, measured from today on this device.
+ * fix, to its time zone, measured from today on this device. Every catalog read follows the city list, so none
+ * starts until `enabled`.
  */
-export function useExplore(): ExploreView<ExploreData> {
+export function useExplore({ enabled = true } = {}): ExploreView<ExploreData> {
   const { today, asOf, timeZone, offline, fix, units, friendSaves } = useCatalogContext();
   const chosen = useSyncExternalStore(subscribe, () => chosenCity);
-  const regions = useSocialQuery(api.exhibitions.regions, { asOf }, "explore");
+  const regions = useSocialQuery(api.exhibitions.regions, enabled ? { asOf } : "skip", "explore");
   const home = useHomeRegion(fix);
   const listed = useMemo(() => namedRegions(regions.data ?? []), [regions.data]);
   const cities = useMemo(() => exploreCities(listed), [listed]);

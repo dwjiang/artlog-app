@@ -41,6 +41,9 @@ export function shelfSnapProps(itemWidth: number) {
   return { snapToInterval: itemWidth + SHELF_GAP, snapToAlignment: "start", decelerationRate: "fast" } as const;
 }
 
+// Not a content `gap`: its strips belong to no cell, and a list whose render window ends in one draws every item.
+const ShelfGap = () => <View style={styles.gap} />;
+
 /** A sideways row of items `itemWidth` wide that runs under the side bars to the screen edges. */
 export function ExploreShelf<T>({ itemWidth, ...props }: Omit<FlatListProps<T>, "horizontal"> & { itemWidth: number }) {
   const bleed = useSafeAreaBleed(styles.shelf);
@@ -50,6 +53,9 @@ export function ExploreShelf<T>({ itemWidth, ...props }: Omit<FlatListProps<T>, 
       showsHorizontalScrollIndicator={false}
       style={bleed.style}
       contentContainerStyle={bleed.contentContainerStyle}
+      ItemSeparatorComponent={ShelfGap}
+      initialNumToRender={5}
+      windowSize={5}
       {...shelfSnapProps(itemWidth)}
       {...props}
     />
@@ -68,5 +74,6 @@ const styles = StyleSheet.create({
   },
   stacked: { flexDirection: "column", alignItems: "flex-start", gap: 0 },
   title: { flexShrink: 1, maxWidth: "100%" },
-  shelf: { gap: SHELF_GAP, paddingHorizontal: PanelLayout.paddingHorizontal },
+  shelf: { paddingHorizontal: PanelLayout.paddingHorizontal },
+  gap: { width: SHELF_GAP },
 });
