@@ -55,6 +55,11 @@ def seed_countries(
     seen: set[str] = set()
     failed: list[str] = []
     for iso, qids in countries.items():
+        # This slice claims every venue no country did, including those of a country that failed.
+        if failed and not qids:
+            log.error("%s: skipped because a country is incomplete", iso)
+            failed.append(iso)
+            continue
         cache = cache_dir / f"{iso}.json"
         if cache.exists():
             venues = [VenueRow(**row) for row in json.loads(cache.read_text())]

@@ -90,20 +90,31 @@ def test_failed_country_write_replays_cached_rows_without_marking_done(tmp_path)
     assert fetch.call_count == 1
 
 
-def test_timeout_continues_remaining_countries_but_blocks_export(tmp_path):
-    writer, fetch = Mock(), Mock(side_effect=[IncompleteCountry("GB timeout"), iter([VENUE])])
+def test_timeout_continues_remaining_countries_but_blocks_unknown_slice_and_export(tmp_path):
+    british = replace(VENUE, qid="Q2", country_iso="GB")
+    writer, fetch = Mock(), Mock()
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
-    with pytest.raises(IncompleteCountry, match="incomplete countries: GB"):
-        seed_venues.seed_countries(
-            writer,
-            {"GB": ["Q145"], "US": ["Q30"]},
-            load_regions(),
-            checkpoint,
-            user_agent="test",
-            fetch_venues=fetch,
-        )
-    assert checkpoint.is_done("seed", "US")
-    assert not checkpoint.is_done("seed", "GB")
+    countries = {"GB": ["Q145"], "US": ["Q30"], "unknown": []}
+    args = (writer, countries, load_regions(), checkpoint)
+    # The unknown slice returns every venue no earlier slice claimed, so a failed country's too.
+    fetch.side_effect = [
+        IncompleteCountry("GB timeout"),
+        [VENUE],
+        [replace(british, country_iso="unknown")],
+    ]
+    with pytest.raises(IncompleteCountry, match="incomplete countries: GB, unknown"):
+        seed_venues.seed_countries(*args, user_agent="test", fetch_venues=fetch)
+    assert checkpoint.done_keys("seed") == {"US"}
+
+    unmapped = replace(VENUE, qid="Q3", country_iso="unknown")
+    fetch.side_effect = [[british], [unmapped]]
+    assert seed_venues.seed_countries(*args, user_agent="test", fetch_venues=fetch) == 3
+    rows = [row for call in writer.upsert.call_args_list for row in call.args[1]]
+    assert [(row["wikidataId"], row["region"]) for row in rows] == [
+        ("Q1", "sf-bay-area"),
+        ("Q2", "country:GB"),
+        ("Q3", "country:unknown"),
+    ]
 
 
 def test_multiple_country_claims_are_seeded_only_once(tmp_path):
