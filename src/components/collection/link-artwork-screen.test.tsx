@@ -10,8 +10,11 @@ const mockDismiss = jest.fn();
 const mockBack = jest.fn();
 const mockLink = jest.fn();
 const mockToast = jest.fn();
+const mockErrorToast = jest.fn();
+let mockFocused = true;
 jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
+  showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
 }));
 let mockWorks: object[];
 let mockVisits: object[];
@@ -46,6 +49,7 @@ jest.mock("expo-router", () => ({
     back: () => mockBack(),
   },
   useLocalSearchParams: () => mockParams,
+  useNavigation: () => ({ isFocused: () => mockFocused }),
   Stack: {
     Screen: () => null,
     SearchBar: ({ placeholder, onChangeText }: { placeholder: string; onChangeText: (event: unknown) => void }) => {
@@ -61,6 +65,7 @@ jest.mock("expo-router", () => ({
 }));
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFocused = true;
   mockWorks = [garden, night];
   mockVisits = [paris];
   mockParams = { savedId: "garden" };
@@ -137,6 +142,23 @@ it("links the selected visits to the artwork in one batch and names a single vis
     pathname: "/saved/[savedId]",
     params: { savedId: "garden" },
   });
+});
+
+it("links from a late Retry without moving the person off the screen they went on to", async () => {
+  mockLink.mockImplementationOnce(() => {
+    throw new Error("Write failed");
+  });
+  const view = await render(<LinkArtworkScreen />);
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Select Musée d’Orsay" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Link 1 visit" }));
+  const [message, retry] = mockErrorToast.mock.lastCall as [string, () => void];
+  expect(message).toBe("Couldn’t link your selection.");
+  mockFocused = false;
+  await view.unmount();
+  retry();
+  expect(mockLink).toHaveBeenCalledTimes(2);
+  expect(mockToast).toHaveBeenCalledWith("1 visit linked.");
+  expect(mockDismiss).not.toHaveBeenCalled();
 });
 
 it.each([

@@ -111,9 +111,11 @@ jest.mock("@/lib/journal/use-visit-works", () => ({
   useVisitWorks: () => ({ works: mockVisit.works, loading: false }),
 }));
 const mockToast = jest.fn();
+const mockErrorToast = jest.fn();
 jest.mock("@/lib/ui/toast", () => ({
   ...jest.requireActual("@/lib/ui/toast"),
   showToast: (...args: unknown[]) => mockToast(...args),
+  showErrorToast: (...args: unknown[]) => mockErrorToast(...args),
 }));
 const mockLoad = jest.fn();
 const mockFlush = jest.fn();
@@ -216,6 +218,7 @@ beforeEach(() => {
   mockMove.mockReset().mockResolvedValue(undefined);
   mockOpenVisit = undefined;
   mockToast.mockClear();
+  mockErrorToast.mockClear();
   mockLoad.mockReset().mockResolvedValue(true);
   mockCopy.mockReset();
   mockFlush.mockReset().mockResolvedValue(undefined);
@@ -870,6 +873,29 @@ it("holds Save & end visit and Discard while the open visit is being discarded, 
   expect(screen.getByRole("button", { name: "Save & end visit" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Discard visit" })).toBeEnabled();
   expect(mockEnd).not.toHaveBeenCalled();
+});
+
+it("deletes the visit from a late Retry without closing the screen the person went on to", async () => {
+  mockDiscard.mockRejectedValueOnce(new Error("Storage unavailable"));
+  const navigation = await renderRouter(
+    {
+      _layout: () => <Stack />,
+      index: () => <Text>Home</Text>,
+      "journal/[visitId]": VisitDetailScreen,
+      collection: () => <Text>My collection</Text>,
+    },
+    { initialUrl: "/" },
+  );
+  await act(() => router.push("/journal/visit"));
+  await fireEvent.press(screen.getByRole("button", { name: "Delete Visit…" }));
+  await act(() => alertButton("Delete Visit")?.onPress?.());
+  const [message, retry] = mockErrorToast.mock.lastCall as [string, () => void];
+  expect(message).toBe("Couldn’t delete the visit.");
+  await act(() => router.back());
+  await act(() => router.push("/collection"));
+  await act(() => retry());
+  expect(mockToast).toHaveBeenLastCalledWith("Visit deleted.");
+  expect(navigation.getPathname()).toBe("/collection");
 });
 
 it("holds Share Visit and Delete Visit while a saved visit is being deleted", async () => {

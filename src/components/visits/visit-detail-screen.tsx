@@ -1,5 +1,5 @@
 import { setStringAsync } from "expo-clipboard";
-import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -398,6 +398,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       },
     ]);
   }
+  const navigation = useNavigation();
   async function discardVisit() {
     const session = captureOwner();
     if (session.owner !== visit.owner || !startAction("discarding")) return;
@@ -405,7 +406,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       await discard(visit.localId);
       if (!session.isOwnerCurrent()) return;
       showToast(ending ? "Visit discarded." : "Visit deleted.");
-      if (router.canGoBack()) leave();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused() && router.canGoBack()) leave();
     } catch (cause) {
       reportError(cause, "visit.discard");
       if (session.isOwnerCurrent()) {
