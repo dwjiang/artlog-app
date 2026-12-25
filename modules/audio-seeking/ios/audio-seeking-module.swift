@@ -24,6 +24,7 @@ public class AudioSeekingModule: Module {
 
       Function("attach") { (stream: GuideStream, player: SharedRef<AVPlayer>) in
         player.ref.replaceCurrentItem(with: stream.ref.makeItem())
+        SilenceGuard.watch(player.ref)
       }
     }
   }

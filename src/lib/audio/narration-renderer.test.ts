@@ -1,5 +1,6 @@
 import { getNetworkStateAsync } from "expo-network";
 
+import { setFeaturesOff } from "@/lib/feature-switch";
 import { OfflineError, isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { guideBodyFixture, guideFixture, openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
@@ -479,6 +480,7 @@ describe("hearing a finished guide while it downloads", () => {
     return outcome;
   }
   beforeEach(() => {
+    setFeaturesOff([]);
     mockStreams.length = 0;
     jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
   });
@@ -775,6 +777,31 @@ describe("hearing a finished guide while it downloads", () => {
     expect(mockFiles.get(uri)).toEqual(audio);
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["switched off", ["guideStreaming"]],
+    ["not known to be on", undefined],
+  ])("is heard only once it is saved, and starts over after a failure, when that is %s", async (_case, off) => {
+    setFeaturesOff(off);
+    mockFetch.mockImplementationOnce(link(8, { stopAt: 20 * SECOND }));
+    mockFetch.mockImplementation(link(8));
+    const generate = jest.fn(async () => generated);
+    const renderer = createNarrationRenderer(generate);
+    const failed = listen(renderer);
+    await wait(60);
+    expect(isNetworkError(failed.error)).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFiles.size).toBe(0);
+    const heard = listen(renderer);
+    await wait(7);
+    expect(heard.after).toBeUndefined();
+    await wait(1);
+    expect(heard.guide).toMatchObject({ uri, renderId: "render-1", live: false });
+    expect(heard.guide?.arriving).toBeUndefined();
+    expect(mockFiles.get(uri)).toEqual(audio);
+    expect(mockFetch.mock.calls.map(([, request]) => from(request))).toEqual([0, 0]);
+    expect(generate).toHaveBeenCalledTimes(2);
   });
 
   it("plays only the saved file in the judges' demo, whose page reads it from the phone", async () => {

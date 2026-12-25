@@ -3,6 +3,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { getNetworkStateAsync } from "expo-network";
 import { fetch } from "expo/fetch";
 
+import { isFeatureOff } from "@/lib/feature-switch";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 import { isJudgesDemo } from "@/lib/judges-demo";
 import { isNetworkError, OfflineError } from "@/lib/network-error";
@@ -31,7 +32,7 @@ type Artwork = { artworkId: ListeningTrack["work"]["artworkId"] };
 type Generate = (artwork: Artwork) => Promise<Guide>;
 /** The finished guide, or null; unlike `Generate` it never pays for one. */
 type Finished = (artwork: Artwork) => Promise<Guide | null>;
-/** A guide on its way to the phone; `arriving` while that means a download. */
+/** A guide on its way to the phone; `arriving` if it can be heard before it is saved. */
 type Incoming = { guide: Guide; saved: Promise<Guide>; arriving?: ArrivingGuide };
 // `incoming` is set once the server has named a finished file; `due` fires at the guide's turn.
 type UpNext = { artworkId: string; request: AbortController; due: AbortController; incoming?: Incoming };
@@ -287,8 +288,10 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       return { guide, saved: Promise.resolve(guide) };
     }
     onStage?.("downloading");
-    const arriving = new ArrivingGuide(renderId, unsaved);
-    unsaved = arriving;
+    // The demo page plays along from the saved file, so there too the guide is heard only once all of it is here.
+    const streamed = !isJudgesDemo() && !isFeatureOff("guideStreaming");
+    const arriving = new ArrivingGuide(renderId, streamed ? unsaved : undefined);
+    if (streamed) unsaved = arriving;
     const guide = { uri: cacheEntry(renderId).audio.uri, sentences, renderId, live: false, facts, researchUpdatedAt };
     const save = async () => {
       try {
@@ -311,13 +314,12 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
         arriving.end();
       }
     };
-    return { guide, saved: save(), arriving };
+    return { guide, saved: save(), arriving: streamed ? arriving : undefined };
   }
 
   // The guide as soon as it can be heard to its end: while it is still arriving, or once it is saved.
   function playable({ guide, saved, arriving }: Incoming, from: ListeningFrom): Promise<Guide> {
-    // The demo page plays along from the saved file.
-    if (!arriving || isJudgesDemo()) return saved;
+    if (!arriving) return saved;
     return Promise.race([saved, arriving.playable(from).then(() => ({ ...guide, arriving }))]);
   }
 

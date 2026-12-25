@@ -82,8 +82,8 @@ export function canSeekTo(state: Pick<ListeningState, "phase" | "duration" | "av
   );
 }
 
-// Sound that ran dry goes on by itself once more arrives, so until then the button still offers Pause.
-const wantsToPlay = (status: Playback) => status.playing || status.timeControlStatus === "waitingToPlayAtSpecifiedRate";
+// Such a player goes on by itself once more sound arrives.
+const ranDry = (status: Playback) => status.timeControlStatus === "waitingToPlayAtSpecifiedRate";
 
 type Progress = Record<string, { position: number; duration: number; text: string; script: string; renderId?: string }>;
 export type ListeningDependencies = {
@@ -213,15 +213,20 @@ export class ListeningController {
     let received = arriving?.received;
     let progressedAt = Date.now();
     let checkedAt = progressedAt;
+    let silent = false;
     this.progressWatch = setInterval(() => {
-      // iOS puts the app to sleep once the sound has run out. The time asleep is no sign of a failure, so a check
-      // that comes late starts the count again and leaves a reopened app time to reconnect.
       const now = Date.now();
-      if (now - checkedAt > LATE_CHECK_MS) progressedAt = now;
+      if (arriving && now - checkedAt > LATE_CHECK_MS) {
+        // iOS puts the app to sleep once the sound has run out. The time asleep is no sign of a failure, but the
+        // listener may have moved on or lost their headphones meanwhile, so the guide does not go on by itself.
+        progressedAt = now;
+        if (silent) player.pause();
+      }
       checkedAt = now;
       // AVPlayer can stop sending events while an HLS playlist returns 404. Read native state
       // so a lock-screen pause or background playback with delayed JS events is not a failure.
       const status = player.currentStatus;
+      silent = ranDry(status);
       onStatus(status);
       if (this.player !== player || !(live || arriving)) return;
       // Audio that has run dry is still on its way while bytes arrive.
@@ -398,7 +403,8 @@ export class ListeningController {
           player.setPlaybackRate(expectedRate);
         }
         const duration = status.duration || this.state.duration;
-        const playing = wantsToPlay(status);
+        // An arriving guide that ran dry goes on by itself, so the button still offers Pause.
+        const playing = status.playing || (rendered.arriving !== undefined && ranDry(status));
         if (
           status.currentTime !== this.state.position
           || duration !== this.state.duration
@@ -468,7 +474,7 @@ export class ListeningController {
     const { player } = this;
     if (this.state.phase !== "ready" || !player) return;
     const status = player.currentStatus;
-    if (wantsToPlay(status)) {
+    if (status.playing || ranDry(status)) {
       this.desiredPlaying = false;
       player.pause();
     } else if (reachedEnd(this.state)) {

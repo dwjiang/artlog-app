@@ -1277,26 +1277,36 @@ describe("a guide that is still downloading", () => {
   }
 
   it.each([
-    ["arriving", () => arrivingAudio().guide],
-    ["live", () => liveAudio],
-  ])("gives a phone that slept in the silence 15 seconds to reconnect (%s)", async (_source, rendered) => {
-    const { controller, deps, player } = await runDry(rendered());
+    ["nothing has come since", dry],
+    ["sound came back before the app looked", { playing: true, timeControlStatus: "playing" }],
+  ])("waits for the listener after a phone slept in the silence: %s", async (_case, onWaking) => {
+    const { controller, deps, player } = await runDry(arrivingAudio().guide);
     await jest.advanceTimersByTimeAsync(5000);
     jest.setSystemTime(Date.now() + 10 * 60_000); // Asleep, the clock moves on while no timer runs.
-    await jest.advanceTimersByTimeAsync(14_000);
-    expect(controller.snapshot().phase).toBe("ready");
+    player.currentStatus = { ...player.currentStatus, ...onWaking };
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(player.pause).toHaveBeenCalledTimes(1);
     expect(player.play).not.toHaveBeenCalled();
+    expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: false, position: 9 });
     expect(deps.render).toHaveBeenCalledTimes(1);
-    await jest.advanceTimersByTimeAsync(2000);
-    expect(controller.snapshot().phase).toBe("error");
+    controller.toggle();
+    expect(player.play).toHaveBeenCalledTimes(1);
     controller.dispose();
   });
 
-  it.each([
-    ["arriving", () => arrivingAudio().guide],
-    ["live", () => liveAudio],
-  ])("offers Pause in the silence, since the sound goes on by itself (%s)", async (_source, rendered) => {
-    const { controller, player } = await runDry(rendered());
+  it("plays on after the app was held up while the guide was sounding", async () => {
+    const { controller, player } = await runDry(arrivingAudio().guide);
+    player.emit({ currentTime: 10, playing: true });
+    await jest.advanceTimersByTimeAsync(1000);
+    jest.setSystemTime(Date.now() + 60_000);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: true });
+    controller.dispose();
+  });
+
+  it("offers Pause in the silence, since the sound goes on by itself", async () => {
+    const { controller, player } = await runDry(arrivingAudio().guide);
     expect(controller.snapshot().playing).toBe(true);
     controller.toggle();
     expect(player.pause).toHaveBeenCalledTimes(1);
