@@ -833,20 +833,29 @@ export const saveScanResearch = internalMutation({
 export const failScan = internalMutation({
   args: { ...scanClaim.fields, unavailable: v.boolean() },
   returns: v.null(),
-  handler: async (ctx, { unavailable, ...claim }) => {
-    const confirmed = await claimedDetails(ctx, claim);
-    if (confirmed) {
-      await ctx.db.patch("scans", claim.scanId, {
-        confirmed: {
-          ...confirmed,
-          docentClaimedAt: undefined,
-          ...(unavailable ? { docentUnavailable: true } : { docentFailedAt: Date.now() }),
-        },
-      });
-    }
-    return null;
-  },
+  handler: (ctx, { unavailable, ...claim }) => releaseClaim(ctx, claim, unavailable),
 });
+
+// Scheduled jobs outlive a deploy. This finishes expiries queued before `failScan` took them over.
+export const expireScanClaim = internalMutation({
+  args: scanClaim.fields,
+  returns: v.null(),
+  handler: (ctx, claim) => releaseClaim(ctx, claim, false),
+});
+
+async function releaseClaim(ctx: MutationCtx, claim: Infer<typeof scanClaim>, unavailable: boolean): Promise<null> {
+  const confirmed = await claimedDetails(ctx, claim);
+  if (confirmed) {
+    await ctx.db.patch("scans", claim.scanId, {
+      confirmed: {
+        ...confirmed,
+        docentClaimedAt: undefined,
+        ...(unavailable ? { docentUnavailable: true } : { docentFailedAt: Date.now() }),
+      },
+    });
+  }
+  return null;
+}
 
 // Scheduled when the owner confirms a scan's details and by retry. Research that finds nothing to
 // cite settles as unavailable; any other run that writes nothing stays retryable.

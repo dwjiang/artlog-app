@@ -188,6 +188,16 @@ export const purgeJournal = internalMutation({
   },
 });
 
+// Scheduled jobs outlive a deploy. This finishes deletions queued before `retireDevice` started the purge itself.
+export const purgeRetiredDevice = internalMutation({
+  args: { deviceId: v.id("devices"), userId: v.optional(v.id("users")), phase: v.literal("sessions") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await startPurge(ctx, { kind: "device", ...args });
+    return null;
+  },
+});
+
 export const advancePurge = internalMutation({
   args: { jobId: v.id("purgeJobs") },
   returns: v.null(),

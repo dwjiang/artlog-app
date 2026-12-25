@@ -491,6 +491,20 @@ it("restarts a purge that stopped from its recorded phase once it has stalled fo
   });
 });
 
+it("finishes a guest's deletion that was queued before a deploy", async () => {
+  vi.useFakeTimers();
+  const t = harness();
+  const { deviceId, userId } = await seedDevice(t);
+  await t.run(async (ctx) => {
+    await seedJournalVisit(ctx, deviceId, await seedMuseum(ctx));
+    await ctx.db.patch("devices", deviceId, { authUserId: undefined, retiredAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.accounts.purgeRetiredDevice, { deviceId, userId, phase: "sessions" });
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await ownedRows(t, "visits", { kind: "device", deviceId })).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("authSessions").collect())).toEqual([]);
+});
+
 it("deleting a guest's data purges its backup and push token, unlinks what it shared and leaves other guests alone", async () => {
   vi.useFakeTimers();
   const t = harness();

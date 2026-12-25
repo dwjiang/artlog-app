@@ -1709,6 +1709,14 @@ describe("docent for confirmed scan details", () => {
     expect((await view())?.docentStatus).toBe("ready");
   });
 
+  it("ends a claim whose expiry was queued before a deploy", async () => {
+    const { t, scanId, confirm, view } = await confirmedFixture();
+    await confirm("manual", { title: "First", artist: "Someone" });
+    const claimedAt = (await t.run((ctx) => ctx.db.get("scans", scanId)))!.confirmed!.docentClaimedAt!;
+    await t.mutation(internal.docent.expireScanClaim, { scanId, generation: 1, claimedAt });
+    expect((await view())?.docentStatus).toBe("failed");
+  });
+
   it.each(["unsupported_version", "failed"] as const)("confirms details after recognition is %s", async (status) => {
     const { t, scanId, confirm, view } = await confirmedFixture();
     await t.run((ctx) => ctx.db.patch("scans", scanId, { status }));

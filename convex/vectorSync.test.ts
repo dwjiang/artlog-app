@@ -220,7 +220,7 @@ it.each(["upsert", "delete"] as const)(
       availableAt = claimed.job.availableAt;
       if (attempt < 7) vi.setSystemTime(availableAt);
     }
-    expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ failed: true });
+    expect(await t.query(internal.vectorSync.status, {})).toMatchObject({ ready: false, pending: false, failed: true });
     expect(await t.mutation(internal.vectorSync.retryFailed, {})).toBe(1);
     expect(await t.query(internal.vectorSync.status, {})).toMatchObject({
       pending: true,
