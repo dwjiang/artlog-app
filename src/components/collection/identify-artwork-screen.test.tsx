@@ -7,6 +7,7 @@ import { Alert, Text, type AlertButton } from "react-native";
 import { withholdTextChanges } from "@/components/scan/result/__fixtures__/pending-input";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { mergeSavedWorks, type MergeOutcome } from "@/lib/collection/merge-artworks";
+import { LIMITS } from "@/shared/journal/limits";
 
 import { IdentifyArtworkScreen } from "./identify-artwork-screen";
 
@@ -97,6 +98,13 @@ it("saves the details from the bar and goes back without asking", async () => {
   expect(view.getPathname()).toBe("/");
   expect(alert).not.toHaveBeenCalled();
   expect((await getSavedWork("lilies"))?.medium).toBe("Oil on canvas");
+});
+
+it("saves no more of a typed detail than other people can see", async () => {
+  await open();
+  await fireEvent.changeText(screen.getByLabelText("Medium"), "a".repeat(LIMITS.typedDetail + 1));
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect((await getSavedWork("lilies"))?.medium).toBe("a".repeat(LIMITS.typedDetail));
 });
 
 it("saves a focused field when SwiftUI has not delivered its last change event", async () => {
