@@ -2,6 +2,7 @@ import { db } from "@/db/client";
 import { artworkPhotos, savedWorks } from "@/db/schema";
 import { photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
 import { readStoredFiles } from "@/lib/files/stored-files";
+import { reportError } from "@/lib/observability";
 
 import { albumPhotoTransfers } from "./artwork-album";
 import { listPhotoTransfers } from "./saved-works";
@@ -21,9 +22,10 @@ jest.mock("expo-file-system", () => ({
       this.uri = parts.join("/");
     }
     get exists() {
-      return this.listAsRecords().length > 0;
+      return [...mockFiles].some((uri) => uri.startsWith(`${this.uri}/`));
     }
     listAsRecords() {
+      if (!this.exists) throw new Error("Folder not found");
       return [...mockFiles].filter((uri) => uri.startsWith(`${this.uri}/`)).map((uri) => ({ uri }));
     }
   },
@@ -74,6 +76,7 @@ function transferredWorks(count: number) {
 }
 
 beforeEach(() => {
+  jest.clearAllMocks();
   db.delete(artworkPhotos).run();
   db.delete(savedWorks).run();
   mockFiles.clear();
@@ -87,6 +90,8 @@ it("checks no file on its own when every photo is in place", async () => {
   expect(albumPhotoTransfers(owner)).toEqual([]);
 
   expect(mockChecked.size).toBe(0);
+  // Folders this phone has not needed yet are not a failure.
+  expect(reportError).not.toHaveBeenCalled();
 });
 
 it("downloads again every photo whose file is gone, looking for one batch at a time", async () => {
