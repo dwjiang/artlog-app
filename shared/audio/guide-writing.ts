@@ -488,8 +488,12 @@ const TELLS = [
   /\ba reminder\b|\bspeaks? to\b|\bstands? as\b|\bimagine\b|\btestament\b|\bat its core\b/gi,
   /\b(?:one|two|four) \w+, (?:one|two) \w+/gi,
 ];
-// The listener does not know there is any research.
-const MENTIONS_RESEARCH = /\b(?:the|this|these|supplied|available) (?:research|facts|notes|sources?)\b/i;
+// The listener does not know there is any research. Two wordings belong to the picture instead: the source of
+// something, and notes that are music.
+const MENTIONS_RESEARCH = [
+  /\b(?:the|this|these|supplied|available) (?:research|facts|sources?(?! of\b))\b/i,
+  /(?<!\b(?:reads|plays?|played|playing|sings?|sang|singing|hears?|heard|hearing) )\b(?:the|these|supplied|available) notes\b(?! (?:from|of|on|in) (?:(?:the|a|her|his|their) )?(?:sheet|music|song|score|tune|melody)\b)/i,
+];
 const POINTING = /\b(?:look at|now look|now find|look for)\b/gi;
 // Little words say nothing about whether a sentence repeats another.
 const CONTENT_LETTERS = 4;
@@ -561,7 +565,7 @@ export function checkedDraft(
   cleared: GuideSentence[],
   facts: readonly GuideFact[],
 ): GuideDraft | null {
-  if (cleared.some(({ sentence }) => MENTIONS_RESEARCH.test(sentence))) return null;
+  if (cleared.some(({ sentence }) => MENTIONS_RESEARCH.some((mention) => mention.test(sentence)))) return null;
   const sections = new Set(cleared.map((line) => line.section));
   for (const section of GUIDE_SECTIONS) {
     if (section === "look" && !requiresLook(facts)) continue;

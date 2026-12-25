@@ -27,10 +27,8 @@ import { isVenueOptedOut } from "./lib/venueOptOut";
 import { latestChangeVersion } from "./venueChanges";
 
 const batchArgs = { records: v.array(exhibitionImport) };
-const venueArgs = { venueKeys: v.array(v.string()) };
 const MAX_BATCH_SIZE = 100;
 const MAX_PAGE_SIZE = 100;
-const MAX_EXPORT_ROWS = 1000;
 // Explore loads a region's current shows in one read, which the phone sorts by distance. Each show's museum costs up to
 // two index reads (the museum and its opt-out), so this many shows stay within a query's 4,096 reads even when no two
 // share a museum; a busier region needs a narrower one.
@@ -128,11 +126,15 @@ function checkVenueKeys(venueKeys: string[]) {
   if (new Set(venueKeys).size !== venueKeys.length) throw new ConvexError({ code: "duplicate_entry" });
 }
 
-async function requireVenue(ctx: QueryCtx, venueKey: string) {
-  const venue = await ctx.db
+function venueByKey(ctx: QueryCtx, venueKey: string) {
+  return ctx.db
     .query("museums")
     .withIndex("by_key", (q) => q.eq("key", venueKey))
     .unique();
+}
+
+async function requireVenue(ctx: QueryCtx, venueKey: string) {
+  const venue = await venueByKey(ctx, venueKey);
   if (!venue) throw new ConvexError({ code: "not_found" });
   return venue;
 }
@@ -258,9 +260,14 @@ export async function saveExhibition(
   }
   if (imageUrl === undefined && imageCheckedAt === undefined) {
     // A metadata-only import must not erase a separately checked image. A show cited from another page keeps its
-    // picture until the picture lookup has read that page.
-    if (priorImage !== undefined) saved.imageUrl = priorImage;
-    if (priorImageAt !== undefined && existing.sourceUrl === record.sourceUrl) saved.imageCheckedAt = priorImageAt;
+    // picture until the picture lookup has read that page, and so does an open show whose dates may be the next
+    // edition's. A new edition found after the show closed needs a picture of its own.
+    const sameRun = firstRunsOverlap(existing.viewingPeriods, record.viewingPeriods);
+    const stillOpen = existing.finalEndAt >= record.checkedAt;
+    if (priorImage !== undefined && (sameRun || stillOpen)) saved.imageUrl = priorImage;
+    if (priorImageAt !== undefined && sameRun && existing.sourceUrl === record.sourceUrl) {
+      saved.imageCheckedAt = priorImageAt;
+    }
   } else if (imageUrl !== priorImage || imageCheckedAt !== priorImageAt) {
     const nextAt = imageCheckedAt ?? record.checkedAt;
     const previousAt = priorImageAt ?? (priorImage === undefined ? -1 : existing.checkedAt);
@@ -582,8 +589,9 @@ export const fillDescriptions = internalMutation({
   },
 });
 
+/** Leaves out keys with no museum here, so the importer can name them. */
 export const venuesForImport = internalQuery({
-  args: venueArgs,
+  args: { venueKeys: v.array(v.string()) },
   returns: v.array(
     v.object({
       venueKey: v.string(),
@@ -597,7 +605,8 @@ export const venuesForImport = internalQuery({
     checkVenueKeys(venueKeys);
     const venues = [];
     for (const venueKey of venueKeys) {
-      const venue = await requireVenue(ctx, venueKey);
+      const venue = await venueByKey(ctx, venueKey);
+      if (!venue) continue;
       venues.push({
         venueKey,
         museumId: venue._id,
@@ -610,20 +619,17 @@ export const venuesForImport = internalQuery({
   },
 });
 
-export const exportByVenueKeys = internalQuery({
-  args: venueArgs,
+// A museum's closed shows stay stored, so an import reads back only the shows it wrote.
+export const exportByTitles = internalQuery({
+  args: { shows: v.array(v.object({ venueKey: v.string(), title: v.string() })) },
   returns: v.array(exhibitionExport),
-  handler: async (ctx, { venueKeys }) => {
-    checkVenueKeys(venueKeys);
+  handler: async (ctx, { shows }) => {
+    if (shows.length > MAX_BATCH_SIZE) throw new ConvexError({ code: "batch_too_large" });
     const result = [];
-    for (const venueKey of venueKeys) {
+    for (const { venueKey, title } of shows) {
       const venue = await requireVenue(ctx, venueKey);
-      const rows = await ctx.db
-        .query("exhibitions")
-        .withIndex("by_museum_title", (q) => q.eq("museumId", venue._id))
-        .take(MAX_EXPORT_ROWS + 1);
-      if (result.length + rows.length > MAX_EXPORT_ROWS) throw new ConvexError({ code: "batch_too_large" });
-      result.push(...rows.map((row) => exportRow(row, venueKey)));
+      const row = await byMuseumTitle(ctx, venue._id, titleKey(title));
+      if (row) result.push(exportRow(row, venueKey));
     }
     return result;
   },

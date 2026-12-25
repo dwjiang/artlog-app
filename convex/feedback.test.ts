@@ -411,6 +411,18 @@ describe("resolveRejection", () => {
     expect(await proposals()).toEqual([]);
   });
 
+  it("keeps the correction but proposes no placement at a museum that opted out", async () => {
+    vi.useFakeTimers();
+    const { t, user, venueId, best, runnerUp, reject, feedback, proposals } = await fixture();
+    const { feedbackId } = await reject(best.objectId);
+    await t.mutation(internal.revert.applyOptOut, { venueId, requester: "museum" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const resolution = { kind: "runner_up" as const, objectId: runnerUp.objectId };
+    await user.as.mutation(api.feedback.resolveRejection, { feedbackId, resolution });
+    expect(await feedback(feedbackId)).toMatchObject({ resolution });
+    expect(await proposals()).toEqual([]);
+  });
+
   it("adds both views to recognition as soon as a second device resolves to the same runner-up", async () => {
     vi.useFakeTimers();
     const { t, user, best, runnerUp, reject, seedRejectableScan } = await fixture();

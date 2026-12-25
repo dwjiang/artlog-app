@@ -6,7 +6,9 @@ import type { QueryCtx } from "../_generated/server";
 const REVIEW_PREFIX = "review:";
 export const reviewProviderUserId = (username: string) => `${REVIEW_PREFIX}${username}`;
 
+export const isReviewAccount = (account: Doc<"accounts"> | null) =>
+  account?.provider === "apple" && account.providerUserId.startsWith(REVIEW_PREFIX);
+
 export async function isReviewFriend(ctx: QueryCtx, profile: Pick<Doc<"profiles">, "accountId">) {
-  const account = await ctx.db.get("accounts", profile.accountId);
-  return account?.provider === "apple" && account.providerUserId.startsWith(REVIEW_PREFIX);
+  return isReviewAccount(await ctx.db.get("accounts", profile.accountId));
 }

@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, query, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { requireDevice } from "./lib/auth";
+import { isDemoAccount } from "./lib/demoAccounts";
 import {
   DAILY_JITTER,
   dailyJitter,
@@ -18,6 +19,7 @@ import {
 import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
 import { eligibleObjectRecord } from "./lib/recognitionEligibility";
+import { isReviewAccount } from "./lib/reviewFriend";
 import { thumbnailLink } from "./lib/thumbnailSource";
 
 // Live eligibility includes takedowns and up to seven proposal witnesses within the 4,096-read limit.
@@ -198,24 +200,24 @@ export const rebuild = internalAction({
     }),
 });
 
-/** How many different people saved each artwork at the museum recently. Demo accounts are left out. */
+/** How many different people saved each artwork at the museum recently, without demo and App Review accounts. */
 async function recentSavers(ctx: QueryCtx, venueId: Id<"museums">, since: number) {
   const saves = await ctx.db
     .query("collections")
     .withIndex("by_venue_savedAt", (q) => q.eq("venueId", venueId).gte("savedAt", since))
     .order("desc")
     .take(RECENT_SAVES_READ);
-  const demo = new Map<Id<"accounts">, boolean>();
+  const staged = new Map<Id<"accounts">, boolean>();
   const people = new Map<Id<"artworks">, { objectId: Id<"objects">; owners: Set<string> }>();
   for (const save of saves) {
     if (save.deletedAt !== undefined || !save.artworkId || !save.objectId) continue;
     if (save.owner.kind === "account") {
       const { accountId } = save.owner;
-      if (!demo.has(accountId)) {
+      if (!staged.has(accountId)) {
         const account = await ctx.db.get("accounts", accountId);
-        demo.set(accountId, account?.providerUserId.startsWith("demo:") ?? false);
+        staged.set(accountId, isDemoAccount(account) || isReviewAccount(account));
       }
-      if (demo.get(accountId)) continue;
+      if (staged.get(accountId)) continue;
     }
     const entry = people.get(save.artworkId) ?? { objectId: save.objectId, owners: new Set<string>() };
     entry.owners.add(ownerKey(save.owner));

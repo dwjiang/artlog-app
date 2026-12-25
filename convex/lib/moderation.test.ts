@@ -69,12 +69,30 @@ describe("text moderation", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("flags personal information patterns but not accession numbers, years or credit lines", () => {
-    expect(blocklistFlags("Gift of Louise Reinhardt Smith, 1983\n1998.325.2\nFrench, 1840–1926")).toBe(false);
-    expect(blocklistFlags("(415) 555 0123")).toBe(true);
-    expect(blocklistFlags("4111 1111 1111 1111")).toBe(true);
-    expect(blocklistFlags("078-05-1120")).toBe(true);
-    expect(blocklistFlags("someone@museum.example")).toBe(true);
+  it.each([
+    [
+      "a credit line, accession number and life dates",
+      "Gift of Louise Reinhardt Smith, 1983\n1998.325.2\nFrench, 1840–1926",
+    ],
+    ["an accession number with a four-digit item", "Purchase, 2005 (2005.100.1278)"],
+    ["a hyphenated accession number", "1978-412-1254"],
+    ["an accession number with four parts", "1978.412.125.1254"],
+    ["hyphenated life dates above a range of work dates", "French, 1840-1926\n1916-1919"],
+    ["an accession number above a year", "1998.325\n1916"],
+  ])("does not take %s for personal information", (_, text) => {
+    expect(blocklistFlags(text)).toBe(false);
+  });
+
+  it.each([
+    "(415) 555 0123",
+    "+1 415.555.0123",
+    "1-415-555-0123",
+    "Call 14155550123",
+    "4111 1111 1111 1111",
+    "078-05-1120",
+    "someone@museum.example",
+  ])("flags the personal information in %s", (text) => {
+    expect(blocklistFlags(`Water Lilies\n${text}`)).toBe(true);
   });
 
   it("honors operator blocklist terms as whole phrases", () => {

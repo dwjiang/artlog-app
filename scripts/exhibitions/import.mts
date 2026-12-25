@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { isExhibitionCategory, type ExhibitionCategory } from "../../shared/exhibitions/category.ts";
 import { exhibitionDescription, MAX_DESCRIPTION_CHARS } from "../../shared/exhibitions/description.ts";
+import { convexCliEnv } from "../convex-cli-env.mts";
 
 type ViewingPeriod = { startDate: string | null; endDate: string };
 export type ImportRecord = {
@@ -288,16 +289,8 @@ async function protectInputs(config: Options) {
   }
 }
 
-function childEnvironment(): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) =>
-        !/^(?:CONVEX_(?:DEPLOYMENT|DEPLOY_KEY|SELF_HOSTED|AGENT_MODE|AUTH|ADMIN)|OPENAI_|CODEX_API_KEY|ANTHROPIC_|TAVILY_)/.test(
-          key,
-        ),
-    ),
-  );
-}
+const isolatedVariables =
+  /^(?:CONVEX_(?:DEPLOYMENT|DEPLOY_KEY|SELF_HOSTED|AGENT_MODE|AUTH|ADMIN)|OPENAI_|CODEX_API_KEY|ANTHROPIC_|TAVILY_)/;
 
 async function matchingDeployKey(config: Options): Promise<string> {
   let key = process.env.CONVEX_DEPLOY_KEY;
@@ -326,15 +319,16 @@ async function runConvex(functionName: string, args: unknown, envFile: string): 
       ["--no-install", "convex", "run", functionName, JSON.stringify(args), "--env-file", envFile],
       {
         cwd: root,
-        env: childEnvironment(),
+        env: convexCliEnv(isolatedVariables),
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
     let stdout = "";
     let exceeded = false;
     const timeout = setTimeout(() => child.kill("SIGTERM"), 120_000);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
       if (stdout.length > 8_000_000) {
         exceeded = true;
         child.kill("SIGTERM");
@@ -416,6 +410,12 @@ export function verifyReadback(records: ImportRecord[], value: unknown): void {
   if (found.size !== expected.size) throw new Error("Readback is missing imported exhibitions");
 }
 
+function batches<T>(items: T[]): T[][] {
+  return Array.from({ length: Math.ceil(items.length / batchSize) }, (_, index) =>
+    items.slice(index * batchSize, (index + 1) * batchSize),
+  );
+}
+
 async function main() {
   const config = options(process.argv.slice(2));
   await prepareOutput(config.output);
@@ -468,16 +468,11 @@ async function main() {
       { mode: 0o600 },
     );
     await save();
-    const venueRows = array(
-      await runConvex(
-        "exhibitions:venuesForImport",
-        {
-          venueKeys: prepared.museums.map((row) => row.key),
-        },
-        envFile,
-      ),
-      "venue preflight",
-    );
+    const venueRows: unknown[] = [];
+    for (const venueKeys of batches(prepared.museums.map((row) => row.key))) {
+      const rows = await runConvex("exhibitions:venuesForImport", { venueKeys }, envFile);
+      venueRows.push(...array(rows, "venue preflight"));
+    }
     const expectedVenues = new Map(prepared.museums.map((row) => [row.key, row.name]));
     for (const value of venueRows) {
       const row = object(value, "venue preflight row");
@@ -495,10 +490,12 @@ async function main() {
       }
       expectedVenues.delete(key);
     }
-    if (expectedVenues.size > 0) throw new Error("Target deployment is missing museums; no exhibitions were written");
+    if (expectedVenues.size > 0) {
+      const missing = [...expectedVenues.keys()].join(", ");
+      throw new Error(`Target deployment is missing museums: ${missing}; no exhibitions were written`);
+    }
     const totals: Counts = { inserted: 0, updated: 0, unchanged: 0 };
-    for (let offset = 0; offset < prepared.records.length; offset += batchSize) {
-      const records = prepared.records.slice(offset, offset + batchSize);
+    for (const records of batches(prepared.records)) {
       Object.assign(receipt, { stage: "upsert", writesAttempted: true });
       await save();
       process.stdout.write(
@@ -511,13 +508,11 @@ async function main() {
     }
     receipt.stage = "readback";
     await save();
-    const readback = await runConvex(
-      "exhibitions:exportByVenueKeys",
-      {
-        venueKeys: prepared.museums.map((row) => row.key),
-      },
-      envFile,
-    );
+    const readback: unknown[] = [];
+    for (const records of batches(prepared.records)) {
+      const shows = records.map(({ venueKey, title }) => ({ venueKey, title }));
+      readback.push(...array(await runConvex("exhibitions:exportByTitles", { shows }, envFile), "readback"));
+    }
     verifyReadback(prepared.records, readback);
     Object.assign(receipt, {
       status: "completed",

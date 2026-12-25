@@ -56,6 +56,8 @@ it.each([
   "scan_restarted",
   "invalid_photo",
   "unauthenticated",
+  "sign_in_required",
+  "username_taken",
   "invalid_attestation",
   "key_mismatch",
   "batch_too_large",
@@ -85,10 +87,19 @@ it("reports provider failures using only known codes and safe status reasons", a
   expect(JSON.stringify(event)).not.toContain("private text");
 });
 
-it.each(["schema", "bad_json"])("tags the %s failure reason", async (reason) => {
-  await reportBackendError(new ConvexError({ code: "model_error", reason }), "docent.ensure");
+it.each([
+  ["model_error", "schema"],
+  ["model_error", "bad_json"],
+  ["page_unavailable", "http_202"],
+  ["page_unavailable", "empty_page"],
+  ["page_unavailable", "redirect_off_host"],
+  ["page_unavailable", "too_many_redirects"],
+  ["wikidata_error", "bad_commons_response"],
+  ["wikidata_error", "invalid_language"],
+])("tags a %s failure with its %s reason", async (code, reason) => {
+  await reportBackendError(new ConvexError({ code, reason }), "docent.ensure");
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-  expect(event.tags).toMatchObject({ error_code: "model_error", reason });
+  expect(event.tags).toMatchObject({ error_code: code, reason });
 });
 
 it.each(["invalid_client", "invalid_grant"])("tags Apple's %s revocation rejection", async (reason) => {

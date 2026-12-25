@@ -121,10 +121,12 @@ async function prepareScan(ctx: QueryCtx, args: Infer<typeof vCreateArgs>) {
   if (venueId && !(await ctx.db.get("museums", venueId))) {
     throw new ConvexError({ code: "invalid_venue" });
   }
+  // The phone stops naming a visit once it is discarded, and by then may have moved the capture to another museum.
+  const unnamedVisit = existing?.visitId && !args.visitId ? await ctx.db.get("visits", existing.visitId) : null;
+  const visitDiscarded = unnamedVisit?.deletedAt !== undefined;
   if (
     existing
-    && (existing.visitId !== args.visitId
-      || (!visit && existing.venueId !== args.venueId)
+    && ((!visitDiscarded && (existing.visitId !== args.visitId || (!visit && existing.venueId !== args.venueId)))
       || existing.capturedAt !== args.capturedAt)
   ) {
     throw new ConvexError({ code: "not_found" });
@@ -163,6 +165,7 @@ export const commit = internalMutation({
     const fields = {
       ...scanArgs,
       venueId,
+      visitId: existing ? existing.visitId : args.visitId,
       embeddingId,
       generation: existing ? existing.generation + 1 : 0,
       status: "pending" as const,

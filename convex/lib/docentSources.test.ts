@@ -728,12 +728,14 @@ it("stops the text sent at the budget, best sources first", () => {
 
 it("reads known-item citations as plain prose without expanding search domains or crawling their links", async () => {
   const cited = "https://auction.example/lot/1";
+  // Sites that never count as evidence must not take the places of citations that do.
+  const excluded = Array.from({ length: 5 }, (_, index) => `https://www.flickr.com/photos/museum/${index}`);
   const text = "A catalogue essay for the target painting. ".repeat(5);
   vi.mocked(getEntity).mockResolvedValue({
     id: "Q1",
     claims: {
       P18: [{ mainsnak: { datavalue: { value: "Painting.jpg" } } }],
-      P170: [{ references: [{ snaks: { P854: [{ datavalue: { value: cited } }] } }] }],
+      P170: [{ references: [{ snaks: { P854: [...excluded, cited].map((value) => ({ datavalue: { value } })) } }] }],
     },
   });
   vi.mocked(commonsFileHtml).mockResolvedValue(

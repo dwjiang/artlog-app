@@ -26,11 +26,12 @@ class RobotsDisallowed(Exception):
 
 
 class RetryLater(Exception):
-    def __init__(self, host: str, retry_after: float, status_code: int):
-        self.host = host
+    def __init__(self, url: str, retry_after: float, status_code: int):
+        self.url = url
+        self.host = urlsplit(url).netloc
         self.retry_after = retry_after
         self.status_code = status_code
-        super().__init__(f"{host} is cooling down; retry in {retry_after:.1f}s")
+        super().__init__(f"{self.host} is cooling down; retry in {retry_after:.1f}s")
 
 
 @dataclass
@@ -351,7 +352,7 @@ class PoliteClient:
                 return response
             remaining = max(0.0, until - self._clock())
             if remaining > self.max_retry_after:
-                raise RetryLater(host, remaining, response.status_code)
+                raise RetryLater(url, remaining, response.status_code)
             if status_retries == self.max_retries:
                 return response
             status_retries += 1
@@ -442,7 +443,7 @@ class PoliteClient:
                 cooldown = self._cooldowns.get(host)
                 retry_until = cooldown[0] if cooldown else now
                 if retry_until - now > self.max_retry_after:
-                    raise RetryLater(host, retry_until - now, cooldown[1])
+                    raise RetryLater(url, retry_until - now, cooldown[1])
                 wait = max(self._next_slot.get(host, now), retry_until) - now
                 if wait <= 0:
                     self._next_slot[host] = now + interval
