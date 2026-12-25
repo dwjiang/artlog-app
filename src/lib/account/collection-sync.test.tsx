@@ -519,12 +519,62 @@ it.each([
   expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
 });
 
+it.each([
+  [
+    "returning to the foreground",
+    () => {
+      mockForeground("active");
+      return flushJournal();
+    },
+  ],
+  [
+    "publishing right after a local change",
+    () => {
+      mockAlbumPending.mockReturnValueOnce(true).mockReturnValueOnce(false);
+      requestCollectionSync();
+      return flushCollectionMedia();
+    },
+  ],
+])("syncs once when %s both schedules a sync and flushes it", async (_case, trigger) => {
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  const requests = [mockClaim, mockSync, mockAlbums, mockPhotos];
+  for (const request of requests) request.mockClear();
+  await trigger();
+  await act(() => jest.advanceTimersByTimeAsync(2_000));
+  expect(requests.map((request) => request.mock.calls.length)).toEqual([1, 1, 1, 1]);
+});
+
+it.each([0, 600])("syncs again for a change made during a flush that finishes %s ms later", async (remaining) => {
+  await render(<CollectionSync />);
+  await tick();
+  let finish!: () => void;
+  mockSync.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  requestCollectionSync();
+  const flushed = flushJournal();
+  await act(async () => {});
+  expect(mockSync).toHaveBeenCalledTimes(2);
+  requestCollectionSync();
+  await act(() => jest.advanceTimersByTimeAsync(remaining));
+  await act(async () => finish());
+  await flushed;
+  await tick();
+  expect(mockSync).toHaveBeenCalledTimes(3);
+});
+
 it("rejects flushJournal with the sync failure, keeps the scheduled retry, and reports a paused or backgrounded queue", async () => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);
   await tick();
   const failure = new Error("Network request failed");
   mockSync.mockRejectedValueOnce(failure);
+  requestCollectionSync();
   await expect(flushJournal()).rejects.toBe(failure);
   expect(mockReportError).toHaveBeenCalledWith(failure, "sync.journal", {
     data: { stage: "sync", failures: 1 },
