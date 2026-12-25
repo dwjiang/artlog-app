@@ -75,28 +75,16 @@ def featurize(signals: dict) -> np.ndarray:
 
 
 def top_candidates(
-    vectors: np.ndarray,
+    scores: np.ndarray,
     object_ids: list[str],
-    query: np.ndarray,
     *,
     limit: int = 32,
     excluded: np.ndarray | None = None,
-    scores: np.ndarray | None = None,
 ) -> list[tuple[str, float]]:
-    """`scores` may carry `vectors @ query` precomputed (one matrix product serves a batch of
-    queries); excluded rows are dropped from it in place."""
-    if not len(vectors):
-        return []
-    if scores is None:
-        query = np.asarray(query, dtype=np.float32)
-        norm = np.linalg.norm(query)
-        if query.shape != (vectors.shape[1],) or not np.isfinite(query).all() or norm == 0:
-            raise ValueError("query must be a finite, nonzero embedding of the index dimension")
-        scores = vectors @ (query / norm)
+    """`scores` holds the query's similarity to every index row; excluded rows are cleared
+    from it in place."""
     if excluded is not None and len(excluded):
         scores[excluded] = -np.inf
-    if limit <= 0:
-        raise ValueError("limit must be positive")
     count = min(limit, int(np.isfinite(scores).sum()))
     if count == 0:
         return []
@@ -113,23 +101,20 @@ def top_candidates(
 def reference_match(index: "Index", source_object_id: str, object_id: str) -> bool:
     """The two catalogue references show one composition: a duplicate entry, replica or copy
     whose embedding sits below the duplicate cutoff but whose geometry still lines up."""
-    source = index.descriptors.get(source_object_id)
-    other = index.descriptors.get(object_id)
-    if source is None or other is None:
-        return False
+    source = index.descriptors[source_object_id]
+    other = index.descriptors[object_id]
     return verify(other.features, source.features, input_size=source.input_size)["homographyValid"]
 
 
 def candidate_rows(
     index: "Index",
-    vector: np.ndarray,
+    scores: np.ndarray,
     orb: OrbFeatures,
     *,
     source_object_id: str,
     query_id: str,
     rng: np.random.Generator,
     out_of_index: bool = False,
-    scores: np.ndarray | None = None,
 ) -> list[dict]:
     """Labels are artwork-level: another object of the source's artwork is a correct answer.
     `referenceCosine` compares each candidate's reference vectors with the source's, so training
@@ -141,9 +126,7 @@ def candidate_rows(
     excluded = (
         index.withheld_rows(source_object_id, DUPLICATE_REFERENCE_COSINE) if out_of_index else None
     )
-    candidates = top_candidates(
-        index.vectors, index.object_ids, vector, excluded=excluded, scores=scores
-    )
+    candidates = top_candidates(scores, index.object_ids, excluded=excluded)
     references = {object_id: index.descriptors.get(object_id) for object_id, _ in candidates}
     verifications = {}
     for object_id, _ in candidates:
@@ -159,9 +142,7 @@ def candidate_rows(
         verification = verifications.get(object_id, {"orbInliers": 0, "homographyValid": False})
         positive = index.objects[object_id]["artworkKey"] == source_artwork
         at_venue = venue_known and bool(rng.random() < (0.85 if positive else 0.1))
-        # Simulated context priors, not observed visits: atVenue 0.85/0.10 (positive/negative)
-        # when the scan has a venue, gallery same/unknown/different 0.5/0.4/0.1 vs 0.1/0.8/0.1,
-        # onView true/false/unknown 0.8/0.1/0.1. Gallery is unknown off venue, as in identifyPipeline.
+        # Simulated, not observed visits. Gallery is unknown off venue, as in identifyPipeline.
         gallery = str(
             rng.choice(
                 ["same", "unknown", "different"], p=[0.5, 0.4, 0.1] if positive else [0.1, 0.8, 0.1]

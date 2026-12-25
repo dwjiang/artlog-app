@@ -13,13 +13,11 @@ export type Notice = {
 export type NoticeEntry = Omit<Notice, "text"> & { text: number };
 export type ThirdPartyNotices = { entries: NoticeEntry[]; texts: string[] };
 export type Pod = { name: string; version: string; path?: string };
-export type Acknowledgement = { title: string; license: string; text: string };
 export type LicenseOverrides = Record<string, Pick<Notice, "license" | "text" | "holder"> & { url: string }>;
 export type PrebuiltNotices = Record<string, { version: string; entries: Omit<Notice, "source">[] }>;
 
 const packageSegment = "node_modules/";
 
-/** Package directories for every bundled source path, resolved against the project root. */
 export function packageDirsFromSources(sources: Iterable<string>, root: string): string[] {
   const dirs = new Set<string>();
   for (const source of sources) {
@@ -51,30 +49,6 @@ export function parsePodfileLock(text: string): Pod[] {
   return [...pods.values()];
 }
 
-/** Pods whose license text CocoaPods found, from the generated acknowledgements plist. */
-export function parseAcknowledgements(plist: string): Acknowledgement[] {
-  const entries: Acknowledgement[] = [];
-  for (const [, dict] of plist.matchAll(/<dict>((?:(?!<dict>)[\s\S])*?)<\/dict>/g)) {
-    const fields = new Map<string, string>();
-    for (const [, key, value] of dict.matchAll(/<key>([^<]+)<\/key>\s*<string>([\s\S]*?)<\/string>/g)) {
-      fields.set(key, unescapeXml(value));
-    }
-    const title = fields.get("Title");
-    const license = fields.get("License");
-    const text = fields.get("FooterText");
-    if (title && license && text) entries.push({ title, license, text: text.trim() });
-  }
-  return entries;
-}
-
-function unescapeXml(value: string): string {
-  const named: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-  return value.replaceAll(/&(lt|gt|amp|quot|apos|#\d+);/g, (_, code: string) =>
-    code.startsWith("#") ? String.fromCodePoint(Number(code.slice(1))) : named[code],
-  );
-}
-
-/** The nearest enclosing npm package of a native source path. */
 export function nearestPackageDir(path: string): string | undefined {
   for (let dir = path; ; dir = dirname(dir)) {
     if (existsSync(join(dir, "package.json"))) return dir;

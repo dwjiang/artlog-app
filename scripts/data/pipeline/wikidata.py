@@ -4,7 +4,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,12 +46,7 @@ def _transient(error: BaseException) -> bool:
 
 
 def _retry_delay(state: Any) -> float:
-    error = state.outcome.exception()
-    if isinstance(error, httpx.HTTPStatusError):
-        delay = parse_retry_after(error.response.headers.get("Retry-After"), time.time())
-        if delay is not None:
-            return delay
-    return min(30, 2**state.attempt_number)
+    return max(2**state.attempt_number, _next_request - time.monotonic())
 
 
 def sparql(query: str, *, user_agent: str) -> list[dict]:
@@ -115,7 +110,7 @@ def _point(value: str) -> tuple[float, float] | None:
     if coord is None:
         return None
     lng, lat = map(float, coord.groups())
-    if not (math.isfinite(lat) and math.isfinite(lng) and -90 <= lat <= 90 and -180 <= lng <= 180):
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
         return None
     return lat, lng
 
@@ -136,11 +131,7 @@ def parse_venues(bindings: list[dict], country_iso: str) -> list[VenueRow]:
             continue
         lat, lng = point
         qid = _qid(value["m"])
-        admins = {
-            value[key].rsplit("/", 1)[-1]
-            for key in ("admin", "metroAdmin")
-            if key in value and re.fullmatch(r"Q[1-9][0-9]*", value[key].rsplit("/", 1)[-1])
-        }
+        admins = {area for key in ("admin", "metroAdmin") if (area := _entity(value.get(key, "")))}
         website = None if is_unknown_value(binding["website"]) else value["website"]
         previous = venues.get(qid)
         if previous:
@@ -244,17 +235,13 @@ def _country_bindings(
                 user_agent=user_agent,
             )
             bindings = []
-            admin_qids = {
-                row["admin"]["value"].rsplit("/", 1)[-1]
-                for row in areas
-                if re.fullmatch(r"Q[1-9][0-9]*", row["admin"]["value"].rsplit("/", 1)[-1])
-            }
+            admin_qids = {area for row in areas if (area := _entity(row["admin"]["value"]))}
             for admin in sorted(admin_qids) + ["unknown"]:
                 rows = fetch(_venue_query(qids, admin, metro_admin_qids), user_agent=user_agent)
                 if _at_limit(rows):
                     raise IncompleteCountry(f"{iso}: admin {admin} still hits {SLICE_LIMIT} rows")
                 bindings.extend(rows)
-        except (httpx.HTTPError, IncompleteCountry) as error:
+        except httpx.HTTPError as error:
             raise IncompleteCountry(f"{iso}: administrative slicing failed: {error}") from error
     return bindings
 
@@ -281,12 +268,9 @@ def _unmapped_bindings(
                 raise RuntimeError(
                     f"STOP: Wikidata exceeds {MAX_VENUES:,} venues; operator must decide on shards"
                 )
-        missing = sorted(all_qids - known_qids)
         bindings = []
-        for start in range(0, len(missing), 500):
-            rows = fetch(
-                _venue_query([], None, [], missing[start : start + 500]), user_agent=user_agent
-            )
+        for batch in _batches(all_qids - known_qids, 500):
+            rows = fetch(_venue_query([], None, [], batch), user_agent=user_agent)
             if _at_limit(rows):
                 raise IncompleteCountry("unknown: metadata batch hit the row limit")
             bindings.extend(rows)
@@ -295,32 +279,23 @@ def _unmapped_bindings(
         raise IncompleteCountry(f"unknown: global class census failed: {error}") from error
 
 
-def iter_museums(
-    country_qids: Mapping[str, Sequence[str]],
+def country_museums(
+    iso: str,
+    qids: Sequence[str],
     *,
     user_agent: str,
+    known_qids: set[str],
     metro_admin_qids: Sequence[str] = (),
-    known_qids: set[str] | None = None,
     fetch: Callable[..., list[dict]] = sparql,
-) -> Iterator[VenueRow]:
-    seen: set[str] = set()
-    for iso, qids in country_qids.items():
-        if not qids:
-            if known_qids is None:
-                raise ValueError("The unmapped slice requires the completed country census's Q-IDs")
-            bindings = _unmapped_bindings(known_qids, user_agent=user_agent, fetch=fetch)
-        else:
-            bindings = _country_bindings(
-                iso,
-                qids,
-                user_agent=user_agent,
-                metro_admin_qids=metro_admin_qids,
-                fetch=fetch,
-            )
-        for venue in parse_venues(bindings, iso):
-            if venue.qid not in seen:
-                seen.add(venue.qid)
-                yield venue
+) -> list[VenueRow]:
+    """A slice without country Q-IDs takes every venue outside `known_qids`."""
+    if qids:
+        bindings = _country_bindings(
+            iso, qids, user_agent=user_agent, metro_admin_qids=metro_admin_qids, fetch=fetch
+        )
+    else:
+        bindings = _unmapped_bindings(known_qids, user_agent=user_agent, fetch=fetch)
+    return parse_venues(bindings, iso)
 
 
 # Wikidata types places unevenly: Amsterdam and Marseille are municipalities but not cities,

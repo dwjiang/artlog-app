@@ -12,3 +12,4 @@ FEEDS = {
     "vgm": vgm,
     "wallace": wallace,
 }
+SOURCES = ("met", "aic", "wikidata", "cma", "fng", *FEEDS)

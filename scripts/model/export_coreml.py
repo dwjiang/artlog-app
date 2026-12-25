@@ -16,7 +16,6 @@ import json
 import shutil
 import sys
 import tempfile
-import time
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -142,9 +141,7 @@ def quantize(model, pytorch_model):
              for name, tensor in pytorch_model.state_dict().items()}
     config = cto.OptimizationConfig()
     selected = {}
-    # torch.export prefixes lifted parameter names with p_; tracing does not.
-    names = {prefix + name.replace(".", "_") + "_to_fp16": name
-             for name in state for prefix in ("", "p_")}
+    names = {name.replace(".", "_") + "_to_fp16": name for name in state}
     for op in mil_program(model).functions["main"].operations:
         if op.op_type != "const" or op.name not in names:
             continue
@@ -175,19 +172,9 @@ def quantize(model, pytorch_model):
     return compressed, state, sorted(selected.values())
 
 
-def directory_sha256(directory):
-    digest = sha256()
-    for path in sorted(p for p in directory.rglob("*") if p.is_file()):
-        digest.update(str(path.relative_to(directory)).encode())
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
-
-
 def export(out, build=build):
     assert_recipe_matches_shared_model()
     out.mkdir(parents=True, exist_ok=True)
-    started = time.perf_counter()
     model = build()
     with tempfile.TemporaryDirectory() as scratch:
         fp16_path = Path(scratch) / "fp16.mlpackage"
@@ -211,9 +198,7 @@ def export(out, build=build):
         "radioRevision": RADIO_REVISION,
         "checkpointSha256": CHECKPOINT_SHA256,
         "weightsSha256": sha256((package / "Data/com.apple.CoreML/weights/weight.bin").read_bytes()).hexdigest(),
-        "mlpackageSha256": directory_sha256(package),
         "exportedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "exportSeconds": round(time.perf_counter() - started, 1),
         "coremltoolsVersion": ct.__version__,
         "torchVersion": torch.__version__,
     }

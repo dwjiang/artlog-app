@@ -1,6 +1,6 @@
 import httpx
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from . import louvre
 
 
@@ -44,13 +44,7 @@ def test_works_in_a_room_are_on_view_and_name_their_wikidata_item(tmp_path, monk
 
     monkeypatch.setattr(louvre, "sparql", sparql)
     monkeypatch.setattr(louvre, "write_snapshot", lambda out, rows, minimum_on_view: rows)
-    client = PoliteClient(
-        user_agent="test",
-        transport=httpx.MockTransport(handler),
-        per_host_rps=1000,
-        sleep=lambda _: None,
-    )
-    rows = louvre.fetch(client, tmp_path)
+    rows = louvre.fetch(mock_client(handler, robots=True), tmp_path)
     assert rows == [
         {
             "id": "cl010062370",

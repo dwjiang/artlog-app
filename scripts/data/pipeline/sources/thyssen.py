@@ -29,9 +29,9 @@ def fetch(client: PoliteClient, out: Path) -> dict:
     pages = out / "pages"
     pages.mkdir(parents=True, exist_ok=True)
     urls = []
-    index = ET.fromstring(get(client, SITEMAP))
+    index = ET.fromstring(client.get(SITEMAP).raise_for_status().content)
     for sitemap in index.iterfind("sm:sitemap/sm:loc", SITEMAP_NS):
-        listing = ET.fromstring(get(client, sitemap.text))
+        listing = ET.fromstring(client.get(sitemap.text).raise_for_status().content)
         urls += [
             loc.text
             for loc in listing.iterfind("sm:url/sm:loc", SITEMAP_NS)
@@ -41,18 +41,12 @@ def fetch(client: PoliteClient, out: Path) -> dict:
     for number, url in enumerate(sorted(set(urls)), 1):
         path = pages / (url.rsplit("/", 2)[-2] + "--" + url.rsplit("/", 1)[-1] + ".html")
         if not path.exists():
-            path.write_bytes(get(client, url))
+            path.write_bytes(client.get(url).raise_for_status().content)
         if row := parse_page(url, path.read_text()):
             rows.append(row)
         if number % 100 == 0:
             log.info("Thyssen: %d/%d pages", number, len(set(urls)))
     return write_snapshot(out, rows, minimum_on_view=400)
-
-
-def get(client: PoliteClient, url: str) -> bytes:
-    response = client.get(url)
-    response.raise_for_status()
-    return response.content
 
 
 def parse_page(url: str, html: str) -> FeedRow | None:

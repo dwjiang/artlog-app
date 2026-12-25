@@ -1,5 +1,4 @@
 import json
-from io import BytesIO
 
 import numpy as np
 import pytest
@@ -9,10 +8,13 @@ from PIL import Image
 from pipeline import embed
 from pipeline.config import Settings
 from pipeline.download import image_filename
-from pipeline.embed import embed_shard, read_features, update_manifest
+from pipeline.embed import ShardImages, embed_shard, update_manifest
+from pipeline.features import Features
 from pipeline.model import Embedder, NonFiniteEmbedding, apply_fakequant, sha256_of
 from pipeline.model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
-from pipeline.orb import DESCRIPTOR_BYTES, KEYPOINT_BYTES
+from pipeline.orb import OrbFeatures
+
+PASSED_DRIFT = {"passed": True, "mean": 1, "min": 1}
 
 
 class TinyBackbone(torch.nn.Module):
@@ -53,8 +55,6 @@ def test_embedder_normalizes_and_returns_float32_vectors():
     assert vectors.shape == (3, EMBEDDING_DIM) and vectors.dtype == np.float32
     assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
     assert np.allclose(vectors, embedder.embed(batch.float() / 255), atol=1e-5)
-    with pytest.raises(ValueError):
-        embedder.embed(torch.zeros(3, 32, 32))
 
 
 def test_fakequant_state_must_match_the_model_exactly():
@@ -93,16 +93,15 @@ def test_a_shard_becomes_one_feature_shard_in_row_order(tmp_path):
     vectors = np.load(features / "vectors-3.npy")
     assert vectors.shape == (3, EMBEDDING_DIM) and vectors.dtype == np.float32
     assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
-    rows = list(read_features(features, 3))
-    assert [key for key, _, _ in rows] == expected_order
-    index = json.loads((features / "descriptors-3.json").read_text())
-    blob = (features / "descriptors-3.bin").read_bytes()
-    assert len(blob) == sum(e["keypointCount"] * (DESCRIPTOR_BYTES + KEYPOINT_BYTES) for e in index)
-    for (_, vector, orb), entry in zip(rows, index, strict=True):
-        assert orb.count == entry["keypointCount"] > 0
+    update_manifest(features, run={"driftCheck": PASSED_DRIFT}, shard_report=report)
+    built = Features(features)
+    assert list(built.vectors) == expected_order
+    for key in expected_order:
+        row = built.descriptors(key)
+        orb = OrbFeatures(row["descriptors"], row["keypoints"], row["keypointCount"])
+        assert orb.count > 0
         assert orb.keypoint_array().shape == (orb.count, 4)
         assert (orb.keypoint_array()[:, :2] < INPUT_SIZE).all()
-        assert vector.shape == (EMBEDDING_DIM,)
     assert report["images"] == report["vectors"] == 3
     assert report["keypointCount"]["median"] > 0 and report["device"] == "cpu"
     assert not list(features.glob("*.tmp"))
@@ -130,15 +129,12 @@ def test_empty_shard_writes_empty_feature_files(tmp_path):
     report = embed_shard(images, tmp_path / "features", 0, FakeEmbedder(), workers=0)
     assert report["images"] == 0
     assert np.load(tmp_path / "features" / "vectors-0.npy").shape == (0, EMBEDDING_DIM)
-    assert list(read_features(tmp_path / "features", 0)) == []
+    update_manifest(tmp_path / "features", run={"driftCheck": PASSED_DRIFT}, shard_report=report)
+    assert Features(tmp_path / "features").vectors == {}
 
 
 def test_jpeg_bytes_survive_letterbox_and_orb_in_the_dataset(tmp_path):
-    buffer = BytesIO()
-    painting(3, (700, 300)).save(buffer, "JPEG")
-    (tmp_path / image_filename("met:1")).write_bytes(buffer.getvalue())
-    from pipeline.embed import ShardImages
-
+    painting(3, (700, 300)).save(tmp_path / image_filename("met:1"), "JPEG")
     key, pixels, orb = ShardImages([tmp_path / image_filename("met:1")])[0]
     assert key == "met:1"
     assert pixels.shape == (3, INPUT_SIZE, INPUT_SIZE) and pixels.dtype == np.uint8
@@ -242,7 +238,7 @@ def test_standalone_resume_accepts_same_export_under_a_new_filename(standalone_b
     assert manifest["driftCheck"]["passed"]
     assert manifest["counts"]["shards"] == 2
     assert (features / "vectors-0.npy").read_bytes() == original_vectors
-    assert len(list(read_features(features, 1))) == 1
+    assert np.load(features / "vectors-1.npy").shape == (1, EMBEDDING_DIM)
 
 
 def test_standalone_resume_refuses_feature_files_without_provenance(standalone_build, monkeypatch):

@@ -7,7 +7,7 @@ import { isSupported } from "./lib/modelVersion";
 
 const latestRaise = (ctx: QueryCtx) => ctx.db.query("minimumIosBuilds").order("desc").first();
 
-// Older releases and the deploy check read only the build minimum.
+// Older releases read only the build minimum.
 export const get = query({
   args: {},
   returns: v.union(v.string(), v.null()),

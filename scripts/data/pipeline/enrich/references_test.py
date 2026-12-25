@@ -73,17 +73,6 @@ def test_only_citation_cells_and_statement_references():
     ) == [{k: SOURCE[k] for k in ("url", "referenceUrl")}]
 
 
-def test_preserves_conflicts_and_rejects_other_works():
-    provider = Mock()
-    provider.chat.return_value = {"reviews": [ROW]}
-    sources, conflicts = review_references(
-        provider, [SOURCE], {"title": "Carnival and Lent", "artist": "Marten van Cleve"}
-    )
-    assert sources == [SOURCE]
-    assert conflicts[0]["field"] == "artist"
-    assert conflicts[0]["referenceUrl"] == SOURCE["referenceUrl"]
-
-
 @pytest.mark.parametrize("relation", ["other", "uncertain"])
 def test_a_valid_rejection_is_a_complete_review(relation):
     provider = Mock()

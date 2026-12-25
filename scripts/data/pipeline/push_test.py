@@ -1,7 +1,9 @@
 import json
+from threading import Barrier, Lock
 
 import pytest
 
+from pipeline import push as push_module
 from pipeline.convex_writer import UploadError
 from pipeline.features import file_hash, read_jsonl, write_jsonl
 from pipeline.model_version import EMBEDDING_DIM
@@ -12,6 +14,7 @@ from pipeline.push import (
     STAGES,
     BatchSizeReduced,
     Corpus,
+    checkpoint_name,
     main,
     run,
     sample_indices,
@@ -19,6 +22,7 @@ from pipeline.push import (
     verify_sample,
 )
 from pipeline.sources.fetch import write_json
+from pipeline.subset import export
 
 
 class Writer:
@@ -72,9 +76,6 @@ class Writer:
     def mutation(self, name, args):
         assert name not in {"ingest:upsertDescriptors", "ingest:upsertVectors"}
         return self._write(name, args)
-
-    def ingest_features(self, name, args):
-        return self.action(name, args)
 
     def ingest_feature_batches(self, name, batches):
         for batch in batches:
@@ -145,13 +146,11 @@ def test_small_corpus_keeps_views_merge_targets_and_all_references(merged_corpus
 def test_dry_run_defaults_to_small_corpus_without_credentials_or_network(
     merged_corpus, monkeypatch, capsys
 ):
-    from pipeline import push as module
-
     directory = merged_corpus(1002)
     (directory / "penalties.jsonl").unlink()
     (directory / "penalties.summary.json").unlink()
-    monkeypatch.setattr(module, "get_settings", lambda: pytest.fail("dry run read settings"))
-    monkeypatch.setattr(module, "ConvexWriter", lambda *_: pytest.fail("dry run connected"))
+    monkeypatch.setattr(push_module, "get_settings", lambda: pytest.fail("dry run read settings"))
+    monkeypatch.setattr(push_module, "ConvexWriter", lambda *_: pytest.fail("dry run connected"))
     main(["--in", str(directory), "--dry-run"])
     plan = json.loads(capsys.readouterr().out)
     assert plan["limit"] == DEFAULT_CORPUS_LIMIT == 1000
@@ -166,8 +165,6 @@ def test_dry_run_defaults_to_small_corpus_without_credentials_or_network(
 def test_export_is_self_contained_preserves_bytes_and_uploads_through_existing_contract(
     merged_corpus, tmp_path, monkeypatch, capsys
 ):
-    from pipeline import push as module
-
     directory = merged_corpus()
     (directory / "penalties.jsonl").unlink()
     (directory / "penalties.summary.json").unlink()
@@ -175,8 +172,8 @@ def test_export_is_self_contained_preserves_bytes_and_uploads_through_existing_c
     expected = {stage: source.batch(stage, 0, 100) for stage in STAGES}
     source_hashes = {p.name: file_hash(p) for p in directory.iterdir() if p.is_file()}
     out = tmp_path / "small-corpus"
-    monkeypatch.setattr(module, "get_settings", lambda: pytest.fail("export read settings"))
-    monkeypatch.setattr(module, "ConvexWriter", lambda *_: pytest.fail("export connected"))
+    monkeypatch.setattr(push_module, "get_settings", lambda: pytest.fail("export read settings"))
+    monkeypatch.setattr(push_module, "ConvexWriter", lambda *_: pytest.fail("export connected"))
     main(["--in", str(directory), "--limit", "2", "--export", str(out)])
     report = json.loads(capsys.readouterr().out)
     assert report["inputCounts"]["vectors"] == 3
@@ -223,8 +220,6 @@ def test_deferred_hubs_ignore_old_penalty_artifacts(merged_corpus):
 
 
 def test_export_refuses_to_overwrite_an_existing_directory(merged_corpus, tmp_path):
-    from pipeline.subset import export
-
     directory = merged_corpus()
     corpus = Corpus(directory, limit=2)
     for out in (directory, tmp_path / "existing"):
@@ -547,8 +542,6 @@ def test_pinecone_sync_failure_does_not_complete_import(merged_corpus):
 
 
 def test_preflight_overlaps_reads_and_finishes_before_first_write(merged_corpus):
-    from threading import Barrier, Lock
-
     directory = merged_corpus(2002)
     writer = Writer()
     original = writer.query
@@ -674,8 +667,6 @@ def test_a_sample_of_additions_needs_no_imported_rows(delta_package):
 def test_exported_additions_exclude_groups_with_imported_artworks(
     delta_package, tmp_path, external_artwork_on_alias
 ):
-    from pipeline.subset import export
-
     artwork = {"title": "Harbor", "artist": "Cy Printer", "rightsStatus": "public_domain"}
     objects = [
         {
@@ -722,3 +713,7 @@ def test_exported_additions_exclude_groups_with_imported_artworks(
         deployment_url="https://dev.test",
     )
     assert report["countsMatch"] and report["readback"]["matches"]
+
+
+def test_small_and_full_imports_keep_separate_checkpoints():
+    assert len({checkpoint_name(limit) for limit in (None, 25, 1000)}) == 3

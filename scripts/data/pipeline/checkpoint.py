@@ -1,9 +1,9 @@
 import json
-import os
 from collections.abc import Iterable
 from pathlib import Path
 
 from .config import Settings
+from .sources.fetch import write_json
 
 
 class Checkpoint:
@@ -11,7 +11,7 @@ class Checkpoint:
     resumes where it stopped."""
 
     def __init__(self, path: Path):
-        self.path = Path(path)
+        self.path = path
         self._done: dict[str, set[str]] = {}
         self._cursors: dict[str, str] = {}
         if self.path.exists():
@@ -42,11 +42,8 @@ class Checkpoint:
     def cursor(self, stage: str) -> str | None:
         return self._cursors.get(stage)
 
-    def set_cursor(self, stage: str, cursor: str | None) -> None:
-        if cursor is None:
-            self._cursors.pop(stage, None)
-        else:
-            self._cursors[stage] = cursor
+    def set_cursor(self, stage: str, cursor: str) -> None:
+        self._cursors[stage] = cursor
         self.save()
 
     def clear(self, stage: str) -> None:
@@ -62,7 +59,4 @@ class Checkpoint:
             }
             for stage in sorted(set(self._done) | set(self._cursors))
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps({"stages": stages}, indent=2) + "\n")
-        os.replace(tmp, self.path)
+        write_json(self.path, {"stages": stages})
