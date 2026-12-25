@@ -101,8 +101,23 @@ jobs:
       - run: node ./scripts/build-bundle.mjs "$GITHUB_WORKSPACE"
         if: steps.diff.outputs.code != 'false'
         working-directory: node_modules/expo-widgets
-      - run: npm run test:app -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # Babel copies the SQL migrations into the modules that import them, and Jest's own cache key misses that, so the
+      # key must name every file whose content ends up in another file's transform.
+      - uses: actions/cache/restore@v6
+        id: transforms
         if: steps.diff.outputs.code != 'false'
+        with:
+          path: ${{ runner.temp }}/jest
+          key: jest-${{ hashFiles('package.json', 'package-lock.json', 'babel.config.js', 'src/**/*.sql') }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: jest-${{ hashFiles('package.json', 'package-lock.json', 'babel.config.js', 'src/**/*.sql') }}-${{ matrix.shard }}-
+      - run: npm run test:app -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --cacheDirectory="$RUNNER_TEMP/jest"
+        if: steps.diff.outputs.code != 'false'
+      # Pull requests can read what main saves, but not the reverse.
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && steps.diff.outputs.code != 'false'
+        with:
+          path: ${{ runner.temp }}/jest
+          key: ${{ steps.transforms.outputs.cache-primary-key }}
 
   convex-tests:
     runs-on: ubuntu-latest
