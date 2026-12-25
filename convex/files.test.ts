@@ -415,7 +415,7 @@ it("starts again by itself after a sweep could not claim its next files", async 
   const { _handler: run } = sweep as unknown as {
     _handler: (ctx: ActionCtx, args: { lease: string }) => Promise<null>;
   };
-  const runMutation = vi.fn<ActionCtx["runMutation"]>().mockRejectedValue(new Error("Too many retries"));
+  const runMutation = () => Promise.reject(new Error("Too many retries"));
   await expect(t.action((ctx) => run({ ...ctx, runMutation }, { lease }))).rejects.toThrow("Too many retries");
 
   await release(t, [meanwhile]);
