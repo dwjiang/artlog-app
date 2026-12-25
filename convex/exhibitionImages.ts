@@ -14,10 +14,10 @@ import { isVenueOptedOut } from "./lib/venueOptOut";
 // Shows per batch; at about two per museum, a batch's museums finish well inside its budget.
 const PAGE_SIZE = 30;
 const MUSEUM_READERS = 6;
-// Actions stop after ten minutes, and a site may ask for ten seconds between requests; shows left are looked up next run.
+// A site may ask for ten seconds between requests, so a batch can run out of time; shows left are looked up next run.
 const BATCH_BUDGET_MS = 5 * 60 * 1000;
-// Convex ends an action after ten minutes, so by now one that started on time is over.
-const BATCH_CHECK_MS = 11 * 60 * 1000;
+// By now a batch that kept to its budget is over; one still running is checked again as much later.
+const BATCH_CHECK_MS = 2 * BATCH_BUDGET_MS;
 // How Convex words the end of an action that asked too much of it, rather than one its own faults cut short.
 const STOPPED_BY_WORK = /ran out of memory|timed out/;
 

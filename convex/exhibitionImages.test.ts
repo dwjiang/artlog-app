@@ -316,7 +316,7 @@ describe("exhibition image lookups", () => {
 
     it.each([
       "JavaScript execution ran out of memory (maximum memory usage: 64 MB)",
-      "Function execution timed out (maximum duration: 600s)",
+      "Function execution timed out (maximum duration: 1800s)",
     ])("gives up on its shows when Convex stopped it for its work: %s", async (error) => {
       const { deadly, next } = await endBatch({ kind: "failed", error });
 
