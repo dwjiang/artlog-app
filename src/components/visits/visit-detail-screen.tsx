@@ -81,7 +81,7 @@ export function VisitDetailScreen() {
   if (!visit) {
     const opening = loading && !error;
     return (
-      <VisitPage style={detail.page} scrollEnabled={!opening} bounces={false}>
+      <VisitPage scrollEnabled={!opening} bounces={false}>
         {opening ? (
           <VisitMessage loading skeleton="visit">
             Loading visit…
@@ -383,7 +383,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     }
   }
   const count = visit.works.length;
-  /** The open visit is discarded like a draft; a saved one is deleted. Either way its artworks stay. */
   function confirmDiscard() {
     const message = [
       count > 0 && "Its artworks and photos stay in your collection.",
@@ -428,7 +427,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   return (
     <>
       {/* Native large-title collapse follows the first descendant; keep the scroll wrappers in the native tree. */}
-      <View collapsable={false} style={[styles.page, detail.page]}>
+      <View collapsable={false} style={styles.page}>
         <View collapsable={false} style={{ flex: 1 }}>
           <VisitPage ref={scrollRef} onScroll={onScroll}>
             {saveError && (
@@ -615,7 +614,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
 }
 
 const detail = StyleSheet.create({
-  page: { backgroundColor: Gallery.groupedBackground },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",

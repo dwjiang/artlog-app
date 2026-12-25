@@ -24,14 +24,12 @@ export function VisitRow({
   shared = false,
   isNew = false,
   isOpen = false,
-  showYear = true,
   divider = false,
 }: {
   visit: VisitSummary;
   shared?: boolean;
   isNew?: boolean;
   isOpen?: boolean;
-  showYear?: boolean;
   divider?: boolean;
 }) {
   const place = visit.city || visit.regionName || countryName(visit.country) || "Location unavailable";
@@ -39,7 +37,7 @@ export function VisitRow({
   const when =
     isOpen && visit.startedAt !== null
       ? `Since ${formatVisitStart(visit.startedAt, visit.timeZone)}`
-      : formatVisitDate(visit.visitedOn, { year: showYear });
+      : formatVisitDate(visit.visitedOn, { year: false });
   const meta = `${when} · ${place} · ${artworks}${shared ? " · Shared ✓" : ""}`;
   return (
     <View style={[styles.row, divider && styles.divider]}>
@@ -83,7 +81,6 @@ export function VisitTimeline({
   header,
   controls,
   footer,
-  groupByMuseum = false,
   paneRef,
   empty = false,
 }: {
@@ -91,7 +88,6 @@ export function VisitTimeline({
   header?: ReactElement;
   controls?: ReactElement;
   footer?: ReactElement;
-  groupByMuseum?: boolean;
   paneRef?: Ref<PaneRoom>;
   /** The footer shows only an empty state. */
   empty?: boolean;
@@ -104,12 +100,6 @@ export function VisitTimeline({
   const shared = new Set(sharing.data);
   const seen = useSeenVisits(useLocalOwner());
   const open = useVenue().visit?.localId;
-  const sections = groupByMuseum
-    ? [...new Set(visits.map((visit) => visit.venueId))].map((id) => {
-        const data = visits.filter((visit) => visit.venueId === id);
-        return { key: id, title: data[0].venueName, data };
-      })
-    : groupHistoryByMonth(visits);
   type Row =
     | { key: string; kind: "element"; element: ReactElement }
     | { key: string; kind: "month"; title: string }
@@ -118,7 +108,7 @@ export function VisitTimeline({
   if (controls) {
     rows.push({ key: "controls", kind: "element", element: controls });
   }
-  for (const section of sections) {
+  for (const section of groupHistoryByMonth(visits)) {
     rows.push({
       key: `month:${section.key}`,
       kind: "month",
@@ -155,7 +145,6 @@ export function VisitTimeline({
         ) : (
           <VisitRow
             visit={item.visit}
-            showYear={groupByMuseum}
             divider={rows[index - 1]?.kind === "visit"}
             shared={shared.has(item.visit.localId)}
             isNew={isVisitNew(item.visit, seen)}

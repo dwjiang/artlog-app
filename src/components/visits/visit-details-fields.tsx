@@ -22,7 +22,7 @@ import type { VisitVisibility } from "@/shared/journal/contracts";
 import { calendarDate } from "@/shared/journal/limits";
 
 import { VisitDateField } from "./visit-date-picker";
-import { VISIT_VISIBILITY } from "./visit-visibility-picker";
+import { VISIBILITY_OPTIONS, VISIT_VISIBILITY } from "./visit-visibility-picker";
 
 export function VisitDetailsFields({
   visit,
@@ -102,10 +102,7 @@ export function VisitDetailsFields({
             value={visibility}
             disabled={visibilityDisabled}
             onChange={onVisibility}
-            options={(Object.keys(VISIT_VISIBILITY) as VisitVisibility[]).map((value) => ({
-              value,
-              label: VISIT_VISIBILITY[value].label,
-            }))}
+            options={VISIBILITY_OPTIONS}
           >
             <FieldLayout spacing={Spacing.compact} alignment={stacked ? "start" : "center"} modifiers={row}>
               <Row spacing={Spacing.compact} alignment="center">

@@ -35,7 +35,6 @@ export function usePickedCompanions(
   return ids.flatMap((id) => known.get(id) ?? []);
 }
 
-/** The Share Visit row that opens the picker; it lists who is picked. */
 export function ShareCompanionsRow({
   people,
   disabled,

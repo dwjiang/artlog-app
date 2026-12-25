@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -22,25 +21,6 @@ import { VisitPage, VisitSymbol, visitStyles } from "./visit-ui";
 
 const KIND_LABELS = { full: "full artwork", detail: "detail", label: "museum label" } as const;
 
-function SelectAllButton({
-  allSelected,
-  disabled,
-  onChange,
-}: {
-  allSelected: boolean;
-  disabled?: boolean;
-  onChange: (all: boolean) => void;
-}) {
-  return (
-    <GalleryButton
-      label={allSelected ? "Deselect all" : "Select all"}
-      fullWidth={false}
-      disabled={disabled}
-      onPress={() => onChange(!allSelected)}
-    />
-  );
-}
-
 export function SharePhotoPicker({
   work,
   visitId,
@@ -62,11 +42,9 @@ export function SharePhotoPicker({
     work.owner,
   ]);
   useReportError(error, "visit.share-photos.load");
-  const photos = useMemo(
-    () => data.filter((row) => row.owner === work.owner && !photoUnrecoverable(row, work.cropStorageId)),
-    [data, work.owner, work.cropStorageId],
-  );
+  const photos = data.filter((row) => row.owner === work.owner && !photoUnrecoverable(row, work.cropStorageId));
   const selected = selectedIds.filter((id) => photos.some((photo) => photo.localId === id));
+  const allSelected = photos.every((photo) => selected.includes(photo.localId));
   const columns = gridColumns(fontScale > 1.15 || width < 350 ? 2 : 3, width, fontScale);
   const gap = Spacing.two;
   const size = (width - 2 * PanelLayout.paddingHorizontal - (columns - 1) * gap) / columns;
@@ -77,10 +55,11 @@ export function SharePhotoPicker({
           {`${selected.length} of ${photos.length} ${photos.length === 1 ? "photo" : "photos"} selected`}
         </Text>
         {photos.length > 0 && (
-          <SelectAllButton
+          <GalleryButton
+            label={allSelected ? "Deselect all" : "Select all"}
+            fullWidth={false}
             disabled={disabled}
-            allSelected={photos.every((photo) => selected.includes(photo.localId))}
-            onChange={(all) => onChange(all ? photos.map((photo) => photo.localId) : [])}
+            onPress={() => onChange(allSelected ? [] : photos.map((photo) => photo.localId))}
           />
         )}
       </View>
