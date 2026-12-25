@@ -1,3 +1,4 @@
+import httpx
 import numpy as np
 import pytest
 
@@ -6,6 +7,7 @@ from pipeline.download import iter_tasks, task_fingerprint
 from pipeline.features import write_jsonl
 from pipeline.hubs import run as hubs
 from pipeline.model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
+from pipeline.polite_http import PoliteClient
 from pipeline.sources.fetch import write_json
 
 
@@ -94,6 +96,23 @@ def write_features(directory, metadata, vectors):
             "counts": {"vectors": len(keys)},
             "driftCheck": {"passed": True, "mean": 1, "min": 1},
         },
+    )
+
+
+def mock_client(handler, *, robots=False):
+    """A PoliteClient over canned responses; its waits advance a fake clock, so no test really waits."""
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    return PoliteClient(
+        user_agent="test",
+        robots=robots,
+        transport=httpx.MockTransport(handler),
+        clock=lambda: now,
+        sleep=sleep,
     )
 
 

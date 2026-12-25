@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from pipeline.conftest import mock_client
 from pipeline.drift_check import (
     CALIBRATION_DIR,
     DEFAULT_URLS,
@@ -18,7 +19,6 @@ from pipeline.drift_check import (
 )
 from pipeline.model import NonFiniteEmbedding
 from pipeline.model_version import EMBEDDING_DIM
-from pipeline.polite_http import PoliteClient
 
 URLS = [f"https://images.example/{i}.jpg" for i in range(6)]
 
@@ -78,9 +78,7 @@ def test_calibration_images_are_cached_and_hash_checked(tmp_path):
         calls.append(request.url.path)
         return httpx.Response(200, content=body)
 
-    client = PoliteClient(
-        user_agent="t", per_host_rps=1000, robots=False, transport=httpx.MockTransport(handler)
-    )
+    client = mock_client(handler)
     hashes = {URLS[0]: hashlib.sha256(body).hexdigest()}
 
     first = fetch_calibration_images(URLS[:1], tmp_path, hashes, client)

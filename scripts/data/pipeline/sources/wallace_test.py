@@ -1,6 +1,6 @@
 import httpx
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from . import wallace
 
 LOCATIONS = {"1": "Boudoir", "2": "Boudoir Cabinet", "3": "Not on display"}
@@ -56,13 +56,9 @@ def handler(request):
 
 def test_each_work_takes_the_longest_room_name_that_listed_it(tmp_path, monkeypatch):
     monkeypatch.setattr(wallace, "write_snapshot", lambda out, rows, minimum_on_view: rows)
-    client = PoliteClient(
-        user_agent="test",
-        transport=httpx.MockTransport(handler),
-        per_host_rps=1000,
-        sleep=lambda _: None,
-    )
-    rows = {row["accession"]: row for row in wallace.fetch(client, tmp_path)}
+    rows = {
+        row["accession"]: row for row in wallace.fetch(mock_client(handler, robots=True), tmp_path)
+    }
     assert rows["P1"] == {
         "id": "65001",
         "accession": "P1",

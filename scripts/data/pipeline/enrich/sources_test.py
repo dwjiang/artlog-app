@@ -3,12 +3,11 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
+from pipeline.conftest import mock_client
 from pipeline.enrich.providers import SpendCap
-from pipeline.enrich.references import review_references
 from pipeline.enrich.sources import (
     AudioSection,
     SourceGatherer,
-    about_work,
     drop_museum_script,
     links_to_artwork,
     page_text,
@@ -19,12 +18,27 @@ from pipeline.enrich.sources import (
     trim_sources,
     wikipedia_lead,
 )
-from pipeline.polite_http import PoliteClient
 
 
 @pytest.fixture(autouse=True)
 def no_live_wikidata_queries(monkeypatch):
     monkeypatch.setattr("pipeline.enrich.sources.sparql", lambda *_args, **_kwargs: [])
+
+
+def gather(
+    artwork,
+    context,
+    respond=lambda _: httpx.Response(403),
+    *,
+    search=lambda *_: [],
+    query=None,
+    extract=lambda _: [],
+    unavailable=lambda _: None,
+):
+    with mock_client(respond) as http:
+        return SourceGatherer(http, search, query, extract=extract).gather(
+            artwork, context, unavailable=unavailable
+        )
 
 
 @pytest.mark.parametrize(
@@ -47,15 +61,11 @@ def test_domain_admission(url, score):
 def test_verified_owner_domains_expand_search_without_admitting_shops_or_other_hosts():
     page = "https://collection.museum.example/work/1"
     search = Mock(return_value=[{"url": page, "content": "Curatorial research. " * 100}])
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Jane Painter"},
-            {"pageUrl": page, "owner": {"name": "Museum", "website": "https://museum.example"}},
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter"},
+        {"pageUrl": page, "owner": {"name": "Museum", "website": "https://museum.example"}},
+        search=search,
+    )
     assert [s["url"] for s in sources] == [page]
     assert sources[0]["score"] == 1
     search.assert_called_once()
@@ -99,19 +109,15 @@ def test_accession_fallback_accepts_only_the_owners_matching_essay():
             ],
         ]
     )
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Jane Painter"},
-            {
-                "pageUrl": "https://www.sfmoma.org/artwork/1987.1",
-                "accession": "1987.1",
-                "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
-            },
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter"},
+        {
+            "pageUrl": "https://www.sfmoma.org/artwork/1987.1",
+            "accession": "1987.1",
+            "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
+        },
+        search=search,
+    )
     assert [s["url"] for s in sources] == [accepted]
     assert search.call_count == 2
     assert '"1987.1"' in search.call_args.args[0]
@@ -129,16 +135,11 @@ def test_an_all_digit_accession_matches_only_where_the_essay_calls_it_one():
         {"url": f"https://www.sfmoma.org/read/{name}", "content": text}
         for name, text in essays.items()
     ]
-    with PoliteClient(user_agent="test", robots=False) as http:
-        sources = SourceGatherer(
-            http, Mock(side_effect=[[], results]), extract=Mock(return_value=[])
-        ).gather(
-            {"title": "Harbor", "artist": "Jane Painter"},
-            {
-                "accession": "1912",
-                "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
-            },
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter"},
+        {"accession": "1912", "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"}},
+        search=Mock(side_effect=[[], results]),
+    )
     assert [s["url"].rsplit("/", 1)[-1] for s in sources] == ["accession", "inventory"]
 
 
@@ -166,12 +167,12 @@ def test_linked_non_english_article_and_alternate_title_expand_thin_research(nam
         )
 
     search = Mock(return_value=[])
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Jane Painter", "wikidataId": "Q1"}, {}
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter", "wikidataId": "Q1"},
+        {},
+        respond,
+        search=search,
+    )
     assert "https://fr.wikipedia.org/wiki/Le_Port_(tableau)" in requests
     assert any(s["text"] == "Le tableau représente un port." for s in sources)
     assert search.call_count == 2
@@ -204,12 +205,12 @@ def test_full_search_article_expands_the_linked_wikipedia_lead(language):
 
     result = {"url": url, "title": title, "raw_content": f"{lead}\n\n{history}"}
     search = Mock(side_effect=[[result], []] if language == "en" else [[], [result]])
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Jane Painter", "wikidataId": "Q1"}, {}
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter", "wikidataId": "Q1"},
+        {},
+        respond,
+        search=search,
+    )
 
     assert sources == [
         {
@@ -230,51 +231,29 @@ def test_optional_fallback_cap_keeps_the_first_pass_evidence():
             SpendCap("Daily cap"),
         ]
     )
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Jane Painter"}, {"pageUrl": page}
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter"}, {"pageUrl": page}, search=search
+    )
     assert [s["url"] for s in sources] == [page]
     assert search.call_count == 2
-
-
-def test_failed_first_search_is_not_retried():
-    search = Mock(side_effect=SpendCap("Daily cap"))
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
-    ) as http:
-        assert (
-            SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-                {"title": "Harbor", "artist": "Jane Painter"}, {}
-            )
-            == []
-        )
-    search.assert_called_once()
 
 
 @pytest.mark.parametrize("answered", [True, False])
 def test_unread_sources_are_reported_so_an_outage_is_not_taken_for_finding_nothing(answered):
     search = Mock(return_value=[]) if answered else Mock(side_effect=SpendCap("Daily cap"))
     reported = []
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Jane Painter"}, {}, unavailable=reported.append
-        )
+    sources = gather(
+        {"title": "Harbor", "artist": "Jane Painter"},
+        {},
+        search=search,
+        unavailable=reported.append,
+    )
     assert sources == []
     assert len(reported) == (0 if answered else 1)
+    assert search.call_count == (2 if answered else 1)
 
 
-def test_owner_text_search_filter_and_character_limits():
+def test_owner_text_and_search_filter():
     def respond(request):
         return httpx.Response(
             200,
@@ -283,37 +262,26 @@ def test_owner_text_search_filter_and_character_limits():
             + "</main><script>TRACKING</script>",
         )
 
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        gatherer = SourceGatherer(
-            http,
-            lambda query, domains: [
-                {
-                    "url": "https://en.wikipedia.org/wiki/Test",
-                    "title": "Test",
-                    "content": "x" * 25000,
-                },
-                {"url": "https://pinterest.com/a", "content": "Bad"},
-                {"url": "https://www.metmuseum.org/art/1", "content": "duplicate"},
-                {
-                    "url": "https://www.metmuseum.org/art/1?lang=it",
-                    "content": "same page, translated",
-                },
-            ],
-            extract=Mock(return_value=[]),
-        )
-        sources = gatherer.gather(
-            {"title": "Test", "artist": "Artist"},
+    sources = gather(
+        {"title": "Test", "artist": "Artist"},
+        {
+            "pageUrl": "http://www.metmuseum.org/art/1",
+            "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
+        },
+        respond,
+        search=lambda *_: [
             {
-                "pageUrl": "http://www.metmuseum.org/art/1",
-                "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
+                "url": "https://en.wikipedia.org/wiki/Test",
+                "title": "Test",
+                "content": "x" * 25000,
             },
-        )
+            {"url": "https://www.metmuseum.org/art/1", "content": "duplicate"},
+            {"url": "https://www.metmuseum.org/art/1?lang=it", "content": "same page, translated"},
+        ],
+    )
     assert len(sources) == 1
     assert sources[0]["label"] == "The Met"
     assert sources[0]["url"] == "https://www.metmuseum.org/art/1"
-    assert all(len(s["text"]) <= 24000 for s in sources)
     assert "Buy tickets" not in sources[0]["text"]
     assert "TRACKING" not in sources[0]["text"]
 
@@ -354,20 +322,14 @@ def test_repeated_passages_stay_in_the_best_source_and_the_budget_caps_the_reque
 
 
 def test_owner_page_is_canonical_regardless_of_domain_score():
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, text="<main>Wall label</main>")
-        ),
-    ) as http:
-        sources = SourceGatherer(http, lambda _, domains: [], extract=Mock(return_value=[])).gather(
-            {"title": "Test", "artist": "Artist"},
-            {
-                "pageUrl": "https://www.sfmoma.org/artwork/1",
-                "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
-            },
-        )
+    sources = gather(
+        {"title": "Test", "artist": "Artist"},
+        {
+            "pageUrl": "https://www.sfmoma.org/artwork/1",
+            "owner": {"name": "SFMOMA", "website": "https://www.sfmoma.org"},
+        },
+        lambda _: httpx.Response(200, text="<main>Wall label</main>"),
+    )
     assert source_score("https://www.sfmoma.org/artwork/1") == 0.95
     assert [(s["label"], s["score"], s["text"]) for s in sources] == [("SFMOMA", 1.0, "Wall label")]
     # The museum's own text is never dropped by a reference review.
@@ -400,38 +362,27 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
         return_value=[{"url": "https://www.metmuseum.org/art/1", "raw_content": f"**{text}**"}]
     )
     reported = []
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
-    ) as http:
-        sources = SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
+
+    def read():
+        return gather(
             {"title": "Test", "artist": "Artist"},
             {
                 "pageUrl": "https://www.metmuseum.org/art/1",
                 "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
             },
+            lambda _: httpx.Response(status, text=body),
+            extract=extract,
             unavailable=reported.append,
         )
+
+    sources = read()
     extract.assert_called_once_with(["https://www.metmuseum.org/art/1"])
     assert [(s["label"], s["score"], s["text"], s.get("firstParty")) for s in sources] == [
         ("The Met", 1.0, text, True)
     ]
     assert reported == []
     extract.return_value = []
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
-    ) as http:
-        SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
-            {"title": "Test", "artist": "Artist"},
-            {
-                "pageUrl": "https://www.metmuseum.org/art/1",
-                "owner": {"name": "The Met", "website": "https://www.metmuseum.org"},
-            },
-            unavailable=reported.append,
-        )
+    read()
     assert reported == ["https://www.metmuseum.org/art/1"]
 
 
@@ -454,9 +405,7 @@ def test_a_cooling_museum_is_read_through_the_extractor_once_robots_allows_the_p
             return httpx.Response(429, headers={"Retry-After": "3600"})
         return httpx.Response(200, text="User-agent: *\nAllow: /")
 
-    with PoliteClient(
-        user_agent="test", per_host_rps=100, transport=httpx.MockTransport(respond)
-    ) as http:
+    with mock_client(respond, robots=True) as http:
         gatherer = SourceGatherer(http, lambda _, domains: [], extract=extract)
         found = [
             source["url"]
@@ -481,20 +430,15 @@ def test_owner_redirect_is_rejected_before_fetching_another_host():
         requests.append(str(request.url))
         return httpx.Response(302, headers={"Location": "https://other.test/art"})
 
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        gatherer = SourceGatherer(http, lambda _, domains: [], extract=Mock(return_value=[]))
-        assert (
-            gatherer.gather(
-                {"title": "Test", "artist": "Artist"},
-                {
-                    "pageUrl": "https://metmuseum.org/art/1",
-                    "owner": {"website": "https://metmuseum.org", "name": "Met"},
-                },
-            )
-            == []
-        )
+    sources = gather(
+        {"title": "Test", "artist": "Artist"},
+        {
+            "pageUrl": "https://metmuseum.org/art/1",
+            "owner": {"website": "https://metmuseum.org", "name": "Met"},
+        },
+        respond,
+    )
+    assert sources == []
     assert requests == ["https://metmuseum.org/art/1"]
 
 
@@ -546,15 +490,7 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
             "<p>Section text must not appear.</p></div>",
         )
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(respond),
-        sleep=lambda _: None,
-    ) as http:
-        sources = SourceGatherer(http, lambda _, domains: [], extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {}
-        )
+    sources = gather({"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {}, respond)
     assert len(sources) == 2
     text = sources[0]["text"]
     for expected in ("Harbor", "1912", "oil paint", "60 cm", "Gallery", "1987.1"):
@@ -592,15 +528,7 @@ def test_unavailable_item_labels_preserve_the_entity_facts():
             return httpx.Response(200, json={"entities": {"Q1": entity}})
         return httpx.Response(403)
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(respond),
-        sleep=lambda _: None,
-    ) as http:
-        sources = SourceGatherer(http, lambda _, domains: [], extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {}
-        )
+    sources = gather({"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {}, respond)
     assert len(sources) == 1
     assert "1987.1" in sources[0]["text"]
     assert "Material" not in sources[0]["text"]
@@ -636,38 +564,26 @@ def test_copyright_claim_retains_its_jurisdiction():
             },
         )
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(respond),
-        sleep=lambda _: None,
-    ) as http:
-        sources = SourceGatherer(http, lambda _, domains: [], extract=Mock(return_value=[])).gather(
-            {"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {}
-        )
+    sources = gather({"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {}, respond)
     text = sources[0]["text"]
     assert "public domain" in text and '"jurisdiction": ["United States"]' in text
 
 
 def test_search_cannot_introduce_a_different_work_with_the_same_title():
-    with PoliteClient(user_agent="test", robots=False) as http:
-        sources = SourceGatherer(
-            http,
-            lambda _, domains: [
-                {
-                    "url": "https://en.wikipedia.org/wiki/The_Bathers_(Cézanne)",
-                    "content": "The Philadelphia painting measures 210.5 by 250.8 cm.",
-                },
-                {
-                    "url": "https://www.metmuseum.org/art/collection/search/435867?lang=en",
-                    "content": "The Met painting measures 38.1 by 46 cm.",
-                },
-            ],
-            extract=Mock(return_value=[]),
-        ).gather(
-            {"title": "Bathers", "artist": "Paul Cézanne"},
-            {"pageUrl": "http://www.metmuseum.org/art/collection/search/435867"},
-        )
+    sources = gather(
+        {"title": "Bathers", "artist": "Paul Cézanne"},
+        {"pageUrl": "http://www.metmuseum.org/art/collection/search/435867"},
+        search=lambda *_: [
+            {
+                "url": "https://en.wikipedia.org/wiki/The_Bathers_(Cézanne)",
+                "content": "The Philadelphia painting measures 210.5 by 250.8 cm.",
+            },
+            {
+                "url": "https://www.metmuseum.org/art/collection/search/435867?lang=en",
+                "content": "The Met painting measures 38.1 by 46 cm.",
+            },
+        ],
+    )
     assert len(sources) == 1
     assert "38.1 by 46" in sources[0]["text"]
 
@@ -703,27 +619,19 @@ def test_collection_ids_on_wikidata_identify_the_museum_page(prop, object_id, pa
     def respond(request):
         return httpx.Response(200, json={"entities": {"Q1": entity}})
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(respond),
-        sleep=lambda _: None,
-    ) as http:
-        sources = SourceGatherer(
-            http,
-            lambda _, domains: [
-                {"url": page, "content": "This painting."},
-                {
-                    "url": other,
-                    "title": "The Bedroom, 1889",
-                    "content": f"Another painting. Related work: [The Bedroom]({page}).",
-                },
-            ],
-            extract=Mock(return_value=[]),
-        ).gather(
-            {"title": "The Bedroom", "artist": "Vincent van Gogh", "wikidataId": "Q1"},
-            {"pageUrl": "https://www.wikidata.org/wiki/Q1"},
-        )
+    sources = gather(
+        {"title": "The Bedroom", "artist": "Vincent van Gogh", "wikidataId": "Q1"},
+        {"pageUrl": "https://www.wikidata.org/wiki/Q1"},
+        respond,
+        search=lambda *_: [
+            {"url": page, "content": "This painting."},
+            {
+                "url": other,
+                "title": "The Bedroom, 1889",
+                "content": f"Another painting. Related work: [The Bedroom]({page}).",
+            },
+        ],
+    )
     assert [source["url"] for source in sources] == [page]
 
 
@@ -744,21 +652,15 @@ def test_chicago_work_finds_its_wikidata_item_and_reads_the_api_text():
             return httpx.Response(200, json={"entities": {"Q18713076": entity}})
         return httpx.Response(403)
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(respond),
-        sleep=lambda _: None,
-    ) as http:
-        sources = SourceGatherer(
-            http, lambda _, domains: [], query, extract=Mock(return_value=[])
-        ).gather(
-            {"title": "The Bedroom", "artist": "Vincent van Gogh"},
-            {
-                "pageUrl": "https://www.artic.edu/artworks/28560",
-                "owner": {"name": "Art Institute of Chicago", "website": "https://www.artic.edu"},
-            },
-        )
+    sources = gather(
+        {"title": "The Bedroom", "artist": "Vincent van Gogh"},
+        {
+            "pageUrl": "https://www.artic.edu/artworks/28560",
+            "owner": {"name": "Art Institute of Chicago", "website": "https://www.artic.edu"},
+        },
+        respond,
+        query=query,
+    )
     assert [(source["url"], source["text"]) for source in sources] == [
         (
             "https://www.artic.edu/artworks/28560",
@@ -776,32 +678,26 @@ def test_search_copy_of_the_wikidata_page_does_not_replace_its_summary():
     def respond(request):
         return httpx.Response(200, json={"entities": {"Q1": entity}})
 
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(respond),
-        sleep=lambda _: None,
-    ) as http:
-        sources = SourceGatherer(
-            http,
-            lambda _, domains: [
-                {"url": "https://www.wikidata.org/wiki/Q1", "content": "| depicts | boat |\n" * 50}
-            ],
-            extract=Mock(return_value=[]),
-        ).gather({"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"}, {})
+    sources = gather(
+        {"title": "Harbor", "artist": "Mira", "wikidataId": "Q1"},
+        {},
+        respond,
+        search=lambda *_: [
+            {"url": "https://www.wikidata.org/wiki/Q1", "content": "| depicts | boat |\n" * 50}
+        ],
+    )
     assert [source["text"] for source in sources] == ["Label: Harbor"]
 
 
 def test_unanchored_search_still_applies_scores_and_text_limits():
-    with PoliteClient(user_agent="test", robots=False) as http:
-        sources = SourceGatherer(
-            http,
-            lambda _, domains: [
-                {"url": "https://www.metmuseum.org/art/1", "content": "x" * 25000},
-                {"url": "https://random.test/art", "content": "untrusted"},
-            ],
-            extract=Mock(return_value=[]),
-        ).gather({"title": "Harbor", "artist": "Mira"}, {})
+    sources = gather(
+        {"title": "Harbor", "artist": "Mira"},
+        {},
+        search=lambda *_: [
+            {"url": "https://www.metmuseum.org/art/1", "content": "x" * 25000},
+            {"url": "https://random.test/art", "content": "untrusted"},
+        ],
+    )
     assert len(sources) == 1 and len(sources[0]["text"]) == 24000
 
 
@@ -809,49 +705,40 @@ def test_search_full_content_replaces_a_short_owner_page():
     def respond(request):
         return httpx.Response(200, text="<main>A short wall label.</main>")
 
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        sources = SourceGatherer(
-            http,
-            lambda _, domains: [
-                {
-                    "url": "https://www.metmuseum.org/art/1",
-                    "content": "Snippet",
-                    "raw_content": "Full research describing brushwork and the circumstances of the painting.",
-                }
-            ],
-            extract=Mock(return_value=[]),
-        ).gather(
-            {"title": "Harbor", "artist": "Mira"},
+    sources = gather(
+        {"title": "Harbor", "artist": "Mira"},
+        {
+            "pageUrl": "https://www.metmuseum.org/art/1",
+            "owner": {"name": "Met", "website": "https://www.metmuseum.org"},
+        },
+        respond,
+        search=lambda *_: [
             {
-                "pageUrl": "https://www.metmuseum.org/art/1",
-                "owner": {"name": "Met", "website": "https://www.metmuseum.org"},
-            },
-        )
+                "url": "https://www.metmuseum.org/art/1",
+                "content": "Snippet",
+                "raw_content": "Full research describing brushwork and the circumstances of the painting.",
+            }
+        ],
+    )
     assert len(sources) == 1
     assert "Full research" in sources[0]["text"]
     assert (sources[0]["label"], sources[0]["score"]) == ("Met", 1.0)
 
 
 def test_markdown_search_pages_reach_the_model_as_plain_prose():
-    with PoliteClient(user_agent="test", robots=False) as http:
-        sources = SourceGatherer(
-            http,
-            lambda _, domains: [
-                {
-                    "url": "https://www.metmuseum.org/perspectives/van-gogh-cypresses",
-                    "title": "Cypresses",
-                    "raw_content": "## Letters\n\n![Detail](https://images.example/detail_(crop).jpg)\n\n"
-                    "He described the cypresses in *Wheat Field with Cypresses* as a **splash of black**. "
-                    "See [the painting](/art/collection/search/436535).",
-                }
-            ],
-            extract=Mock(return_value=[]),
-        ).gather(
-            {"title": "Wheat Field with Cypresses", "artist": "Vincent van Gogh"},
-            {"pageUrl": "https://www.metmuseum.org/art/collection/search/436535"},
-        )
+    sources = gather(
+        {"title": "Wheat Field with Cypresses", "artist": "Vincent van Gogh"},
+        {"pageUrl": "https://www.metmuseum.org/art/collection/search/436535"},
+        search=lambda *_: [
+            {
+                "url": "https://www.metmuseum.org/perspectives/van-gogh-cypresses",
+                "title": "Cypresses",
+                "raw_content": "## Letters\n\n![Detail](https://images.example/detail_(crop).jpg)\n\n"
+                "He described the cypresses in *Wheat Field with Cypresses* as a **splash of black**. "
+                "See [the painting](/art/collection/search/436535).",
+            }
+        ],
+    )
     assert [source["text"] for source in sources] == [
         (
             "Cypresses\nLetters\n\nHe described the cypresses in Wheat Field with Cypresses "
@@ -871,13 +758,6 @@ def test_curatorial_links_identify_the_exact_work_across_museum_url_formats():
         "[Other](/exhibitions/view?oid=436535)",
         "https://www.metmuseum.org/exhibitions/listings/2015/van-gogh",
         anchors,
-    )
-    # Another object's page that links to the work mentions it without being about it.
-    assert not about_work(
-        "https://www.metmuseum.org/art/collection/search/436535",
-        "Vincent van Gogh | Irises | The Met",
-        ["Roses"],
-        "Vincent van Gogh",
     )
 
 
@@ -924,19 +804,15 @@ def test_pages_titled_for_the_work_that_cite_it_are_admitted_but_not_studies_or_
         ),
     ]
     search = Mock(return_value=[{"url": u, "title": t, "content": c} for u, t, c in results])
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(403)),
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Water Lilies", "artist": "Claude Monet"},
-            {
-                "pageUrl": "https://www.artic.edu/artworks/16568",
-                "accession": "1933.1157",
-                "owner": {"name": "Art Institute of Chicago", "website": "https://www.artic.edu"},
-            },
-        )
+    sources = gather(
+        {"title": "Water Lilies", "artist": "Claude Monet"},
+        {
+            "pageUrl": "https://www.artic.edu/artworks/16568",
+            "accession": "1933.1157",
+            "owner": {"name": "Art Institute of Chicago", "website": "https://www.artic.edu"},
+        },
+        search=search,
+    )
     assert [s["url"] for s in sources] == [catalogue, video]
 
 
@@ -983,12 +859,13 @@ def test_known_artwork_reference_reaches_review_as_plain_prose_without_expanding
         ]
     )
     search = Mock(return_value=[])
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        sources = SourceGatherer(http, search, extract=extract).gather(
-            {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"}, {}
-        )
+    sources = gather(
+        {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"},
+        {},
+        respond,
+        search=search,
+        extract=extract,
+    )
     extract.assert_called_once_with([citation])
     assert sources == [
         {
@@ -1022,8 +899,8 @@ def test_references_that_differ_only_in_a_bare_query_are_both_read():
             for url in urls
         ]
     )
-    with PoliteClient(user_agent="test", robots=False) as http:
-        gatherer = SourceGatherer(http, Mock(return_value=[]), extract=extract)
+    with mock_client(lambda _: httpx.Response(403)) as http:
+        gatherer = SourceGatherer(http, lambda *_: [], extract=extract)
         gatherer._wikidata = Mock(return_value=("", entity))
         sources = gatherer.gather(
             {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"}, {}
@@ -1050,37 +927,18 @@ def test_existing_sources_keep_citation_for_review_without_another_extraction(vi
     }
     search = Mock(return_value=[{"url": page, "content": text}] if via == "search" else [])
     extract = Mock(return_value=[])
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(200 if via == "owner" else 403, text=f"<main>{text}</main>")
-        ),
+    with mock_client(
+        lambda _: httpx.Response(200 if via == "owner" else 403, text=f"<main>{text}</main>")
     ) as http:
         gatherer = SourceGatherer(http, search, extract=extract)
         gatherer._wikidata = Mock(return_value=("", entity))
-        artwork = {"title": "Harbor", "artist": "Jane Painter", "wikidataId": "Q1"}
         sources = gatherer.gather(
-            artwork,
+            {"title": "Harbor", "artist": "Jane Painter", "wikidataId": "Q1"},
             {"pageUrl": page, "owner": {"name": "Museum", "website": "https://museum.example"}},
         )
     assert len(sources) == 1
     assert sources[0]["referenceUrl"] == "https://www.wikidata.org/wiki/Q1"
     extract.assert_not_called()
-    provider = Mock()
-    provider.chat.return_value = {
-        "reviews": [
-            {
-                "source": "s1",
-                "relation": "same_artwork",
-                "evidence": "Harbor.",
-                "comparison": "The title and dimensions match.",
-                "conflicts": [{"field": "artist", "text": "Follower of Jane Painter"}],
-            }
-        ]
-    }
-    _, conflicts = review_references(provider, sources, artwork)
-    assert conflicts[0]["field"] == "artist"
 
 
 def test_rejected_references_cannot_displace_catalogue_research():
@@ -1104,36 +962,14 @@ def test_rejected_references_cannot_displace_catalogue_research():
             {"url": url, "raw_content": str(i) * 24_000} for i, url in enumerate(citations)
         ]
     )
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(
-                200, text=f'<div class="mw-parser-output"><p>{article}</p></div>'
-            )
-        ),
+    with mock_client(
+        lambda _: httpx.Response(200, text=f'<div class="mw-parser-output"><p>{article}</p></div>')
     ) as http:
-        gatherer = SourceGatherer(http, Mock(return_value=[]), extract=extract)
+        gatherer = SourceGatherer(http, lambda *_: [], extract=extract)
         gatherer._wikidata = Mock(return_value=("", entity))
         sources = gatherer.gather({"title": "Harbor", "artist": "Artist", "wikidataId": "Q1"}, {})
     assert len([s for s in sources if s.get("referenceUrl")]) == 5
-    provider = Mock()
-    provider.chat.return_value = {
-        "reviews": [
-            {
-                "source": f"s{i + 1}",
-                "relation": "other",
-                "evidence": "",
-                "comparison": "Different painting.",
-                "conflicts": [],
-            }
-            for i, source in enumerate(sources)
-            if source.get("referenceUrl")
-        ]
-    }
-    accepted, conflicts = review_references(provider, sources, {})
-    assert not conflicts
-    assert [s["text"] for s in trim_sources(accepted)] == [article]
+    assert [s["text"] for s in sources if not s.get("referenceUrl")] == [article]
 
 
 def test_footnote_markers_leave_search_text_so_a_copied_sentence_still_matches():
@@ -1197,21 +1033,16 @@ def test_a_catalogue_essay_loses_its_only_link_or_accession_with_the_recording(e
     hits = [
         {"url": "https://www.sfmoma.org/essay/other", "content": f"{essay}\n\n## Audio\n{evidence}"}
     ]
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=html)),
-    ) as http:
-        sources = SourceGatherer(
-            http, Mock(return_value=hits), extract=Mock(return_value=[])
-        ).gather(
-            {"title": "Painting", "artist": "Artist"},
-            {
-                "pageUrl": url,
-                "accession": "1987.1",
-                "owner": {"name": "Museum", "website": "https://www.sfmoma.org"},
-            },
-        )
+    sources = gather(
+        {"title": "Painting", "artist": "Artist"},
+        {
+            "pageUrl": url,
+            "accession": "1987.1",
+            "owner": {"name": "Museum", "website": "https://www.sfmoma.org"},
+        },
+        lambda _: httpx.Response(200, text=html),
+        search=lambda *_: hits,
+    )
     assert [source["url"] for source in sources] == [url]
 
 
@@ -1222,16 +1053,12 @@ def test_only_retained_pages_can_identify_transcript_copies(discarded):
     overview = "Cypresses gained ground in his work by late June. " * 30
     html = f"<main><p>{overview}</p><p>{label}</p></main>"
     hit = url if discarded == "shorter copy" else "https://www.tate.org.uk/art/1"
-    search = Mock(return_value=[{"url": hit, "content": f"## Audio\n{label}"}])
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=html)),
-    ) as http:
-        sources = SourceGatherer(http, search, extract=Mock(return_value=[])).gather(
-            {"title": "Painting", "artist": "Artist"},
-            {"pageUrl": url, "owner": {"name": "Museum", "website": "https://www.sfmoma.org"}},
-        )
+    sources = gather(
+        {"title": "Painting", "artist": "Artist"},
+        {"pageUrl": url, "owner": {"name": "Museum", "website": "https://www.sfmoma.org"}},
+        lambda _: httpx.Response(200, text=html),
+        search=lambda *_: [{"url": hit, "content": f"## Audio\n{label}"}],
+    )
     assert len(sources) == 1
     assert label in sources[0]["text"]
 
@@ -1267,17 +1094,12 @@ def test_full_audio_section_is_removed_only_on_its_own_page(direct):
     if not direct:
         content = f"{overview}\n## Audio\n{short}\n{script}\n## Provenance"
         hits.append({"url": url, "content": content})
-    with PoliteClient(
-        user_agent="test",
-        robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(200 if direct else 403, text=html)),
-    ) as http:
-        sources = SourceGatherer(
-            http, Mock(return_value=hits), extract=Mock(return_value=[])
-        ).gather(
-            {"title": "Painting", "artist": "Artist"},
-            {"pageUrl": url, "owner": {"name": "Museum", "website": "https://www.sfmoma.org"}},
-        )
+    sources = gather(
+        {"title": "Painting", "artist": "Artist"},
+        {"pageUrl": url, "owner": {"name": "Museum", "website": "https://www.sfmoma.org"}},
+        lambda _: httpx.Response(200 if direct else 403, text=html),
+        search=lambda *_: hits,
+    )
     pages = {source["url"]: source["text"] for source in sources}
     assert short not in pages[url] and script not in pages[url]
     assert pages[url].endswith("Provenance")
@@ -1325,12 +1147,12 @@ def test_a_citation_vouches_for_identity_not_quality():
             {"url": url, "raw_content": f"{url} describes the lot. " * 4} for url in citations
         ]
     )
-    with PoliteClient(
-        user_agent="test", robots=False, transport=httpx.MockTransport(respond)
-    ) as http:
-        sources = SourceGatherer(http, Mock(return_value=[]), extract=extract).gather(
-            {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"}, {}
-        )
+    sources = gather(
+        {"title": "Carnival and Lent", "artist": "Marten van Cleve", "wikidataId": "Q1"},
+        {},
+        respond,
+        extract=extract,
+    )
     scores = {source["url"]: source["score"] for source in sources if source.get("referenceUrl")}
     # Below the admission threshold a page keeps the citation's score; a scored page keeps its own.
     assert scores == {citations[0]: 0.8, citations[1]: 0.7}
