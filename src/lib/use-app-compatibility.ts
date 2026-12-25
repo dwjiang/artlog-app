@@ -8,6 +8,7 @@ import { isIosBuildSupported, parseIosBuild } from "@/shared/app-compatibility";
 import { api } from "../../convex/_generated/api";
 import { type AppPolicy, cachePolicy, checkArgs, fetchPolicy, readCachedPolicy } from "./app-compatibility";
 import { convex } from "./convex-client";
+import { restoreFeaturesOff, setFeaturesOff } from "./feature-switch";
 import { isNetworkError } from "./network-error";
 import { hasInternetSignal } from "./network-state";
 import { reportError } from "./observability";
@@ -26,6 +27,12 @@ export function useAppCompatibility() {
     let request: AbortController | null = null;
     let timeout: ReturnType<typeof setTimeout> | undefined;
 
+    function accept(next: AppPolicy) {
+      setFeaturesOff(next.off);
+      setPolicy(next);
+      void cachePolicy(next);
+    }
+
     async function refresh() {
       if (disposed || fallback === undefined || request || AppState.currentState !== "active") return;
       const controller = new AbortController();
@@ -34,8 +41,7 @@ export function useAppCompatibility() {
       try {
         const next = await fetchPolicy(controller.signal);
         if (disposed || request !== controller || controller.signal.aborted) return;
-        setPolicy(next);
-        void cachePolicy(next);
+        accept(next);
       } catch (cause) {
         if (!controller.signal.aborted && !isNetworkError(cause)) reportError(cause, "app-update.check");
       } finally {
@@ -57,6 +63,7 @@ export function useAppCompatibility() {
       if (disposed) return;
       // A cached pass must not mount navigation or start sync before the live check finishes.
       fallback = cached ?? null;
+      restoreFeaturesOff(cached?.off);
       void refresh();
     });
     const watch = convex.watchQuery(api.appCompatibility.check, checkArgs);
@@ -71,8 +78,7 @@ export function useAppCompatibility() {
       if (disposed || next === undefined) return;
       // A pushed answer is newer than the saved one and any check still in flight.
       cancel();
-      setPolicy(next);
-      void cachePolicy(next);
+      accept(next);
     };
     const unwatch = watch.onUpdate(applyWatched);
     const appState = AppState.addEventListener("change", (state) => {
