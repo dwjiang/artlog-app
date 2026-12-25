@@ -20,7 +20,17 @@ async function corpus(t: Harness) {
     const work = await seedArtworkWithObject(ctx, {
       artwork: { title: "Wheat Field with Cypresses", artist: "Vincent van Gogh", date: "1889" },
       object: { key: "met:436535" },
-      placement: { venueId, gallery: "822", onView: true, source: "feed", confidence: 1 },
+      placement: { venueId, onView: false, source: "wikidata", confidence: 0.5 },
+    });
+    // The museum's own feed came later and knows the room. The work changes rooms only after the seeded visits.
+    const placed = { identityStatus: "established" as const, objectId: work.objectId, venueId, onView: true };
+    await ctx.db.insert("placements", { ...placed, gallery: "822", source: "feed", confidence: 1 });
+    await ctx.db.insert("placements", {
+      ...placed,
+      gallery: "999",
+      source: "manual",
+      from: at + 86_400_000,
+      confidence: 1,
     });
     await seedArtworkWithObject(ctx, {
       object: { key: "aic:16568" },
