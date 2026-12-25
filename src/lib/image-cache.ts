@@ -6,8 +6,8 @@ export function limitImageCache() {
   Image.configureCache({
     // Bound downloaded images; local photos use memory-only caching at their display sites.
     maxDiskSize: 100 * MB,
-    // Without a limit, decoded pictures pile up until the app leaves the screen: a kept photo takes 20 MB. This holds four
-    // of them, or a full wall of 100 crops at 0.8 MB each, which are not on disk and would download again.
+    // Without a limit, decoded pictures pile up until the app leaves the screen. This holds five kept photos at 19 MB, or
+    // about 100 crops at 1 MB or less. Other people's wall pictures are kept only here, so past it they download again.
     maxMemoryCost: 96 * MB,
   });
 }
