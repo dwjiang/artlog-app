@@ -676,6 +676,16 @@ export function selectAllArtworkPhotos(owner = getLocalOwner()) {
     .where(and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt)));
 }
 
+/** Which of these photos the owner still has, with the artwork each belongs to. */
+export function selectPhotoLinks(localIds: string[], owner = getLocalOwner()) {
+  return db
+    .select({ localId: artworkPhotos.localId, savedLocalId: artworkPhotos.savedLocalId })
+    .from(artworkPhotos)
+    .where(
+      and(eq(artworkPhotos.owner, owner), isNull(artworkPhotos.deletedAt), inArray(artworkPhotos.localId, localIds)),
+    );
+}
+
 export function saveArtworkSession(
   savedLocalId: string,
   newWork: NewSavedWork | undefined,
