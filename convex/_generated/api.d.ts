@@ -110,6 +110,7 @@ import type * as lib_museumDiscovery from "../lib/museumDiscovery.js";
 import type * as lib_museumDownloadValidators from "../lib/museumDownloadValidators.js";
 import type * as lib_museumPhotos from "../lib/museumPhotos.js";
 import type * as lib_museumPicks from "../lib/museumPicks.js";
+import type * as lib_museumRegion from "../lib/museumRegion.js";
 import type * as lib_museumSaves from "../lib/museumSaves.js";
 import type * as lib_museumWorkIdentity from "../lib/museumWorkIdentity.js";
 import type * as lib_narrationCache from "../lib/narrationCache.js";
@@ -332,6 +333,7 @@ declare const fullApi: ApiFromModules<{
   "lib/museumDownloadValidators": typeof lib_museumDownloadValidators;
   "lib/museumPhotos": typeof lib_museumPhotos;
   "lib/museumPicks": typeof lib_museumPicks;
+  "lib/museumRegion": typeof lib_museumRegion;
   "lib/museumSaves": typeof lib_museumSaves;
   "lib/museumWorkIdentity": typeof lib_museumWorkIdentity;
   "lib/narrationCache": typeof lib_narrationCache;

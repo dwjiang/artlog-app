@@ -1,0 +1,33 @@
+name: Set up dependencies
+description: Install Node and node_modules, restoring node_modules while the package files are unchanged.
+inputs:
+  save:
+    description: Set to "true" in one job per workflow run, so parallel jobs do not compress the same cache.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: node
+      uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        package-manager-cache: false
+    # npm ci fails when the two files disagree, so a change to either one must run it.
+    - id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ hashFiles('package.json', 'package-lock.json') }}
+    # Only Xcode and Gradle read Skia's prebuilt binaries, a third of node_modules. Removing them before the save
+    # keeps a fresh install and a restored one the same.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        npm ci
+        rm -rf node_modules/react-native-skia-*
+    # Save before any step writes build output into node_modules.
+    - if: inputs.save == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: node_modules
+        key: ${{ steps.cache.outputs.cache-primary-key }}
