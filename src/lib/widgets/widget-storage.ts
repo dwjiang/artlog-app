@@ -105,12 +105,25 @@ function manifestStamp() {
   return JSON.stringify([uri, size, modificationTime]);
 }
 
-let record: { stamp: string; widget: PublishedWidget } | undefined;
+/** False after an app closed mid-publish or before it cleared an account: a copy is missing, or one belongs to nobody. */
+function holdsOnlyCopiesOf({ ready }: PublishedWidget) {
+  const expected = new Set(ready.flatMap(({ uri }) => [uri, infoUri(uri)]).map(fileName));
+  // list() also builds a File for each copy, which takes far longer.
+  const names = directory()
+    .listAsRecords()
+    .map(({ uri }) => fileName(uri));
+  const found = names.filter((name) => COPY_NAME.test(name));
+  return found.length === expected.size && found.every((name) => expected.has(name));
+}
+
+type PublishedRecord = { stamp: string; widget: PublishedWidget };
+let record: PublishedRecord | undefined;
 
 export function readPublishedWidget(): PublishedWidget | undefined {
   if (!record) {
     try {
-      record = JSON.parse(recordFile().textSync());
+      const saved: PublishedRecord = JSON.parse(recordFile().textSync());
+      if (holdsOnlyCopiesOf(saved.widget)) record = saved;
     } catch {
       /* Without a readable record, the widget is published in full. */
     }
@@ -154,7 +167,9 @@ export function reloadWidget() {
   artlogWidget.reload();
 }
 
+const COPY_NAME = /^[a-f0-9]{64}\.(jpg|json)$/;
 const infoUri = (photoUri: string) => photoUri.replace(/\.jpg$/, ".json");
+const fileName = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
 
 export function removeWidgetPhotos(uris: string[]) {
   for (const uri of uris) {

@@ -14,6 +14,10 @@ const mockCopy = jest.fn();
 const mockDownload = jest.fn();
 const mockDecoded = jest.fn();
 const mockCopied = jest.fn();
+const mockListed = jest.fn();
+/** Holds up a copy while it is made or moved into the shared folder. */
+const mockSaving = jest.fn();
+const mockMoving = jest.fn();
 let mockOwner = "one";
 const mockConstants = { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "40" } } };
 const mockHash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -48,6 +52,7 @@ jest.mock("expo-image-manipulator", () => ({
       renderAsync: async () => ({
         release() {},
         saveAsync: async () => {
+          await mockSaving();
           mockStore("cache/copy.jpg", "a smaller copy");
           mockCopied();
           return { uri: "cache/copy.jpg" };
@@ -95,16 +100,21 @@ jest.mock("expo-file-system", () => {
       mockStore(target.uri, "");
     }
     async move(target: File) {
+      await mockMoving();
       mockStore(target.uri, this.textSync());
       this.delete();
     }
   }
   class Directory extends Entry {
     create() {}
-    list() {
+    listAsRecords() {
+      mockListed();
       return [...mockDisk.keys()].flatMap((uri) =>
-        uri.startsWith(`${this.uri}/`) && !uri.slice(this.uri.length + 1).includes("/") ? [new File(uri)] : [],
+        uri.startsWith(`${this.uri}/`) && !uri.slice(this.uri.length + 1).includes("/") ? [{ uri }] : [],
       );
+    }
+    list() {
+      return this.listAsRecords().map(({ uri }) => new File(uri));
     }
   }
   return { File, Directory, Paths: { document: { uri: "documents" } } };
@@ -146,6 +156,15 @@ function launch() {
   return { ...storage, publish };
 }
 
+const tick = () => new Promise(setImmediate);
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
 beforeEach(() => {
   jest.replaceProperty(globalThis as typeof globalThis & { __DEV__: boolean }, "__DEV__", false);
   mockDisk.clear();
@@ -153,6 +172,9 @@ beforeEach(() => {
   mockOwner = "one";
   mockConstants.platform.ios.buildNumber = "40";
   jest.clearAllMocks();
+  mockListed.mockReset();
+  mockSaving.mockReset();
+  mockMoving.mockReset();
   mockDownload.mockResolvedValue({ localUri: "cache/font.ttf" });
 });
 
@@ -255,6 +277,76 @@ it("keeps nothing of the previous account", async () => {
   await app.publish([artwork("bridge", "bridge.jpg")]);
   expect(shown()).toEqual([{ title: "bridge", uri: copies()[0] }]);
   expect(copies()).toHaveLength(1);
+});
+
+it("keeps no pictures of the previous account when the app closed before it could clear the widget", async () => {
+  const lilies = artwork("lilies", "lilies.jpg");
+  const app = launch();
+  await app.publish([lilies]);
+  // The app closes while a second picture waits for a third to be copied, just after the account changed.
+  mockSaving.mockResolvedValueOnce(undefined).mockReturnValueOnce(new Promise(() => {}));
+  void app.publish([lilies, artwork("poppies", "poppies.jpg"), artwork("haystacks", "haystacks.jpg")]);
+  while (copies().length < 2) await tick();
+
+  mockOwner = "two";
+  await launch().publish([]);
+  expect(copies()).toEqual([]);
+  expect(mockDisk.get(record)!.text).not.toContain("lilies");
+});
+
+it("leaves no copies of a choice that was taken back before it was published", async () => {
+  const visit = [artwork("lilies", "lilies.jpg"), artwork("bridge", "bridge.jpg")];
+  const others = Array.from({ length: 4 }, (_, index) => artwork(`other-${index}`, `other-${index}.jpg`));
+  const app = launch();
+  await app.publish(visit);
+  mockSaving
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(new Promise(() => {}));
+  void app.publish([...visit, ...others]);
+  while (copies().length < 4) await tick();
+  await app.publish(visit);
+  expect(copies()).toHaveLength(2);
+
+  // A copy that was finished later has nobody to delete it until the next launch.
+  mockStore(`shared/artlog/${mockHash("finished later")}.jpg`, "");
+  await launch().publish(visit);
+  expect(new Set(copies())).toEqual(new Set(shown().map(({ uri }) => uri)));
+});
+
+it("shows every picture after two updates copied the same photo and the app closed between them", async () => {
+  const lilies = artwork("lilies", "lilies.jpg");
+  const [first, second] = [gate(), gate()];
+  mockSaving.mockReturnValueOnce(first.opened).mockReturnValueOnce(second.opened);
+  const app = launch();
+  void app.publish([lilies]);
+  while (mockSaving.mock.calls.length === 0) await tick();
+  void app.publish([{ ...lilies, title: "Water Lilies" }]);
+  while (mockSaving.mock.calls.length < 2) await tick();
+  first.open();
+  while (copies().length === 0) await tick();
+  const works = [{ ...lilies, title: "Nymphéas" }];
+  await app.publish(works);
+
+  // The second copy has deleted the first and never arrives.
+  mockMoving.mockReturnValueOnce(new Promise(() => {}));
+  second.open();
+  while (copies().length > 0) await tick();
+  await launch().publish(works);
+  expect(copies()).toEqual(shown().map(({ uri }) => uri));
+});
+
+it.each([false, true])("brings back a copy that is gone (shared folder unreadable: %s)", async (unreadable) => {
+  const works = [artwork("lilies", "lilies.jpg"), artwork("bridge", "bridge.jpg")];
+  await launch().publish(works);
+  mockDisk.delete(shown()[1].uri!);
+  if (unreadable) {
+    mockListed.mockImplementationOnce(() => {
+      throw new Error("Operation not permitted");
+    });
+  }
+  await launch().publish(works);
+  expect(copies()).toEqual(expect.arrayContaining(shown().map(({ uri }) => uri)));
 });
 
 it("keeps the thumbnails of an open visit apart from the widget's copies", async () => {

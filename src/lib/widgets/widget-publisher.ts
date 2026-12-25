@@ -39,6 +39,11 @@ export function createWidgetPublisher(dependencies: {
   let reloaded = false;
   // Copies of a publish that was cut short, so the next one does not check them again.
   const unfinished = new Map<string, WidgetPhoto>();
+  function removeUnused(before: PreparedWidgetArtwork[], shown: PreparedWidgetArtwork[]) {
+    const kept = new Set(shown.map(({ uri }) => uri));
+    const known = [...before, ...unfinished.values()].map(({ uri }) => uri);
+    dependencies.remove(known.filter((uri) => !kept.has(uri)));
+  }
   return {
     cancel() {
       generation++;
@@ -82,6 +87,8 @@ export function createWidgetPublisher(dependencies: {
           // iOS can miss an update, so every launch asks for one fresh drawing.
           if (!reloaded) dependencies.reload();
           reloaded = true;
+          if (unfinished.size > 0) removeUnused([], ready);
+          unfinished.clear();
           return last.ready;
         }
         for (const [index, entry] of dependencies.readEntries().entries()) {
@@ -105,13 +112,8 @@ export function createWidgetPublisher(dependencies: {
         entries.length > 0 ? entries : [widgetPresentation(undefined, settings)],
       );
       reloaded = true;
-      if (last && sameBuild) {
-        const kept = new Set(ready.map(({ uri }) => uri));
-        const known = [...last.ready, ...unfinished.values()].map(({ uri }) => uri);
-        dependencies.remove(known.filter((uri) => !kept.has(uri)));
-      } else {
-        dependencies.prune(ready);
-      }
+      if (last && sameBuild) removeUnused(last.ready, ready);
+      else dependencies.prune(ready);
       unfinished.clear();
       return ready;
     },
