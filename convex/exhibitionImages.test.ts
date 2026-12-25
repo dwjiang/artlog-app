@@ -2,9 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { eachConcurrently } from "./exhibitionRefresh";
 import { png } from "./lib/showImageFixtures";
 import { seedMuseum } from "./lib/testFactories";
 import { harness, runScheduled, type Harness } from "./test.helpers";
+
+vi.mock("./exhibitionRefresh", async (importOriginal) => {
+  const refresh = await importOriginal<typeof import("./exhibitionRefresh")>();
+  return { ...refresh, eachConcurrently: vi.fn<typeof eachConcurrently>(refresh.eachConcurrently) };
+});
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -80,6 +86,32 @@ const stored = (t: Harness, id: Id<"exhibitions">) => t.run((ctx) => ctx.db.get(
 async function lookUpDue(t: Harness) {
   await t.mutation(internal.exhibitionImages.lookUpDue, {});
   await runScheduled(t);
+}
+
+/** Seeds one museum per name, each with one due show whose page offers a picture. */
+async function seedMuseums(t: Harness, names: string[]) {
+  const shows = new Map<string, Id<"exhibitions">>();
+  for (const name of names) {
+    const website = `https://${name}.example`;
+    const image = `https://cdn.museum.example/${name}.jpg`;
+    web[`${website}/show`] = { body: page(image) };
+    web[image] = picture();
+    const [id] = await seedShows(t, [{ title: `Show at ${name}`, sourceUrl: `${website}/show` }], { website });
+    shows.set(name, id);
+  }
+  return shows;
+}
+
+const museumOf = async (t: Harness, show: Id<"exhibitions">) => (await stored(t, show))!.museumId;
+
+/** Ends every batch the museum is in the way Convex stops one: no code of the batch runs any more. */
+function stopBatchesWith(museumId: Id<"museums">) {
+  const run = vi.mocked(eachConcurrently).getMockImplementation()!;
+  vi.mocked(eachConcurrently).mockImplementation(async (items, limit, each) => {
+    if (items.includes(museumId as never)) throw new Error("JavaScript execution ran out of memory");
+    await run(items, limit, each);
+  });
+  return () => vi.mocked(eachConcurrently).mockImplementation(run);
 }
 
 describe("exhibition image lookups", () => {
@@ -215,5 +247,96 @@ describe("exhibition image lookups", () => {
     expect(await stored(t, newer)).toMatchObject({ imageCheckedAt: NOW + 1 });
     expect(await stored(t, newer)).not.toHaveProperty("imageUrl");
     expect(await stored(t, current)).toMatchObject({ imageCheckedAt: NOW });
+  });
+
+  it("still gives the other museums their pictures when one museum's lookup throws", async () => {
+    const t = harness();
+    const shows = await seedMuseums(t, ["before", "broken", "after"]);
+    web["https://broken.example/show"] = { body: page(undefined, "<div>".repeat(15_000)) };
+
+    await lookUpDue(t);
+
+    expect(await stored(t, shows.get("before")!)).toHaveProperty("imageUrl");
+    expect(await stored(t, shows.get("after")!)).toHaveProperty("imageUrl");
+    expect(await stored(t, shows.get("broken")!)).not.toHaveProperty("imageCheckedAt");
+  });
+
+  it("goes on after a batch that died, and looks its museums up one at a time", async () => {
+    const t = harness();
+    const names = Array.from({ length: 31 }, (_, index) => `museum-${index}`);
+    const shows = await seedMuseums(t, names);
+    const deadly = shows.get("museum-3")!;
+    const restore = stopBatchesWith(await museumOf(t, deadly));
+
+    await t.mutation(internal.exhibitionImages.lookUpDue, {});
+    await runScheduled(t, NOW + 2 * HOUR);
+    restore();
+
+    const pictures = await Promise.all([...shows.values()].map((id) => stored(t, id)));
+    expect(pictures.filter((show) => show?.imageUrl)).toHaveLength(30);
+    expect(await stored(t, deadly)).not.toHaveProperty("imageUrl");
+    for (const name of names) expect(requested(`https://${name}.example/show`).length).toBeLessThanOrEqual(1);
+  });
+
+  it("starts each batch once when none dies", async () => {
+    const t = harness();
+    await seedMuseums(
+      t,
+      Array.from({ length: 31 }, (_, index) => `museum-${index}`),
+    );
+    web["https://museum-3.example/show"] = { status: 503 };
+
+    await t.mutation(internal.exhibitionImages.lookUpDue, {});
+    await runScheduled(t, NOW + 2 * HOUR);
+
+    expect(requested("https://museum-3.example/show")).toHaveLength(1);
+    expect(requested("https://museum-30.example/show")).toHaveLength(1);
+  });
+
+  describe("after a museum's own batch", () => {
+    async function endBatch(state: object) {
+      const t = harness();
+      const shows = await seedMuseums(t, ["deadly", "next"]);
+      const [deadly, next] = [shows.get("deadly")!, shows.get("next")!];
+      const museumIds = [await museumOf(t, deadly)];
+      const batchId = await t.run(async (ctx) => {
+        const id = await ctx.scheduler.runAfter(DAY, internal.exhibitionImages.lookUpBatch, { museumIds, asOf: NOW });
+        await ctx.db.patch(id as never, { state } as never);
+        return id;
+      });
+      await t.mutation(internal.exhibitionImages.checkBatch, {
+        batchId,
+        museumIds,
+        asOf: NOW,
+        alone: [await museumOf(t, next)],
+      });
+      await runScheduled(t);
+      return { deadly: await stored(t, deadly), next: await stored(t, next) };
+    }
+
+    it.each([
+      "JavaScript execution ran out of memory (maximum memory usage: 64 MB)",
+      "Function execution timed out (maximum duration: 600s)",
+    ])("gives up on its shows when Convex stopped it for its work: %s", async (error) => {
+      const { deadly, next } = await endBatch({ kind: "failed", error });
+
+      expect(deadly).toMatchObject({ imageCheckedAt: NOW });
+      expect(deadly).not.toHaveProperty("imageUrl");
+      expect(next).toHaveProperty("imageUrl");
+    });
+
+    it("keeps its shows due when it died for another reason", async () => {
+      const { deadly, next } = await endBatch({ kind: "failed", error: "Transient error while executing action" });
+
+      expect(deadly).not.toHaveProperty("imageCheckedAt");
+      expect(next).toHaveProperty("imageUrl");
+    });
+
+    it.each(["success", "canceled"])("starts nothing when it ended as %s", async (kind) => {
+      const { deadly, next } = await endBatch({ kind });
+
+      expect(deadly).not.toHaveProperty("imageCheckedAt");
+      expect(next).not.toHaveProperty("imageCheckedAt");
+    });
   });
 });

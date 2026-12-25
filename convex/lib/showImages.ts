@@ -10,8 +10,11 @@ type Follow = ReturnType<typeof politeClient>["follow"];
 
 const HTML = "text/html, application/xhtml+xml;q=0.9";
 const MAX_PAGE_BYTES = 3 * 1024 * 1024;
-// Several museums are looked up at once in one action's memory; share images are far smaller.
+// Share images are far smaller.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// A picture's size is read from its header, which color profiles and photo metadata can push back by hundreds of
+// kilobytes; the rest would only fill the memory several museums share.
+const IMAGE_HEADER_BYTES = 1024 * 1024;
 // Share images are usually about 1200×630; anything smaller than this is a logo or an icon.
 const MIN_WIDTH = 400;
 const MIN_HEIGHT = 200;
@@ -129,9 +132,9 @@ const words = (text: string) =>
 /** Whether the page's title or main heading names the show. */
 function namesShow(html: string, title: string): boolean {
   const key = words(title);
-  return (
-    !!key && [documentTitle(html), showPage(html).singleShow?.heading ?? ""].some((name) => words(name).includes(key))
-  );
+  const isNamedBy = (name: string) => words(name).includes(key);
+  // Finding the heading parses the whole page, so the title goes first.
+  return !!key && (isNamedBy(documentTitle(html)) || isNamedBy(showPage(html).singleShow?.heading ?? ""));
 }
 
 // Refusals, missing pages and oversized files are answers; rate limits, server errors and network failures may pass.
@@ -154,7 +157,7 @@ async function readPage(follow: Follow, url: URL): Promise<Page> {
 async function loadsAsPicture(follow: Follow, imageUrl: string): Promise<ShowImage> {
   let followed: Awaited<ReturnType<Follow>>;
   try {
-    followed = await follow(new URL(imageUrl), "image/*", MAX_IMAGE_BYTES, () => true);
+    followed = await follow(new URL(imageUrl), "image/*", MAX_IMAGE_BYTES, () => true, IMAGE_HEADER_BYTES);
   } catch (error) {
     return unread(error);
   }

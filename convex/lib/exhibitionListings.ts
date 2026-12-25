@@ -30,11 +30,22 @@ export const MAX_MUSEUM_CHARS = 40_000;
 
 const CHROME = /<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi;
 
+// Parsing a region takes many times its size in memory. Real museum pages measured up to 340,000 characters and 4,700
+// tags, closing tags included, so the rest of a longer region is left out.
+const MAX_REGION_CHARS = 1_000_000;
+const MAX_REGION_TAGS = 40_000;
+
 /** The page's main region, or its body, without non-text elements. */
 export function contentRegion(html: string): string {
-  const region =
+  const main =
     /<main\b[^>]*>([\s\S]*)<\/main>/i.exec(html)?.[1] ?? /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
-  return region.replace(CHROME, " ");
+  const region = main.replace(CHROME, " ").slice(0, MAX_REGION_CHARS);
+  let end = -1;
+  for (let tags = 0; tags <= MAX_REGION_TAGS; tags++) {
+    end = region.indexOf("<", end + 1);
+    if (end < 0) return region;
+  }
+  return region.slice(0, end);
 }
 
 /**

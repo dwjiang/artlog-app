@@ -138,6 +138,7 @@ const diagnosticCodes = new Set([
   "attest_failed",
   "purge_stalled",
   "object_revert_stalled",
+  "image_batch_died",
 ]);
 const errorTypes = new Set([
   "Error",

@@ -1,4 +1,4 @@
-import { claimHostSlot, politeClient } from "./polite-client";
+import { claimHostSlot, politeClient, PoliteResponseTooLargeError } from "./polite-client";
 
 describe("host request slots", () => {
   it("claims a free slot that holds the host for a second, or for its longer crawl delay", () => {
@@ -30,5 +30,48 @@ describe("host request slots", () => {
 
     expect(waits).toEqual([1_500, 700]);
     expect(fetched).toEqual(["https://museum.example/robots.txt", "https://museum.example/exhibitions"]);
+  });
+});
+
+describe("response bodies", () => {
+  /** A site whose every page is `chunks` chunks of 100 bytes with no declared length, counting those it sent. */
+  function streamed(chunks: number) {
+    let sent = 0;
+    const { follow } = politeClient({
+      userAgent: "artlog-bot/test",
+      sleep: async () => {},
+      reserveHost: async () => 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/robots.txt")) return new Response("", { status: 404 });
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent === chunks) return controller.close();
+            sent += 1;
+            controller.enqueue(new Uint8Array(100).fill(sent));
+          },
+        });
+        return new Response(body);
+      },
+    });
+    const read = (maxBytes: number, keepBytes?: number) =>
+      follow(new URL("https://museum.example/show"), "text/html", maxBytes, () => true, keepBytes);
+    return { read, sent: () => sent };
+  }
+
+  it("stops reading a body that declares no length once it is too large", async () => {
+    const { read, sent } = streamed(1000);
+
+    await expect(read(250)).rejects.toThrow(PoliteResponseTooLargeError);
+    expect(sent()).toBeLessThan(10);
+  });
+
+  it("returns the whole body, or only its first bytes when asked", async () => {
+    expect(await streamed(3).read(300)).toMatchObject({
+      response: { body: new Uint8Array(300).map((_, index) => 1 + Math.floor(index / 100)) },
+    });
+    expect(await streamed(3).read(300, 150)).toMatchObject({
+      response: { body: new Uint8Array(150).map((_, index) => 1 + Math.floor(index / 100)) },
+    });
+    await expect(streamed(4).read(300, 150)).rejects.toThrow(PoliteResponseTooLargeError);
   });
 });

@@ -20,6 +20,33 @@ const MAX_ROBOTS_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 
 /**
+ * Reads the body chunk by chunk, since one that declares no length could otherwise fill the reader's memory. Fails past
+ * `maxBytes`, and returns only the first `keepBytes`.
+ */
+async function readBody(response: Response, maxBytes: number, keepBytes: number): Promise<Uint8Array> {
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let kept = 0;
+  if (Number(response.headers.get("content-length")) > maxBytes) throw new PoliteResponseTooLargeError();
+  for (let read = await reader?.read(); read && !read.done; read = await reader?.read()) {
+    size += read.value.byteLength;
+    if (size > maxBytes) throw new PoliteResponseTooLargeError();
+    if (kept === keepBytes) continue;
+    const chunk = read.value.subarray(0, keepBytes - kept);
+    chunks.push(chunk);
+    kept += chunk.byteLength;
+  }
+  const body = new Uint8Array(kept);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
+/**
  * Claims a host's request slot at `now`, or says how long until the current slot frees. A busy host never hands out a
  * future slot, so a reader that stops waiting leaves no reservation behind.
  */
@@ -64,7 +91,13 @@ export function politeClient({
       return 0;
     });
 
-  async function get(url: URL, accept: string, maxBytes: number, gapMs = HOST_GAP_MS): Promise<Fetched> {
+  async function get(
+    url: URL,
+    accept: string,
+    maxBytes: number,
+    gapMs = HOST_GAP_MS,
+    keepBytes = maxBytes,
+  ): Promise<Fetched> {
     for (;;) {
       const retryAfter = await reserve(url.host, gapMs);
       if (retryAfter <= 0) break;
@@ -78,13 +111,12 @@ export function politeClient({
         headers: { "User-Agent": userAgent, Accept: accept },
         signal: controller.signal,
       });
-      const declared = Number(response.headers.get("content-length"));
-      if (declared > maxBytes) throw new PoliteResponseTooLargeError();
-      const body = new Uint8Array(await response.arrayBuffer());
-      if (body.byteLength > maxBytes) throw new PoliteResponseTooLargeError();
+      const body = await readBody(response, maxBytes, keepBytes);
       return { status: response.status, headers: response.headers, body };
     } finally {
       clearTimeout(timer);
+      // Ends the download of a body left unread.
+      controller.abort();
     }
   }
 
@@ -121,13 +153,22 @@ export function politeClient({
     return delay > maxCrawlDelayS ? "robots" : Math.max(HOST_GAP_MS, delay * 1000);
   }
 
-  /** Follows redirects that `keep` accepts, checking robots.txt before every hop. */
-  async function follow(start: URL, accept: string, maxBytes: number, keep: (url: URL) => boolean): Promise<Followed> {
+  /**
+   * Follows redirects that `keep` accepts, checking robots.txt before every hop. The response's body is its first
+   * `keepBytes`, however much of the `maxBytes` it may have it uses.
+   */
+  async function follow(
+    start: URL,
+    accept: string,
+    maxBytes: number,
+    keep: (url: URL) => boolean,
+    keepBytes?: number,
+  ): Promise<Followed> {
     let url = start;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const gapMs = await permission(url);
       if (typeof gapMs !== "number") return { reason: gapMs };
-      const response = await get(url, accept, maxBytes, gapMs);
+      const response = await get(url, accept, maxBytes, gapMs, keepBytes);
       if (response.status < 300 || response.status >= 400) return { url, response };
       const location = response.headers.get("location");
       const next = location ? new URL(location, url) : undefined;
