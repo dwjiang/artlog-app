@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { APIConnectionError, NotFoundError, RateLimitError } from "@limrun/api";
+
 import { createDemoSessions, DEMO_LABEL, imageExtension, type DemoConfig, type DemoError } from "./demo-sessions.ts";
 
 type FakeInstance = {
@@ -57,7 +59,7 @@ function fakeLimrun(existing: FakeInstance[] = []) {
     },
     get: async (id: string) => {
       const found = instances.find((i) => i.metadata.id === id);
-      if (!found) throw new Error("404");
+      if (!found) throw new NotFoundError(404, undefined, "No such instance", new Headers());
       return found;
     },
     delete: async (id: string) => {
@@ -279,6 +281,29 @@ await test("stops only demo phones", async () => {
   await sessions.stop("mine");
   await assert.rejects(sessions.stop("other"), (error: DemoError) => error.status === 404);
   await assert.rejects(sessions.stop("missing"), (error: DemoError) => error.status === 404);
+  assert.deepEqual(fake.calls.deleted, ["mine"]);
+});
+
+await test("reports a failed phone lookup as a failure, so the page can retry, not as a missing phone", async () => {
+  const fake = fakeLimrun([live("mine")]);
+  const sessions = sessionsFor(fake);
+  const { get } = fake.api;
+
+  for (const failure of [
+    new RateLimitError(429, undefined, "Too many requests", new Headers()),
+    new APIConnectionError({ message: "Connection error." }),
+  ]) {
+    fake.api.get = async () => {
+      throw failure;
+    };
+    await assert.rejects(sessions.stop("mine"), failure);
+    await assert.rejects(sessions.walk("mine", 0), failure);
+    await assert.rejects(sessions.upload("mine", JPEG), failure);
+  }
+  assert.deepEqual(fake.calls.deleted, []);
+
+  fake.api.get = get;
+  await sessions.stop("mine");
   assert.deepEqual(fake.calls.deleted, ["mine"]);
 });
 
