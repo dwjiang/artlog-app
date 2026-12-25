@@ -1,5 +1,5 @@
 import type { ConvexError } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -13,10 +13,6 @@ import { harness } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
 });
 
 const snapshot = { title: "Water Lilies", artist: "Claude Monet" };

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -16,10 +16,6 @@ import { harness, type Harness } from "./test.helpers";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-09-25T12:00:00Z");
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 const stored = (t: Harness, id: Id<"scanEmbeddings"> | undefined) =>
   t.run(async (ctx) => (id ? ctx.db.get("scanEmbeddings", id) : null));

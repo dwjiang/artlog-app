@@ -1,6 +1,6 @@
 import type { FunctionArgs } from "convex/server";
 import { ConvexError } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
@@ -26,13 +26,6 @@ import {
 } from "./lib/testFactories";
 import { revertRightsObjects } from "./revert";
 import { harness, promoteGroup } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
-});
 
 const pair = makeSyntheticPair({ count: 120 });
 const features = encodeOrbFeatures(pair.ref);
@@ -994,18 +987,13 @@ describe("device removal job chain", () => {
     vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
     const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", sentry);
-    try {
-      const { t, alice, jobId, progress } = await waitingRemoval(29);
-      await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
-      await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-      expect(await progress()).toMatchObject({ phase: "stalled" });
-      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
-      expect(events.filter((event) => event.includes("revert.removalStalled"))).toHaveLength(1);
-      for (const event of events) expect(event).not.toContain(alice.deviceId);
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-    }
+    const { t, alice, jobId, progress } = await waitingRemoval(29);
+    await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+    expect(await progress()).toMatchObject({ phase: "stalled" });
+    const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+    expect(events.filter((event) => event.includes("revert.removalStalled"))).toHaveLength(1);
+    for (const event of events) expect(event).not.toContain(alice.deviceId);
   });
 });
 
@@ -1083,40 +1071,33 @@ describe("rights request cascade", () => {
     vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
     const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", sentry);
-    try {
-      const { t, alice, venueId, get, finish } = await fixture();
-      const { artworkId, objectId } = await t.run((ctx) =>
-        seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }),
-      );
-      const takedownId = await t.mutation(internal.revert.applyTakedown, {
-        target: { kind: "artwork", artworkId },
-        requester: "estate@example.org",
-      });
-      for (let pass = 0; pass < 4; pass++) {
-        vi.advanceTimersByTime(0);
-        await t.finishInProgressScheduledFunctions();
-        await dropObjectPasses(t);
-        vi.advanceTimersByTime(15 * 60_000);
-        await t.finishInProgressScheduledFunctions();
-      }
-      await finish();
-      const parked = await get("takedowns", takedownId);
-      expect(parked).toMatchObject({ progress: { step: "objects", cursor: null, revision: 3, redrives: 3 } });
-      expect(parked?.appliedAt).toBeUndefined();
-      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
-      expect(events.filter((event) => event.includes("revert.rightsStalled"))).toHaveLength(1);
-      for (const event of events) {
-        expect(event).not.toContain(takedownId);
-        expect(event).not.toContain("estate@example.org");
-      }
-      await t.mutation(internal.revert.resumeRightsRequest, { requestId: takedownId });
-      await finish();
-      expect((await get("takedowns", takedownId))?.appliedAt).toEqual(expect.any(Number));
-      expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
+    const { t, alice, venueId, get, finish } = await fixture();
+    const { artworkId, objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+    const takedownId = await t.mutation(internal.revert.applyTakedown, {
+      target: { kind: "artwork", artworkId },
+      requester: "estate@example.org",
+    });
+    for (let pass = 0; pass < 4; pass++) {
+      vi.advanceTimersByTime(0);
+      await t.finishInProgressScheduledFunctions();
+      await dropObjectPasses(t);
+      vi.advanceTimersByTime(15 * 60_000);
+      await t.finishInProgressScheduledFunctions();
     }
+    await finish();
+    const parked = await get("takedowns", takedownId);
+    expect(parked).toMatchObject({ progress: { step: "objects", cursor: null, revision: 3, redrives: 3 } });
+    expect(parked?.appliedAt).toBeUndefined();
+    const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+    expect(events.filter((event) => event.includes("revert.rightsStalled"))).toHaveLength(1);
+    for (const event of events) {
+      expect(event).not.toContain(takedownId);
+      expect(event).not.toContain("estate@example.org");
+    }
+    await t.mutation(internal.revert.resumeRightsRequest, { requestId: takedownId });
+    await finish();
+    expect((await get("takedowns", takedownId))?.appliedAt).toEqual(expect.any(Number));
+    expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
   });
 
   const runObjectPass = (
@@ -1129,70 +1110,27 @@ describe("rights request cascade", () => {
     vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
     const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", sentry);
-    try {
-      const { t, alice, venueId } = await fixture();
-      const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
-      const takedownId = await t.mutation(internal.revert.applyTakedown, {
-        target: { kind: "object", objectId },
-        requester: "estate@example.org",
-      });
-      await t.run(async (ctx) => {
-        for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
-          if (row.state.kind === "pending") await ctx.scheduler.cancel(row._id);
-        }
-      });
-      await expect(
-        whileAdvancing(
-          t.action((ctx) => {
-            // A deployment rebuilds an error that crosses runAction; convex-test passes the same object through.
-            const runAction = ctx.runAction.bind(ctx) as (...args: unknown[]) => Promise<unknown>;
-            vi.spyOn(ctx, "runAction").mockImplementation((...args: unknown[]) =>
-              runAction(...args).catch((error: ConvexError<{ code: string }>) => {
-                throw new ConvexError(error.data);
-              }),
-            );
-            return runObjectPass(ctx, {
-              objectIds: [objectId],
-              proposalIds: [],
-              target: { kind: "object", takedownId },
-              cursor: null,
-              revision: 0,
-            });
-          }),
-        ),
-      ).rejects.toThrow("object_revert_stalled");
-      const operations = sentry.mock.calls.map(
-        ([, init]) => JSON.parse(String(init?.body).split("\n")[2]).tags.operation,
-      );
-      expect(operations).toEqual(["revert.revertObjectById"]);
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("reports a failed object pass and finishes the takedown when it is resumed", async () => {
-    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
-    vi.stubGlobal("fetch", sentry);
-    try {
-      const { t, alice, venueId, get, finish } = await fixture();
-      const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
-      const takedownId = await t.mutation(internal.revert.applyTakedown, {
-        target: { kind: "object", objectId },
-        requester: "estate@example.org",
-      });
-      // The scheduled pass is replaced by one whose object revert fails; the object's cleanup chain stays.
-      await t.run(async (ctx) => {
-        for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
-          if (row.state.kind === "pending" && row.name !== "revert:cleanupObjectPage") {
-            await ctx.scheduler.cancel(row._id);
-          }
-        }
-      });
-      await expect(
-        t.action(async (ctx) => {
-          vi.spyOn(ctx, "runMutation").mockRejectedValueOnce(new Error("private object details"));
+    const { t, alice, venueId } = await fixture();
+    const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+    const takedownId = await t.mutation(internal.revert.applyTakedown, {
+      target: { kind: "object", objectId },
+      requester: "estate@example.org",
+    });
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (row.state.kind === "pending") await ctx.scheduler.cancel(row._id);
+      }
+    });
+    await expect(
+      whileAdvancing(
+        t.action((ctx) => {
+          // A deployment rebuilds an error that crosses runAction; convex-test passes the same object through.
+          const runAction = ctx.runAction.bind(ctx) as (...args: unknown[]) => Promise<unknown>;
+          vi.spyOn(ctx, "runAction").mockImplementation((...args: unknown[]) =>
+            runAction(...args).catch((error: ConvexError<{ code: string }>) => {
+              throw new ConvexError(error.data);
+            }),
+          );
           return runObjectPass(ctx, {
             objectIds: [objectId],
             proposalIds: [],
@@ -1201,21 +1139,54 @@ describe("rights request cascade", () => {
             revision: 0,
           });
         }),
-      ).rejects.toThrow("private object details");
-      const events = sentry.mock.calls.map(([, init]) => String(init?.body));
-      expect(events.filter((event) => event.includes("revert.revertRightsObjects"))).toHaveLength(1);
-      for (const event of events) expect(event).not.toContain("private object");
-      const stopped = await get("takedowns", takedownId);
-      expect(stopped).toMatchObject({ progress: { step: "objects", cursor: null, revision: 0 } });
-      expect(stopped?.appliedAt).toBeUndefined();
-      expect((await get("objects", objectId))?.revertCompletedAt).toBeUndefined();
-      await t.mutation(internal.revert.resumeRightsRequest, { requestId: takedownId });
-      await finish();
-      expect((await get("takedowns", takedownId))?.appliedAt).toEqual(expect.any(Number));
-      expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-    }
+      ),
+    ).rejects.toThrow("object_revert_stalled");
+    const operations = sentry.mock.calls.map(
+      ([, init]) => JSON.parse(String(init?.body).split("\n")[2]).tags.operation,
+    );
+    expect(operations).toEqual(["revert.revertObjectById"]);
+  });
+
+  it("reports a failed object pass and finishes the takedown when it is resumed", async () => {
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", sentry);
+    const { t, alice, venueId, get, finish } = await fixture();
+    const { objectId } = await t.run((ctx) => seedUserObject(ctx, { venueId, deviceIds: [alice.deviceId] }));
+    const takedownId = await t.mutation(internal.revert.applyTakedown, {
+      target: { kind: "object", objectId },
+      requester: "estate@example.org",
+    });
+    // The scheduled pass is replaced by one whose object revert fails; the object's cleanup chain stays.
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (row.state.kind === "pending" && row.name !== "revert:cleanupObjectPage") {
+          await ctx.scheduler.cancel(row._id);
+        }
+      }
+    });
+    await expect(
+      t.action(async (ctx) => {
+        vi.spyOn(ctx, "runMutation").mockRejectedValueOnce(new Error("private object details"));
+        return runObjectPass(ctx, {
+          objectIds: [objectId],
+          proposalIds: [],
+          target: { kind: "object", takedownId },
+          cursor: null,
+          revision: 0,
+        });
+      }),
+    ).rejects.toThrow("private object details");
+    const events = sentry.mock.calls.map(([, init]) => String(init?.body));
+    expect(events.filter((event) => event.includes("revert.revertRightsObjects"))).toHaveLength(1);
+    for (const event of events) expect(event).not.toContain("private object");
+    const stopped = await get("takedowns", takedownId);
+    expect(stopped).toMatchObject({ progress: { step: "objects", cursor: null, revision: 0 } });
+    expect(stopped?.appliedAt).toBeUndefined();
+    expect((await get("objects", objectId))?.revertCompletedAt).toBeUndefined();
+    await t.mutation(internal.revert.resumeRightsRequest, { requestId: takedownId });
+    await finish();
+    expect((await get("takedowns", takedownId))?.appliedAt).toEqual(expect.any(Number));
+    expect((await get("objects", objectId))?.revertCompletedAt).toEqual(expect.any(Number));
   });
 });

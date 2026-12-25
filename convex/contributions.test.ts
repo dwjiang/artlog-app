@@ -1,6 +1,6 @@
 import { getFunctionName, type FunctionArgs, type FunctionReturnType } from "convex/server";
 import type { ConvexError } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
@@ -31,12 +31,6 @@ import * as vectorSearch from "./lib/vectorSearch";
 import { packVector, VECTOR_CONTENT_TYPE } from "./lib/vectorStore";
 import { searchRecordId } from "./lib/vectorSyncQueue";
 import { harness, signIn, type Harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
 
 // Wrap the actual handler to observe expensive work while retaining convex-test's auth and transactions.
 const runContribute = (

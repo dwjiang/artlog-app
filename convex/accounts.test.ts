@@ -1,5 +1,5 @@
 import { decodeJwt, errors, exportPKCS8, generateKeyPair } from "jose";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import { revokeAppleAuthorization } from "./lib/appleRevocation";
@@ -19,7 +19,6 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.stubEnv("JWT_PRIVATE_KEY", privateKey);
-  vi.stubEnv("CONVEX_SITE_URL", "https://test.convex.site");
   vi.stubEnv("APP_ATTEST_REQUIRED", "false");
   vi.mocked(verifyAppleIdentityToken).mockResolvedValue({
     sub: "apple-user",
@@ -27,10 +26,6 @@ beforeEach(() => {
   });
   vi.mocked(verifyGoogleIdentityToken).mockResolvedValue({ sub: "google-user", email: "me@example.com" });
   vi.mocked(revokeAppleAuthorization).mockReset();
-});
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
 });
 
 async function appleSignIn(device: Awaited<ReturnType<typeof seedDevice>>) {
@@ -137,50 +132,46 @@ async function expectRetired(t: Harness, device: Awaited<ReturnType<typeof seedD
 
 it("purges every sign-in association without touching another device", async () => {
   vi.useFakeTimers();
-  try {
-    const t = harness();
-    const device = await seedDevice(t);
-    const other = await seedDevice(t);
-    const otherAuthAccount = await t.run(async (ctx) => {
-      for (let i = 0; i < 61; i++) {
-        await ctx.db.insert("authAccounts", {
-          userId: device.userId,
-          provider: i % 2 === 0 ? "apple-native" : "google-native",
-          providerAccountId: `previous-identity-${i}`,
-        });
-      }
-      return ctx.db.insert("authAccounts", {
-        userId: other.userId,
-        provider: "anonymous",
-        providerAccountId: "other-installation",
+  const t = harness();
+  const device = await seedDevice(t);
+  const other = await seedDevice(t);
+  const otherAuthAccount = await t.run(async (ctx) => {
+    for (let i = 0; i < 61; i++) {
+      await ctx.db.insert("authAccounts", {
+        userId: device.userId,
+        provider: i % 2 === 0 ? "apple-native" : "google-native",
+        providerAccountId: `previous-identity-${i}`,
       });
+    }
+    return ctx.db.insert("authAccounts", {
+      userId: other.userId,
+      provider: "anonymous",
+      providerAccountId: "other-installation",
     });
+  });
 
-    await device.as.mutation(api.accounts.deleteAccount, {});
-    await expectRetired(t, device);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await device.as.mutation(api.accounts.deleteAccount, {});
+  await expectRetired(t, device);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("authAccounts")
-          .withIndex("userIdAndProvider", (q) => q.eq("userId", device.userId))
-          .collect(),
-      ),
-    ).toEqual([]);
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("authSessions")
-          .withIndex("userId", (q) => q.eq("userId", device.userId))
-          .collect(),
-      ),
-    ).toEqual([]);
-    expect(await t.run((ctx) => ctx.db.get("authAccounts", otherAuthAccount))).not.toBeNull();
-    expect((await other.as.query(api.devices.me, {}))?.deviceId).toBe(other.deviceId);
-  } finally {
-    vi.useRealTimers();
-  }
+  expect(
+    await t.run((ctx) =>
+      ctx.db
+        .query("authAccounts")
+        .withIndex("userIdAndProvider", (q) => q.eq("userId", device.userId))
+        .collect(),
+    ),
+  ).toEqual([]);
+  expect(
+    await t.run((ctx) =>
+      ctx.db
+        .query("authSessions")
+        .withIndex("userId", (q) => q.eq("userId", device.userId))
+        .collect(),
+    ),
+  ).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.get("authAccounts", otherAuthAccount))).not.toBeNull();
+  expect((await other.as.query(api.devices.me, {}))?.deviceId).toBe(other.deviceId);
 });
 
 async function pair(t: Harness) {
@@ -385,43 +376,34 @@ it("deleting an account retires every device and removes its Apple auth associat
 it("revokes Sign in with Apple with the fresh code after deletion commits, keeping the deletion if Apple fails", async () => {
   vi.useFakeTimers();
   // convex-test logs the failed job.
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-  try {
-    vi.mocked(revokeAppleAuthorization).mockRejectedValue(new Error("Apple unavailable"));
-    const t = harness();
-    const { a } = await pair(t);
-    await a.as.mutation(api.accounts.deleteAccount, { appleAuthorizationCode: "fresh-code" });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(revokeAppleAuthorization).mockRejectedValue(new Error("Apple unavailable"));
+  const t = harness();
+  const { a } = await pair(t);
+  await a.as.mutation(api.accounts.deleteAccount, { appleAuthorizationCode: "fresh-code" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    expect(revokeAppleAuthorization).toHaveBeenCalledExactlyOnceWith("fresh-code", "apple-user");
-    expect(await t.run((ctx) => ctx.db.query("accounts").collect())).toHaveLength(0);
-    const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
-    expect(jobs.find((job) => job.name === "accounts:revokeApple")?.state.kind).toBe("failed");
-  } finally {
-    logged.mockRestore();
-    vi.useRealTimers();
-  }
+  expect(revokeAppleAuthorization).toHaveBeenCalledExactlyOnceWith("fresh-code", "apple-user");
+  expect(await t.run((ctx) => ctx.db.query("accounts").collect())).toHaveLength(0);
+  const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(jobs.find((job) => job.name === "accounts:revokeApple")?.state.kind).toBe("failed");
 });
 
 it("asks Apple to revoke nothing without a fresh code or for a Google account", async () => {
   vi.useFakeTimers();
-  try {
-    const t = harness();
-    const { a } = await pair(t);
-    await a.as.mutation(api.accounts.deleteAccount, {});
-    const google = await seedDevice(t);
-    await googleSignIn(google);
-    await link(google, "google-user", "google");
-    const { scope } = await google.as.query(api.accounts.me, {});
-    while (!(await google.as.mutation(api.journalClaims.resume, { scope })).complete) {}
-    await google.as.mutation(api.accounts.deleteAccount, { appleAuthorizationCode: "fresh-code" });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const t = harness();
+  const { a } = await pair(t);
+  await a.as.mutation(api.accounts.deleteAccount, {});
+  const google = await seedDevice(t);
+  await googleSignIn(google);
+  await link(google, "google-user", "google");
+  const { scope } = await google.as.query(api.accounts.me, {});
+  while (!(await google.as.mutation(api.journalClaims.resume, { scope })).complete) {}
+  await google.as.mutation(api.accounts.deleteAccount, { appleAuthorizationCode: "fresh-code" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    expect(revokeAppleAuthorization).not.toHaveBeenCalled();
-    expect(await t.run((ctx) => ctx.db.query("accounts").collect())).toHaveLength(0);
-  } finally {
-    vi.useRealTimers();
-  }
+  expect(revokeAppleAuthorization).not.toHaveBeenCalled();
+  expect(await t.run((ctx) => ctx.db.query("accounts").collect())).toHaveLength(0);
 });
 
 it("checks every claim on deletion and forgets a device’s claim once it unlinks", async () => {
@@ -549,7 +531,6 @@ it("purges the deleted account’s journal, photos and sync state without extra 
         .then((files) => files.filter((file) => file.state === "ready")),
     ),
   ).toEqual([]);
-  vi.useRealTimers();
 });
 
 it("restarts a purge that stopped from its recorded phase once it has stalled for an hour, and reports the stall", async () => {
@@ -563,50 +544,45 @@ it("restarts a purge that stopped from its recorded phase once it has stalled fo
       return new Response("{}", { status: 200 });
     }),
   );
-  try {
-    const t = harness();
-    const guest = await seedDevice(t);
-    const owner = { kind: "device" as const, deviceId: guest.deviceId };
-    await t.run(async (ctx) => {
-      const venueId = await seedMuseum(ctx);
-      await seedJournalVisit(ctx, guest.deviceId, venueId);
-    });
-    await guest.as.mutation(api.accounts.deleteAccount, {});
-    vi.runOnlyPendingTimers();
-    await t.finishInProgressScheduledFunctions();
-    // The chain stops as it would after a batch throws.
-    await t.run(async (ctx) => {
-      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
-        if (job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
-      }
-    });
-    const jobs = () => t.run((ctx) => ctx.db.query("purgeJobs").collect());
-    expect(await jobs()).toMatchObject([{ progress: { kind: "device", deviceId: guest.deviceId, phase: "sessions" } }]);
+  const t = harness();
+  const guest = await seedDevice(t);
+  const owner = { kind: "device" as const, deviceId: guest.deviceId };
+  await t.run(async (ctx) => {
+    const venueId = await seedMuseum(ctx);
+    await seedJournalVisit(ctx, guest.deviceId, venueId);
+  });
+  await guest.as.mutation(api.accounts.deleteAccount, {});
+  vi.runOnlyPendingTimers();
+  await t.finishInProgressScheduledFunctions();
+  // The chain stops as it would after a batch throws.
+  await t.run(async (ctx) => {
+    for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+      if (job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
+    }
+  });
+  const jobs = () => t.run((ctx) => ctx.db.query("purgeJobs").collect());
+  expect(await jobs()).toMatchObject([{ progress: { kind: "device", deviceId: guest.deviceId, phase: "sessions" } }]);
 
-    await t.action(internal.accounts.resumePurges, {});
-    expect(envelopes).toEqual([]);
+  await t.action(internal.accounts.resumePurges, {});
+  expect(envelopes).toEqual([]);
 
-    vi.setSystemTime(Date.now() + 60 * 60_000 + 1);
-    await t.action(internal.accounts.resumePurges, {});
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await jobs()).toEqual([]);
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("visits")
-          .withIndex("by_owner_localId", (q) => q.eq("owner", owner))
-          .collect(),
-      ),
-    ).toEqual([]);
-    expect(envelopes).toHaveLength(1);
-    expect(JSON.parse(envelopes[0].split("\n")[2]).tags).toMatchObject({
-      operation: "accounts.resume_purges",
-      error_code: "purge_stalled",
-    });
-  } finally {
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  }
+  vi.setSystemTime(Date.now() + 60 * 60_000 + 1);
+  await t.action(internal.accounts.resumePurges, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await jobs()).toEqual([]);
+  expect(
+    await t.run((ctx) =>
+      ctx.db
+        .query("visits")
+        .withIndex("by_owner_localId", (q) => q.eq("owner", owner))
+        .collect(),
+    ),
+  ).toEqual([]);
+  expect(envelopes).toHaveLength(1);
+  expect(JSON.parse(envelopes[0].split("\n")[2]).tags).toMatchObject({
+    operation: "accounts.resume_purges",
+    error_code: "purge_stalled",
+  });
 });
 
 it("deleting a guest's data purges its backup and push token, unlinks what it shared and leaves other guests alone", async () => {
@@ -695,5 +671,4 @@ it("deleting a guest's data purges its backup and push token, unlinks what it sh
   expect(await t.run((ctx) => ctx.db.get("visits", seeded.otherVisitId))).not.toBeNull();
   expect(await t.run((ctx) => ctx.db.get("collections", seeded.otherSaveId))).not.toBeNull();
   expect((await other.as.query(api.devices.me, {}))?.deviceId).toBe(other.deviceId);
-  vi.useRealTimers();
 });

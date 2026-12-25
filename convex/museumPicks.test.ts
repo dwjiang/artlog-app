@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -7,8 +7,6 @@ import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactori
 import { harness, type Harness } from "./test.helpers";
 
 const DAY = "2026-10-02";
-
-afterEach(() => vi.useRealTimers());
 
 async function rebuild(t: Harness) {
   vi.useFakeTimers();

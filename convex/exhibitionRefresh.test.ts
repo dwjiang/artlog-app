@@ -1,5 +1,5 @@
 import type { Infer } from "convex/values";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -147,13 +147,6 @@ beforeEach(() => {
     return new Response(body, { status, headers: { "content-type": type } });
   });
   vi.stubGlobal("fetch", fetchMock);
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
 });
 
 function source(museumId: Id<"museums">, url: string, overrides: Partial<Infer<typeof exhibitionSource>> = {}) {

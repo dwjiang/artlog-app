@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { guideResearch } from "../shared/audio/guide";
 import { api, internal } from "./_generated/api";
@@ -190,11 +190,6 @@ beforeEach(() => {
   vi.stubEnv("FACT_SHEET_MODEL", FACT_SHEET_MODEL);
   vi.stubEnv("DOCENT_MODEL", DOCENT_MODEL);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
 function page(href: string, html: string, init?: ResponseInit) {
@@ -726,48 +721,40 @@ describe("research failure reports", () => {
 describe("catalog research", () => {
   it("recovers on a later open after a rate limit", async () => {
     vi.useFakeTimers();
-    try {
-      const { t, work, artwork } = await fixture();
-      const { as, deviceId } = await seedDevice(t);
-      await t.run((ctx) => limiter.limit(ctx, "docent", { key: deviceId, count: 60 }));
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect(await artwork()).toHaveProperty("docentFailedAt");
+    const { t, work, artwork } = await fixture();
+    const { as, deviceId } = await seedDevice(t);
+    await t.run((ctx) => limiter.limit(ctx, "docent", { key: deviceId, count: 60 }));
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await artwork()).toHaveProperty("docentFailedAt");
 
-      await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
-      routes = [];
-      everything();
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect((await artwork())?.docent?.en).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    routes = [];
+    everything();
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await artwork())?.docent?.en).toHaveLength(2);
   });
 
   it("leaves successful empty research alone until it is explicitly invalidated", async () => {
     vi.useFakeTimers();
-    try {
-      const { t, work, artwork } = await fixture({ pageUrl: null, wikidataId: null });
-      const { as } = await seedDevice(t);
-      tavily({ results: [], usage: { credits: 1 } });
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect((await artwork())?.docent).toBeUndefined();
-      const searches = calls(TAVILY).length;
-      expect(searches).toBeGreaterThan(0);
-      const other = await seedDevice(t);
-      expect(await other.as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(false);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect(calls(TAVILY)).toHaveLength(searches);
+    const { t, work, artwork } = await fixture({ pageUrl: null, wikidataId: null });
+    const { as } = await seedDevice(t);
+    tavily({ results: [], usage: { credits: 1 } });
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await artwork())?.docent).toBeUndefined();
+    const searches = calls(TAVILY).length;
+    expect(searches).toBeGreaterThan(0);
+    const other = await seedDevice(t);
+    expect(await other.as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(false);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(calls(TAVILY)).toHaveLength(searches);
 
-      await t.mutation(internal.docent.invalidateDocent, { artworkId: work.artworkId });
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect(calls(TAVILY).length).toBeGreaterThan(searches);
-    } finally {
-      vi.useRealTimers();
-    }
+    await t.mutation(internal.docent.invalidateDocent, { artworkId: work.artworkId });
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(calls(TAVILY).length).toBeGreaterThan(searches);
   });
 });
 
@@ -1052,21 +1039,17 @@ describe("background for the audio guide", () => {
       return respond(url, init);
     });
     vi.useFakeTimers();
-    try {
-      const writing = ensure();
-      await vi.waitFor(() => expect(modelCalls("guideSubject")).toHaveLength(1));
-      await vi.advanceTimersByTimeAsync(20_000);
-      const stored = await artwork();
-      await vi.advanceTimersByTimeAsync(45_000);
-      await writing;
-      expect(stored?.factSheet).toHaveLength(3);
-      expect(stored?.docent?.en).toHaveLength(2);
-      expect(calls(WIKIPEDIA)).toHaveLength(1);
-      expect((await spend())?.tokenFactoryCalls).toBe(slow === "model" ? 6 : 5);
-      expect(calls("https://example.ingest.sentry.io")).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-    }
+    const writing = ensure();
+    await vi.waitFor(() => expect(modelCalls("guideSubject")).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const stored = await artwork();
+    await vi.advanceTimersByTimeAsync(45_000);
+    await writing;
+    expect(stored?.factSheet).toHaveLength(3);
+    expect(stored?.docent?.en).toHaveLength(2);
+    expect(calls(WIKIPEDIA)).toHaveLength(1);
+    expect((await spend())?.tokenFactoryCalls).toBe(slow === "model" ? 6 : 5);
+    expect(calls("https://example.ingest.sentry.io")).toHaveLength(0);
   });
 
   it("skips optional research if the claim has already used most of the scan card's wait", async () => {
@@ -1078,15 +1061,11 @@ describe("background for the audio guide", () => {
     } = await fixture();
     everything(narratableFacts);
     vi.useFakeTimers();
-    try {
-      const generation = await t.mutation(internal.docent.claim, { artworkId });
-      await vi.advanceTimersByTimeAsync(40_000);
-      await t.action(internal.docent.ensure, { artworkId, deviceId, generation: generation! });
-      expect(modelCalls("guideSubject")).toHaveLength(0);
-      expect((await artwork())?.docent?.en).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    const generation = await t.mutation(internal.docent.claim, { artworkId });
+    await vi.advanceTimersByTimeAsync(40_000);
+    await t.action(internal.docent.ensure, { artworkId, deviceId, generation: generation! });
+    expect(modelCalls("guideSubject")).toHaveLength(0);
+    expect((await artwork())?.docent?.en).toHaveLength(2);
   });
 
   it("keeps only sentences copied from the article", async () => {
@@ -1274,91 +1253,87 @@ describe("reference attribution review", () => {
     ),
   )("recovers from a review $failure with $remaining remaining research", async ({ remaining, failure }) => {
     vi.useFakeTimers();
-    try {
-      vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-      const sentry = "https://example.ingest.sentry.io/";
-      routes.push((url) => (url.href.startsWith(sentry) ? new Response("{}") : undefined));
-      const t = harness();
-      const { deviceId, as } = await seedDevice(t);
-      const { artworkId } = await t.run((ctx) =>
-        seedArtworkWithObject(ctx, { artwork: { title: "Harbor", artist: "Artist", wikidataId: "Q1" } }),
-      );
-      const citation = "https://auction.example/lot/1";
-      const referenceFact = "The artist painted the harbor outdoors during a summer spent along the northern coast.";
-      const catalogueFact =
-        remaining === "prose" ? "The painting was first shown in a village exhibition." : "Label: Harbor";
-      let reviewAvailable = false;
-      routes.push((url, init) => {
-        if (url.href.startsWith(WIKIDATA)) {
-          return jsonResponse({
-            entities: {
-              Q1: {
-                id: "Q1",
-                ...(remaining === "catalogue" ? { labels: { en: { value: "Harbor" } } } : {}),
-                ...(remaining === "prose" ? { sitelinks: { enwiki: { title: "Harbor" } } } : {}),
-                claims: { P170: [{ references: [{ snaks: { P854: [{ datavalue: { value: citation } }] } }] }] },
-              },
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    const sentry = "https://example.ingest.sentry.io/";
+    routes.push((url) => (url.href.startsWith(sentry) ? new Response("{}") : undefined));
+    const t = harness();
+    const { deviceId, as } = await seedDevice(t);
+    const { artworkId } = await t.run((ctx) =>
+      seedArtworkWithObject(ctx, { artwork: { title: "Harbor", artist: "Artist", wikidataId: "Q1" } }),
+    );
+    const citation = "https://auction.example/lot/1";
+    const referenceFact = "The artist painted the harbor outdoors during a summer spent along the northern coast.";
+    const catalogueFact =
+      remaining === "prose" ? "The painting was first shown in a village exhibition." : "Label: Harbor";
+    let reviewAvailable = false;
+    routes.push((url, init) => {
+      if (url.href.startsWith(WIKIDATA)) {
+        return jsonResponse({
+          entities: {
+            Q1: {
+              id: "Q1",
+              ...(remaining === "catalogue" ? { labels: { en: { value: "Harbor" } } } : {}),
+              ...(remaining === "prose" ? { sitelinks: { enwiki: { title: "Harbor" } } } : {}),
+              claims: { P170: [{ references: [{ snaks: { P854: [{ datavalue: { value: citation } }] } }] }] },
             },
-          });
-        }
-        if (url.hostname === "en.wikipedia.org") {
-          return jsonResponse({ query: { pages: [{ extract: catalogueFact }] } });
-        }
-        if (url.href === "https://api.tavily.com/extract") {
-          return jsonResponse({ results: [{ url: citation, raw_content: referenceFact }], usage: { credits: 1 } });
-        }
-        if (url.href !== TOKEN_FACTORY) return undefined;
-        const body = JSON.parse(String(init?.body));
-        const { input } = JSON.parse(body.messages[1].content);
-        if (body.response_format.json_schema.name === "referenceReview") {
-          if (!reviewAvailable && failure === "outage") return new Response("Review unavailable", { status: 400 });
-          return completion({
-            reviews: input.references.map((source: { source: string }) => ({
-              source: source.source,
-              relation: "same_artwork",
-              evidence: !reviewAvailable ? "Invented evidence not found on this page." : referenceFact,
-              comparison: "The object details agree.",
-              conflicts: [],
-            })),
-          });
-        }
-        if (body.response_format.json_schema.name === "factSheet") {
-          return completion([{ text: input.source.url === citation ? referenceFact : catalogueFact }]);
-        }
-        return completion([{ sentence: reviewAvailable ? referenceFact : catalogueFact, fact_ids: ["f1"] }]);
-      });
-      tavily({ results: [], usage: { credits: 1 } });
-      await t.action(internal.docent.ensure, { artworkId, deviceId });
-      const work = await readArtwork(t, artworkId);
-      expect(work?.docentNoSources).toBeUndefined();
-      expect(work?.docent?.en).toEqual(
-        remaining === "prose" ? [{ sentence: catalogueFact, factIds: ["f1"] }] : undefined,
-      );
-      const reports = calls(sentry)
-        .map(([, init]) => JSON.parse(String(init?.body).split("\n")[2]))
-        .filter((event) => event.tags.operation === "docent.ensure");
-      expect(reports.map((event) => event.contexts.operation)).toEqual(
-        remaining === "prose"
-          ? []
-          : [
-              {
-                stage: remaining === "none" ? "selection" : "catalogue",
-                sourceCount: remaining === "none" ? 1 : 2,
-                gatherFailures: 0,
-              },
-            ],
-      );
-      if (remaining === "prose") return;
-      expect(work?.docentFailedAt).toBeDefined();
-      expect(work?.factSheet).toBeUndefined();
-      reviewAvailable = true;
-      expect(await as.mutation(api.artworks.research, { artworkId, retry: true })).toBe(true);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect((await readArtwork(t, artworkId))?.docent?.en).toEqual([{ sentence: referenceFact, factIds: ["f1"] }]);
-      expect(modelCalls("referenceReview")).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
+          },
+        });
+      }
+      if (url.hostname === "en.wikipedia.org") {
+        return jsonResponse({ query: { pages: [{ extract: catalogueFact }] } });
+      }
+      if (url.href === "https://api.tavily.com/extract") {
+        return jsonResponse({ results: [{ url: citation, raw_content: referenceFact }], usage: { credits: 1 } });
+      }
+      if (url.href !== TOKEN_FACTORY) return undefined;
+      const body = JSON.parse(String(init?.body));
+      const { input } = JSON.parse(body.messages[1].content);
+      if (body.response_format.json_schema.name === "referenceReview") {
+        if (!reviewAvailable && failure === "outage") return new Response("Review unavailable", { status: 400 });
+        return completion({
+          reviews: input.references.map((source: { source: string }) => ({
+            source: source.source,
+            relation: "same_artwork",
+            evidence: !reviewAvailable ? "Invented evidence not found on this page." : referenceFact,
+            comparison: "The object details agree.",
+            conflicts: [],
+          })),
+        });
+      }
+      if (body.response_format.json_schema.name === "factSheet") {
+        return completion([{ text: input.source.url === citation ? referenceFact : catalogueFact }]);
+      }
+      return completion([{ sentence: reviewAvailable ? referenceFact : catalogueFact, fact_ids: ["f1"] }]);
+    });
+    tavily({ results: [], usage: { credits: 1 } });
+    await t.action(internal.docent.ensure, { artworkId, deviceId });
+    const work = await readArtwork(t, artworkId);
+    expect(work?.docentNoSources).toBeUndefined();
+    expect(work?.docent?.en).toEqual(
+      remaining === "prose" ? [{ sentence: catalogueFact, factIds: ["f1"] }] : undefined,
+    );
+    const reports = calls(sentry)
+      .map(([, init]) => JSON.parse(String(init?.body).split("\n")[2]))
+      .filter((event) => event.tags.operation === "docent.ensure");
+    expect(reports.map((event) => event.contexts.operation)).toEqual(
+      remaining === "prose"
+        ? []
+        : [
+            {
+              stage: remaining === "none" ? "selection" : "catalogue",
+              sourceCount: remaining === "none" ? 1 : 2,
+              gatherFailures: 0,
+            },
+          ],
+    );
+    if (remaining === "prose") return;
+    expect(work?.docentFailedAt).toBeDefined();
+    expect(work?.factSheet).toBeUndefined();
+    reviewAvailable = true;
+    expect(await as.mutation(api.artworks.research, { artworkId, retry: true })).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await readArtwork(t, artworkId))?.docent?.en).toEqual([{ sentence: referenceFact, factIds: ["f1"] }]);
+    expect(modelCalls("referenceReview")).toHaveLength(2);
   });
 
   it("holds conflicting research and narration until an operator replaces the sheet", async () => {
@@ -1943,23 +1918,19 @@ describe("story states", () => {
 
   it("claims an opened work's run in the same call, so one that never starts ends as a failure", async () => {
     vi.useFakeTimers();
-    try {
-      const { t, work } = await fixture();
-      const { as } = await seedDevice(t);
-      const story = () => as.query(api.artworks.enrichment, { artworkId: work.artworkId });
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
-      expect(await story()).toMatchObject({ docentWriting: true, docentStatus: "writing", docentGeneration: 1 });
-      await t.run(async (ctx) => {
-        for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
-          if (job.name === "docent:ensure") await ctx.scheduler.cancel(job._id);
-        }
-      });
-      await vi.advanceTimersByTimeAsync(CLAIM_MS);
-      await t.finishInProgressScheduledFunctions();
-      expect(await story()).toMatchObject({ docentWriting: false, docentStatus: "failed" });
-    } finally {
-      vi.useRealTimers();
-    }
+    const { t, work } = await fixture();
+    const { as } = await seedDevice(t);
+    const story = () => as.query(api.artworks.enrichment, { artworkId: work.artworkId });
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
+    expect(await story()).toMatchObject({ docentWriting: true, docentStatus: "writing", docentGeneration: 1 });
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (job.name === "docent:ensure") await ctx.scheduler.cancel(job._id);
+      }
+    });
+    await vi.advanceTimersByTimeAsync(CLAIM_MS);
+    await t.finishInProgressScheduledFunctions();
+    expect(await story()).toMatchObject({ docentWriting: false, docentStatus: "failed" });
   });
 
   it("neither researches nor waits on a retired work", async () => {
@@ -1972,18 +1943,14 @@ describe("story states", () => {
 
   it("waits an hour before an open retries a failed run, but Try again asks at once", async () => {
     vi.useFakeTimers();
-    try {
-      const { t, work } = await fixture();
-      const { as } = await seedDevice(t);
-      await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { docentFailedAt: Date.now() }));
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(false);
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId, retry: true })).toBe(true);
-      await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { enrichClaimedAt: undefined }));
-      await vi.advanceTimersByTimeAsync(61 * 60 * 1000);
-      expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
+    const { t, work } = await fixture();
+    const { as } = await seedDevice(t);
+    await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { docentFailedAt: Date.now() }));
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(false);
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId, retry: true })).toBe(true);
+    await t.run((ctx) => ctx.db.patch("artworks", work.artworkId, { enrichClaimedAt: undefined }));
+    await vi.advanceTimersByTimeAsync(61 * 60 * 1000);
+    expect(await as.mutation(api.artworks.research, { artworkId: work.artworkId })).toBe(true);
   });
 
   it("shows research that found nothing as unavailable and does not search again on every scan", async () => {

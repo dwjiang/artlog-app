@@ -1,9 +1,7 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../../shared/model/model-version.json";
 import { expectedDim, isSupported, supportedModelVersions, validateVector } from "./modelVersion";
-
-afterEach(() => vi.unstubAllEnvs());
 
 it("trims and deduplicates the configured allowlist", () => {
   vi.stubEnv("SUPPORTED_MODEL_VERSIONS", " model-a, model-b, ,model-a ");

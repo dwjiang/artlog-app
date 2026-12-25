@@ -1,17 +1,11 @@
 import type { ConvexError } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 async function fixture() {
   const t = harness();

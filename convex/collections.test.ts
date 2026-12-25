@@ -1,13 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { seedArtworkWithObject, seedDevice, seedMuseum, seedScan, seedJournalVisit } from "./lib/testFactories";
 import { harness, removeSave } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 const snapshot = {
   title: "Water Lilies",
@@ -134,17 +130,13 @@ it("saves the catalogue work a scan was linked to without counting a recognition
 
 it("stamps a removal after the save's last edit, even within the same millisecond", async () => {
   vi.useFakeTimers({ now: 1_800_000_000_000 });
-  try {
-    const { t, user, args, save, rows } = await fixture();
-    await save();
-    const [before] = await rows();
-    await removeSave(t, user, args.localId);
-    const [removed] = await rows();
-    expect(removed).toMatchObject({ deletedAt: 1_800_000_000_000, updatedBy: user.deviceId });
-    expect(removed.updatedAt).toBeGreaterThan(before.updatedAt);
-  } finally {
-    vi.useRealTimers();
-  }
+  const { t, user, args, save, rows } = await fixture();
+  await save();
+  const [before] = await rows();
+  await removeSave(t, user, args.localId);
+  const [removed] = await rows();
+  expect(removed).toMatchObject({ deletedAt: 1_800_000_000_000, updatedBy: user.deviceId });
+  expect(removed.updatedAt).toBeGreaterThan(before.updatedAt);
 });
 
 it("refuses another device’s scan, a missing object and a blank title or id", async () => {
@@ -282,7 +274,6 @@ it("replays confirmations after a device ban without altering private journal sn
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await object()).toMatchObject({ confirmCount: 0 });
   expect(await rows()).toEqual(before);
-  vi.useRealTimers();
 });
 
 it("saves a scan identified before its museum visit existed into that visit and still confirms it, but not a scan from elsewhere", async () => {

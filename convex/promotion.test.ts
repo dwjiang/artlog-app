@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
@@ -22,11 +22,6 @@ import { harness, promoteGroup } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
 });
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -520,8 +515,6 @@ describe("multi-view chain lifecycle", () => {
       }
     } finally {
       vi.mocked(r2.get).mockImplementation(read);
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
     }
   });
 

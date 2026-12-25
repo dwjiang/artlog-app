@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import { fileHash, fileStorage, FILE_LEASE_MS } from "./lib/fileStorage";
 import { r2 } from "./lib/r2";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 async function fixture() {
   const t = harness({ transactionLimits: true });

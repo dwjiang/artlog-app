@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -20,12 +20,6 @@ import { readVector } from "./lib/vectorStore";
 import { harness, signIn } from "./test.helpers";
 
 const DAY = 86_400_000;
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
 
 async function fixture() {
   const t = harness();

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
@@ -13,8 +13,6 @@ import {
   testVector,
 } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 it("replays surviving events chronologically across pages, resets feedback flags, and retains calibration penalties", async () => {
   vi.useFakeTimers();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { articDescription } from "./artic";
 import { jsonResponse } from "./labelFixtures";
@@ -8,7 +8,6 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => vi.unstubAllGlobals());
 
 it("reads the curatorial text as plain paragraphs that keep inline punctuation", async () => {
   fetchMock.mockResolvedValue(

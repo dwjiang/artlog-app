@@ -1,6 +1,6 @@
 // @vitest-environment node
 import sharp from "sharp";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -9,11 +9,6 @@ import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit
 import { harness, type Harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 
 // Noise keeps the JPEG from compressing to almost nothing, like a camera photo.
 const jpeg = (width: number, height: number) =>

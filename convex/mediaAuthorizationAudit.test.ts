@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -9,11 +9,6 @@ import { seedArtworkWithObject, seedContribution, seedMuseum, seedPublishedContr
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 
 const relativeUrl = (url: string) => new URL(url).pathname + new URL(url).search;
 

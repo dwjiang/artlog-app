@@ -1,5 +1,5 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { makeSyntheticPair } from "../shared/orb/test-fixtures";
@@ -30,10 +30,6 @@ import { harness } from "./test.helpers";
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-09-11T12:00:00Z");
 const pair = makeSyntheticPair({ count: 120 });
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-});
 
 async function fixture(
   multiplicity: Doc<"artworks">["multiplicity"] = "unique",
@@ -160,31 +156,26 @@ it("reports unexpected review failures from the action without exposing review d
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetch);
   const failure = new Error("private review details");
-  try {
-    await expect(
-      t.action(async (ctx) => {
-        vi.spyOn(ctx, "runMutation").mockRejectedValueOnce(failure);
-        const handler = (
-          reviewPlacement as unknown as {
-            _handler: (ctx: ActionCtx, args: FunctionArgs<typeof internal.placements.reviewPlacement>) => Promise<null>;
-          }
-        )._handler;
-        return handler(ctx, {
-          proposalId: pending._id,
-          decision: "approve",
-          reviewer: "private reviewer",
-        });
-      }),
-    ).rejects.toThrow("private review details");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const envelope = String(fetch.mock.calls[0][1]?.body);
-    expect(envelope).toContain("placements.reviewPlacement");
-    expect(envelope).not.toContain("private review");
-    expect(await t.run((ctx) => ctx.db.get("placementProposals", pending._id))).toMatchObject({ status: "pending" });
-  } finally {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-  }
+  await expect(
+    t.action(async (ctx) => {
+      vi.spyOn(ctx, "runMutation").mockRejectedValueOnce(failure);
+      const handler = (
+        reviewPlacement as unknown as {
+          _handler: (ctx: ActionCtx, args: FunctionArgs<typeof internal.placements.reviewPlacement>) => Promise<null>;
+        }
+      )._handler;
+      return handler(ctx, {
+        proposalId: pending._id,
+        decision: "approve",
+        reviewer: "private reviewer",
+      });
+    }),
+  ).rejects.toThrow("private review details");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const envelope = String(fetch.mock.calls[0][1]?.body);
+  expect(envelope).toContain("placements.reviewPlacement");
+  expect(envelope).not.toContain("private review");
+  expect(await t.run((ctx) => ctx.db.get("placementProposals", pending._id))).toMatchObject({ status: "pending" });
 });
 
 it("needs two devices over at least a day or three distinct devices; elapsed time alone is insufficient", async () => {

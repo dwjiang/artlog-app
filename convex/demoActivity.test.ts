@@ -1,5 +1,5 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APPROVED_DEMO_USERNAMES, WEEKLY_LIMITS, weekStart, WEEK_MS } from "../shared/demo-policy";
 import { calendarDate, LIMITS } from "../shared/journal/limits";
@@ -22,7 +22,6 @@ const BOT = { issuer: DEMO_BOT_ISSUER, subject: "artlog-bot" };
 const TITLES = ["Wheat Field with Cypresses", "The Harvesters", "Madame X", "The Death of Socrates", "Cypresses"];
 
 beforeEach(() => vi.stubEnv("FLAG_DEMO_ACTIVITY", "on"));
-afterEach(() => vi.unstubAllEnvs());
 
 const jpeg = () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: "image/jpeg" });
 
@@ -313,7 +312,6 @@ it("forgets an unclaimed upload when its file lease runs out", async () => {
   await t.mutation(internal.files.discard, { id: photoId });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("demoPhotos").collect())).toEqual([]);
-  vi.useRealTimers();
 });
 
 it("refuses in prepare a photo whose lease would run out before the same publish could claim it", async () => {
@@ -822,17 +820,13 @@ it("caps comments and likes for the entire cohort and opens the next UTC week", 
       activity: { kind: "like", author: authors[16], postId: post.submissionId },
     }),
   ).rejects.toMatchObject({ data: { code: "rate_limited" } });
-  const clock = vi.spyOn(Date, "now").mockReturnValue(weekStart(Date.now()) + WEEK_MS + HOUR);
-  try {
-    await t.mutation(internal.demoActivity.insertComment, comment(post.submissionId, { body: "A different week" }));
-    expect(
-      await bot.action(api.demoActivity.publish, {
-        activity: { kind: "like", author: authors[16], postId: post.submissionId },
-      }),
-    ).toMatchObject({ status: "created" });
-  } finally {
-    clock.mockRestore();
-  }
+  vi.spyOn(Date, "now").mockReturnValue(weekStart(Date.now()) + WEEK_MS + HOUR);
+  await t.mutation(internal.demoActivity.insertComment, comment(post.submissionId, { body: "A different week" }));
+  expect(
+    await bot.action(api.demoActivity.publish, {
+      activity: { kind: "like", author: authors[16], postId: post.submissionId },
+    }),
+  ).toMatchObject({ status: "created" });
 });
 
 describe("demo profile walls", () => {

@@ -1,5 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -139,10 +139,6 @@ describe("review.replaceFactSheet", () => {
 });
 
 describe("fact-sheet holds", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   const holds = async (t: Awaited<ReturnType<typeof fixture>>["t"]) => {
     const { rows, cursor } = await t.query(internal.review.listFactSheetHolds, {});
     expect(cursor).toBeNull();

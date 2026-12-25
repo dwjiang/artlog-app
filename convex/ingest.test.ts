@@ -118,7 +118,6 @@ it("does not rewrite unchanged artwork, object, placement or zero-penalty rows",
     expect(patch).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     expect(insert).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
   });
 });
 

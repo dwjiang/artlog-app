@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { internal } from "./_generated/api";
@@ -11,11 +11,6 @@ import { searchRecordId } from "./lib/vectorSyncQueue";
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 function receipt(job: Doc<"vectorSyncJobs">) {
   return { id: job._id, lease: job.lease! };

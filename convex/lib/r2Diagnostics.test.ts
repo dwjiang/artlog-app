@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { fileStorage } from "./fileStorage";
@@ -16,12 +16,6 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (url) => (String(url).includes("storage.invalid") ? response : new Response("{}")));
   vi.stubGlobal("fetch", fetcher);
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 async function download() {
   const ctx = {

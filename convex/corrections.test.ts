@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -6,12 +6,6 @@ import { readArtworkContent } from "./lib/artworkContent";
 import { completion } from "./lib/labelFixtures";
 import { seedEmbedding, seedArtworkWithObject, seedDevice, testVector } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 const factSheet = [
   {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { completion, jsonResponse } from "./labelFixtures";
 import { reportBackendError } from "./observability";
@@ -10,11 +10,6 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("NEBIUS_API_KEY", "test-key");
   vi.stubEnv("CRAWLER_CONTACT", "ops@example.org");
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
 const parse = (value: unknown) =>

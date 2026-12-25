@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import { DEMO_BOT_ISSUER } from "./lib/demoBot";
@@ -13,8 +13,6 @@ import {
 } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedMuseum, seedScan } from "./lib/testFactories";
 import { harness, signIn, type Harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 // Access tokens outlive these changes by up to a day, so each must take effect through live state, not token expiry.
 const revocations = [

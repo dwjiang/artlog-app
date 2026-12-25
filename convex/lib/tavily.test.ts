@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { jsonResponse, tavilySeurat } from "./labelFixtures";
 import { extract, parseSearchResponse, search } from "./tavily";
@@ -8,10 +8,6 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("TAVILY_API_KEY", "tvly-test");
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
 describe("Tavily search", () => {

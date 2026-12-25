@@ -1,6 +1,6 @@
 import { decodeJwt, exportPKCS8, generateKeyPair } from "jose";
 import { verifyAttestation } from "node-app-attest";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -22,8 +22,6 @@ beforeEach(() => {
   vi.stubEnv("JWT_PRIVATE_KEY", privateKey);
   vi.stubEnv("CONVEX_SITE_URL", "https://auth-test.convex.site");
 });
-
-afterEach(() => vi.unstubAllEnvs());
 
 async function authenticate(t: Harness, secret = SECRET) {
   const result = await t.action(api.auth.signIn, {
@@ -168,7 +166,6 @@ describe("anonymous installation credentials", () => {
     expect(await t.run((ctx) => ctx.db.query("authSessions").collect())).toEqual([
       expect.objectContaining({ userId: renewed.userId }),
     ]);
-    vi.useRealTimers();
   });
 
   it("deduplicates concurrent sign-ins and stores only a hash of the credential", async () => {

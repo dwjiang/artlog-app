@@ -1,5 +1,5 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { api, internal } from "./_generated/api";
@@ -12,11 +12,6 @@ import { harness, type SignedIn } from "./test.helpers";
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("APP_ATTEST_REQUIRED", "false");
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
 });
 
 async function proof(user: SignedIn, payload: object) {

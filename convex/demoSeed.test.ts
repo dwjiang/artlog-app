@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -6,8 +6,6 @@ import { fileStorage } from "./lib/fileStorage";
 import { befriend, socialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 const jpeg = () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: "image/jpeg" });
 const at = Date.UTC(2026, 8, 20, 15);

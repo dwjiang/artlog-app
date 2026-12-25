@@ -1,12 +1,11 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { api } from "./_generated/api";
 import { seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
-afterEach(() => vi.restoreAllMocks());
 const save = () => ({
   localId: crypto.randomUUID(),
   snapshot: { title: "Water Lilies", artist: "Monet" },

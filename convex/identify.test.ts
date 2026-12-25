@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_ALTERNATE_CROPS, MAX_CROP_CANDIDATES } from "../shared/capture/crop-limits";
 import model from "../shared/model/model-version.json";
@@ -31,13 +31,6 @@ import { harness, signIn, type SignedIn } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
-});
-afterEach(() => {
-  vi.clearAllTimers();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
 const pair = makeSyntheticPair({ count: 120 });

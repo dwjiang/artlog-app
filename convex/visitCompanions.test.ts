@@ -1,12 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { VisitVisibility } from "../shared/journal/contracts";
 import { api, internal } from "./_generated/api";
 import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
 import { seedMuseum } from "./lib/testFactories";
 import { harness, type Harness, removeSave } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 async function post(t: Harness, author: SocialUser, companions: SocialUser[], audience: VisitVisibility = "friends") {
   const visit = await socialVisit(t, author);

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -58,11 +58,6 @@ beforeEach(() => {
   vi.stubEnv("LABEL_MODEL", LABEL_MODEL);
   vi.stubEnv("MODERATION_MODEL", "nvidia/Nemotron-3_5-Lightning");
   vi.spyOn(console, "warn").mockImplementation(() => {});
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
 function wikidata(searches: Record<string, unknown> = {}, status = 200) {

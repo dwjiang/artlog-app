@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { ConvexError } from "convex/values";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { MAX_MENTIONS } from "../shared/social/mentions";
@@ -13,12 +13,6 @@ import { harness, removeSave } from "./test.helpers";
 
 const notFound = { data: { code: "not_found" } };
 const conflict = { data: { code: "conflict" } };
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 it("publishes in the chosen order without private fields", async () => {
   const t = harness();

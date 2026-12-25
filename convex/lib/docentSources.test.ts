@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionCtx } from "../_generated/server";
 import { articDescription } from "./artic";
@@ -37,7 +37,6 @@ const input = {
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.mocked(findEntityByStatement).mockResolvedValue(null);
   vi.mocked(getEntity).mockResolvedValue(null);
@@ -47,7 +46,6 @@ beforeEach(() => {
     results: [{ url: pageUrl, title: "Painting", content: "Verified museum description", score: 1 }],
   });
 });
-afterEach(() => vi.restoreAllMocks());
 
 it.each(["http_202", "http_403", "http_429", "empty_page"])(
   "reads an owner page the museum blocks (%s) through the extractor when search misses it",

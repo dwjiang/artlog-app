@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { guideBodyFixture, guideFixture, researchFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
 import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
@@ -159,12 +159,6 @@ async function settle<T>(playing: Promise<T>): Promise<T> {
   );
   return playing;
 }
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 const ARTICLE = "https://en.wikipedia.org/wiki/Water_Lilies_(Monet_series)";
 const modelTask = (url: string, init?: RequestInit): string | undefined =>

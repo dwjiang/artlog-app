@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { reportBackendError, reportMissingStoredFile, withErrorReporting } from "./observability";
@@ -10,11 +10,6 @@ beforeEach(() => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   fetchMock.mockReset().mockResolvedValue(new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
 it("sends code locations and operation names without error text, input, or credentials", async () => {

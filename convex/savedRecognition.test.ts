@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
@@ -13,7 +13,6 @@ import { seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib
 import { readVector } from "./lib/vectorStore";
 import { harness, removeSave } from "./test.helpers";
 
-afterEach(() => vi.unstubAllEnvs());
 const pair = makeSyntheticPair({ count: 120 });
 
 async function fixture() {

@@ -56,38 +56,33 @@ it("reports unexpected download failures while keeping the private 404 response"
       _handler: (ctx: ActionCtx, request: Request) => Promise<Response>;
     }
   )._handler;
-  try {
-    const t = harness();
-    const response = await t.action(async (ctx) => {
-      const result = await run(
-        {
-          ...ctx,
-          runQuery: async () => {
-            throw new Error("storage failed with private token");
-          },
+  const t = harness();
+  const response = await t.action(async (ctx) => {
+    const result = await run(
+      {
+        ...ctx,
+        runQuery: async () => {
+          throw new Error("storage failed with private token");
         },
-        new Request("https://example.com/display-media?kind=wallItem&itemId=example"),
-      );
-      return {
-        status: result.status,
-        body: await result.text(),
-        cache: result.headers.get("Cache-Control"),
-      };
-    });
-    expect(response.status).toBe(404);
-    expect(response.body).toBe("Image unavailable");
-    expect(response.cache).toBe("private, no-store");
-    expect(sentry).toHaveBeenCalledTimes(1);
-    const event = String(sentry.mock.calls[0][1]?.body);
-    expect(event).toContain("displayMedia.download");
-    expect(event).not.toContain("private token");
-    sentry.mockClear();
-    expect((await t.fetch("/display-media?kind=invalid")).status).toBe(404);
-    expect(sentry).not.toHaveBeenCalled();
-  } finally {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-  }
+      },
+      new Request("https://example.com/display-media?kind=wallItem&itemId=example"),
+    );
+    return {
+      status: result.status,
+      body: await result.text(),
+      cache: result.headers.get("Cache-Control"),
+    };
+  });
+  expect(response.status).toBe(404);
+  expect(response.body).toBe("Image unavailable");
+  expect(response.cache).toBe("private, no-store");
+  expect(sentry).toHaveBeenCalledTimes(1);
+  const event = String(sentry.mock.calls[0][1]?.body);
+  expect(event).toContain("displayMedia.download");
+  expect(event).not.toContain("private token");
+  sentry.mockClear();
+  expect((await t.fetch("/display-media?kind=invalid")).status).toBe(404);
+  expect(sentry).not.toHaveBeenCalled();
 });
 
 it("decodes, orients, strips metadata and stores a separate measured derivative", async () => {
@@ -162,22 +157,18 @@ it("remembers revocation even before the first preparation starts", async () => 
 
 it("concurrent preparations leave one asset and one derivative file", async () => {
   vi.useFakeTimers();
-  try {
-    const f = await fixture();
-    await Promise.all([1, 2, 3].map(() => f.t.action(internal.displayMediaPrepare.prepare, { saveId: f.a.saveId })));
-    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await f.t.run((ctx) => ctx.db.query("mediaAssets").collect())).toHaveLength(1);
-    expect(
-      await f.t.run((ctx) =>
-        ctx.db
-          .query("files")
-          .collect()
-          .then((files) => files.filter((file) => file.state === "ready")),
-      ),
-    ).toHaveLength(5); // crop, ORB, derivative, scan archive, contribution archive
-  } finally {
-    vi.useRealTimers();
-  }
+  const f = await fixture();
+  await Promise.all([1, 2, 3].map(() => f.t.action(internal.displayMediaPrepare.prepare, { saveId: f.a.saveId })));
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await f.t.run((ctx) => ctx.db.query("mediaAssets").collect())).toHaveLength(1);
+  expect(
+    await f.t.run((ctx) =>
+      ctx.db
+        .query("files")
+        .collect()
+        .then((files) => files.filter((file) => file.state === "ready")),
+    ),
+  ).toHaveLength(5); // crop, ORB, derivative, scan archive, contribution archive
 });
 
 it.each(["source-replaced", "save-deleted", "revoked"] as const)(
@@ -515,14 +506,10 @@ it("leaves placeholders for unconsented owner photos and corrupt contribution im
       cropStorageId: await fileStorage.store(ctx, new Blob(["not an image"])),
     }),
   );
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    await f.t.action(internal.displayMediaPrepare.prepare, {
-      saveId: f.a.saveId,
-    });
-  } finally {
-    warning.mockRestore();
-  }
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await f.t.action(internal.displayMediaPrepare.prepare, {
+    saveId: f.a.saveId,
+  });
   expect((await f.t.query(api.walls.getArtwork, { itemId: f.itemId }))?.artwork.media.kind).toBe("placeholder");
 });
 

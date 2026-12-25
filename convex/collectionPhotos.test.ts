@@ -1,11 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
 import { seedDevice } from "./lib/testFactories";
 import { harness, removeSave } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 2, 0xff, 0xd9]);
 async function fixture() {

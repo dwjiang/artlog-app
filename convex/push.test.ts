@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { PUSH_GRACE_MS } from "./lib/notifications";
@@ -71,11 +71,6 @@ async function publishedVisit(t: Harness, author: SocialUser) {
 
 beforeEach(() => {
   vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe("push notifications", () => {

@@ -1,14 +1,10 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 async function post(
   t: Harness,

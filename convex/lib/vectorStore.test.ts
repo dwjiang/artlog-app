@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import model from "../../shared/model/model-version.json";
 import { internal } from "../_generated/api";
@@ -109,10 +109,6 @@ it("validates and decodes a single-use R2 response without reading its stream tw
 
 describe("archive retention", () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
-  });
 
   it("preserves an archive shared by search and evidence until both references are removed", async () => {
     const t = harness();

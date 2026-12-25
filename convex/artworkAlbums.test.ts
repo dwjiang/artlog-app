@@ -1,13 +1,11 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
 import { harness, removeSave } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 async function fixture() {
   const t = harness();

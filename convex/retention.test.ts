@@ -1,11 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import { EVIDENCE_RETENTION_MS, COMPLETED_REMOVAL_RETENTION_MS } from "./lib/retentionPolicy";
 import { seedArtworkWithObject, seedDevice, seedScan, seedSpeechSegments } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 it("trims old scan evidence while preserving the result and recent scans", async () => {
   vi.useFakeTimers();

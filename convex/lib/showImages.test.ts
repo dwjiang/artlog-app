@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { politeClient } from "../../shared/exhibitions/polite-client";
 import { png } from "./showImageFixtures";
@@ -48,8 +48,6 @@ const ownPages = {
   [TIDES_IMAGE]: PICTURE,
   [PAPER_IMAGE]: PICTURE,
 };
-
-afterEach(() => vi.restoreAllMocks());
 
 describe("show pictures", () => {
   it("takes each show's picture from the page its listing links under the show's title", async () => {

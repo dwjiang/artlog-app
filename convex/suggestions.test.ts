@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { VisitVisibility } from "../shared/journal/contracts";
 import { api, internal } from "./_generated/api";
@@ -8,7 +8,6 @@ import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactori
 import { harness, type Harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
 
 async function artwork(t: Harness, title: string) {
   return t.run(async (ctx) => (await seedArtworkWithObject(ctx, { artwork: { title } })).artworkId);
@@ -424,5 +423,4 @@ it("purges dismissals in both directions when an account is deleted", async () =
   await viewer.as.mutation(api.accounts.deleteAccount, {});
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("suggestionDismissals").collect())).toEqual([]);
-  vi.useRealTimers();
 });

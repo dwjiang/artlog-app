@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { placementProposalPayload } from "../shared/attestation/attested-payloads";
 import model from "../shared/model/model-version.json";
@@ -12,7 +12,6 @@ import { proposalWithEvidence, seedArtworkWithObject, seedMuseum, testVector } f
 import { harness, signIn } from "./test.helpers";
 
 const APP_ID = "TEAMID.app.artlog.ios";
-afterEach(() => vi.unstubAllEnvs());
 
 async function fixture() {
   vi.stubEnv("APP_ATTEST_REQUIRED", "true");

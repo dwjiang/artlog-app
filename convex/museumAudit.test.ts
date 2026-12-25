@@ -1,12 +1,10 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { MAX_BATCH_ROWS } from "./ingest";
 import { seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.restoreAllMocks());
 
 it("preserves museum IDs, private state, reviews and corpus references, and emits no changes on replay", async () => {
   const t = harness();

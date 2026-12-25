@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import { requireAttestedWrite, type AttestedWriteArgs } from "./devices";
@@ -7,8 +7,6 @@ import { authenticatorData, makeSigner, signAssertion } from "./lib/appAttest.fi
 import { harness, signIn, type Harness, type SignedIn } from "./test.helpers";
 
 const APP_ID = "TEAMID.app.artlog.ios";
-
-afterEach(() => vi.unstubAllEnvs());
 
 async function registered(t: Harness, platform: "ios" | "simulator" = "simulator") {
   const user = await signIn(t);
@@ -184,20 +182,16 @@ describe("challenges and attested writes", () => {
     const lastMoment = await challenge(user);
     const atDeadline = await challenge(user);
     const clock = vi.spyOn(Date, "now");
-    try {
-      clock.mockReturnValue((await deadline(lastMoment)) - 1);
-      await expect(assertWrite(user, { nonce: lastMoment, assertionBase64: "", payload: "{}" })).resolves.toMatchObject(
-        { ok: true },
-      );
-      clock.mockReturnValue(await deadline(atDeadline));
-      await expect(assertWrite(user, { nonce: atDeadline, assertionBase64: "", payload: "{}" })).rejects.toMatchObject({
-        data: { code: "challenge_invalid" },
-      });
-      await t.mutation(internal.retention.expireBatch, {});
-      expect(await t.run((ctx) => ctx.db.query("attestChallenges").collect())).toEqual([]);
-    } finally {
-      clock.mockRestore();
-    }
+    clock.mockReturnValue((await deadline(lastMoment)) - 1);
+    await expect(assertWrite(user, { nonce: lastMoment, assertionBase64: "", payload: "{}" })).resolves.toMatchObject({
+      ok: true,
+    });
+    clock.mockReturnValue(await deadline(atDeadline));
+    await expect(assertWrite(user, { nonce: atDeadline, assertionBase64: "", payload: "{}" })).rejects.toMatchObject({
+      data: { code: "challenge_invalid" },
+    });
+    await t.mutation(internal.retention.expireBatch, {});
+    expect(await t.run((ctx) => ctx.db.query("attestChallenges").collect())).toEqual([]);
   });
 
   it("demands a real attestation from simulators once APP_ATTEST_REQUIRED is on, and from phones always", async () => {

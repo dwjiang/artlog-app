@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { completion } from "./labelFixtures";
 import { blocklistFlags, checkText, flaggedUserTexts } from "./moderation";
@@ -10,11 +10,6 @@ beforeEach(() => {
   vi.stubEnv("AI_GATEWAY_API_KEY", "k");
   vi.stubEnv("MODERATION_MODEL", "deepseek/deepseek-v4.1-flash-1214");
   vi.spyOn(console, "warn").mockImplementation(() => {});
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
 describe("text moderation", () => {
@@ -39,7 +34,6 @@ describe("text moderation", () => {
     const flagged = checkText(["Call me at 415-555-0123"]);
     await vi.advanceTimersByTimeAsync(1000);
     await expect(flagged).resolves.toEqual({ flagged: true, calls: 2 });
-    vi.useRealTimers();
   });
 
   it("uses the blocklist alone when no model is configured and skips empty input", async () => {

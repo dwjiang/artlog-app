@@ -1,5 +1,5 @@
 import { jsonToConvex } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { rankEntries, recognizeEntries } from "../shared/offline/recognition";
@@ -23,10 +23,6 @@ import { packVector, replaceArchivedVector, vectorHash } from "./lib/vectorStore
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 const pair = makeSyntheticPair({ count: 120 });
 async function fixture() {
   const t = harness();
@@ -179,12 +175,9 @@ it("ends a failed rebuild without touching the published package", async () => {
   await t.finishAllScheduledFunctions(() => vi.runAllTimers());
   const published = await user.as.query(api.museumDownloads.get, { venueId });
   const store = vi.spyOn(fileStorage, "store").mockRejectedValueOnce(new Error("Storage unavailable"));
-  try {
-    await t.mutation(internal.museumDownloads.build, { venueId });
-    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  } finally {
-    store.mockRestore();
-  }
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  store.mockRestore();
   expect((await buildingRow(t)).building).toBeUndefined();
   expect(await user.as.query(api.museumDownloads.get, { venueId })).toEqual(published);
 });
@@ -201,12 +194,9 @@ it("finishes a package when an imported vector is replaced after the page is sel
     });
     return get(ctx, id);
   });
-  try {
-    await t.mutation(internal.museumDownloads.build, { venueId });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-  } finally {
-    read.mockRestore();
-  }
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  read.mockRestore();
   const manifest = await user.as.query(api.museumDownloads.get, { venueId });
   expect(manifest?.count).toBe(1);
   const pack = (await t.run((ctx) => ctx.db.query("museumDownloads").unique()))!;

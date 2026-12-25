@@ -1,17 +1,10 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { r2 } from "./r2";
 
 vi.unmock("./r2");
 
 const FILE_ID = "kh7abcdefghjkmnpqrstvwxyz0123456";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
 
 function configure() {
   vi.stubEnv("R2_BUCKET", "artlog-test");

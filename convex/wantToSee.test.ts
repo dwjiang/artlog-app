@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LIMITS } from "../shared/journal/limits";
 import { api } from "./_generated/api";
@@ -6,8 +6,6 @@ import type { Id } from "./_generated/dataModel";
 import { befriend, socialUser } from "./lib/socialTestFixtures";
 import { seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 async function seedShows(t: Harness, count: number): Promise<Id<"exhibitions">[]> {
   return await t.run(async (ctx) => {

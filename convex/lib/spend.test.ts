@@ -1,13 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { internal } from "../_generated/api";
 import { harness } from "../test.helpers";
 import { addSpend, assertUnderCap, dailyCap, reconcileSpend, spentToday, utcDay } from "./spend";
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
 
 describe("daily spend", () => {
   it("formats the UTC day and reads caps from the environment with defaults", () => {

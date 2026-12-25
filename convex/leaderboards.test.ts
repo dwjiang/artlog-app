@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import type { JournalSave } from "../shared/journal/contracts";
 import { rankScores } from "../shared/social/leaderboard";
@@ -6,8 +6,6 @@ import { api } from "./_generated/api";
 import { socialUser, befriend } from "./lib/socialTestFixtures";
 import { seedMuseum, seedDevice, seedArtworkWithObject } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 const artworkQuery = {
   audience: "global",

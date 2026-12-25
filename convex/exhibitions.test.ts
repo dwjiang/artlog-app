@@ -1,5 +1,5 @@
 import type { Infer } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
@@ -57,11 +57,6 @@ async function exportedShows(t: Harness) {
 async function exportedShow(t: Harness) {
   return (await exportedShows(t))[0];
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
 
 describe("verified exhibition import", () => {
   it("resolves the deployment's museum key and keeps one row on exact retries", async () => {
