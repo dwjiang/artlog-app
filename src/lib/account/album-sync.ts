@@ -25,7 +25,12 @@ import { downloadCollectionPhoto, removePhotoFile, uploadCollectionPhoto } from 
 import { reportTransferFailure } from "./photo-transfer-failures";
 import type { SyncContext } from "./sync";
 
-export async function syncArtworkAlbums(context: SyncContext, token: string, isCurrent: () => boolean) {
+export async function syncArtworkAlbums(
+  context: SyncContext,
+  token: string,
+  isCurrent: () => boolean,
+  onRows?: () => void,
+) {
   while (isCurrent()) {
     const deleted = deletedAlbumPhotoFiles(context.owner);
     if (deleted.length === 0) break;
@@ -67,6 +72,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
     since = result.checkpoint;
     await setSetting(key, String(since));
     if (!isCurrent()) return;
+    if (result.photos.length > 0 || result.encounters.length > 0) onRows?.();
     if (recovering && !result.hasMore) {
       recoverLegacyAlbumPhotos(context.owner);
       recovering = false;
@@ -115,7 +121,8 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
           const work = !photo.storageId ? await getSavedWork(photo.savedLocalId, context.owner) : undefined;
           if (!isCurrent()) return;
           if (!photo.storageId && work?.cropStorageId !== storageId) continue;
-          // A legacy album may have been recovered from the save's crop. Read it through that owned source.
+          // A legacy album may have been recovered from the save's crop. Read it through that owned source, into a file
+          // named after the photo: the save's own crop may be downloading at the same time.
           const kind = photo.storageId ? "photo" : "crop";
           const path = await downloadCollectionPhoto(
             token,
@@ -123,7 +130,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
             photo.savedLocalId,
             kind,
             storageId,
-            kind === "photo" ? photo.localId : undefined,
+            photo.localId,
           );
           if (!isCurrent() || !updateAlbumTransfer(photo.localId, { path }, context.owner)) {
             removePhotoFile(path);

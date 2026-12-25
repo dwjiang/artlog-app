@@ -1,5 +1,12 @@
 import { visibleText } from "./pageExtract";
-import { commonsImages, getEntities, wikipediaLeadImages, type CommonsImage, type WikidataEntity } from "./wikidata";
+import {
+  acceptedClaims,
+  commonsImages,
+  getEntities,
+  wikipediaLeadImages,
+  type CommonsImage,
+  type WikidataEntity,
+} from "./wikidata";
 
 const IMAGE = "P18";
 const MAX_IMAGE_CLAIMS = 3;
@@ -75,9 +82,7 @@ function chunks<T>(items: T[], size: number): T[][] {
 }
 
 function imageClaims(entity: WikidataEntity): string[] {
-  return (entity.claims?.[IMAGE] ?? [])
-    .filter((claim) => claim.rank !== "deprecated")
-    .toSorted((a, b) => Number(b.rank === "preferred") - Number(a.rank === "preferred"))
+  return acceptedClaims(entity, IMAGE)
     .flatMap((claim) => {
       const file = claim.mainsnak?.datavalue?.value;
       return typeof file === "string" ? [file] : [];

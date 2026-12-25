@@ -9,7 +9,7 @@ import { applyReferenceReview, referenceReviewInput } from "./referenceReview";
 import { sourceScore } from "./sourceScores";
 import { extractWithCredit, searchWithCredit } from "./tavilySpend";
 import { fetchVenuePage } from "./venueFetch";
-import { commonsFileHtml, findEntityByStatement, getEntity, wikipediaArticle } from "./wikidata";
+import { commonsFileHtml, findEntityByStatement, getEntity, wikipediaArticle, type WikidataEntity } from "./wikidata";
 
 vi.mock("./artic", () => ({ articDescription: vi.fn<typeof articDescription>() }));
 vi.mock("./observability", () => ({ reportBackendError: vi.fn<typeof reportBackendError>() }));
@@ -476,11 +476,15 @@ it("does not retry a failed first search or accept unbound results from the fall
   expect((await gatherSources({} as ActionCtx, bare)).sources).toEqual([]);
 });
 
-it("uses a linked local-language article and alternate title when English research is missing", async () => {
+it.each<Partial<WikidataEntity>>([
+  { labels: { en: { value: "Harbor" }, fr: { value: "Le Port" } } },
+  { labels: { mul: { value: "Le Port" } } },
+  { labels: { en: { value: "Harbor" } }, aliases: { mul: [{ value: "Le Port" }] } },
+])("uses a linked local-language article and alternate title when English research is missing: %j", async (names) => {
   vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
   vi.mocked(getEntity).mockResolvedValue({
     id: "Q1",
-    labels: { en: { value: "Harbor" }, fr: { value: "Le Port" } },
+    ...names,
     sitelinks: { frwiki: { title: "Le Port (tableau)" } },
   });
   vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
@@ -504,6 +508,39 @@ const wikidataWork = (wikidataId: string) => ({
   artwork: { title: "Painting", artist: "Artist", wikidataId },
   owner: { name: "Museum", website: "https://museum.example" },
   pageUrl: `https://www.wikidata.org/wiki/${wikidataId}`,
+});
+
+it("matches a museum page by any title Wikidata accepts for the work, not only the preferred one", async () => {
+  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
+  const title = (text: string, rank: string) => ({
+    rank,
+    mainsnak: { snaktype: "value", datavalue: { value: { text } } },
+  });
+  vi.mocked(getEntity).mockResolvedValue({
+    id: "Q3745698",
+    labels: { en: { value: "The Open Window" } },
+    claims: {
+      P1476: [
+        title("Open Window, Collioure", "normal"),
+        title("Fenêtre ouverte, Collioure", "preferred"),
+        title("The Balcony", "deprecated"),
+      ],
+    },
+  });
+  const page = (id: number, name: string) => ({
+    ...found(`https://www.nga.gov/artworks/${id}`, `Henri Matisse, ${name}, 1905. Accession number 1998.74.7.`),
+    title: `${name} | National Gallery of Art`,
+  });
+  const accepted = [page(1, "Open Window, Collioure"), page(2, "Fenêtre ouverte, Collioure")];
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [...accepted, page(3, "The Balcony")] });
+  const result = await gatherSources({} as ActionCtx, {
+    artwork: { title: "The Open Window", artist: "Henri Matisse", wikidataId: "Q3745698" },
+    owner: { name: "National Gallery of Art", website: "https://www.nga.gov" },
+    pageUrl: "https://www.wikidata.org/wiki/Q3745698",
+    accession: "1998.74.7",
+  });
+  const museumPages = result.sources.map(({ url }) => url).filter((url) => url.includes("nga.gov"));
+  expect(museumPages).toEqual(accepted.map(({ url }) => url));
 });
 
 it("reads the English Wikipedia article Wikidata links to the work and keeps its own summary", async () => {
@@ -540,6 +577,22 @@ it("reads the English Wikipedia article Wikidata links to the work and keeps its
     ],
   });
   expect(wikipediaArticle).toHaveBeenCalledWith("Girl with a Pearl Earring", "en");
+});
+
+it.each([
+  ["a year", "+1853-00-00T00:00:00Z", 9, "Label: Painting\nInception: 1853"],
+  ["a year before our era", "-0450-00-00T00:00:00Z", 9, "Label: Painting\nInception: 450 BCE"],
+  ["only a century", "+1900-00-00T00:00:00Z", 7, "Label: Painting"],
+])("gives research a creation year only when Wikidata knows it: %s", async (_, time, precision, text) => {
+  vi.mocked(fetchVenuePage).mockRejectedValue(new ConvexError({ code: "qr_host_not_allowed" }));
+  vi.mocked(getEntity).mockResolvedValue({
+    id: "Q1",
+    labels: { en: { value: "Painting" } },
+    claims: { P571: [{ mainsnak: { snaktype: "value", datavalue: { type: "time", value: { time, precision } } } }] },
+  });
+  vi.mocked(searchWithCredit).mockResolvedValue({ images: [], results: [] });
+  const result = await gatherSources({} as ActionCtx, wikidataWork("Q1"));
+  expect(result.sources.map((source) => source.text)).toEqual([text]);
 });
 
 it("keeps the sheet retryable when the linked Wikipedia article can't be read", async () => {

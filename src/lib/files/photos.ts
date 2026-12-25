@@ -79,6 +79,8 @@ export async function persistCapture({
 }): Promise<CaptureFiles> {
   const context = ImageManipulator.manipulate(cropUri);
   let image: ImageRef | undefined;
+  let photoPath: string | undefined;
+  let cropPath: string | undefined;
   try {
     const { x, y, width, height } = contentBounds;
     image = await context.crop({ originX: x, originY: y, width, height }).renderAsync();
@@ -98,10 +100,13 @@ export async function persistCapture({
         level: "warning",
       });
     }
-    const photoPath = await moveInto(PHOTO_FOLDERS.capture, photoUri, localId);
-    const cropPath = await moveInto(PHOTO_FOLDERS.crop, cropUri, localId);
+    photoPath = await moveInto(PHOTO_FOLDERS.capture, photoUri, localId);
+    cropPath = await moveInto(PHOTO_FOLDERS.crop, cropUri, localId);
     if (previewUri) await new File(previewUri).move(new File(captureFileUri(scanPreviewPath(cropPath))));
     return { photoPath, cropPath };
+  } catch (error) {
+    deleteCapture({ photoPath, cropPath });
+    throw error;
   } finally {
     image?.release();
     context.release();

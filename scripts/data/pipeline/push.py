@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from .convex_writer import UPLOAD_BATCH_ROWS, ConvexWriter, is_size_rejection
 from .features import Features, file_hash, read_jsonl
 from .model_version import EMBEDDING_DIM, MODEL_VERSION
 from .orb import DESCRIPTOR_BYTES, KEYPOINT_BYTES
+from .seed_venues import exported_venues
 from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
@@ -38,6 +40,7 @@ BATCH_SIZES = dict.fromkeys(STAGES, 500) | dict.fromkeys(
 )
 PREFLIGHT_WORKERS = 4
 DEFAULT_CORPUS_LIMIT = 1000
+ITEM_ID_TITLE = re.compile(r"Q[0-9]+")
 
 
 class BatchSizeReduced(RuntimeError):
@@ -248,6 +251,13 @@ def sample_indices(corpus: Corpus, stage: str, fraction: float) -> list[int]:
     )
 
 
+def matches_stored(stage: str, wanted: dict, stored: dict | None) -> bool:
+    # `ingest:upsertArtworks` keeps a stored title when the package names the work by its item ID.
+    if stage == "artworks" and stored and ITEM_ID_TITLE.fullmatch(wanted["title"]):
+        wanted = {**wanted, "title": stored["title"]}
+    return wanted == stored
+
+
 def verify_sample(corpus: Corpus, writer: ConvexWriter, fraction: float) -> dict:
     report = {"fraction": fraction, "verifiedAt": time.time(), "stages": {}, "matches": True}
     for stage in STAGES:
@@ -276,7 +286,7 @@ def verify_sample(corpus: Corpus, writer: ConvexWriter, fraction: float) -> dict
             if len(actual) != len(expected):
                 raise RuntimeError(f"{stage} readback did not return every sampled row")
             for wanted, stored in zip(expected, actual, strict=True):
-                if wanted != stored:
+                if not matches_stored(stage, wanted, stored):
                     mismatches.append(corpus.identity(stage, wanted))
             log.info(
                 "Readback %s: %d/%d checked", stage, min(start + 32, len(indices)), len(indices)
@@ -320,6 +330,11 @@ def run(
                 "Push checkpoint belongs to different inputs, deployment, or Pinecone index; use a new checkpoint"
             )
     else:
+        # Checked before the baseline is saved: seeding a museum changes the counts it records.
+        seeded = {venue["key"] for venue in exported_venues(writer)}
+        missing = [key for key in corpus.plan()["requiredVenueKeys"] if key not in seeded]
+        if missing:
+            raise ValueError(f"Seed the missing museums, then run again: {', '.join(missing)}")
         baseline = writer.query("ingest:counts")
         state = {
             "fingerprint": corpus.fingerprint,

@@ -75,7 +75,7 @@ async function fixture() {
 
 describe("review.replaceFactSheet", () => {
   it("rejects a correction from another artwork without changing either report or sheet", async () => {
-    const { t, artworkId, correction } = await fixture();
+    const { t, correction } = await fixture();
     const other = await t.run((ctx) => seedArtworkWithObject(ctx, { artworkContent: { factSheet } }));
     await expect(
       t.mutation(internal.review.replaceFactSheet, {
@@ -88,7 +88,6 @@ describe("review.replaceFactSheet", () => {
       (await t.run(async (ctx) => readArtworkContent(ctx, (await ctx.db.get("artworks", other.artworkId))!)))
         ?.factSheet,
     ).toEqual(factSheet);
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBe(true);
     expect(await t.query(internal.review.listCorrections, {})).toHaveLength(1);
   });
 
@@ -129,13 +128,13 @@ describe("review.replaceFactSheet", () => {
     });
     const remaining = await t.query(internal.review.listCorrections, {});
     expect(remaining).toHaveLength(1);
+    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBeUndefined();
     await t.mutation(internal.review.replaceFactSheet, {
       artworkId,
       factSheet,
       correctionIds: [remaining[0]._id],
     });
     expect(await t.query(internal.review.listCorrections, {})).toEqual([]);
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBeUndefined();
   });
 });
 
@@ -153,7 +152,8 @@ describe("fact-sheet holds", () => {
   it("lists every held artwork with the cause that holds it, including report removals and takedowns", async () => {
     // Leaves the takedown's scheduled object cleanup unrun.
     vi.useFakeTimers();
-    const { t, user } = await fixture();
+    const { t, user, correction } = await fixture();
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" });
     const seeded = await t.run(async (ctx) => ({
       reported: await seedArtworkWithObject(ctx, {
         artwork: { title: "Reported" },
@@ -198,7 +198,7 @@ describe("fact-sheet holds", () => {
     });
   });
 
-  it("keeps each cause of a combined hold, and a review lifts every cause but corrections still open", async () => {
+  it("keeps each cause of a combined hold, and a review lifts them all while a correction awaits a decision", async () => {
     const t = harness({ transactionLimits: true });
     const user = await seedDevice(t);
     const { artworkId } = await t.run((ctx) =>
@@ -213,6 +213,9 @@ describe("fact-sheet holds", () => {
     for (const message of ["The year is wrong.", "The source is also wrong."]) {
       await user.as.mutation(api.corrections.correctFact, { artworkId, factId: "f1", message });
     }
+    expect(await holds(t)).toEqual({});
+    const [accepted, undecided] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: accepted._id, decision: "accept" });
     await t.mutation(internal.review.decideReport, {
       reportId,
       operator: "operator@example.test",
@@ -220,11 +223,9 @@ describe("fact-sheet holds", () => {
       reason: "Confirmed",
     });
     expect(await holds(t)).toEqual({ "Water Lilies": ["correction", "report"] });
-    const [first, second] = await t.query(internal.review.listCorrections, {});
-    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [first._id] });
-    expect(await holds(t)).toEqual({ "Water Lilies": ["correction"] });
-    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [second._id] });
+    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [] });
     expect(await holds(t)).toEqual({});
+    expect(await t.query(internal.review.listCorrections, {})).toMatchObject([{ _id: undecided._id }]);
     expect(await t.run((ctx) => ctx.db.get("artworks", artworkId))).not.toHaveProperty("factSheetHoldCauses");
   });
 });

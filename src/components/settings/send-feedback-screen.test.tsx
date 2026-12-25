@@ -16,6 +16,11 @@ jest.mock("convex/react", () => ({
   ...jest.requireActual("convex/react"),
   useMutation: () => mockSubmit,
 }));
+jest.mock("expo-constants", () => ({
+  ...jest.requireActual("expo-constants"),
+  __esModule: true,
+  default: { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "34" } } },
+}));
 jest.mock("expo-network", () => ({
   getNetworkStateAsync: async () => ({ isConnected: !mockOffline, isInternetReachable: !mockOffline }),
 }));
@@ -61,7 +66,7 @@ it("sends the trimmed message with app details, then closes", async () => {
   await sendFeedback("  Let me sort the wall by date. ");
   expect(mockSubmit).toHaveBeenCalledWith({
     message: "Let me sort the wall by date.",
-    appVersion: expect.any(String),
+    appVersion: "1.0.5 (34)",
     osVersion: expect.stringMatching(/^iOS /),
   });
   expect(mockToast).toHaveBeenCalledWith("Feedback sent. Thank you.");

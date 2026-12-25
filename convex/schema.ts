@@ -512,9 +512,7 @@ export default defineSchema({
     contact: v.optional(v.string()),
     deviceId: v.id("devices"),
     status: v.union(v.literal("open"), v.literal("resolved")),
-  })
-    .index("by_status", ["status"])
-    .index("by_artworkId_status", ["artworkId", "status"]),
+  }).index("by_status", ["status"]),
 
   appFeedback: defineTable({
     owner: v.optional(journalOwner),
@@ -847,6 +845,8 @@ export default defineSchema({
     photoUpdatedAt: v.optional(v.number()),
     visitId: v.optional(v.id("visits")),
     scanId: v.optional(v.id("scans")),
+    // The save a merge moved this one's photos and visits to. A phone that missed the merge still names this one.
+    mergedInto: v.optional(v.id("collections")),
     confirmationRecorded: v.optional(v.boolean()),
     updatedAt: v.number(),
     updatedBy: v.id("devices"),

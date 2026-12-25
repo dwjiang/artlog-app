@@ -187,6 +187,8 @@ it.each([
       factId: "fact",
       message: "The fact is incorrect.",
     });
+    const [correction] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" });
   } else {
     await t.mutation(internal.revert.applyTakedown, { target: { kind: "artwork", artworkId }, requester: "Museum" });
   }

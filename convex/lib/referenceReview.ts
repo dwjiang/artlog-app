@@ -1,5 +1,5 @@
 import { normalizePassage } from "../../shared/audio/guide";
-import { expandYearEnd } from "../../shared/catalog/dates";
+import { expandPluralYear, expandYearEnd } from "../../shared/catalog/dates";
 import { separateUnspacedCharacters } from "../../shared/docent/word-boundaries";
 import review from "../../shared/sources/reference-review.json";
 import type { SourceDoc } from "./docentPrompts";
@@ -44,13 +44,18 @@ const UNNAMED =
   /^(?:(?:unknown|anonymous|anon|unidentified|not identified)(?: (?:artist|maker|painter|author))?|(?:artist|maker) unknown)$/;
 const lifeDates = (name: string) => name.replaceAll(/\([^)]*\d{4}[^)]*\)/g, " ");
 
-// The years a quoted date covers: "Dated 1840", "ca. 1700–1710", "1665–67", "18th century".
+// The years a quoted date covers: "Dated 1840", "ca. 1700–1710", "1665–67", "the 1840s", "18th century".
 function yearRange(text: string): { start: number; end: number } | null {
   const years: number[] = [];
-  for (const [, first, last] of text.matchAll(/\b(1\d{3}|20\d{2})(?:\s*[–—-]\s*(\d{2,4})\b)?/g)) {
-    years.push(Number(first));
-    if (last) years.push(expandYearEnd(first, last));
+  const plurals: number[] = [];
+  for (const [, first, plural, last, lastPlural] of text.matchAll(
+    /\b(1\d{3}|20\d{2})(['’]?s\b)?(?:\s*[–—-]\s*(\d{2,4})(['’]?s)?\b)?/g,
+  )) {
+    const end = expandYearEnd(first, last);
+    years.push(Number(first), end);
+    if (last ? lastPlural : plural) plurals.push(end);
   }
+  years.push(...plurals.map((year) => expandPluralYear(year, years)));
   for (const [, century] of text.matchAll(/\b(\d{1,2})(?:st|nd|rd|th) century\b/gi)) {
     years.push((Number(century) - 1) * 100, (Number(century) - 1) * 100 + 99);
   }

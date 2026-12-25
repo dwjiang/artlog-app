@@ -86,22 +86,13 @@ export async function clearDocent(
   });
 }
 
-type FactSheetHold = Pick<Doc<"artworks">, "factSheetNeedsReview" | "factSheetHoldCauses">;
-
 // Readers check `factSheetNeedsReview`; the causes tell review.listFactSheetHolds why the work is held.
 export function holdFactSheet(
   artwork: Pick<Doc<"artworks">, "factSheetHoldCauses">,
   cause: FactSheetHoldCause,
-): FactSheetHold {
+): Pick<Doc<"artworks">, "factSheetNeedsReview" | "factSheetHoldCauses"> {
   const causes = artwork.factSheetHoldCauses ?? [];
   return { factSheetNeedsReview: true, factSheetHoldCauses: causes.includes(cause) ? causes : [...causes, cause] };
-}
-
-// A reviewed sheet lifts every cause, takedowns and report removals included, except corrections still open.
-export function liftFactSheetHold(correctionOpen: boolean): FactSheetHold {
-  return correctionOpen
-    ? { factSheetNeedsReview: true, factSheetHoldCauses: ["correction"] }
-    : { factSheetNeedsReview: undefined, factSheetHoldCauses: undefined };
 }
 
 /** Where an artwork's research stands apart from its written prose; every reader and claimer derives from this. */

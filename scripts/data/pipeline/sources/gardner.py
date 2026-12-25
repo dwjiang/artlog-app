@@ -2,8 +2,9 @@
 
 The founder's installation is permanent, so a work a guide lists is on view. Guides name no inventory
 numbers; a guide entry is tied to the Wikidata item of the collection whose title matches it and whose
-artist's surname it names, or whose title matches exactly when the artist is unknown. Entries or items
-that match more than once are left out.
+artist's surname it names, or whose title matches exactly when the artist is unknown. An item whose
+artist the entry names wins over one that only shares its title. Entries or items that still match more
+than once are left out.
 """
 
 import re
@@ -15,7 +16,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 from ..polite_http import PoliteClient
-from ..wikidata import sparql
+from ..wikidata import is_unknown_value, sparql
 from .onview import FeedRow, write_snapshot
 
 OWNER_KEY = "wikidata:Q49135"
@@ -47,7 +48,7 @@ def fetch(client: PoliteClient, out: Path) -> dict:
         item["titles"].add(binding["itemLabel"]["value"])
         if "inv" in binding:
             item["accessions"].add(binding["inv"]["value"])
-        if "creatorLabel" in binding:
+        if "creatorLabel" in binding and not is_unknown_value(binding["creatorLabel"]):
             item["artists"].add(binding["creatorLabel"]["value"])
     return write_snapshot(out, match(entries, items), minimum_on_view=100)
 
@@ -100,7 +101,8 @@ def match(entries: list[dict], items: dict[str, dict]) -> list[FeedRow]:
         for entry in entries
     ]
     found = defaultdict(set)
-    claims = defaultdict(set)
+    title_claims = defaultdict(set)
+    artist_claims = defaultdict(set)
     for item, fields in items.items():
         surnames = {
             normal(artist).rsplit(" ", 1)[-1]
@@ -118,10 +120,10 @@ def match(entries: list[dict], items: dict[str, dict]) -> list[FeedRow]:
                 ok = title in titles
             if ok:
                 found[item].add(entry_id)
-                claims[entry_id].add(item)
+                (artist_claims if surnames else title_claims)[entry_id].add(item)
     by_id = {entry["id"]: entry for entry in entries}
     rows = []
-    for entry_id, claimants in sorted(claims.items()):
+    for entry_id, claimants in sorted((title_claims | artist_claims).items()):
         if len(claimants) != 1:
             continue
         item = next(iter(claimants))

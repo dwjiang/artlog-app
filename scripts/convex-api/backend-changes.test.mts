@@ -104,6 +104,12 @@ await test("the required check waits for every other CI job", { skip }, () => {
   );
 });
 
+await test("runs the website's tests and typecheck, which its deploy skips", { skip }, () => {
+  const commands = workflowValue(ci, ".jobs.checks.steps[] | select(.run) | .run").split("\n");
+  assert.ok(commands.includes("npm run typecheck --prefix www"));
+  assert.ok(commands.includes("npm test --prefix www"));
+});
+
 await test("skips test suites only when every changed file is documentation", { skip }, async (t) => {
   const { cwd, git } = await repository(t);
   const detect = workflowValue(ci, '.jobs["app-tests"].steps[] | select(.id == "diff") | .run');

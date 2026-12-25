@@ -118,7 +118,7 @@ export function SettingsScreen() {
         <SettingsRow label="Send Feedback" icon="envelope" onPress={() => router.push("/send-feedback")} />
       </SettingsGroup>
       <ThemedText variant="metadata" themeColor="textSecondary" style={{ textAlign: "center" }}>
-        Artlog · Version {Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? "Unknown"}
+        Artlog · Version {Constants.expoConfig?.version ?? "Unknown"}
       </ThemedText>
       {__DEV__ && (
         <SettingsGroup title="Developer">

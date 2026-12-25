@@ -36,7 +36,7 @@ const entity = {
       {
         mainsnak: {
           snaktype: "value",
-          datavalue: { type: "time", value: { time: "+1889-06-00T00:00:00Z" } },
+          datavalue: { type: "time", value: { time: "+1889-06-00T00:00:00Z", precision: 10 } },
         },
       },
     ],

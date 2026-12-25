@@ -1,9 +1,14 @@
 import { decodeJwt, exportPKCS8, generateKeyPair } from "jose";
+import { verifyAttestation } from "node-app-attest";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { sha256 } from "./lib/appAttest";
+import { authenticatorData, makeSigner, signAssertion, type Signer } from "./lib/appAttest.fixtures";
 import { harness, type Harness } from "./test.helpers";
+
+vi.mock("node-app-attest", () => ({ verifyAttestation: vi.fn<typeof verifyAttestation>() }));
 
 const SECRET = "a1".repeat(32);
 let privateKey: string;
@@ -82,6 +87,55 @@ describe("anonymous installation credentials", () => {
     );
     expect(await t.run((ctx) => ctx.db.get("devices", deviceId))).toEqual(original);
     expect(await t.run((ctx) => ctx.db.query("devices").collect())).toHaveLength(1);
+  });
+
+  it("lets the installation, but not its session alone, replace an attested key the phone lost", async () => {
+    const appId = "TEAMID.app.artlog.ios";
+    vi.stubEnv("APP_ATTEST_APP_ID", appId);
+    const t = harness();
+    const phone = await authenticate(t);
+    const { deviceId } = await phone.as.mutation(api.devices.registerDevice, { platform: "ios" });
+    const [lost, fresh] = [await makeSigner(), await makeSigner()];
+    await phone.as.mutation(internal.devices.markAttested, {
+      deviceId,
+      keyId: "lost-key",
+      publicKeySpkiBase64: lost.publicKeySpkiBase64,
+      counter: 0,
+    });
+    await t.run((ctx) => ctx.db.patch("devices", deviceId, { attestCounter: 7 }));
+    // Apple's certificate chain cannot be forged here, so its check of the attestation is the only stand-in.
+    vi.mocked(verifyAttestation).mockReturnValue({
+      publicKey: `-----BEGIN PUBLIC KEY-----\n${fresh.publicKeySpkiBase64}\n-----END PUBLIC KEY-----\n`,
+    } as ReturnType<typeof verifyAttestation>);
+
+    const attest = async (keyId: string, deviceSecret?: string) => {
+      const { nonce } = await phone.as.mutation(api.devices.createChallenge, { purpose: "attest" });
+      return phone.as.action(api.devices.attestDevice, { keyId, attestationBase64: "AAAA", nonce, deviceSecret });
+    };
+    const signedWrite = async (signer: Signer, counter: number) => {
+      const { nonce } = await phone.as.mutation(api.devices.createChallenge, { purpose: "assert" });
+      const authData = authenticatorData(await sha256(appId), counter);
+      const assertionBase64 = await signAssertion(signer, authData, `${nonce}.{}`);
+      return phone.as.mutation(api.devices.assertSmoke, { nonce, assertionBase64, payloadJson: "{}" });
+    };
+
+    await authenticate(t, "b2".repeat(32));
+    const refused = { data: { code: "device_already_attested" } };
+    await expect(attest("fresh-key")).rejects.toMatchObject(refused);
+    await expect(attest("fresh-key", "b2".repeat(32))).rejects.toMatchObject(refused);
+    await expect(attest("fresh-key", "c3".repeat(32))).rejects.toMatchObject(refused);
+    await expect(attest("lost-key", SECRET)).rejects.toMatchObject(refused);
+    expect(await t.run((ctx) => ctx.db.get("devices", deviceId))).toMatchObject({
+      appAttestKeyId: "lost-key",
+      attestCounter: 7,
+    });
+
+    expect(await attest("fresh-key", SECRET)).toEqual({ deviceId });
+    expect(
+      await phone.as.mutation(api.devices.registerDevice, { platform: "ios", appAttestKeyId: "fresh-key" }),
+    ).toMatchObject({ deviceId, attested: true, attestedKeyId: "fresh-key" });
+    expect(await signedWrite(fresh, 1)).toEqual({ ok: true });
+    expect(await signedWrite(lost, 8)).toEqual({ ok: false });
   });
 
   it("signs the same secret in as a new device after its owner deletes their data", async () => {

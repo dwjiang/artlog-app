@@ -117,9 +117,17 @@ def test_accession_fallback_accepts_only_the_owners_matching_essay():
     assert '"1987.1"' in search.call_args.args[0]
 
 
-def test_linked_non_english_article_and_alternate_title_expand_thin_research():
+@pytest.mark.parametrize(
+    "names",
+    [
+        {"labels": {"en": {"value": "Harbor"}, "fr": {"value": "Le Port"}}},
+        {"labels": {"mul": {"value": "Le Port"}}},
+        {"labels": {"en": {"value": "Harbor"}}, "aliases": {"mul": [{"value": "Le Port"}]}},
+    ],
+)
+def test_linked_non_english_article_and_alternate_title_expand_thin_research(names):
     entity = {
-        "labels": {"en": {"value": "Harbor"}, "fr": {"value": "Le Port"}},
+        **names,
         "sitelinks": {"frwiki": {"title": "Le Port (tableau)"}},
     }
     requests = []
@@ -351,8 +359,17 @@ def test_page_text_joins_inline_tags_keeps_blocks_and_drops_footnotes():
     )
 
 
-@pytest.mark.parametrize("status", [403, 429])
-def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(status):
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (403, ""),
+        (429, ""),
+        (202, "<title></title><script>challenge()</script>"),
+        (202, "<p>Verifying you are human. Enable JavaScript and reload.</p>"),
+        (200, " \n"),
+    ],
+)
+def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(status, body):
     text = "The painting shows the museum's garden pond in early summer light, painted outdoors."
     extract = Mock(
         return_value=[{"url": "https://www.metmuseum.org/art/1", "raw_content": f"**{text}**"}]
@@ -361,7 +378,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     with PoliteClient(
         user_agent="test",
         robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
     ) as http:
         sources = SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
             {"title": "Test", "artist": "Artist"},
@@ -380,7 +397,7 @@ def test_blocked_owner_page_is_read_through_the_extractor_when_search_misses_it(
     with PoliteClient(
         user_agent="test",
         robots=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(status)),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
     ) as http:
         SourceGatherer(http, lambda _, domains: [], extract=extract).gather(
             {"title": "Test", "artist": "Artist"},
@@ -427,6 +444,7 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
         "labels": {"en": {"value": "Harbor"}},
         "claims": {
             "P1476": [claim({"text": "Harbor"})],
+            "P170": [claim({"id": "Q46408"}), claim({"id": "Q5597"})],
             "P571": [claim({"time": "+1912-00-00T00:00:00Z", "precision": 9})],
             "P186": [claim({"id": "Q296955"})],
             "P2048": [claim({"amount": "+60", "unit": "http://www.wikidata.org/entity/Q174728"})],
@@ -444,6 +462,10 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
                 200,
                 json={
                     "entities": {
+                        "Q46408": {"labels": {"mul": {"value": "Georgia O'Keeffe"}}},
+                        "Q5597": {
+                            "labels": {"mul": {"value": "Rafael"}, "en": {"value": "Raphael"}}
+                        },
                         "Q296955": {"labels": {"en": {"value": "oil paint"}}},
                         "Q123": {"labels": {"en": {"value": "Gallery"}}},
                     }
@@ -473,6 +495,7 @@ def test_wikidata_claims_labels_units_precision_and_wikipedia():
     text = sources[0]["text"]
     for expected in ("Harbor", "1912", "oil paint", "60 cm", "Gallery", "1987.1"):
         assert expected in text
+    assert "Creator: Georgia O'Keeffe, Raphael" in text
     assert "wrong" not in text
     assert requests == ["https://en.wikipedia.org/wiki/Harbor_(painting)"]
     assert sources[1]["url"] == "https://en.wikipedia.org/wiki/Harbor_(painting)"

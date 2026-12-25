@@ -22,6 +22,7 @@ import {
 } from "./textMatch";
 import { fetchVenuePage, hostAllowed, isBlockedPage, venueHosts } from "./venueFetch";
 import {
+  acceptedClaims,
   commonsFileHtml,
   entityLabel,
   findEntityByStatement,
@@ -29,6 +30,7 @@ import {
   getEntity,
   itemValues,
   monolingualValues,
+  MULTILINGUAL,
   quantityValues,
   stringValues,
   yearValues,
@@ -114,7 +116,7 @@ export async function wikidataSummary(entity: WikidataEntity): Promise<string> {
     if (kind === "item") {
       values = itemValues(entity, property).flatMap((id) => (labels[id] ? [entityLabel(labels[id]) ?? id] : []));
     } else if (kind === "time") {
-      values = yearValues(entity, property).map(String);
+      values = yearValues(entity, property).map((year) => (year < 0 ? `${-year} BCE` : String(year)));
     } else if (kind === "string") {
       values = stringValues(entity, property);
     } else if (kind === "monolingual") {
@@ -388,12 +390,13 @@ export async function gatherSources(ctx: ActionCtx, input: SourceInput): Promise
       if (entity) {
         references.push(...wikidataReferences(entity));
         commonsFile = stringValues(entity, "P18")[0];
-        for (const language of researchPolicy.languages) {
+        for (const language of [...researchPolicy.languages, MULTILINGUAL]) {
           const label = entity.labels?.[language]?.value;
           if (label) titles.add(label);
           for (const alias of entity.aliases?.[language] ?? []) titles.add(alias.value);
         }
-        for (const title of monolingualValues(entity, "P1476")) titles.add(title);
+        // A museum may title its page with an accepted title other than the preferred one, such as a translation.
+        for (const title of monolingualValues(entity, "P1476", acceptedClaims)) titles.add(title);
       }
       articles = researchPolicy.languages.flatMap((language) => {
         const title = entity?.sitelinks?.[`${language}wiki`]?.title;

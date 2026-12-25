@@ -25,11 +25,17 @@ jest.mock("expo-file-system", () => {
   }
   return {
     File,
-    Paths: { document: { parentDirectory: "file:///app/" } },
+    Paths: { document: { parentDirectory: "file:///app" }, cache: "file:///app/Library/Caches" },
     Directory: class {
-      exists = true;
+      uri: string;
+      constructor(parent: string, name: string) {
+        this.uri = `${parent}/${name}/`;
+      }
+      get exists() {
+        return this.list().length > 0;
+      }
       list() {
-        return [...mockFiles.keys()].filter((uri) => uri.startsWith("file:///app/tmp/")).map((uri) => new File(uri));
+        return [...mockFiles.keys()].filter((uri) => uri.startsWith(this.uri)).map((uri) => new File(uri));
       }
     },
   };
@@ -55,6 +61,16 @@ it("removes only camera filenames older than a day, leaving recent and unrelated
   cleanupCameraTempFiles(now);
   expect(mockFiles.has(old)).toBe(false);
   expect(mockFiles.size).toBe(5);
+});
+
+it("removes crops left by earlier failed scans once they are a day old", () => {
+  const now = 3 * 24 * 60 * 60 * 1000;
+  const crop = old.replace("/tmp/", "/Library/Caches/crops/");
+  mockFiles.set(crop, { modified: 1 });
+  const current = crop.replace("12345678", "87654321");
+  mockFiles.set(current, { modified: now - 100 });
+  cleanupCameraTempFiles(now);
+  expect([...mockFiles.keys()]).toEqual([current]);
 });
 
 it("tolerates a moved capture and reports failed cleanup without interrupting the scan or other files", () => {

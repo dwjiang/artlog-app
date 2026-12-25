@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import { internalAction, internalQuery } from "./_generated/server";
-import { clearDocent, holdFactSheet, liftFactSheetHold } from "./docent";
+import { clearDocent, holdFactSheet } from "./docent";
 import { internalMutation } from "./functions";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
 import { clearNarration } from "./lib/narrationEvidence";
@@ -119,7 +119,29 @@ export const listCorrections = internalQuery({
       .take(MAX_ROWS),
 });
 
-// Only a deliberate review may replace a disputed sheet and resume automatic generation.
+// Accepting hides the artwork's story and audio guide until replaceFactSheet; dismissing leaves the artwork alone.
+export const decideCorrection = internalMutation({
+  args: {
+    correctionId: v.id("factCorrections"),
+    decision: v.union(v.literal("accept"), v.literal("dismiss")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { correctionId, decision }) => {
+    const correction = await ctx.db.get("factCorrections", correctionId);
+    if (!correction) throw new ConvexError({ code: "not_found" });
+    if (correction.status === "resolved") throw new ConvexError({ code: "conflict" });
+    await ctx.db.patch("factCorrections", correctionId, { status: "resolved" });
+    const artwork = decision === "accept" ? await ctx.db.get("artworks", correction.artworkId) : null;
+    if (artwork) {
+      await ctx.db.patch("artworks", artwork._id, holdFactSheet(artwork, "correction"));
+      await clearDocent(ctx, artwork);
+    }
+    return null;
+  },
+});
+
+// Only a deliberate review may replace a disputed sheet and resume automatic generation. It lifts every cause of a
+// hold, takedowns and report removals included.
 export const replaceFactSheet = internalMutation({
   args: {
     artworkId: v.id("artworks"),
@@ -140,15 +162,12 @@ export const replaceFactSheet = internalMutation({
       }
       await ctx.db.patch("factCorrections", correctionId, { status: "resolved" });
     }
-    const outstanding = await ctx.db
-      .query("factCorrections")
-      .withIndex("by_artworkId_status", (q) => q.eq("artworkId", artworkId).eq("status", "open"))
-      .first();
     await clearDocent(ctx, artwork);
     await patchArtworkContent(ctx, artwork, { factSheet, researchConflicts: undefined });
     await ctx.db.patch("artworks", artworkId, {
       factSheetUpdatedAt: Date.now(),
-      ...liftFactSheetHold(outstanding !== null),
+      factSheetNeedsReview: undefined,
+      factSheetHoldCauses: undefined,
     });
     return null;
   },

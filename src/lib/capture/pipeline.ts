@@ -2,7 +2,7 @@ import { randomUUID } from "expo-crypto";
 
 import { captureOwner } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
-import { removeFileIfExists } from "@/lib/files/remove-file";
+import { removeCameraTempFile } from "@/lib/files/camera-temp";
 import { errorMessage, isNetworkError, isTransientError } from "@/lib/network-error";
 import { reportError, addBreadcrumb } from "@/lib/observability";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
@@ -35,7 +35,6 @@ export async function runCapture(
     if (!current.isOwnerCurrent()) throw new Error("Journal owner changed");
   }
   let preparedCropUri: string | undefined;
-  let persisting = false;
   const started = performance.now();
   const timings: CaptureTimings = { total: 0 };
   let step = "start";
@@ -136,8 +135,9 @@ export async function runCapture(
     const identifyNow = online && (!payload.visitLocalId || !!payload.visitId);
     await presentationReady;
     checkCurrent();
-    persisting = true;
     await timed("enqueue", () => deps.store.enqueue(payload, identifyNow ? "identifying" : "queued"));
+    // Storing the scan moved its crop into Documents.
+    preparedCropUri = undefined;
     if (identifyNow) {
       try {
         const response = await timed("identify", () => deps.identify(payload));
@@ -167,7 +167,7 @@ export async function runCapture(
     tagFailure(error, { step });
     throw error;
   } finally {
-    if (!persisting && preparedCropUri && deps.isCurrent?.() === false) removeFileIfExists(preparedCropUri);
+    if (preparedCropUri) removeCameraTempFile(preparedCropUri);
     timings.total = performance.now() - started;
     if (__DEV__) {
       console.debug("Capture timings (ms)", {
