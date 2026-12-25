@@ -26,7 +26,14 @@ import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { canHangArtwork, type LibraryVisit } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
-import { isLightWall, nextWallLayout, removeWallPiece, type WallDraft, type Wallpaper } from "@/lib/wall/wall-layout";
+import {
+  isLightWall,
+  layerByOrder,
+  nextWallLayout,
+  removeWallPiece,
+  type WallDraft,
+  type Wallpaper,
+} from "@/lib/wall/wall-layout";
 import { wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 import { arrangeWall, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
@@ -211,12 +218,7 @@ export function CollectionWallContent({
       // Reassign layers by order so pieces added during a pending removal cannot share a visible piece's layer.
       wall.repository.setLayoutDraft({
         ...snapshot.layoutDraft,
-        items: snapshot.layoutDraft.items
-          .filter((item) => keepsPlacement(item.saveLocalId))
-          .map((item, layer) => ({
-            ...item,
-            layout: { ...item.layout, layer },
-          })),
+        items: layerByOrder(snapshot.layoutDraft.items.filter((item) => keepsPlacement(item.saveLocalId))),
       });
       await wall.repository.publishLayout();
     } catch (cause) {

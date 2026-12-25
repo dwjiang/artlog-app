@@ -106,6 +106,20 @@ it("keeps an account wall that already has art and drops the guest one", async (
   expect(await getSetting(`wall:${owner}`)).toBeUndefined();
 });
 
+it("publishes a stored guest wall whose artworks share a layer, which the server would refuse", async () => {
+  const { owner, transport, repository } = await signIn(emptyWall);
+  await insertSavedWork({ localId: "second", savedAt: 2, title: "Haystacks", artist: "Claude Monet" }, owner);
+  const second = { placementId: "second-placement", saveLocalId: "second", layout };
+  await setSetting(`wall:${owner}`, JSON.stringify({ ...guestWall, items: [...guestWall.items, second] }));
+  await publishClaimedWall(repository);
+  const [{ items }]: [LayoutInput] = transport.setLayout.mock.lastCall;
+  expect(items.map((item) => [item.saveLocalId, item.layout.layer])).toEqual([
+    ["kept", 0],
+    ["second", 1],
+  ]);
+  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
+});
+
 it("shows the claimed wall without locking it while the account's journal finishes syncing", async () => {
   const { owner, transport, repository } = await signIn(emptyWall);
   const sync = holdSync();

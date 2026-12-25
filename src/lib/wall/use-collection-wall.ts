@@ -35,7 +35,7 @@ function loadFailure(cause: unknown, signedIn: boolean) {
   };
 }
 
-export function useCollectionWall(works: SavedWork[]) {
+export function useCollectionWall(works: readonly SavedWork[]) {
   const owner = useLocalOwner();
   const generation = useOwnerGeneration();
   const serverScope = useServerScope();

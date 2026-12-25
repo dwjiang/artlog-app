@@ -110,13 +110,13 @@ export function nextWallLayout(pieces: WallPiece[], frame: WallFrame, wallWidth 
   };
 }
 
+/** The server refuses a wall where two artworks share a layer, so layers follow the order of the list. */
+export function layerByOrder(items: WallDraft["items"]): WallDraft["items"] {
+  return items.map((item, layer) => ({ ...item, layout: { ...item.layout, layer } }));
+}
+
 export function removeWallPiece(draft: WallDraft, localId: string): WallDraft {
-  return {
-    ...draft,
-    items: draft.items
-      .filter((item) => item.placementId !== localId)
-      .map((item, layer) => ({ ...item, layout: { ...item.layout, layer } })),
-  };
+  return { ...draft, items: layerByOrder(draft.items.filter((item) => item.placementId !== localId)) };
 }
 
 export function isLightWall(color: string): boolean {

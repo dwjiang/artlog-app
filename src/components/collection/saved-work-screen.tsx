@@ -12,7 +12,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
-import { selectSavedWork } from "@/db/repos/saved-works";
+import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
@@ -23,7 +23,7 @@ import { reportError } from "@/lib/observability";
 import { canHangArtwork } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
-import { nextWallLayout } from "@/lib/wall/wall-layout";
+import { layerByOrder, nextWallLayout } from "@/lib/wall/wall-layout";
 import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
 import { LIMITS } from "@/shared/journal/limits";
 import { savedFrame } from "@/shared/wall/starting-frame";
@@ -61,15 +61,16 @@ function SavedWorkQuery({
   photoId,
   onRetry,
 }: SavedWorkScreenProps & { owner: string; onRetry: () => void }) {
-  const { data, error, updatedAt } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
+  const { data, error, updatedAt } = useLiveQuery(listSavedWorks(owner), [owner]);
   useEffect(() => {
     if (error) reportError(error, "collection.artwork.load");
   }, [error]);
-  const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
+  const work = data.find((row) => row.owner === owner && row.localId === savedId);
   return work ? (
     <SavedArtwork
       key={`${owner}:${savedId}:${visitId ?? ""}:${photoId ?? ""}`}
       work={work}
+      works={data}
       visitId={visitId}
       photoId={photoId}
     />
@@ -80,10 +81,21 @@ function SavedWorkQuery({
     </>
   );
 }
-function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: string; photoId?: string }) {
+function SavedArtwork({
+  work,
+  works,
+  visitId,
+  photoId,
+}: {
+  work: SavedWork;
+  works: readonly SavedWork[];
+  visitId?: string;
+  photoId?: string;
+}) {
   const router = useRouter();
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(work.title);
-  const wall = useCollectionWall([work]);
+  // The wall needs every saved work to place a newly hung one clear of the others.
+  const wall = useCollectionWall(works);
   useWallFocusRefresh(wall);
   const { encounters, loading: loadingEncounters, error: encounterError } = useArtworkEncounters(work);
   const currentEncounter = encounters.find(({ visit }) => visit.localId === visitId);
@@ -107,30 +119,18 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
   };
   function toggleWall(value: boolean) {
     if (!wall.draft || wall.pending || (value && wallFull)) return;
-    wall.repository.setLayoutDraft(
-      value
-        ? {
-            ...wall.draft,
-            items: [
-              ...wall.draft.items,
-              {
-                placementId: randomUUID(),
-                saveLocalId: work.localId,
-                photoLocalId: wallPhoto?.localId,
-                layout: nextWallLayout(wall.pieces, savedFrame(work)),
-              },
-            ],
-          }
-        : {
-            ...wall.draft,
-            items: wall.draft.items
-              .filter((item) => item.saveLocalId !== work.localId)
-              .map((item, layer) => ({
-                ...item,
-                layout: { ...item.layout, layer },
-              })),
+    const items = value
+      ? [
+          ...wall.draft.items,
+          {
+            placementId: randomUUID(),
+            saveLocalId: work.localId,
+            photoLocalId: wallPhoto?.localId,
+            layout: nextWallLayout(wall.pieces, savedFrame(work)),
           },
-    );
+        ]
+      : wall.draft.items.filter((item) => item.saveLocalId !== work.localId);
+    wall.repository.setLayoutDraft({ ...wall.draft, items: layerByOrder(items) });
     void saveLayout();
   }
   return (
