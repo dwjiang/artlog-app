@@ -554,6 +554,15 @@ it("keeps the label photo with the scan while offline and returns to the card", 
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
+it("explains a QR code that could not be stored without showing the database's message", async () => {
+  mockReachable = false;
+  mockSetQrUrl.mockRejectedValueOnce(new Error("disk I/O error"));
+  await start();
+  await act(async () => mockQr.onCode("https://museum.example/qr/1"));
+  expect(await screen.findByText("Couldn’t keep the label. Try again.")).toBeOnTheScreen();
+  expect(screen.queryByText("disk I/O error")).toBeNull();
+});
+
 it("stores a QR code on a queued capture even with signal, since identify has not run yet", async () => {
   mockCapture = { ...capture, scanId: null, status: "queued" };
   await start({ scanId: "local-cap-1" });
@@ -903,7 +912,8 @@ it("locks input until the picker is dismissed and releases it after cancellation
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeEnabled();
   mockPicker.mockRejectedValueOnce(new Error("Picker unavailable"));
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
-  expect(await screen.findByText("Picker unavailable")).toBeOnTheScreen();
+  expect(await screen.findByText("Couldn’t import the photo. Try again.")).toBeOnTheScreen();
+  expect(screen.queryByText("Picker unavailable")).toBeNull();
   expect(mockRun).not.toHaveBeenCalled();
   expect(mockPersistLabel).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Retake label" }));
