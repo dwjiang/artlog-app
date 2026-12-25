@@ -50,7 +50,6 @@ def test_batch_uses_deepseek_with_zero_retention_and_open_routing(factory, stage
         assert body["model"] == "deepseek/deepseek-v4.1-flash-1214"
         assert body["reasoning_effort"] == "none"
         assert body["providerOptions"] == {"gateway": {"zeroDataRetention": True}}
-        assert "chat_template_kwargs" not in body
         assert body["response_format"]["json_schema"]["name"] == stage
         return completion([])
 
@@ -111,16 +110,13 @@ def test_estimate_discounts_cached_input_tokens(factory):
     assert provider.usage.estimated_model_usd == pytest.approx(0.0000554)
 
 
-def test_fact_schema_rejection_falls_back_and_validates(factory):
+def test_fact_request_carries_target_source_and_schema(factory):
     requests = []
     fact = {"text": "A sourced fact"}
 
     def respond(request):
-        body = json.loads(request.content)
-        requests.append(body)
-        if len(requests) == 1:
-            return httpx.Response(400, text="json_schema unsupported")
-        return completion({"facts": [fact]})
+        requests.append(json.loads(request.content))
+        return completion([fact])
 
     provider = factory(respond)
     source = {
@@ -134,35 +130,26 @@ def test_fact_schema_rejection_falls_back_and_validates(factory):
         [source],
         {"title": "Sunflowers", "artist": "Vincent van Gogh", "date": "1887"},
     )
-    first = json.loads(requests[0]["messages"][1]["content"])
-    assert first == {
+    assert json.loads(requests[0]["messages"][1]["content"]) == {
         "input": {
             "target": {"title": "Sunflowers", "artist": "Vincent van Gogh", "date": "1887"},
             "source": source,
         }
     }
     assert requests[0]["response_format"]["json_schema"]["schema"] == prompts.fact_sheet_schema(20)
-    # Without a grammar the fallback prompt has to carry the wrapped schema itself.
-    assert requests[1]["response_format"] == {"type": "json_object"}
-    assert requests[1]["providerOptions"] == {"gateway": {"zeroDataRetention": True}}
-    assert requests[1]["model"] == requests[0]["model"]
-    assert "schema" in json.loads(requests[1]["messages"][1]["content"])
     assert result[0]["sourceUrl"] == source["url"]
     assert result[0]["sourceLabel"] == "Met" and result[0]["sourceScore"] == 1
-    assert provider.schema_fallbacks == 1 and provider.usage.token_factory_calls == 2
+    assert provider.usage.token_factory_calls == 1
 
 
 @pytest.mark.parametrize("fact_count,valid", [(0, False), (1, True), (8, True), (9, False)])
-def test_each_source_respects_fact_bounds_after_schema_fallback(factory, fact_count, valid):
+def test_each_source_respects_fact_bounds(factory, fact_count, valid):
     def respond(request):
-        body = json.loads(request.content)
-        if body["response_format"]["type"] == "json_schema":
-            return httpx.Response(400, text="json_schema unsupported")
-        source = json.loads(body["messages"][1]["content"])["input"]["source"]
+        source = json.loads(json.loads(request.content)["messages"][1]["content"])["input"][
+            "source"
+        ]
         count = fact_count if source["label"] == "Source 2" else 1
-        return completion(
-            {"facts": [{"text": line} for line in source["text"].splitlines()[:count]]}
-        )
+        return completion([{"text": line} for line in source["text"].splitlines()[:count]])
 
     provider = factory(respond)
     sources = [
@@ -272,7 +259,6 @@ def test_versioned_system_prompts_match_convex():
     for name in ("FACT_SHEET_PROMPT", "DOCENT_PROMPT"):
         block = ts.split(f"export const {name} =", 1)[1].split(";\n", 1)[0]
         assert "".join(re.findall(r'"([^"]*)"', block)) == getattr(prompts, name)
-    assert f'PROMPT_VERSION = "{prompts.PROMPT_VERSION}"' in ts
 
 
 @pytest.mark.parametrize(

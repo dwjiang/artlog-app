@@ -944,6 +944,12 @@ await test("checks each split run independently, including expired runs", () => 
   assert.ok(result.rejected[0]?.reasons.includes("expired"));
 });
 
+await test("accepts nothing from a captured page without text", () => {
+  const result = validate({}, { text: " " });
+  assert.deepEqual(result.accepted, []);
+  assert.ok(result.rejected[0]?.reasons.includes("source_unavailable"));
+});
+
 await test("requires a valid as-of calendar date", () => {
   assert.throws(() => validate({}, { asOfDate: "2026-02-30" }), /asOfDate/);
 });

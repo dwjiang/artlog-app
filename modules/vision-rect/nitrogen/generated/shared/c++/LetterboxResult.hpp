@@ -48,11 +48,10 @@ namespace margelo::nitro::visionrect {
     std::string cropPath     SWIFT_PRIVATE;
     CropContentBounds contentBounds     SWIFT_PRIVATE;
     std::vector<RectPoint> usedQuad     SWIFT_PRIVATE;
-    std::vector<double> meanColor     SWIFT_PRIVATE;
 
   public:
     LetterboxResult() = default;
-    explicit LetterboxResult(std::string cropPath, CropContentBounds contentBounds, std::vector<RectPoint> usedQuad, std::vector<double> meanColor): cropPath(cropPath), contentBounds(contentBounds), usedQuad(usedQuad), meanColor(meanColor) {}
+    explicit LetterboxResult(std::string cropPath, CropContentBounds contentBounds, std::vector<RectPoint> usedQuad): cropPath(cropPath), contentBounds(contentBounds), usedQuad(usedQuad) {}
 
   public:
     friend bool operator==(const LetterboxResult& lhs, const LetterboxResult& rhs) = default;
@@ -70,8 +69,7 @@ namespace margelo::nitro {
       return margelo::nitro::visionrect::LetterboxResult(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cropPath"))),
         JSIConverter<margelo::nitro::visionrect::CropContentBounds>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "contentBounds"))),
-        JSIConverter<std::vector<margelo::nitro::visionrect::RectPoint>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "usedQuad"))),
-        JSIConverter<std::vector<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "meanColor")))
+        JSIConverter<std::vector<margelo::nitro::visionrect::RectPoint>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "usedQuad")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::visionrect::LetterboxResult& arg) {
@@ -79,7 +77,6 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "cropPath"), JSIConverter<std::string>::toJSI(runtime, arg.cropPath));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "contentBounds"), JSIConverter<margelo::nitro::visionrect::CropContentBounds>::toJSI(runtime, arg.contentBounds));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "usedQuad"), JSIConverter<std::vector<margelo::nitro::visionrect::RectPoint>>::toJSI(runtime, arg.usedQuad));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "meanColor"), JSIConverter<std::vector<double>>::toJSI(runtime, arg.meanColor));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -93,7 +90,6 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cropPath")))) return false;
       if (!JSIConverter<margelo::nitro::visionrect::CropContentBounds>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "contentBounds")))) return false;
       if (!JSIConverter<std::vector<margelo::nitro::visionrect::RectPoint>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "usedQuad")))) return false;
-      if (!JSIConverter<std::vector<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "meanColor")))) return false;
       return true;
     }
   };

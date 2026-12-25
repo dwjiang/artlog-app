@@ -4,7 +4,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from .cma import FLAT_TYPES, fetch_cma, iter_records
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
@@ -14,16 +14,6 @@ TYPES = sorted(FLAT_TYPES)
 def records():
     rows = json.loads((FIXTURES / "cma-sample.json").read_text())["data"]
     return {triple[0].key: triple for triple in iter_records(rows)}
-
-
-def client(handler):
-    return PoliteClient(
-        user_agent="test",
-        robots=False,
-        per_host_rps=1000,
-        transport=httpx.MockTransport(handler),
-        sleep=lambda _: None,
-    )
 
 
 def page(total, ids):
@@ -105,7 +95,7 @@ def test_cleveland_fetch_pages_each_flat_type_and_resumes_after_a_failure(tmp_pa
             return httpx.Response(404, text="missing page")
         return two_per_type_one_per_page(request)
 
-    with client(handler) as http:
+    with mock_client(handler) as http:
         with pytest.raises(httpx.HTTPStatusError):
             fetch_cma(http, tmp_path)
         interrupted = json.loads((tmp_path / "stats.json").read_text())
@@ -126,7 +116,7 @@ def test_cleveland_fetch_rejects_a_census_that_changes_mid_run(tmp_path):
         skip = int(request.url.params["skip"])
         return httpx.Response(200, json=page(3 + skip, [skip + 1]))
 
-    with client(handler) as http, pytest.raises(RuntimeError, match="census changed"):
+    with mock_client(handler) as http, pytest.raises(RuntimeError, match="census changed"):
         fetch_cma(http, tmp_path)
     stats = json.loads((tmp_path / "stats.json").read_text())
     assert stats["complete"] is False and stats["rows"] == 1
@@ -138,7 +128,7 @@ def test_cleveland_fetch_rejects_a_census_that_changes_mid_run(tmp_path):
 )
 def test_cleveland_fetch_rejects_invalid_pages_without_completing(tmp_path, ids, total, message):
     with (
-        client(lambda _: httpx.Response(200, json=page(total, ids))) as http,
+        mock_client(lambda _: httpx.Response(200, json=page(total, ids))) as http,
         pytest.raises(RuntimeError, match=message),
     ):
         fetch_cma(http, tmp_path)

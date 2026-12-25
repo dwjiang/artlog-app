@@ -5,13 +5,14 @@ import type { OrbFeatures } from "../../shared/orb/features";
 import { mulberry32 } from "../../shared/orb/homography";
 import { matchDescriptors, type MatchOptions } from "../../shared/orb/match";
 import { makeRandomFeatures, makeSyntheticPair } from "../../shared/orb/test-fixtures";
+import { bytesToBase64 } from "./base64";
 import { createWasmMatcher, MATCHER_WASM } from "./orbMatcher";
 import wat from "./orbMatcher.wat?raw";
 
 it("embeds the module that wabt builds from orbMatcher.wat", async () => {
   const wabt = await loadWabt();
   const { buffer } = wabt.parseWat("orbMatcher.wat", wat).toBinary({});
-  expect(btoa(String.fromCharCode(...buffer))).toBe(MATCHER_WASM);
+  expect(bytesToBase64(buffer)).toBe(MATCHER_WASM);
 });
 
 it("returns the JavaScript matcher's matches in the same order when one instance is reused", () => {

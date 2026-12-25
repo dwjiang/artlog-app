@@ -1,19 +1,5 @@
 import scores from "../../shared/sources/source-scores.json";
-
-function bareHost(url: string): string | null {
-  try {
-    return new URL(url).hostname
-      .toLowerCase()
-      .replace(/\.$/, "")
-      .replace(/^www\./, "");
-  } catch {
-    return null;
-  }
-}
-
-function matches(host: string, domain: string): boolean {
-  return host === domain || host.endsWith(`.${domain}`);
-}
+import { bareHost, hostAllowed } from "./venueFetch";
 
 // Museum shops repeat curatorial text on product pages; a T-shirt listing is not a source chip.
 const MERCHANDISE = /^(?:shop|store|customprints|prints)\.|\/(?:shop|store|products?)(?:\/|$)/i;
@@ -24,15 +10,17 @@ export const excludedDomains: string[] = scores.excluded;
 // Verified owner sites are primary sources and unlisted sites carry the default score;
 // exclusions and merchandise restrictions apply to all.
 export function webPageScore(url: string, ownerHosts: string[] = []): number | null {
-  const host = bareHost(url);
-  if (!host || scores.excluded.some((domain) => matches(host, domain))) {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
     return null;
   }
-  const parsed = new URL(url);
+  if (hostAllowed(parsed, scores.excluded)) return null;
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) return null;
-  if (MERCHANDISE.test(`${host}${parsed.pathname}`)) return null;
-  if (ownerHosts.some((domain) => matches(host, domain))) return 1;
-  const listed = Object.entries(scores.domains).find(([domain]) => matches(host, domain));
+  if (MERCHANDISE.test(`${bareHost(parsed)}${parsed.pathname}`)) return null;
+  if (hostAllowed(parsed, ownerHosts)) return 1;
+  const listed = Object.entries(scores.domains).find(([domain]) => hostAllowed(parsed, [domain]));
   return listed ? listed[1] : scores.default;
 }
 

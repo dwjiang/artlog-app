@@ -75,7 +75,7 @@ export function SharePhotoPicker({
   return (
     <VisitPage>
       <View style={styles.selection}>
-        <Text style={visitStyles.fine}>
+        <Text style={visitStyles.caption}>
           {`${selected.length} of ${photos.length} ${photos.length === 1 ? "photo" : "photos"} selected`}
         </Text>
         {photos.length > 0 && (

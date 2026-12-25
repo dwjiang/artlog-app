@@ -1,9 +1,12 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
 
-from .wikidata_artworks import artwork_title, fetch_artworks
+from ..multiplicity import apply_multiplicity
+from ..owner_map import AIC_KEY, MET_KEY, OwnerMap
+from .wikidata_artworks import artwork_title, fetch_artworks, iter_records, metadata_query
 
 
 def binding(qid, **values):
@@ -23,45 +26,18 @@ def test_painting_fetch_covers_collections_and_remainder_and_resumes(tmp_path):
     def fetch(query, **kwargs):
         calls.append(query)
         if "SELECT DISTINCT" in query:
-            return [binding("Q1", collection="http://www.wikidata.org/entity/Q10"), binding("Q2")]
+            if "VALUES ?cls" in query:
+                return [binding("Q2")]
+            return [binding("Q1", collection="http://www.wikidata.org/entity/Q10")]
         return [binding("Q1" if "wd:Q1 " in query else "Q2", image="file.jpg")]
 
     first = fetch_artworks(tmp_path, user_agent="test", fetch=fetch)
     second = fetch_artworks(tmp_path, user_agent="test", fetch=fetch)
     assert first == second
-    assert first["complete"] and first["items"] == 2
+    assert first["complete"] and first["censusItems"] == first["items"] == 2
     # A census of paintings and one of other flat works, then one metadata query per slice.
     assert len(calls) == 4
     assert any("remainder" in path for path in first["files"])
-
-
-def test_existing_painting_census_does_not_hide_flat_works(tmp_path):
-    from .wikidata_artworks import census_queries, metadata_query
-
-    painting = binding("Q1", image="painting.jpg")
-    print_ = binding("Q2", cls="http://www.wikidata.org/entity/Q11060274", image="print.jpg")
-    (tmp_path / "census.json").write_text(json.dumps([painting]))
-    painting_query, flat_query = census_queries(2026)
-    calls = []
-
-    def fetch(query, **kwargs):
-        calls.append(query)
-        if query == painting_query:
-            return [painting]
-        if query == flat_query:
-            return [print_]
-        assert query == metadata_query(["Q1", "Q2"])
-        return [painting, print_]
-
-    result = fetch_artworks(tmp_path, user_agent="test", fetch=fetch, current_year=2026)
-
-    assert result["complete"] and result["censusItems"] == result["items"] == 2
-    assert json.loads((tmp_path / result["files"][0]).read_text())["results"]["bindings"] == [
-        painting,
-        print_,
-    ]
-    assert fetch_artworks(tmp_path, user_agent="test", fetch=fetch, current_year=2026) == result
-    assert calls == [painting_query, flat_query, metadata_query(["Q1", "Q2"])]
 
 
 def test_repeated_slice_timeout_reports_partial_coverage(tmp_path):
@@ -79,21 +55,10 @@ def test_repeated_slice_timeout_reports_partial_coverage(tmp_path):
     assert json.loads((tmp_path / "stats.json").read_text())["items"] == 0
 
 
-def test_missing_metadata_is_not_silently_counted_as_complete(tmp_path):
-    def fetch(query, **kwargs):
-        return [binding("Q1")] if "SELECT DISTINCT" in query else []
-
-    result = fetch_artworks(tmp_path, user_agent="test", fetch=fetch)
-    assert result["missingItems"] == ["Q1"]
-    assert not result["complete"]
-
-
 @pytest.mark.parametrize("initial_items", [[], ["Q1"]])
 def test_incomplete_checkpoints_retry_missing_items_and_preserve_fetched_rows(
     tmp_path, initial_items
 ):
-    from .wikidata_artworks import metadata_query
-
     calls = []
     original = [binding(item, image="original.jpg") for item in initial_items]
 
@@ -103,6 +68,7 @@ def test_incomplete_checkpoints_retry_missing_items_and_preserve_fetched_rows(
     first = fetch_artworks(tmp_path, user_agent="test", fetch=first_fetch)
     missing = sorted({"Q1", "Q2"} - set(initial_items))
     assert first["missingItems"] == missing
+    assert not first["complete"]
 
     recovered = [binding(item, image="recovered.jpg") for item in missing]
 
@@ -125,8 +91,6 @@ def test_incomplete_checkpoints_retry_missing_items_and_preserve_fetched_rows(
 def test_resume_timeouts_preserve_cached_items_and_slice_only_missing_items(
     tmp_path, decade_recovers
 ):
-    from .wikidata_artworks import metadata_query
-
     original = binding("Q1", image="original.jpg")
     recovered = binding("Q2", image="recovered.jpg")
     fetch_artworks(
@@ -175,11 +139,6 @@ def test_resume_timeouts_preserve_cached_items_and_slice_only_missing_items(
 
 
 def fixture_records():
-    from pathlib import Path
-
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     bindings = json.loads(
         (Path(__file__).parents[2] / "fixtures/wikidata-artworks-sample.json").read_text()
     )["results"]["bindings"]
@@ -283,9 +242,6 @@ def test_duplicate_bindings_do_not_duplicate_objects_or_replace_identity_with_se
 
 
 def test_multi_owner_accessions_and_locations_are_not_assigned_arbitrarily():
-    from ..owner_map import AIC_KEY, MET_KEY, OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         binding(
             "Q1",
@@ -307,9 +263,6 @@ def test_multi_owner_accessions_and_locations_are_not_assigned_arbitrarily():
 
 
 def test_missing_coauthor_death_never_inherits_the_other_authors_public_domain():
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         binding(
             "Q1",
@@ -328,9 +281,6 @@ def test_missing_coauthor_death_never_inherits_the_other_authors_public_domain()
 
 
 def test_unknown_value_image_claims_are_excluded_without_becoming_urls():
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [binding("Q1", image="http://www.wikidata.org/.well-known/genid/unknown")]
     assert list(iter_records(source, owners=OwnerMap(set()))) == []
 
@@ -364,9 +314,6 @@ def test_truncated_json_response_is_recovered_with_decade_slicing(tmp_path, deat
 
 
 def test_unknown_coauthor_and_coowner_claims_do_not_disappear_during_parsing():
-    from ..owner_map import MET_KEY, OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         binding(
             "Q1",
@@ -390,9 +337,6 @@ def test_unknown_coauthor_and_coowner_claims_do_not_disappear_during_parsing():
 
 
 def test_unknown_death_claim_does_not_get_discarded_in_favor_of_an_older_date():
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         binding(
             "Q1",
@@ -413,10 +357,6 @@ def test_unknown_death_claim_does_not_get_discarded_in_favor_of_an_older_date():
 
 @pytest.mark.parametrize("coauthored", [False, True])
 def test_anonymous_creator_entities_remain_unknown_even_with_a_known_coauthor(coauthored):
-    from ..multiplicity import apply_multiplicity
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         binding(
             "Q1",
@@ -446,10 +386,6 @@ def test_anonymous_creator_entities_remain_unknown_even_with_a_known_coauthor(co
 
 
 def test_a_named_creator_is_not_anonymous_just_because_its_label_matches():
-    from ..multiplicity import apply_multiplicity
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         binding(
             "Q1",
@@ -525,9 +461,6 @@ def test_titles_prefer_english_labels_then_title_claims_then_any_label(labels, t
 
 
 def test_an_unlabeled_item_takes_its_title_claim_and_never_its_id():
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     source = [
         named("Q103036181", title=("Helsingør mod Kronborg, vinter", "da")),
         named("Q2", nameAny=("Vinter", "nb")),
@@ -547,9 +480,6 @@ def test_an_unlabeled_item_takes_its_title_claim_and_never_its_id():
 
 
 def test_an_unlabeled_artist_is_unknown_and_never_named_by_their_id():
-    from ..owner_map import OwnerMap
-    from .wikidata_artworks import iter_records
-
     def by(qid, artist, **names):
         return named(qid, **names) | {
             "artist": {"value": f"http://www.wikidata.org/entity/{artist}"}

@@ -181,7 +181,6 @@ export function GalleryButton({
           <View
             pointerEvents="none"
             accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
             style={[
               StyleSheet.absoluteFill,
               {

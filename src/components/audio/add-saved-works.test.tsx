@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
+import { ToastLayer } from "@/components/toast";
 import type { SavedWork } from "@/db/schema";
 import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
 import { playLightHaptic } from "@/lib/ui/haptics";
+import { dismissToast } from "@/lib/ui/toast";
 
 import { AddSavedWorks } from "./add-saved-works";
 import * as thumbnail from "./artwork-thumbnail";
@@ -44,6 +46,13 @@ const deferred = <T,>() => {
   });
   return { promise, resolve };
 };
+// The list as the player shows it, under the player's own toasts.
+const list = () => (
+  <>
+    <AddSavedWorks />
+    <ToastLayer offset={0} />
+  </>
+);
 const addButtons = () => screen.getAllByRole("button", { name: "Add" });
 
 beforeEach(() => {
@@ -52,13 +61,14 @@ beforeEach(() => {
   mockWorks = [savedWork("lilies", "Water Lilies"), savedWork("bridge", "The Japanese Footbridge")];
 });
 afterEach(() => {
+  dismissToast();
   jest.useRealTimers();
   switchOwner("device:test-installation", "test-scope");
 });
 
 it("queues a saved work once its narration is found", async () => {
   mockQuery.mockResolvedValue(narration);
-  await render(<AddSavedWorks />);
+  await render(list());
   await fireEvent.press(addButtons()[0]);
   expect(mockEnqueue).toHaveBeenCalledWith({
     work: expect.objectContaining({ artworkId: "artwork-lilies", title: "Water Lilies", savedId: "lilies" }),
@@ -68,16 +78,28 @@ it("queues a saved work once its narration is found", async () => {
 
 it("says when a saved work has no narration yet", async () => {
   mockQuery.mockResolvedValue({ narrationAvailable: false });
-  await render(<AddSavedWorks />);
+  await render(list());
   await fireEvent.press(addButtons()[1]);
   expect(screen.getByRole("alert")).toHaveTextContent("Narration isn’t available for The Japanese Footbridge yet.");
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
+it("shows a failure outside the list, so a scrolled list cannot hide it, and retries from there", async () => {
+  mockQuery.mockRejectedValueOnce(new Error("Server Error")).mockResolvedValue(narration);
+  await render(list());
+  await fireEvent.press(addButtons()[1]);
+  const around: string[] = [];
+  for (let node = screen.getByRole("alert").parent; node; node = node.parent) around.push(node.type);
+  expect(around).not.toContain("RCTScrollView");
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  expect(mockEnqueue).toHaveBeenCalledWith({ work: expect.objectContaining({ savedId: "bridge" }) });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("reports a lookup the server failed, without blaming the connection", async () => {
   const failure = new Error("[CONVEX Q(artworks:enrichment)] [Request ID: abc] Server Error");
   mockQuery.mockRejectedValue(failure);
-  await render(<AddSavedWorks />);
+  await render(list());
   await fireEvent.press(addButtons()[0]);
   expect(screen.getByRole("alert")).toHaveTextContent("Narration is unavailable right now.");
   expect(mockReportError).toHaveBeenCalledWith(failure, "narration.queue.lookup", {
@@ -89,7 +111,7 @@ it("reports a lookup the server failed, without blaming the connection", async (
 it("stops waiting on a narration lookup that never answers, so every Add works again", async () => {
   jest.useFakeTimers();
   mockQuery.mockReturnValue(new Promise(() => {}));
-  await render(<AddSavedWorks />);
+  await render(list());
   await fireEvent.press(addButtons()[0]);
   expect(screen.getAllByRole("button", { name: "Add", disabled: true })).toHaveLength(2);
   await act(async () => {
@@ -111,7 +133,7 @@ it.each([
 ])("drops a lookup that finishes after %s, and lets Add work again", async (_change, change) => {
   const lookup = deferred<typeof narration>();
   mockQuery.mockReturnValue(lookup.promise);
-  await render(<AddSavedWorks />);
+  await render(list());
   await fireEvent.press(addButtons()[0]);
   await act(async () => {
     change();
@@ -119,6 +141,19 @@ it.each([
   });
   expect(mockEnqueue).not.toHaveBeenCalled();
   expect(playLightHaptic).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
+it("stays quiet about a lookup that fails after listening stopped", async () => {
+  let fail: (cause: Error) => void = () => {};
+  mockQuery.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+  await render(list());
+  await fireEvent.press(addButtons()[0]);
+  await act(async () => {
+    mockPlaying = undefined;
+    fail(new Error("Server Error"));
+  });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
 });

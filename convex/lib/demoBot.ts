@@ -8,7 +8,6 @@ export const DEMO_BOT_ISSUER = "https://artlog-bot.invalid/bot";
 export const DEMO_BOT_AUDIENCE = "artlog-demo-activity";
 const DEMO_BOT_SUBJECT = "artlog-bot";
 
-/** Admits only the demo bot's service token, and only while the kill switch is on. */
 export async function requireDemoBot(ctx: { auth: Auth }): Promise<void> {
   const identity = await ctx.auth.getUserIdentity();
   if (identity?.issuer !== DEMO_BOT_ISSUER || identity.subject !== DEMO_BOT_SUBJECT) {

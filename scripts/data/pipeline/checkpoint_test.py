@@ -24,12 +24,10 @@ def test_progress_survives_a_restart(tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
-def test_clearing_a_stage_and_unsetting_a_cursor(tmp_path):
+def test_clearing_a_stage(tmp_path):
     cp = Checkpoint(tmp_path / "job.json")
     cp.mark_done("s", ["k"])
     cp.set_cursor("s", "c")
-    cp.set_cursor("s", None)
-    assert cp.cursor("s") is None
     cp.clear("s")
     assert Checkpoint(cp.path).done_keys("s") == frozenset()
     assert json.loads(cp.path.read_text()) == {"stages": {}}

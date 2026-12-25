@@ -1,5 +1,4 @@
 from collections.abc import Iterable, Iterator
-from typing import Literal
 
 from ..normalize import (
     UNTITLED,
@@ -14,16 +13,8 @@ from ..owner_map import AIC_KEY
 from ..rights import from_copyright_notice, from_source_flag
 
 
-def iiif_url(image_id: str, width: Literal[843, 1686]) -> str:
-    return f"https://www.artic.edu/iiif/2/{image_id}/full/{width},/0/default.jpg"
-
-
-def iter_records(
-    rows: Iterable[dict], *, image_width: Literal[843, 1686] | None = None, current: bool = True
-) -> Iterator[RecordTriple]:
+def iter_records(rows: Iterable[dict], *, current: bool = True) -> Iterator[RecordTriple]:
     for row in rows:
-        if "artwork_type_title" not in row:
-            raise RuntimeError("STOP: AIC dump lacks artwork_type_title")
         if row["artwork_type_title"] != "Painting" or not row.get("image_id"):
             continue
         source_id = str(row["id"])
@@ -42,10 +33,6 @@ def iter_records(
             rightsStatus=rights,
         )
         # AIC image ingestion stays disabled while identified requests are blocked.
-        image_ref = iiif_url(row["image_id"], image_width) if image_width else None
-        thumbnail = (
-            iiif_url(row["image_id"], 843) if image_width and rights == "public_domain" else None
-        )
         obj = ObjectRecord(
             key=key,
             artworkKey=key,
@@ -55,8 +42,6 @@ def iter_records(
             dimensions=clean(row.get("dimensions")),
             sourceId=source_id,
             pageUrl=f"https://www.artic.edu/artworks/{source_id}",
-            imageRef=image_ref,
-            thumbnailUrl=thumbnail,
         )
         placement = (
             PlacementRecord(

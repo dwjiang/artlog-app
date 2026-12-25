@@ -12,9 +12,14 @@ export type DescriptorMatcher = (query: OrbFeatures, ref: OrbFeatures, opts?: Ma
 // One past the largest 256-bit distance, so a lone reference row always passes the ratio test.
 const NO_MATCH = 257;
 
-export function matchDescriptors(query: OrbFeatures, ref: OrbFeatures, opts: MatchOptions = {}): Match[] {
-  const ratio = opts.ratio ?? 0.8;
-  const maxDistance = opts.maxDistance ?? 64;
+export const MATCH_RATIO = 0.8;
+export const MATCH_MAX_DISTANCE = 64;
+
+export function matchDescriptors(
+  query: OrbFeatures,
+  ref: OrbFeatures,
+  { ratio = MATCH_RATIO, maxDistance = MATCH_MAX_DISTANCE }: MatchOptions = {},
+): Match[] {
   // From here up, a best distance is rejected and a second-best always passes the ratio test, so the exact value is moot.
   // One past the limits would do in exact arithmetic; the extra one covers rounding.
   const cap = Math.min(NO_MATCH, Math.max(Math.floor(maxDistance / ratio), maxDistance) + 2);

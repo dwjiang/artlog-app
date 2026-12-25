@@ -106,8 +106,6 @@ async function withRetries<T>(read: () => Promise<T>): Promise<T> {
 
 async function productionRaises(): Promise<Raise[]> {
   const client = new ConvexHttpClient(production.convexUrl, { logger: false });
-  // Before the first raise there is nothing to read, including on deployments that predate the raise history.
-  if ((await client.query(anyApi.appCompatibility.get, {})) === null) return [];
   return client.query(anyApi.appCompatibility.raises, {});
 }
 

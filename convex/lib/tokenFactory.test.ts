@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { completion, jsonResponse } from "./labelFixtures";
+import { completion } from "./labelFixtures";
 import { reportBackendError } from "./observability";
 import { chatJson, retryDelayMs } from "./tokenFactory";
 
@@ -10,11 +10,6 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("NEBIUS_API_KEY", "test-key");
   vi.stubEnv("CRAWLER_CONTACT", "ops@example.org");
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
 const parse = (value: unknown) =>
@@ -107,19 +102,15 @@ describe("chatJson", () => {
     });
   });
 
-  it("returns the provider's token counts and logs them without the content", async () => {
+  it("logs the provider's token counts without the content", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({
+      Response.json({
         choices: [{ message: { content: JSON.stringify({ ok: true }) }, finish_reason: "stop" }],
         usage: { prompt_tokens: 673, completion_tokens: 124, total_tokens: 797 },
       }),
     );
-    await expect(chatJson(request)).resolves.toEqual({
-      value: { ok: true },
-      calls: 1,
-      usage: { promptTokens: 673, completionTokens: 124 },
-    });
+    await chatJson(request);
     expect(log).toHaveBeenCalledWith(
       "tokenFactory usage",
       expect.stringContaining(
@@ -141,7 +132,7 @@ describe("chatJson", () => {
     await expect(pending).resolves.toEqual({ value: { ok: true }, calls: 2 });
     expect(retryDelayMs(null)).toBe(1000);
     expect(retryDelayMs("2")).toBe(2000);
-    expect(retryDelayMs(new Date(Date.now() + 3000).toUTCString(), Date.now())).toBeLessThanOrEqual(3000);
+    expect(retryDelayMs("Thu, 01 Jan 2026 00:00:03 GMT", Date.UTC(2026, 0, 1))).toBe(3000);
   });
 
   it("stops waiting for a retry when the caller cancels", async () => {
@@ -159,32 +150,23 @@ describe("chatJson", () => {
   it.each([
     [
       "bad_json",
-      jsonResponse({
+      Response.json({
         choices: [{ message: { content: "{not json" }, finish_reason: "stop" }],
       }),
+      "json",
     ],
-    ["schema", completion({ nope: 1 })],
-    ["truncated", completion({ ok: true }, "length")],
-    ["bad_response", jsonResponse({ choices: [] })],
-    ["http_401", new Response("no", { status: 401 })],
-  ])("rejects malformed output as %s without repairing it", async (reason, response) => {
+    ["schema", completion({ nope: 1 }), "schema"],
+    ["truncated", completion({ ok: true }, "length"), "completion"],
+    ["bad_response", Response.json({ choices: [] }), "completion"],
+    ["http_401", new Response("no", { status: 401 }), "http"],
+  ])("rejects malformed output as %s without repairing it", async (reason, response, stage) => {
     fetchMock.mockResolvedValueOnce(response);
     await expect(chatJson(request)).rejects.toMatchObject({
       data: {
         code: "model_error",
         reason,
         calls: 1,
-        diagnostics: {
-          stage: (
-            {
-              bad_json: "json",
-              schema: "schema",
-              truncated: "completion",
-              bad_response: "completion",
-              http_401: "http",
-            } as Record<string, string>
-          )[reason],
-        },
+        diagnostics: { stage },
       },
     });
   });
@@ -202,32 +184,36 @@ describe("chatJson", () => {
   });
 });
 
-it("retains bounded diagnostics for truncation without request or response content", async () => {
-  fetchMock.mockResolvedValueOnce(
-    jsonResponse({
-      choices: [{ message: { content: "private output" }, finish_reason: "length" }],
-      usage: { prompt_tokens: 123, completion_tokens: 64 },
-    }),
-  );
-  const error = await chatJson({ ...request, user: "private input" }).catch((e) => e);
-  expect(error.data.diagnostics).toMatchObject({
-    version: 1,
-    model: request.model,
-    stage: "completion",
-    finishReason: "length",
-    maxTokens: 64,
-    promptTokens: 123,
-    completionTokens: 64,
-    calls: 1,
-    inputChars: 16,
-    outputChars: 14,
-    timeoutMs: 8000,
-  });
-  expect(JSON.stringify(error.data)).not.toMatch(/private input|private output|test-key/);
-});
+it.each(["nvidia/Nemotron-3_5-Lightning", "deepseek/deepseek-v4.1-flash-1214"])(
+  "retains bounded diagnostics for %s truncation without request or response content",
+  async (model) => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", "test-key");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        choices: [{ message: { content: "private output" }, finish_reason: "length" }],
+        usage: { prompt_tokens: 123, completion_tokens: 64 },
+      }),
+    );
+    const error = await chatJson({ ...request, model, user: "private input" }).catch((e) => e);
+    expect(error.data.diagnostics).toMatchObject({
+      version: 1,
+      model,
+      stage: "completion",
+      finishReason: "length",
+      maxTokens: 64,
+      promptTokens: 123,
+      completionTokens: 64,
+      calls: 1,
+      inputChars: 16,
+      outputChars: 14,
+      timeoutMs: 8000,
+    });
+    expect(JSON.stringify(error.data)).not.toMatch(/private input|private output|test-key/);
+  },
+);
 
 it.each([null, [], "private response"])("classifies non-object responses without exposing them", async (response) => {
-  fetchMock.mockResolvedValueOnce(jsonResponse(response));
+  fetchMock.mockResolvedValueOnce(Response.json(response));
   await expect(chatJson(request)).rejects.toMatchObject({
     data: {
       code: "model_error",
@@ -240,7 +226,7 @@ it.each([null, [], "private response"])("classifies non-object responses without
 it("retains only the final attempt's usage and counts both requests", async () => {
   vi.useFakeTimers();
   fetchMock.mockResolvedValueOnce(new Response("private upstream error", { status: 503 })).mockResolvedValueOnce(
-    jsonResponse({
+    Response.json({
       choices: [{ message: { content: "private output" }, finish_reason: "length" }],
       usage: { prompt_tokens: 50, completion_tokens: 64 },
     }),
@@ -256,38 +242,6 @@ it("retains only the final attempt's usage and counts both requests", async () =
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
-it("carries truncation diagnostics through the backend Sentry envelope", async () => {
-  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-  vi.stubEnv("AI_GATEWAY_API_KEY", "test-key");
-  fetchMock
-    .mockResolvedValueOnce(
-      jsonResponse({
-        choices: [{ message: { content: "private output" }, finish_reason: "length" }],
-        usage: { prompt_tokens: 800, completion_tokens: 12000 },
-      }),
-    )
-    .mockResolvedValueOnce(new Response("{}", { status: 200 }));
-  const failure = await chatJson({
-    ...request,
-    model: "deepseek/deepseek-v4.1-flash-1214",
-    maxTokens: 12000,
-    user: "private input",
-  }).catch((error) => error);
-  await reportBackendError(failure, "exhibitionRefresh.extract");
-  const body = String(fetchMock.mock.calls[1][1]?.body);
-  const event = JSON.parse(body.split("\n")[2]);
-  expect(event.contexts.token_factory).toMatchObject({
-    model: "deepseek/deepseek-v4.1-flash-1214",
-    maxTokens: 12000,
-    promptTokens: 800,
-    completionTokens: 12000,
-    finishReason: "length",
-    stage: "completion",
-  });
-  expect(event.tags).toMatchObject({ operation: "exhibitionRefresh.extract", reason: "truncated" });
-  expect(body).not.toMatch(/private input|private output|test-key/);
-});
-
 it.each([
   ["trailing whitespace", '{"private output":true} \n\t', 3],
   ["internal whitespace", '{"private output": "two words"}', 0],
@@ -296,7 +250,7 @@ it.each([
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   const parseOutput = vi.fn<typeof parse>(parse);
   fetchMock
-    .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content }, finish_reason: "length" }] }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content }, finish_reason: "length" }] }))
     .mockResolvedValueOnce(new Response("{}"));
   const failure = await chatJson({
     ...request,

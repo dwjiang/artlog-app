@@ -1,11 +1,11 @@
 import type { Infer } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
 import { discoverableMuseumIds, inRegion, regions } from "./exhibitions";
 import type { exhibitionImport } from "./lib/exhibitionValidators";
-import { seedMuseum } from "./lib/testFactories";
+import { seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 type Import = Infer<typeof exhibitionImport>;
@@ -45,17 +45,18 @@ async function fixture(overrides = {}, transactionLimits?: { documentsRead: numb
 }
 
 async function exportedShows(t: Harness) {
-  return (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page;
+  const shows = await t.run(async (ctx) => {
+    const rows = await ctx.db.query("exhibitions").withIndex("by_museum_title").collect();
+    return Promise.all(
+      rows.map(async ({ museumId, title }) => ({ venueKey: (await ctx.db.get("museums", museumId))!.key, title })),
+    );
+  });
+  return t.query(internal.exhibitions.exportByTitles, { shows });
 }
 
 async function exportedShow(t: Harness) {
   return (await exportedShows(t))[0];
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
 
 describe("verified exhibition import", () => {
   it("resolves the deployment's museum key and keeps one row on exact retries", async () => {
@@ -66,10 +67,8 @@ describe("verified exhibition import", () => {
       updated: 0,
       unchanged: 0,
     });
-    const first = await t.query(internal.exhibitions.exportPage, {
-      paginationOpts: { numItems: 10, cursor: null },
-    });
-    expect(first.page).toEqual([
+    const first = await exportedShows(t);
+    expect(first).toEqual([
       expect.objectContaining({ ...record, museumId, finalEndAt: Date.parse("2026-11-01T06:59:59.999Z") }),
     ]);
     expect(await t.action(internal.exhibitions.upsertBatch, { records: [record] })).toEqual({
@@ -77,9 +76,7 @@ describe("verified exhibition import", () => {
       updated: 0,
       unchanged: 1,
     });
-    expect(await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).toEqual(
-      first,
-    );
+    expect(await exportedShows(t)).toEqual(first);
   });
 
   it("replaces revised dates without duplicating a show and rejects older or simultaneous conflicting evidence", async () => {
@@ -102,11 +99,9 @@ describe("verified exhibition import", () => {
     await expect(
       t.action(internal.exhibitions.upsertBatch, { records: [{ ...updated, sourceSha256: "c".repeat(64) }] }),
     ).rejects.toThrow("timestamp_collision");
-    const exported = await t.query(internal.exhibitions.exportPage, {
-      paginationOpts: { numItems: 10, cursor: null },
-    });
-    expect(exported.page).toHaveLength(1);
-    expect(exported.page[0]).toMatchObject(updated);
+    const exported = await exportedShows(t);
+    expect(exported).toHaveLength(1);
+    expect(exported[0]).toMatchObject(updated);
   });
 
   it("keeps a show's category through a read that names none and takes the next one named", async () => {
@@ -119,26 +114,6 @@ describe("verified exhibition import", () => {
       records: [{ ...reread, checkedAt: NOW + 1, category: "history_archives" }],
     });
     expect((await exportedShow(t)).category).toBe("history_archives");
-  });
-
-  it("fills in hand-judged categories only for shows the listing model has not given one", async () => {
-    const { t } = await fixture();
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: [exhibition(), exhibition({ title: "Read Later", category: "painting" })],
-    });
-    const rows = (await t.run((ctx) => ctx.db.query("exhibitions").collect())).toSorted((a, b) =>
-      a.title.localeCompare(b.title),
-    );
-    expect(
-      await t.mutation(internal.exhibitions.fillCategories, {
-        categories: rows.map((row) => ({ exhibitionId: row._id, category: "photography" as const })),
-      }),
-    ).toEqual({ filled: 1 });
-    const after = await t.run((ctx) => ctx.db.query("exhibitions").collect());
-    expect(Object.fromEntries(after.map((row) => [row.title, row.category]))).toEqual({
-      "Between Worlds": "photography",
-      "Read Later": "painting",
-    });
   });
 
   it("keeps a show's description through a read that writes none and takes the next one written", async () => {
@@ -236,41 +211,6 @@ describe("verified exhibition import", () => {
     },
   );
 
-  it("fills in hand-written descriptions only for shows without one and rejects untrimmed or overlong text", async () => {
-    const { t } = await fixture();
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: [exhibition(), exhibition({ title: "Read Later", description: "Paintings of the sea." })],
-    });
-    const rows = await t.run((ctx) => ctx.db.query("exhibitions").collect());
-    const fill = (description: string) =>
-      t.mutation(internal.exhibitions.fillDescriptions, {
-        descriptions: rows.map(({ _id, checkedAt }) => ({ exhibitionId: _id, checkedAt, description })),
-      });
-    await expect(fill("Two\nlines.")).rejects.toThrow("invalid_import_file");
-    await expect(fill("x".repeat(301))).rejects.toThrow("invalid_import_file");
-    expect(await fill("Photographs of coastal light.")).toEqual({ filled: 1 });
-    const after = await t.run((ctx) => ctx.db.query("exhibitions").collect());
-    expect(Object.fromEntries(after.map((row) => [row.title, row.description]))).toEqual({
-      "Between Worlds": "Photographs of coastal light.",
-      "Read Later": "Paintings of the sea.",
-    });
-  });
-
-  it("skips a hand-written description when the exported ID now belongs to another edition", async () => {
-    const { t } = await fixture();
-    await t.action(internal.exhibitions.upsertBatch, { records: [exhibition()] });
-    const { exhibitionId, checkedAt } = await exportedShow(t);
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: [exhibition({ checkedAt: NOW, viewingPeriods: [{ startDate: "2027-10-01", endDate: "2027-10-31" }] })],
-    });
-    expect((await exportedShow(t)).exhibitionId).toBe(exhibitionId);
-    const result = await t.mutation(internal.exhibitions.fillDescriptions, {
-      descriptions: [{ exhibitionId, checkedAt, description: "Last year's winning prints." }],
-    });
-    expect(result.filled).toBe(0);
-    expect((await exportedShow(t)).description).toBeUndefined();
-  });
-
   it("rolls back all rows when any venue is missing", async () => {
     const { t } = await fixture();
     await expect(
@@ -278,9 +218,7 @@ describe("verified exhibition import", () => {
         records: [exhibition(), exhibition({ venueKey: "missing", title: "Unknown" })],
       }),
     ).rejects.toThrow("not_found");
-    expect(
-      (await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).page,
-    ).toEqual([]);
+    expect(await exportedShows(t)).toEqual([]);
   });
 
   it("updates and removes images without revising source evidence, rejecting stale or conflicting image checks", async () => {
@@ -347,13 +285,7 @@ describe("verified exhibition import", () => {
   it.each(["flag", "registry"] as const)("refuses opted-out venues via %s", async (kind) => {
     const { t, museumId } = await fixture({ optOut: kind === "flag" });
     if (kind === "registry") {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: NOW,
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, museumId));
     }
     await expect(t.action(internal.exhibitions.upsertBatch, { records: [exhibition()] })).rejects.toThrow(
       "venue_opted_out",
@@ -590,9 +522,7 @@ describe("Explore region catalog", () => {
       museums: [],
       exhibitions: [],
     });
-    await t.run((ctx) =>
-      ctx.db.insert("optOuts", { target: { kind: "venue", venueId: museumId }, requester: "museum", receivedAt: NOW }),
-    );
+    await t.run((ctx) => seedOptOut(ctx, museumId));
     expect(await t.query(api.exhibitions.byIds, args)).toEqual({ museums: [], exhibitions: [] });
   });
 
@@ -669,18 +599,6 @@ describe("Explore region catalog", () => {
     });
     const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
     expect(exhibitions.map((row) => [row.title, row.imageUrl])).toEqual([["Between Worlds", imageUrl]]);
-  });
-
-  it("returns a show's category when the listing read named one", async () => {
-    const { t } = await fixture({ region: REGION });
-    await t.action(internal.exhibitions.upsertBatch, {
-      records: [lookedUp({ category: "ceramics_craft" }), lookedUp({ title: "Unread" })],
-    });
-    const { exhibitions } = await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW });
-    expect(exhibitions.map((row) => [row.title, row.category])).toEqual([
-      ["Between Worlds", "ceramics_craft"],
-      ["Unread", undefined],
-    ]);
   });
 
   it("returns a show's description when looked up by ID but leaves it out of region and museum lists", async () => {
@@ -851,11 +769,7 @@ describe("Explore region catalog", () => {
       } else if (kind === "flag") {
         await ctx.db.patch("museums", museumId, { optOut: true });
       } else {
-        await ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: NOW,
-        });
+        await seedOptOut(ctx, museumId);
       }
     });
     expect(await t.query(api.exhibitions.inRegion, { region: REGION, asOf: NOW })).toEqual({
@@ -870,11 +784,7 @@ describe("Explore region catalog", () => {
     const ids = await t.run(async (ctx) => {
       const flagged = await seedMuseum(ctx, { key: "flagged", region: REGION, optOut: true });
       const registered = await seedMuseum(ctx, { key: "registered", region: REGION });
-      await ctx.db.insert("optOuts", {
-        target: { kind: "venue", venueId: registered },
-        requester: "museum",
-        receivedAt: NOW,
-      });
+      await seedOptOut(ctx, registered);
       const excluded = await seedMuseum(ctx, { key: "excluded", region: REGION, excludedFromDiscovery: true });
       const moved = await seedMuseum(ctx, { key: "moved", region: "london" });
       const deleted = await seedMuseum(ctx, { key: "deleted", region: REGION });
@@ -944,10 +854,7 @@ describe("Explore region catalog", () => {
 
     const optOut = (count: number) =>
       t.run(async (ctx) => {
-        const target = { kind: "venue", venueId: museumId } as const;
-        for (let i = 0; i < count; i++) {
-          await ctx.db.insert("optOuts", { target, requester: "museum", receivedAt: NOW });
-        }
+        for (let i = 0; i < count; i++) await seedOptOut(ctx, museumId);
       });
     await optOut(500);
     expect(await unlisted(1)).toEqual([museumId]);
@@ -1063,46 +970,6 @@ describe("exhibition search", () => {
     const { t } = await fixture();
     await expect(t.query(api.exhibitions.search, { query: "prints", today: "2026-02-30" })).rejects.toThrow(
       "exhibition_metadata",
-    );
-  });
-
-  // convex-test fails a search over rows without the field, so each case searches only after every row has one.
-  async function storedWithoutSearchText(records: Import[]) {
-    const { t } = await fixture();
-    await t.action(internal.exhibitions.upsertBatch, { records });
-    await t.run(async (ctx) => {
-      for (const row of await ctx.db.query("exhibitions").collect()) {
-        await ctx.db.patch("exhibitions", row._id, { searchText: undefined });
-      }
-    });
-    return t;
-  }
-
-  it("indexes a show stored without search text when the same listing is imported again", async () => {
-    const record = lookedUp({ title: "Cézanne and the Sea" });
-    const t = await storedWithoutSearchText([record]);
-    expect(await t.action(internal.exhibitions.upsertBatch, { records: [record] })).toEqual({
-      inserted: 0,
-      updated: 1,
-      unchanged: 0,
-    });
-    expect(await titles(t, "cezanne")).toEqual(["Cézanne and the Sea"]);
-  });
-
-  it("indexes every show stored without search text in the backfill, leaving exports unchanged", async () => {
-    const t = await storedWithoutSearchText([
-      lookedUp({ title: "Cézanne and the Sea" }),
-      lookedUp({ title: "Paper Worlds" }),
-    ]);
-    const before = await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } });
-    await t.mutation(internal.exhibitions.backfillSearchText, {});
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect([...(await titles(t, "cezanne")), ...(await titles(t, "paper"))]).toEqual([
-      "Cézanne and the Sea",
-      "Paper Worlds",
-    ]);
-    expect(await t.query(internal.exhibitions.exportPage, { paginationOpts: { numItems: 10, cursor: null } })).toEqual(
-      before,
     );
   });
 });

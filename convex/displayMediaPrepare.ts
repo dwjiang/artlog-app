@@ -48,9 +48,7 @@ export const prepare = internalAction({
       await reportBackendError(error, "displayMediaPrepare.prepare");
       console.warn("Display media preparation failed", error instanceof Error ? error.name : "UnknownError");
     } finally {
-      if (storageId) {
-        await ctx.runMutation(internal.displayMedia.discard, { storageId });
-      }
+      if (storageId) await fileStorage.delete(ctx, storageId);
     }
     return null;
   },

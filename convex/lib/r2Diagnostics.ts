@@ -39,29 +39,8 @@ const codes = new Set([
 ]);
 
 function errorCode(xml: string): string | undefined {
-  // Accept only a flat S3 Error envelope; no DTD, nesting, duplicate fields or entity expansion.
-  if (
-    Array.from(xml).some(
-      (char) => (char.charCodeAt(0) < 32 && ![9, 10, 13].includes(char.charCodeAt(0))) || char.charCodeAt(0) >= 0xfffe,
-    )
-  ) {
-    return undefined;
-  }
-  const envelope = xml.match(/^\s*(?:<\?xml version="1\.0"(?: encoding="UTF-8")?\?>\s*)?<Error>([\s\S]*)<\/Error>\s*$/);
-  if (!envelope) return undefined;
-  let rest = envelope[1].trim();
-  const fields = new Set<string>();
-  let code: string | undefined;
-  while (rest) {
-    const field = rest.match(
-      /^<(Code|Message|Resource|RequestId|HostId)>((?:[^<>&]|&(?:amp|lt|gt|quot|apos);)*)<\/\1>\s*/,
-    );
-    if (!field || fields.has(field[1])) return undefined;
-    fields.add(field[1]);
-    if (field[1] === "Code" && codes.has(field[2])) code = field[2];
-    rest = rest.slice(field[0].length);
-  }
-  return code;
+  const code = xml.match(/<Error>[\s\S]*?<Code>(\w+)<\/Code>/)?.[1];
+  return code && codes.has(code) ? code : undefined;
 }
 
 async function boundedCode(response: Response): Promise<string | undefined> {
@@ -74,10 +53,8 @@ async function boundedCode(response: Response): Promise<string | undefined> {
   try {
     const chunks: Uint8Array[] = [];
     let size = 0;
-    const expires = Date.now() + 200;
     while (true) {
       const { done, value } = await Promise.race([reader.read(), deadline]);
-      if (Date.now() >= expires) return undefined;
       if (done) break;
       size += value.byteLength;
       if (size > 4096) return undefined;
@@ -100,15 +77,11 @@ async function boundedCode(response: Response): Promise<string | undefined> {
 }
 
 export async function captureR2Diagnostics(error: Error, response: Response): Promise<void> {
-  try {
-    const safe: StorageDiagnostics = {};
-    // Cloudflare documents Cf-Ray as hex plus a three-letter data-center suffix.
-    const ray = response.headers.get("cf-ray");
-    if (ray && /^[a-fA-F0-9]{16}-[A-Z]{3}$/.test(ray)) safe.cf_ray = ray;
-    const code = await boundedCode(response);
-    if (code) safe.s3_code = code;
-    if (Object.keys(safe).length > 0) diagnostics.set(error, Object.freeze(safe));
-  } catch {
-    // Diagnostics are best-effort and cannot replace the storage error.
-  }
+  const safe: StorageDiagnostics = {};
+  // Cloudflare documents Cf-Ray as hex plus a three-letter data-center suffix.
+  const ray = response.headers.get("cf-ray");
+  if (ray && /^[a-fA-F0-9]{16}-[A-Z]{3}$/.test(ray)) safe.cf_ray = ray;
+  const code = await boundedCode(response);
+  if (code) safe.s3_code = code;
+  if (Object.keys(safe).length > 0) diagnostics.set(error, Object.freeze(safe));
 }

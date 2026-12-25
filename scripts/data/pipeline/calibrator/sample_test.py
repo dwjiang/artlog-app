@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from ..download import DownloadIncomplete, SourceBlocked, image_filename
 from ..model_version import EMBEDDING_DIM
@@ -22,7 +23,6 @@ def make_index(count=20):
             "objectId": str(i),
             "key": f"{'met' if i < count // 2 else 'aic'}:{i}",
             "artworkKey": f"art:{i}",
-            "source": "corpus",
             "imageRef": f"https://example.org/{i}.jpg",
             "rightsStatus": "public_domain",
             "objectPenalty": 0,
@@ -80,8 +80,6 @@ def test_local_package_must_be_a_complete_build(merged_corpus):
 def test_feature_pipeline_uses_real_preprocessing_and_cleans_images_on_success_or_failure(
     tmp_path, fail, monkeypatch
 ):
-    from PIL import Image
-
     # Every object shares one vector here, so a withheld artwork would hide them all.
     monkeypatch.setattr("pipeline.calibrator.sample.OUT_OF_INDEX_RATE", 0)
 
@@ -102,16 +100,7 @@ def test_feature_pipeline_uses_real_preprocessing_and_cleans_images_on_success_o
             return np.tile(index.vectors[0], (7, 1))
 
     output = tmp_path / "rows.jsonl"
-    args = {
-        "index": index,
-        "selected": list(index.objects.values()),
-        "embedder": Embedder(),
-        "out": output,
-        "scratch": tmp_path / "scratch",
-        "seed": 4,
-        "client_factory": lambda source: None,
-        "downloader": download,
-    }
+    args = sample_args(index, tmp_path, download) | {"embedder": Embedder()}
     if fail:
         with pytest.raises(RuntimeError, match="embedding failed"):
             write_samples(**args)
@@ -146,8 +135,6 @@ def sample_args(index, tmp_path, downloader):
 
 
 def test_retryable_downloads_are_retried_and_permanently_missing_images_are_skipped(tmp_path):
-    from PIL import Image
-
     index = make_index(3)
     attempts = []
 

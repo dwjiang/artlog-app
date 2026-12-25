@@ -16,9 +16,6 @@ export function Host({ pointerEvents: _pointerEvents, ...props }: ComponentProps
 }
 export const Menu = View;
 export const List = View;
-export const VStack = View;
-export const HStack = View;
-export const ZStack = View;
 export const Spacer = View;
 export const Rectangle = View;
 export const RoundedRectangle = View;
@@ -34,7 +31,6 @@ Background.Content = function BackgroundContent({ children }: { children: ReactN
 export function ProgressView() {
   return <ActivityIndicator accessibilityRole="progressbar" />;
 }
-export const ScrollView = View;
 export const RNHostView = View;
 export const Group = View;
 export function BottomSheet({

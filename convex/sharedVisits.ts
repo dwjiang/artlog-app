@@ -1,7 +1,7 @@
 import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 
-import { pageArgs, pagination } from "../shared/journal/contracts";
-import { isUuid, LIMITS, utf8Bytes } from "../shared/journal/limits";
+import { pageArgs, pageFields, pagination } from "../shared/journal/contracts";
+import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import {
   artworkDetail,
   isListedPublication,
@@ -14,18 +14,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, query, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { acceptedRelationships, relationshipSnapshot } from "./lib/friendships";
-import { frameSaves } from "./lib/journal";
+import { acceptedRelationships, otherSide, relationshipSnapshot } from "./lib/friendships";
+import { frameSaves, writeStamps } from "./lib/journal";
 import { resolveMentions } from "./lib/mentions";
 import { flaggedUserTexts } from "./lib/moderation";
 import { withErrorReporting } from "./lib/observability";
-import {
-  activeProfile,
-  nextChangeVersion,
-  optionalProfile,
-  requireClaimComplete,
-  requireProfile,
-} from "./lib/ownership";
+import { activeProfile, optionalProfile, requireClaimComplete, requireProfile } from "./lib/ownership";
 import { projectArtworkDetail, recordTitles } from "./lib/projections";
 import { projectArtworkStory, publicArtworkStory } from "./lib/publicArtworkStory";
 import { readablePublication, requireSharedVisit, requireSharedVisitItem } from "./lib/publicationAccess";
@@ -153,9 +147,7 @@ export const savePublication = internalMutation({
     if (visit.visibility !== input.audience) {
       const change = {
         visibility: input.audience,
-        updatedAt: Math.max(Date.now(), visit.updatedAt + 1),
-        updatedBy: device._id,
-        changeVersion: await nextChangeVersion(ctx, visit.owner),
+        ...(await writeStamps(ctx, visit.owner, device._id, visit)),
       };
       await ctx.db.patch("visits", visit._id, change);
       updatedVisit = { ...visit, ...change };
@@ -230,7 +222,6 @@ export const get = query({
   returns: publicationView,
   handler: async (ctx, input) => {
     const profile = await optionalProfile(ctx);
-    if (!isUuid(input.postId)) throw new ConvexError({ code: "not_found" });
     const { publication, profile: author, visit } = await requireSharedVisit(ctx, input.postId, profile?._id);
     const items = await publicationItems(ctx, publication._id);
     return {
@@ -343,11 +334,7 @@ async function historyPage(
     cursor: isDone ? null : last ? historyCursor(scope, last) : (input.cursor ?? null),
   };
 }
-const historyResult = v.object({
-  page: v.array(publicationView),
-  cursor: v.union(v.string(), v.null()),
-  isDone: v.boolean(),
-});
+const historyResult = v.object({ page: v.array(publicationView), ...pageFields });
 export const listPublic = query({
   args: pageArgs,
   returns: historyResult,
@@ -364,12 +351,7 @@ export const listFeed = query({
     // Each candidate is re-authorized in historyPage, so the edge list alone selects the streams. The viewer's own
     // posts join their feed, by visit date, so a visit is in the feed they land on after posting it.
     const edges = await acceptedRelationships(ctx, profile._id);
-    const authors = [
-      profile._id,
-      ...edges
-        .slice(0, LIMITS.friends)
-        .map((edge) => (edge.firstProfileId === profile._id ? edge.secondProfileId : edge.firstProfileId)),
-    ];
+    const authors = [profile._id, ...edges.slice(0, LIMITS.friends).map((edge) => otherSide(edge, profile._id))];
     return historyPage(
       ctx,
       profile._id,

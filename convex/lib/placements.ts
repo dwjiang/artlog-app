@@ -2,18 +2,9 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { evidenceDeviceIds, loadProposalEvidence } from "./proposalEvidence";
 
-export type PlacementLike = {
-  venueId: string;
-  gallery?: string;
-  onView: boolean;
-  from?: number;
-  to?: number;
-  closedAt?: number;
-  confidence: number;
-  source: string;
-};
+export type PlacementLike = Pick<Doc<"placements">, "onView" | "from" | "to" | "closedAt" | "confidence" | "source">;
 
-const sourceRank: Record<string, number> = {
+const sourceRank: Record<PlacementLike["source"], number> = {
   manual: 7,
   feed: 6,
   checklist: 5,
@@ -63,10 +54,9 @@ function comparePlacements(a: PlacementLike, b: PlacementLike): number {
 
 function placementRank(placement: PlacementLike): number {
   // An off-view feed doesn't establish where a loan hangs; a checklist does.
-  return placement.source === "feed" && !placement.onView ? 4 : (sourceRank[placement.source] ?? 0);
+  return placement.source === "feed" && !placement.onView ? 4 : sourceRank[placement.source];
 }
 
-// An open-ended start sorts before any dated start.
 function compareFrom(a: number | undefined, b: number | undefined): number {
   if (a === b) return 0;
   if (a === undefined) return -1;

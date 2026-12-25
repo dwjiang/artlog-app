@@ -100,10 +100,6 @@ jobs:
       - &setup-for-code
         uses: ./.github/actions/setup
         if: steps.diff.outputs.code != 'false'
-      # The widget test renders in the bundle an Xcode build otherwise creates.
-      - run: node ./scripts/build-bundle.mjs "$GITHUB_WORKSPACE"
-        if: steps.diff.outputs.code != 'false'
-        working-directory: node_modules/expo-widgets
       # Babel copies the SQL migrations into the modules that import them, and Jest's own cache key misses that, so the
       # key must name every file whose content ends up in another file's transform.
       - uses: actions/cache/restore@v6

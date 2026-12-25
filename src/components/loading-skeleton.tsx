@@ -63,11 +63,7 @@ export function LoadingSkeleton({
       pointerEvents="none"
       style={style}
     >
-      <PulseView
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={fill && { height: "100%" }}
-      >
+      <PulseView accessibilityElementsHidden style={fill && { height: "100%" }}>
         {children}
       </PulseView>
     </View>

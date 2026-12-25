@@ -36,7 +36,6 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: (...args: unknown[]) => mockSetItem(...args),
   deleteItemAsync: (...args: unknown[]) => mockDeleteItem(...args),
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
-  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
 }));
 
 function launch() {

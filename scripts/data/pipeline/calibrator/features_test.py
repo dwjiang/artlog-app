@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from ..model_version import REPO_ROOT
-from .features import FEATURE_NAMES, featurize, top_candidates
+from ..orb import OrbFeatures
+from .features import FEATURE_NAMES, candidate_rows, featurize, top_candidates
 
 
 def signals(**overrides):
@@ -53,15 +54,13 @@ def test_rejects_invalid_numbers(field, value):
 
 
 def test_retrieval_caps_vector_hits_before_collapsing_multiple_views():
-    vectors = np.array([[1, 0], [1, 0], [0.8, 0.6], [0, 1]], dtype=np.float32)
-    found = top_candidates(vectors, ["a", "a", "b", "c"], np.array([1, 0]), limit=3)
+    scores = np.array([1, 1, 0.8, 0], dtype=np.float32)
+    found = top_candidates(scores, ["a", "a", "b", "c"], limit=3)
     assert [object_id for object_id, _ in found] == ["a", "b"]
     assert found[1][1] == pytest.approx(0.8)
 
 
 def test_candidate_signals_match_the_twenty_object_and_ten_verification_budgets(monkeypatch):
-    from ..orb import OrbFeatures
-    from .features import candidate_rows
     from .sample_test import make_index
 
     index = make_index(40)
@@ -77,7 +76,7 @@ def test_candidate_signals_match_the_twenty_object_and_ten_verification_budgets(
     scan = OrbFeatures(b"", b"", 0)
     rows = candidate_rows(
         index,
-        index.vectors[0],
+        index.vectors @ index.vectors[0],
         scan,
         source_object_id="1",
         query_id="one",
@@ -100,8 +99,6 @@ def test_candidate_signals_match_the_twenty_object_and_ten_verification_budgets(
 
 
 def test_labels_are_artwork_level_and_runner_up_inliers_exclude_the_candidate(monkeypatch):
-    from ..orb import OrbFeatures
-    from .features import candidate_rows
     from .sample import Reference
     from .sample_test import make_index
 
@@ -117,7 +114,7 @@ def test_labels_are_artwork_level_and_runner_up_inliers_exclude_the_candidate(mo
     monkeypatch.setattr("pipeline.calibrator.features.verify", verify)
     rows = candidate_rows(
         index,
-        index.vectors[0],
+        index.vectors @ index.vectors[0],
         OrbFeatures(b"", b"", 0),
         source_object_id="1",
         query_id="one",
@@ -135,8 +132,6 @@ def test_labels_are_artwork_level_and_runner_up_inliers_exclude_the_candidate(mo
 
 
 def test_scans_without_a_venue_never_place_a_candidate_at_one():
-    from ..orb import OrbFeatures
-    from .features import candidate_rows
     from .sample_test import make_index
 
     index = make_index(30)
@@ -144,7 +139,7 @@ def test_scans_without_a_venue_never_place_a_candidate_at_one():
     for seed in range(40):
         rows = candidate_rows(
             index,
-            index.vectors[0],
+            index.vectors @ index.vectors[0],
             OrbFeatures(b"", b"", 0),
             source_object_id="3",
             query_id="one",
@@ -160,8 +155,6 @@ def test_scans_without_a_venue_never_place_a_candidate_at_one():
 
 
 def test_out_of_index_queries_hide_the_artwork_and_its_duplicate_entries_without_shrinking():
-    from ..orb import OrbFeatures
-    from .features import candidate_rows
     from .sample_test import make_index
 
     index = make_index(30)
@@ -173,7 +166,7 @@ def test_out_of_index_queries_hide_the_artwork_and_its_duplicate_entries_without
     index.__post_init__()
     rows = candidate_rows(
         index,
-        index.vectors[1],
+        index.vectors @ index.vectors[1],
         OrbFeatures(b"", b"", 0),
         source_object_id="1",
         query_id="one",
@@ -186,12 +179,9 @@ def test_out_of_index_queries_hide_the_artwork_and_its_duplicate_entries_without
     assert all(row["outOfIndex"] for row in rows)
 
 
-@pytest.mark.parametrize("precomputed_scores", [False, True])
 def test_withheld_duplicates_cannot_reenter_or_affect_competitors_through_another_view(
-    monkeypatch, precomputed_scores
+    monkeypatch,
 ):
-    from ..orb import OrbFeatures
-    from .features import candidate_rows
     from .sample import Reference
     from .sample_test import make_index
 
@@ -212,16 +202,14 @@ def test_withheld_duplicates_cannot_reenter_or_affect_competitors_through_anothe
         return {"orbInliers": reference.count, "homographyValid": reference.count >= 15}
 
     monkeypatch.setattr("pipeline.calibrator.features.verify", verify)
-    query = index.vectors[0]
     rows = candidate_rows(
         index,
-        query,
+        index.vectors @ index.vectors[0],
         OrbFeatures(b"", b"", 100),
         source_object_id="0",
         query_id="withheld",
         rng=np.random.default_rng(1),
         out_of_index=True,
-        scores=index.vectors @ query if precomputed_scores else None,
     )
 
     assert [row["candidateObjectId"] for row in rows] == ["2", "3"]
@@ -234,8 +222,6 @@ def test_withheld_duplicates_cannot_reenter_or_affect_competitors_through_anothe
 def test_verified_wrong_answers_record_whether_their_reference_shows_the_same_composition(
     monkeypatch,
 ):
-    from ..orb import OrbFeatures
-    from .features import candidate_rows
     from .sample import Reference
     from .sample_test import make_index
 
@@ -252,7 +238,7 @@ def test_verified_wrong_answers_record_whether_their_reference_shows_the_same_co
     monkeypatch.setattr("pipeline.calibrator.features.verify", verify)
     rows = candidate_rows(
         index,
-        index.vectors[0],
+        index.vectors @ index.vectors[0],
         OrbFeatures(b"", b"", 9),
         source_object_id="1",
         query_id="one",

@@ -27,7 +27,6 @@ import {
   capturePages,
   descriptionPrompt,
   descriptionSchema,
-  documentTitle,
   extractionPrompt,
   extractionSchema,
   listingHash,
@@ -51,11 +50,13 @@ import { verifiedExhibition } from "./lib/exhibitionValidators";
 import { isEnabled } from "./lib/flags";
 import { isDiscoverable } from "./lib/museumDiscovery";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
+import { documentTitle } from "./lib/pageExtract";
 import { userAgent } from "./lib/politeFetch";
-import { dailyCap, reserveSpend, spentToday } from "./lib/spend";
+import { httpsUrl } from "./lib/showImages";
+import { dailyCap, spentToday } from "./lib/spend";
 import { MAX_EXTRACT_URLS } from "./lib/tavily";
 import { extractWithCredit } from "./lib/tavilySpend";
-import { chatJson, type ChatJsonRequest } from "./lib/tokenFactory";
+import { reserveChat, type ChatJsonRequest } from "./lib/tokenFactory";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { entityNames, getEntities } from "./lib/wikidata";
 
@@ -75,8 +76,6 @@ const SHOW_PAGE_CHARS = 5_000;
 const MAX_CRAWL_DELAY_S = 10;
 const PAGE_READERS = 8;
 const MODEL_READERS = 4;
-// chatJson retries once, so a read can send two requests.
-const MODEL_CALLS_RESERVED = 2;
 const MAX_OUTPUT_TOKENS = 12_000;
 // About 100 tokens a show with its title echoed back; a longer answer leaves the shows undescribed, not unsaved.
 const DESCRIPTION_OUTPUT_TOKENS = 8_000;
@@ -122,7 +121,7 @@ async function refreshRow(ctx: QueryCtx, museumId: Id<"museums">) {
     .unique();
 }
 
-async function listingSource(ctx: QueryCtx, museumId: Id<"museums">) {
+export async function listingSource(ctx: QueryCtx, museumId: Id<"museums">) {
   return ctx.db
     .query("exhibitionSources")
     .withIndex("by_museumId", (q) => q.eq("museumId", museumId))
@@ -174,21 +173,6 @@ async function budgetLeft(ctx: QueryCtx | MutationCtx): Promise<boolean> {
   return true;
 }
 
-/** Leases the rows and reads them in bounded batches. Fetches reserve host slots independently of batch boundaries. */
-async function leaseAndRead(ctx: MutationCtx, rows: Doc<"exhibitionRefreshes">[], now: number) {
-  if (rows.length === 0) return;
-  const leasedUntil = now + LEASE_MS;
-  for (const row of rows) {
-    await ctx.db.patch("exhibitionRefreshes", row._id, { leasedUntil });
-  }
-  for (let index = 0; index < rows.length; index += BATCH_SIZE) {
-    await ctx.scheduler.runAfter(0, internal.exhibitionRefresh.readBatch, {
-      refreshIds: rows.slice(index, index + BATCH_SIZE).map((row) => row._id),
-      leasedUntil,
-    });
-  }
-}
-
 /** Reads every due listing, one spaced batch at a time, until none is due or the day's background budget is spent. */
 export const readDueListings = internalMutation({
   args: {},
@@ -208,7 +192,11 @@ export const readDueListings = internalMutation({
       if (picked.length === BATCH_SIZE) break;
     }
     for (const refreshId of dropped) await ctx.db.delete("exhibitionRefreshes", refreshId);
-    await leaseAndRead(ctx, picked, now);
+    if (picked.length === 0) return null;
+    const leasedUntil = now + LEASE_MS;
+    for (const row of picked) await ctx.db.patch("exhibitionRefreshes", row._id, { leasedUntil });
+    const refreshIds = picked.map((row) => row._id);
+    await ctx.scheduler.runAfter(0, internal.exhibitionRefresh.readBatch, { refreshIds, leasedUntil });
     if (picked.length === BATCH_SIZE) {
       await ctx.scheduler.runAfter(BATCH_GAP_MS, internal.exhibitionRefresh.readDueListings, {});
     }
@@ -338,15 +326,9 @@ export function backgroundClient(ctx: ActionCtx): PoliteClient {
 function listingUrls(museum: ListingMuseum, home: URL) {
   const urls = new Map<string, { url: URL; venueSpecific: boolean }>();
   for (const listing of museum.listings) {
-    try {
-      const url = new URL(listing.url);
-      if (url.protocol === "http:") url.protocol = "https:";
-      if (url.protocol === "https:" && !url.username && !url.password && sameSite(url, home)) {
-        urls.set(url.href, { url, venueSpecific: listing.venueSpecific || !!urls.get(url.href)?.venueSpecific });
-      }
-    } catch {
-      // A malformed listing URL is skipped; discovery owns fixing it.
-    }
+    const url = httpsUrl(listing.url);
+    if (!url || !sameSite(url, home)) continue;
+    urls.set(url.href, { url, venueSpecific: listing.venueSpecific || !!urls.get(url.href)?.venueSpecific });
   }
   return [...urls.values()].slice(0, MAX_LISTINGS);
 }
@@ -460,10 +442,7 @@ type ShowsRead = { candidates: ExhibitionCandidate[]; shows: VerifiedShow[] };
 
 type ReadContext = {
   museum: ListingMuseum;
-  /** Names the listings give their site, offered to the model as the museum's. */
-  siteNames: string[];
-  /** Further names a venue quote may use, such as the museum's Wikidata names. */
-  otherNames: string[];
+  venueNames: string[];
   checkedAt: number;
 };
 
@@ -475,42 +454,30 @@ async function modelRequest<T, R>(
   settle: (value: T) => Promise<R>,
 ): Promise<R | "deferred" | "failed"> {
   if (!(await ctx.runQuery(internal.exhibitionRefresh.remainingBudget, {}))) return "deferred";
-  let day: string;
+  let budget: Awaited<ReturnType<typeof reserveChat>>;
   try {
-    day = await reserveSpend(ctx, "tokenFactory", MODEL_CALLS_RESERVED);
+    budget = await reserveChat(ctx, 1);
   } catch (error) {
     if (error instanceof ConvexError && error.data.code === "spend_cap") return "deferred";
     throw error;
   }
-  let calls = MODEL_CALLS_RESERVED;
   try {
-    const response = await chatJson(request);
-    calls = response.calls;
-    return await settle(response.value);
+    return await settle(await budget.ask(request));
   } catch (error) {
-    const sent = error instanceof ConvexError ? (error.data as { calls?: unknown }).calls : undefined;
-    if (typeof sent === "number") calls = sent;
     await reportBackendError(error, reportAs);
     return "failed";
   } finally {
-    await ctx.runMutation(internal.spend.reconcile, {
-      kind: "tokenFactory",
-      day,
-      reserved: MODEL_CALLS_RESERVED,
-      actual: calls,
-    });
+    await budget.reconcile();
   }
 }
 
-/** One model read of the pages, with the shows those pages quote. */
 async function readShows(
   ctx: ActionCtx,
-  { museum, siteNames, otherNames, checkedAt }: ReadContext,
+  { museum, venueNames, checkedAt }: ReadContext,
   pages: ListingPage[],
   singleShow = false,
 ): Promise<ShowsRead | "deferred" | "failed"> {
   const asOfDate = calendarDate(checkedAt, museum.timeZone);
-  const venueNames = [...new Set([...siteNames, ...otherNames])];
   return modelRequest(
     ctx,
     "exhibitionRefresh.extract",
@@ -696,7 +663,8 @@ async function extractShows(
     const result = await describeShows(ctx, museum, museum.pendingShows, pages);
     return { kind: "descriptions", checkedAt, ...result };
   }
-  const context: ReadContext = { museum, siteNames: [...new Set(read.siteNames)], otherNames: names ?? [], checkedAt };
+  const venueNames = [...new Set([...read.siteNames, ...(names ?? [])])];
+  const context: ReadContext = { museum, venueNames, checkedAt };
   const listed = await readShows(ctx, context, pages);
   if (listed === "deferred") return { kind: "deferred" };
   if (listed === "failed") return { kind: "unavailable" };
@@ -824,25 +792,6 @@ export const recordCheck = internalMutation({
       leasedUntil: undefined,
       ...(outcome.kind === "changed" ? { pageHash: outcome.pageHash, firstRunEndAt } : {}),
     });
-    return null;
-  },
-});
-
-/** Creates the schedule for museums whose listings were imported before it existed, one page per run. */
-export const backfill = internalMutation({
-  args: { cursor: v.union(v.string(), v.null()) },
-  returns: v.null(),
-  handler: async (ctx, { cursor }) => {
-    const { page, isDone, continueCursor } = await ctx.db
-      .query("exhibitionSources")
-      .withIndex("by_museumId")
-      .paginate({ cursor, numItems: 200 });
-    for (const { _id, _creationTime, ...source } of page) {
-      if (source.status !== "validated" || (await refreshRow(ctx, source.museumId))) continue;
-      const museum = await ctx.db.get("museums", source.museumId);
-      if (museum) await syncRefresh(ctx, museum, source);
-    }
-    if (!isDone) await ctx.scheduler.runAfter(0, internal.exhibitionRefresh.backfill, { cursor: continueCursor });
     return null;
   },
 });

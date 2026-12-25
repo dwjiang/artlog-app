@@ -1,11 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import { EVIDENCE_RETENTION_MS, COMPLETED_REMOVAL_RETENTION_MS } from "./lib/retentionPolicy";
-import { seedArtworkWithObject, seedDevice, seedScan, seedSpeechSegments } from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedFeedback, seedScan, seedSpeechSegments } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 it("trims old scan evidence while preserving the result and recent scans", async () => {
   vi.useFakeTimers();
@@ -56,18 +54,10 @@ it("expires feedback, its vector and evidence, and rebuilds reputation from surv
     const work = await seedArtworkWithObject(ctx, { object: { rejectCount: 1, rejectionPenalty: 0.2 } });
     const scanId = await seedScan(ctx, { deviceId: user.deviceId });
     const scan = (await ctx.db.get("scans", scanId))!;
-    const feedbackId = await ctx.db.insert("feedback", {
-      deviceId: user.deviceId,
+    const feedbackId = await seedFeedback(ctx, {
       scanId,
       rejectedObjectId: work.objectId,
-      embeddingId: scan.embeddingId!,
-      modelVersion: scan.modelVersion,
-      score: 1,
-      margin: 1,
-      orbInliers: 0,
-      probability: 1,
-      calibratorVersion: "test",
-      venueMismatch: false,
+      embeddingId: scan.embeddingId,
       penaltyAdded: 0.2,
       resolution: { kind: "runner_up", objectId: work.objectId },
       multiViewVectorId: work.vectorId,

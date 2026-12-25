@@ -62,12 +62,6 @@ jest.mock("@/db/repos/settings", () => ({
   getSetting: jest.fn(async () => undefined),
   setSetting: jest.fn(async () => {}),
 }));
-jest.mock("@/components/settings/account-section", () => ({
-  AccountSection: () => {
-    const { Text } = jest.requireActual("react-native");
-    return <Text>Apple sign-in</Text>;
-  },
-}));
 jest.mock("expo-image", () => ({
   Image: (props: object) => {
     const { View } = jest.requireActual("react-native");

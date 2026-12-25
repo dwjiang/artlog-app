@@ -33,7 +33,7 @@ Measured workload: a 13,617-vector development index in the `recognition` namesp
 |                   5 |       17 / 37 ms |               593 / 652 ms |                 831 / 907 ms |   0/60 |
 |                  10 |       16 / 41 ms |               612 / 681 ms |                 849 / 966 ms |   0/60 |
 
-Search includes the parallel provider calls. Recognition core includes search, Convex document hydration, ORB file reads, verification and calibration. It excludes image capture, on-device inference, auth/rate limiting, scan persistence, UI rendering and docent work. These are warm short runs (60 samples per concurrency); p99 and maxima are in summary.json, but are not stable tail-latency estimates.
+Search includes the parallel provider calls. Recognition core includes search, Convex document hydration, ORB file reads, verification and calibration. It excludes image capture, on-device inference, auth/rate limiting, scan persistence, UI rendering and docent work. These are warm short runs (60 samples per concurrency), too few for stable tail-latency estimates.
 
 ## Metered usage and full-corpus projection
 

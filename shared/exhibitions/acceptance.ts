@@ -19,7 +19,7 @@ export type CapturedPage = {
   singleShow?: { heading: string; text: string };
 };
 
-export type ExhibitionInterval = {
+type ExhibitionInterval = {
   startDate: string | null;
   endDate: string | null;
   dateEvidence: string;
@@ -42,7 +42,7 @@ export type ExhibitionCandidate = {
   intervals?: ExhibitionInterval[];
 };
 
-export type AcceptedExhibition = Omit<ExhibitionCandidate, "intervals" | "endDate"> & {
+type AcceptedExhibition = Omit<ExhibitionCandidate, "intervals" | "endDate"> & {
   endDate: string;
   museumId: string;
   timeZone: string;
@@ -50,7 +50,7 @@ export type AcceptedExhibition = Omit<ExhibitionCandidate, "intervals" | "endDat
   sourceSha256: string;
 };
 
-export type RejectedExhibition = {
+type RejectedExhibition = {
   candidate: ExhibitionCandidate;
   reasons: string[];
 };

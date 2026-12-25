@@ -4,8 +4,7 @@ At launch, `appCompatibility:check` checks the iOS build minimum and support
 for the app's bundled recognition model before navigation and sync start.
 Either requirement blocks the whole app, including the saved collection and
 deep links. Deploy this query before distributing a build that calls it.
-Older clients and the deploy check still use `appCompatibility:get` for the
-build minimum.
+Older clients still use `appCompatibility:get` for the build minimum.
 
 The newest row of `minimumIosBuilds` sets the minimum. No row means no minimum.
 Use increasing native build numbers across releases. Numeric dotted builds
@@ -77,11 +76,16 @@ npx convex env remove APP_FEATURES_OFF --prod --env-file .context/production-tar
 
 `env set` replaces the whole list, so name every feature that has to stay off,
 as in `guideStreaming,modelLoadAhead`. Apps ignore a name they do not know,
-including a misspelled one. Check the list they receive under `off`:
+including a misspelled one, and the list still shows it. Compare what they
+receive under `off` letter by letter with the table:
 
 ```sh
 npx convex run appCompatibility:check '{"modelVersion": ""}' --prod --env-file .context/production-target.env
 ```
+
+A name covers every app version, so switching a repaired feature back on also
+turns it on in the faulty version. Give the repaired one a new name, or raise the
+minimum build first.
 
 The names live in `src/lib/feature-switch.ts`. A feature is also off while the
 app has no list from the server or its last saved answer. A missing or invalid

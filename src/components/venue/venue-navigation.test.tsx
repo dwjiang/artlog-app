@@ -38,9 +38,6 @@ jest.mock("@/components/account/profile-setup-prompt", () => ({
 }));
 jest.mock("@/lib/embed/embedder", () => ({ warmUpEmbedder: () => {} }));
 jest.mock("@/lib/queue/use-queue", () => ({ QueueFlusher: () => null }));
-jest.mock("@/lib/museum-downloads/use-museum-downloads", () => ({
-  MuseumDownloadLifecycle: () => null,
-}));
 jest.mock("@/lib/venue/use-venue", () => ({ VenueResolver: () => null }));
 jest.mock("@/lib/widgets/visit-activity-sync", () => ({ VisitActivitySync: () => null }));
 jest.mock("@/lib/notifications/visit-reminder-sync", () => ({ VisitReminderSync: () => null }));

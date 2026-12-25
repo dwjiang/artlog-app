@@ -1,14 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { api } from "./_generated/api";
 import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedContribution, seedDevice, seedScan } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
 
 it("rejects anonymous recognition, contribution, feedback, and reporting requests before accessing owner data", async () => {
   const t = harness();

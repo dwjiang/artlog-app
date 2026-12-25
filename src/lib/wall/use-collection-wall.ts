@@ -113,8 +113,15 @@ export function useCollectionWall(works: readonly SavedWork[]) {
     if (session.isCurrent()) setRefreshing(false);
   }
 
-  // Memoized by hand: the hooks called below keep the React Compiler from doing it.
   const { acknowledged, layoutDraft } = state;
+  // A wall saved on another screen arrives here too and settles a failed read. An unsaved change keeps its error.
+  const [settled, setSettled] = useState(acknowledged);
+  if (settled !== acknowledged) {
+    setSettled(acknowledged);
+    if (!layoutDraft) setError(undefined);
+  }
+
+  // Memoized by hand: the hooks called below keep the React Compiler from doing it.
   const draft = useMemo(
     () =>
       layoutDraft

@@ -36,9 +36,6 @@ jest.mock("./report-toolbar", () => ({
     return <Text>{`Report ${kind} ${id}`}</Text>;
   },
 }));
-jest.mock("@/components/settings/account-section", () => ({
-  AccountSection: () => null,
-}));
 const mockSetOptions = jest.fn();
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({

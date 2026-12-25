@@ -10,7 +10,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { ownedAlbumPhoto } from "./albumMedia";
 import { readablePublication } from "./publicationAccess";
-import { activeWallItems, publicWallProjection } from "./publicWall";
+import { activeWallItems, findWall, publicWallProjection } from "./publicWall";
 import { setWallLayout, type wallEdit } from "./wallLayouts";
 
 // Style identifiers come from the current catalog, so adding a style does not change the bot API's types.
@@ -75,10 +75,7 @@ type Candidate = Infer<typeof demoWallContext>["items"][number] & {
 
 async function wallSources(ctx: QueryCtx, profile: Doc<"profiles">) {
   const owner = { kind: "account" as const, accountId: profile.accountId };
-  const wall = await ctx.db
-    .query("walls")
-    .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
-    .unique();
+  const wall = await findWall(ctx, profile._id);
   const items = new Map<string, Candidate>();
   const shown = new Set<string>();
   for (const item of await activeWallItems(ctx, wall)) {

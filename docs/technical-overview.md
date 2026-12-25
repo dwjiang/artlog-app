@@ -34,12 +34,11 @@ sit behind feature flags; runtime and batch calls share a daily credit cap
 (`DAILY_TAVILY_CREDIT_CAP`, reserved atomically before each call). Visual index matching
 does not depend on Tavily.
 
-| Call                | Code                                                                     | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Label verification  | `convex/label.ts`                                                        | When the accession and Wikidata checks fail, at most one open-web search for the label's title and artist. Without a museum site to check, Artlog skips searches when the label lacks enough detail to identify a web page. A result on the museum's own site is museum evidence, and its page image is confirmed on the phone the same way. Any other page must name the title and artist with the label's year or accession number (or, when it has neither, a title of three or more words); it is linked as "Found online", never locks a field or counts as contribution evidence, and the server doesn't fetch it. `FLAG_LABEL_FLOW`, on by default                                                                                                                                                                                                                                         |
-| Fact-sheet research | `convex/docent.ts` through `convex/lib/docentSources.ts`                 | One basic search requests full page content from approved and verified owner domains; thin research uses basic Extract for a label's web page unless search already returned its full text, then allows one fallback using an accession, alternate title or broader query. Museum essays, and other pages titled with the work's own title, must link to the work or match its owner, accession, title and artist; each source's facts are extracted separately, at most eight per source when several share the sheet. Up to five HTTPS citations from the exact Wikidata item and its linked Commons file are read with Tavily Extract without a publisher allowlist; DeepSeek rejects unrelated or uncertain pages and holds artist/date conflicts for manual review. Extracted passages are checked against the source text. Docent and audio share cached research; listening adds no search |
-| "Right now"         | `convex/rightNow.ts`, acceptance rules in `convex/lib/rightNowAccept.ts` | One search with `include_answer`, `topic: news`, a one-month window and the venue region's domain list; a sentence is shown only when the cited source contains it and names an explicit event date. `FLAG_RIGHT_NOW`, **off by default**; the [acceptance findings](experiments/README.md#tavily-and-right-now) explain its evidence requirements                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Exhibition listings | `convex/exhibitionRefresh.ts`                                            | Basic Tavily Extract, up to 20 pages per call, reads listing pages the backend reaches but cannot read as text (drawn by JavaScript, server errors); never pages that robots.txt or the site refuses. `FLAG_EXHIBITION_REFRESH`, **off by default**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Call                | Code                                                     | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Label verification  | `convex/label.ts`                                        | When the accession and Wikidata checks fail, at most one open-web search for the label's title and artist. Without a museum site to check, Artlog skips searches when the label lacks enough detail to identify a web page. A result on the museum's own site is museum evidence, and its page image is confirmed on the phone the same way. Any other page must name the title and artist with the label's year or accession number (or, when it has neither, a title of three or more words); it is linked as "Found online", never locks a field or counts as contribution evidence, and the server doesn't fetch it. `FLAG_LABEL_FLOW`, on by default                                                                                                                                                                                                                                         |
+| Fact-sheet research | `convex/docent.ts` through `convex/lib/docentSources.ts` | One basic search requests full page content from approved and verified owner domains; thin research uses basic Extract for a label's web page unless search already returned its full text, then allows one fallback using an accession, alternate title or broader query. Museum essays, and other pages titled with the work's own title, must link to the work or match its owner, accession, title and artist; each source's facts are extracted separately, at most eight per source when several share the sheet. Up to five HTTPS citations from the exact Wikidata item and its linked Commons file are read with Tavily Extract without a publisher allowlist; DeepSeek rejects unrelated or uncertain pages and holds artist/date conflicts for manual review. Extracted passages are checked against the source text. Docent and audio share cached research; listening adds no search |
+| Exhibition listings | `convex/exhibitionRefresh.ts`                            | Basic Tavily Extract, up to 20 pages per call, reads listing pages the backend reaches but cannot read as text (drawn by JavaScript, server errors); never pages that robots.txt or the site refuses. `FLAG_EXHIBITION_REFRESH`, **off by default**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Architecture
 
@@ -48,7 +47,7 @@ does not depend on Tavily.
  iPhone (Expo dev client) ────────────────────────────────▶ Convex (orchestrates the request path)
    camera → subject crop → CoreML C-RADIOv3-B → ORB           identify: Pinecone → ORB/RANSAC → calibrator
    wall label → Apple Vision OCR (text lines only leave)       label: DeepSeek sorts lines → accession · Wikidata · Tavily
-   venue table (SQLite, on device) · local collection         label · docent · rightNow actions
+   venue table (SQLite, on device) · local collection         label · docent actions
    App Attest key · offline scan queue  ◀── scans ────────    multi-view promotion · sync · rate limits · spend caps
                                           subscription             │
                                                                    ├─ Vercel AI Gateway (DeepSeek)
@@ -199,9 +198,9 @@ Convex environment variables, set with `npx convex env set NAME value`
 | `LABEL_MODEL`, `FACT_SHEET_MODEL`, `DOCENT_MODEL`, `MODERATION_MODEL`  | Set each to `deepseek/deepseek-v4.1-flash-1214`                                                                                                                                                                                                   |
 | `PINECONE_API_KEY`, `PINECONE_INDEX_HOST`                              | Pinecone project API key and dedicated index host. Create a dense 512-dimensional cosine index in AWS `us-east-1` for Starter; use separate indexes for dev and production. Set both on Convex; local entries alone do not configure the backend. |
 | `R2_BUCKET`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Private Cloudflare R2 bucket and bucket-scoped Object Read & Write credentials. Set all four on Convex; see [storage setup](storage.md).                                                                                                          |
-| `TAVILY_API_KEY`                                                       | Tavily key for the four calls above                                                                                                                                                                                                               |
+| `TAVILY_API_KEY`                                                       | Tavily key for the three calls above                                                                                                                                                                                                              |
 | `DAILY_TOKEN_FACTORY_CALL_CAP`, `DAILY_TAVILY_CREDIT_CAP`              | Global daily spend caps; defaults are 2,000 calls and 2,000 credits                                                                                                                                                                               |
-| `FLAG_LABEL_FLOW`, `FLAG_RIGHT_NOW`, `FLAG_EXHIBITION_REFRESH`         | `on` / `off` kill switches; "Right now" and background exhibition reads default off                                                                                                                                                               |
+| `FLAG_LABEL_FLOW`, `FLAG_EXHIBITION_REFRESH`                           | `on` / `off` kill switches; background exhibition reads default off                                                                                                                                                                               |
 | `SUPPORTED_MODEL_VERSIONS`                                             | Embedding versions `identify` accepts; an older client is told to update                                                                                                                                                                          |
 | `APP_FEATURES_OFF`                                                     | Comma-separated app features to [switch off for everyone](operations/app-updates.md#switch-off-an-app-feature); unset leaves them on                                                                                                              |
 | `APP_ATTEST_REQUIRED`, `APP_ATTEST_APP_ID`, `APP_ATTEST_ALLOW_DEV`     | App Attest for shared writes: `true` in production, `TEAMID.app.artlog.ios`, and whether Apple's development environment is accepted. Leave `APP_ATTEST_REQUIRED` unset on a personal dev deployment                                              |
@@ -232,84 +231,24 @@ uv run python -m pipeline.seed_venues --countries US,FI --out out/   # or --all 
 cp out/venues.db ../../assets/venues.db      # the app must ship the venue table exported from the deployment it talks to
 ```
 
-Continue with the rebuild steps below. The model export and corpus metadata are required for
-both a 1,000-object pilot and the full index; the commands include every stage through import.
-
 ## Rebuild the index from scratch
 
-After the backend and jobs setup above, start in `scripts/data/` on an Apple silicon Mac with `uv`
-installed, and choose where the build keeps its files with `export SCRATCH_DIR="$PWD/scratch"`.
-The commands below build and import a 1,000-object pilot. For the full corpus, omit
-`--limit 1000` in step 4 and add `--full` to the import in step 5. If a pilot already exists,
-use a new `SCRATCH_DIR` and repeat step 3 before starting the full build: checkpoints cannot
-mix pilot and full runs.
-`scripts/data/README.md` covers setup and common workflows; each job's `--help` lists its flags.
+After the backend and jobs setup above, export `SCRATCH_DIR` as in the
+[jobs guide](../scripts/data/README.md#setup), then run these steps in order on an Apple silicon Mac:
 
-1. **Export the model** ([scripts/model/README.md](../scripts/model/README.md)). Recreates the
-   int8 weights and writes `fakequant_state.pt`, which gives the index the phone's rounding.
-   Exporting takes about 20 s after the 546 MB checkpoint download. From `scripts/data/`:
-
-   ```sh
-   cd ../model
-   uv sync
-   uv run python export_coreml.py --out out/
-   cd ../data
-   ```
-
-   This leaves the tracked iOS model unchanged. Run `scripts/model/compile-model.sh` from the
-   repository root only when replacing the app's compiled model, then commit its LFS files and manifest.
-
-2. **Seed venues**, if not done above:
-   `uv run python -m pipeline.seed_venues --all --out out/`, then
-   `cp out/venues.db ../../assets/venues.db`. The full seed contains 42,452 museums and galleries
-   with coordinates and a website from Wikidata; an 8.6 MB SQLite the app bundles. A smaller seed
-   needs at least `--countries US,FI`: the import in step 5 stops if an object's museum is not
-   seeded, and the sources in step 3 include the Finnish National Gallery.
-3. **Corpus metadata**, from `scripts/data/`:
-
-   ```sh
-   uv run python -m pipeline.sources.fetch --met --aic --aic-live --cma --fng
-   uv run python -m pipeline.sources.fetch --wikidata
-   uv run python -m pipeline.build_metadata --sources met,aic,wikidata,cma,fng
-   ```
-
-   A paintings-only build from the Met, Chicago and Wikidata gave about 405k artworks, 410k
-   objects and 296k placements with `rightsStatus` and `multiplicity`. The other flat works these
-   commands fetch from the Met and Wikidata, plus Cleveland and the Finnish National Gallery, add
-   to that. The Met's per-object API at one request per second takes about a day.
-
-4. **Download, drift-check, embed**:
-
-   ```sh
-   uv run python -m pipeline.build_index --stage download,drift,embed --limit 1000
-   ```
-
-   Every build checks the job model against the committed iPhone reference (mean cosine 0.997,
-   min 0.993, thresholds 0.99 and 0.97). One shard of up to 10,000 images exists at a time
-   and is deleted once embedded; no image outlives the build. The Commons images of a
-   paintings-only build take about 1.6 days of wall clock at the Wikimedia robot policy's rate, and
-   the other flat works add to that (embedding runs at about 65 images/s on an M5 Pro). Compute
-   cost $0 locally.
-
-5. **Dedupe and import**. The import writes to the deployment in `CONVEX_URL` and needs its R2
-   and Pinecone variables set:
-
-   ```sh
-   uv run python -m pipeline.build_index --stage dedupe
-   uv run python -m pipeline.push --in "$SCRATCH_DIR/merged"
-   ```
-
-   Sample exports and imports require no penalty artifacts; the importer assigns zero
-   hub penalties. A development/preview sample can contain 1,000 surviving objects
-   across sources, retaining alternate views and related metadata.
-   See [the import workflow](../scripts/data/README.md#small-corpus-for-development-and-previews).
-
-6. **Enrichment:** run the [batch fact-sheet and docent worker](../scripts/data/README.md#enrichment)
-   with local `AI_GATEWAY_API_KEY` and `TAVILY_API_KEY` settings to populate the cache.
-   When a work has no description, the app generates and caches the missing research
-   and prose on identification (`docent.ensure`). Empty cached research
-   is rebuilt; valid research is reused when only the paragraph is missing. The batch worker
-   includes missing descriptions on contributed and currently on-view artworks.
+1. [Export the model](../scripts/model/README.md#export-compile-track). The index build loads its
+   `fakequant_state.pt`, which gives the index the phone's rounding.
+2. [Seed venues](../scripts/data/README.md#venue-seed-and-bundled-database) if not done above, with
+   at least `--countries US,FI`: the import stops if an object's museum is not seeded.
+3. [Build the corpus metadata](../scripts/data/README.md#1-corpus-metadata). The Met's per-object
+   API at one request per second takes about a day.
+4. [Build the index](../scripts/data/README.md#2-index-build). The Commons downloads of a full build
+   take more than a day; embedding runs at about 65 images/s on an M5 Pro.
+5. [Dedupe](../scripts/data/README.md#3-dedupe).
+6. Import [a 1,000-object sample](../scripts/data/README.md#small-corpus-for-development-and-previews)
+   or, with `--full`, [the whole corpus](operations/corpus-imports.md).
+7. [Enrich](../scripts/data/README.md#enrichment) to fill the research and story cache ahead of use.
+   Otherwise the app generates missing research and prose on identification (`docent.ensure`).
 
 Provider calls share deployment-level daily caps. Tavily searches reserve one credit;
 advanced reference extraction reserves up to two credits for five URLs.
@@ -321,7 +260,7 @@ Journal data has one canonical Convex owner: `{ kind: "device", deviceId }` befo
 linking, or `{ kind: "account", accountId }` after linking. The authenticated device resolves
 that owner; a client `scope` from `accounts.me` only rejects requests from a stale session.
 SQLite uses the installation ID for anonymous ownership before registration, and account IDs
-for linked ownership. Composite owner/UUID keys and foreign keys isolate visits, saves, notes,
+for linked ownership. Composite owner/UUID keys and foreign keys isolate visits, saves
 and pending captures. Label drafts, checkpoints, current visits and photo work use the same local owner.
 
 Apple sign-in creates neither a profile nor a publication. Linking records a claim target;
@@ -344,7 +283,7 @@ Checkpoints are owner-scoped monotonic change versions, independent of wall cloc
 edits use server last-write stamps (`updatedAt`, `updatedBy`); photo arrivals advance the change
 version without changing those edit stamps. Clients discard responses from previous scopes.
 Private JPEG transfer uses authenticated `/collection-photo?scope=…&localId=…&kind=photo|crop`
-GET/POST, with a 10 MiB limit; the client cannot attach arbitrary storage IDs.
+GET/POST (`kind=photo` also needs `photoId`), with a 10 MiB limit; the client cannot attach arbitrary storage IDs.
 
 Public profiles expose selected identity, biography and display media while keeping
 account and device identifiers private. Artwork projections expose catalog metadata
@@ -378,7 +317,7 @@ Run these commands from the repository root:
 npm run typecheck                                    # tsc --noEmit
 npm run lint                                         # oxlint, plus an oxfmt format check
 npm run format                                       # format code, JSON, Markdown and TOML with oxfmt
-npm test                                             # Jest (src/, modules/, shared/), Vitest + convex-test (convex/), model validation tests
+npm test                                             # Jest (src/, modules/, shared/), Vitest + convex-test (convex/), Node script tests
 (cd scripts/data && uv run pytest -q && uv run ruff check .)   # Python jobs
 npx convex dev --once                                # push backend functions to your deployment
 npx convex codegen                                   # after a schema or function-signature change; commit convex/_generated/
@@ -387,7 +326,7 @@ npm run licenses:generate                            # after dependency changes:
 ```
 
 Layout: `src/` (Expo Router app; pure logic under `src/lib/`, Drizzle + expo-sqlite under
-`src/db/`), `modules/` (native modules `vision-rect`, `coreml-embed`, `poi-search`), `convex/`
+`src/db/`), `modules/` (native modules), `convex/`
 (backend, pure libraries under `convex/lib/`), [`scripts/data/`](../scripts/data/README.md) (Python data
 pipeline), `shared/` (contracts shared by phone, backend and jobs), `scripts/model/` (CoreML export),
 [`scripts/model/benchmark/`](../scripts/model/benchmark/README.md) (iPhone model measurements),

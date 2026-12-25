@@ -33,8 +33,6 @@ jest.mock("@sentry/react-native", () => ({
 jest.mock("react-native-reanimated", () => ({
   ...jest.requireActual("react-native-reanimated/mock"),
   __esModule: true,
-  createAnimatedComponent: (component: unknown) => component,
-  cubicBezier: (...points: number[]) => points,
   default: {
     createAnimatedComponent: (component: unknown) => component,
     View: jest.requireActual("react-native").View,
@@ -45,19 +43,10 @@ jest.mock("react-native-reanimated", () => ({
   getUseOfValueInStyleWarning: () => "",
   useAnimatedRef: () => jest.requireActual("react").useRef(null),
   useAnimatedStyle: () => ({}),
-  LayoutAnimationConfig: ({ children }: { children: unknown }) => children,
 }));
 
 // expo-router/testing-library swaps in Reanimated's official mock, which needs Worklets' mock to load.
 jest.mock("react-native-worklets", () => jest.requireActual("react-native-worklets/lib/module/mock"));
-
-// Router tests replace the mock above; the upstream mock omits these Reanimated 4 exports.
-jest.mock("react-native-reanimated/mock", () => ({
-  ...jest.requireActual("react-native-reanimated/mock"),
-  createAnimatedComponent: (component: unknown) => component,
-  cubicBezier: (...points: number[]) => points,
-  LayoutAnimationConfig: ({ children }: { children: unknown }) => children,
-}));
 
 // The keyboard accessory's native view config is missing under the test renderer; its children render in place.
 jest.mock("react-native/Libraries/Components/TextInput/InputAccessoryView", () => ({

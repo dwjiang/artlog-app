@@ -28,7 +28,6 @@ import { PhotoMaintenance } from "@/lib/files/photo-maintenance-lifecycle";
 import { limitImageCache } from "@/lib/image-cache";
 import { convexAuthStorage } from "@/lib/installation-storage";
 import { isJudgesDemo } from "@/lib/judges-demo";
-import { MuseumDownloadLifecycle } from "@/lib/museum-downloads/use-museum-downloads";
 import { ExhibitionReminderSync } from "@/lib/notifications/exhibition-reminder-sync";
 import { NotificationResponder } from "@/lib/notifications/notification-responder";
 import { PushRegistration } from "@/lib/notifications/push-registration";
@@ -73,7 +72,6 @@ function AppContent() {
         <CollectionSync />
         <ProfileSetupPrompt />
         <QueueFlusher />
-        <MuseumDownloadLifecycle />
         <VenueResolver />
         <VisitActivitySync />
         <VisitReminderSync />

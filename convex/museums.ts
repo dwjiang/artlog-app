@@ -18,24 +18,9 @@ import { isVenueOptedOut } from "./lib/venueOptOut";
 import schema from "./schema";
 import { recordVenueChanges } from "./venueChanges";
 
-const signedPayload = {
-  nonce: v.string(),
-  assertionBase64: v.string(),
-  payloadJson: v.string(),
-};
 // A website that answers 408, 429 or 5xx, or not at all, is probed again later, a few times at most.
 const PROBE_ATTEMPTS = 3;
 const PROBE_RETRY_MS = 60 * 60 * 1000;
-const collectionSite = v.object({
-  collectionSiteUrl: v.string(),
-  platform: v.union(v.literal("emuseum"), v.literal("iiif"), v.literal("collectionspace"), v.literal("generic")),
-});
-
-function checkPayload(payloadJson: string, expected: object) {
-  if (payloadJson !== stableStringify(expected)) {
-    throw new ConvexError({ code: "invalid_payload" });
-  }
-}
 
 function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const rad = Math.PI / 180;
@@ -68,26 +53,17 @@ export const confirmPoiVenue = mutation({
     website: v.optional(v.string()),
     lat: v.number(),
     lng: v.number(),
-    ...signedPayload,
+    nonce: v.string(),
+    assertionBase64: v.string(),
+    payloadJson: v.string(),
   },
   returns: v.object({ venueId: v.id("museums"), venue: journalVenue }),
   handler: async (ctx, args) => {
-    const fields = {
-      city: args.city,
-      country: args.country,
-      name: args.name,
-      website: args.website,
-      lat: args.lat,
-      lng: args.lng,
-    };
-    checkPayload(args.payloadJson, {
-      action: "museums.confirmPoiVenue",
-      ...fields,
-    });
-    const device = await requireAttestedWrite(ctx, {
-      ...args,
-      payload: args.payloadJson,
-    });
+    const { nonce, assertionBase64, payloadJson, ...fields } = args;
+    if (payloadJson !== stableStringify({ action: "museums.confirmPoiVenue", ...fields })) {
+      throw new ConvexError({ code: "invalid_payload" });
+    }
+    const device = await requireAttestedWrite(ctx, { nonce, assertionBase64, payload: payloadJson });
     await limitDevice(ctx, "venueConfirm", device._id);
     if (
       !Number.isFinite(args.lat)
@@ -178,7 +154,7 @@ export const applyProbe = internalMutation({
   args: {
     venueId: v.id("museums"),
     website: v.string(),
-    result: v.union(collectionSite, v.null()),
+    result: v.union(v.object({ collectionSiteUrl: v.string() }), v.null()),
   },
   returns: v.null(),
   handler: async (ctx, { venueId, website, result }) => {
@@ -192,10 +168,7 @@ export const applyProbe = internalMutation({
     ) {
       return null;
     }
-    await ctx.db.patch("museums", venueId, {
-      collectionSiteUrl: result.collectionSiteUrl,
-      platform: result.platform,
-    });
+    await ctx.db.patch("museums", venueId, result);
     return null;
   },
 });

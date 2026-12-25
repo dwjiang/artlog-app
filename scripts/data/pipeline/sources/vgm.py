@@ -12,7 +12,6 @@ from .onview import FeedRow, write_snapshot
 OWNER_KEY = "wikidata:Q224124"
 ROBOTS = True
 ORIGIN = "https://www.vangoghmuseum.nl"
-PAGE_SIZE = 24
 
 
 def fetch(client: PoliteClient, out: Path) -> dict:

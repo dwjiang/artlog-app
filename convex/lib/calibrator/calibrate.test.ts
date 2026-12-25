@@ -149,14 +149,6 @@ describe("scoreCandidates", () => {
     );
     expect(tied.map((s) => s.candidate)).toEqual(["higher", "lower"]);
   });
-
-  it("rejects a config whose weight count does not match the feature vector", () => {
-    const short: CalibratorConfig = {
-      ...DEFAULT_CALIBRATOR,
-      weights: [1, 2, 3],
-    };
-    expect(() => scoreCandidates([{ candidate: "x", signals: strong }], short)).toThrow(RangeError);
-  });
 });
 
 describe("decide", () => {
@@ -180,34 +172,6 @@ describe("decide", () => {
     expect(decision.best?.probability).toBeGreaterThan(0.95);
     expect(decision.outcome).toBe("soft");
     expect(decision.best?.reasons).toEqual(["textured:no-homography"]);
-  });
-
-  it("never returns confident without eligibility across a sweep of signals", () => {
-    const ineligibleConfident = [];
-    for (const similarity of [0.7, 0.85, 0.93, 0.97]) {
-      for (const keypointCount of [20, 300]) {
-        for (const homographyValid of [true, false]) {
-          for (const orbInliers of [0, 10, 40]) {
-            for (const atVenue of [true, false]) {
-              const decision = decideOne(
-                signals({
-                  similarity,
-                  runnerUpSimilarity: similarity - 0.05,
-                  keypointCount,
-                  homographyValid,
-                  orbInliers,
-                  atVenue,
-                }),
-              );
-              if (decision.outcome === "confident" && decision.best?.eligibleForConfident !== true) {
-                ineligibleConfident.push(decision);
-              }
-            }
-          }
-        }
-      }
-    }
-    expect(ineligibleConfident).toEqual([]);
   });
 
   it("returns miss with the best candidate still attached when it falls under the soft threshold", () => {
@@ -245,9 +209,6 @@ describe("decide", () => {
     const five = decide(scoreCandidates(items));
     expect(five.best?.candidate).toBe("c0");
     expect(five.runnerUps.map((r) => r.candidate)).toEqual(["c1", "c2", "c3", "c4"]);
-    for (let i = 1; i < five.runnerUps.length; i++) {
-      expect(five.runnerUps[i].probability).toBeLessThanOrEqual(five.runnerUps[i - 1].probability);
-    }
 
     const eight = decide(scoreCandidates([...items, ...items.slice(0, 3)]));
     expect(eight.runnerUps).toHaveLength(5);

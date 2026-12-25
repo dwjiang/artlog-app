@@ -3,14 +3,13 @@ import { useQuery } from "convex/react";
 import { Paths } from "expo-file-system";
 import { addNetworkStateListener } from "expo-network";
 import { useEffect } from "react";
-import { AppState, Platform } from "react-native";
+import { AppState } from "react-native";
 
 import { albumMediaPending, selectArtworkPhotos } from "@/db/repos/artwork-album";
-import { createJournalRepository } from "@/db/repos/journal";
 import { claimLocalJournal } from "@/db/repos/journal-claim";
 import * as savedWorks from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
-import { listUnsyncedVisits } from "@/db/repos/visits";
+import * as visits from "@/db/repos/visits";
 import { convex } from "@/lib/convex-client";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import {
@@ -24,6 +23,7 @@ import { hasInternetSignal } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { createStuckRetryTracker } from "@/lib/stuck-retry-tracker";
 import { useDeviceReady } from "@/lib/use-device-ready";
+import { applyVenueMetadata, openVenueDb } from "@/lib/venue/venue-db";
 
 import { api } from "../../../convex/_generated/api";
 import { syncArtworkAlbums } from "./album-sync";
@@ -64,7 +64,6 @@ const RETRY_MAX_MS = 15 * 60_000;
 
 function sqliteOpenFailureStorage(error: unknown): string | undefined {
   try {
-    if (Platform.OS !== "ios") return;
     for (let depth = 0; depth < 5 && error instanceof Error; depth++, error = error.cause) {
       if (
         "code" in error
@@ -303,7 +302,12 @@ const sync: Queue = {
       await syncJournal(
         {
           ...savedWorks,
-          ...createJournalRepository(context.owner, isCurrent),
+          ...visits,
+          applyVenues: async (venues) => {
+            if (venues.length === 0 || !isCurrent()) return;
+            const db = await openVenueDb();
+            if (isCurrent()) await applyVenueMetadata(db, venues);
+          },
           getCheckpoint: () => getSetting(`journalSync:${context.owner}`),
           setCheckpoint: async (value) => {
             await setSetting(`journalSync:${context.owner}`, value);
@@ -392,7 +396,7 @@ export async function flushJournal(): Promise<void> {
 }
 
 async function journalPending(owner: string): Promise<boolean> {
-  return (await savedWorks.listUnsynced(owner)).length > 0 || (await listUnsyncedVisits(owner)).length > 0;
+  return (await savedWorks.listUnsynced(owner)).length > 0 || (await visits.listUnsyncedVisits(owner)).length > 0;
 }
 
 /**

@@ -4,10 +4,6 @@ import { VisitBand } from "@/components/visits/visit-band";
 import { NavigationTheme } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 
-export const unstable_settings = {
-  anchor: "scan",
-};
-
 export default function ScanLayout() {
   const reduced = useReducedMotion();
   return (

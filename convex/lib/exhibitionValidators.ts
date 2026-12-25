@@ -2,7 +2,7 @@ import { v } from "convex/values";
 
 import { EXHIBITION_CATEGORIES } from "../../shared/exhibitions/category";
 
-export const exhibitionCategory = v.union(...EXHIBITION_CATEGORIES.map((category) => v.literal(category)));
+const exhibitionCategory = v.union(...EXHIBITION_CATEGORIES.map((category) => v.literal(category)));
 
 export const exhibitionViewingPeriod = v.object({
   startDate: v.union(v.string(), v.null()),

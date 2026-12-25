@@ -1,12 +1,12 @@
 import tzLookup from "@photostructure/tz-lookup";
-import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import moment from "moment-timezone";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { catalogSearchText, normalizeText } from "../shared/catalog/text";
 import { exhibitionDescription } from "../shared/exhibitions/description";
-import { isCalendarDate, isTimeZone, isTimestamp, utf8Bytes } from "../shared/journal/limits";
+import { sameSite } from "../shared/exhibitions/polite-client";
+import { isCalendarDate, isTimestamp, utf8Bytes } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -16,19 +16,17 @@ import {
   exhibitionBatchResult,
   exhibitionExport,
   exhibitionImport,
-  exhibitionCategory,
   exhibitionViewingPeriod,
   exploreRegion,
   exploreRegionCatalog,
 } from "./lib/exhibitionValidators";
-import { listedInDiscovery } from "./lib/museumDiscovery";
+import { listedInDiscovery, venueByKey } from "./lib/museumDiscovery";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { latestChangeVersion } from "./venueChanges";
 
 const batchArgs = { records: v.array(exhibitionImport) };
 const MAX_BATCH_SIZE = 100;
-const MAX_PAGE_SIZE = 100;
 // Explore loads a region's current shows in one read, which the phone sorts by distance. Each show's museum costs up to
 // two index reads (the museum and its opt-out), so this many shows stay within a query's 4,096 reads even when no two
 // share a museum; a busier region needs a narrower one.
@@ -41,7 +39,6 @@ const MAX_LISTING_CHANGES = 500;
 // Closed shows stay in the search index, so a search reads past them to find current ones.
 const SEARCH_SCAN = 100;
 const SEARCH_RESULTS = 5;
-const BACKFILL_PAGE = 200;
 // A new show waits for the daily picture lookup, two hours after the listing reads begin; one unchecked by then is
 // listed without a picture.
 export const PICTURE_WAIT_MS = 2 * 60 * 60 * 1000;
@@ -62,14 +59,14 @@ function httpsUrl(value: string): URL {
   return url;
 }
 
-function venueHost(venue: Doc<"museums">): string {
+function venueHome(venue: Doc<"museums">): URL {
   if (!venue.website) invalidMetadata();
   try {
     const url = new URL(venue.website);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || !url.hostname) {
       invalidMetadata();
     }
-    return url.hostname.replace(/^www\./, "");
+    return url;
   } catch {
     invalidMetadata();
   }
@@ -87,7 +84,6 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
     || record.checkedAt > Date.now() + 60000
     || (record.imageCheckedAt !== undefined
       && (!isTimestamp(record.imageCheckedAt) || record.imageCheckedAt > Date.now() + 60000))
-    || !isTimeZone(record.timeZone)
     || record.timeZone !== tzLookup(venue.lat, venue.lng)
     || record.viewingPeriods.length === 0
     || record.viewingPeriods.length > 20
@@ -95,11 +91,9 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
   ) {
     invalidMetadata();
   }
-  const host = venueHost(venue);
-  const sourceHost = httpsUrl(record.sourceUrl).hostname.replace(/^www\./, "");
+  if (!sameSite(httpsUrl(record.sourceUrl), venueHome(venue))) invalidMetadata();
   // Preview images often live on a CDN, so only the scheme and form are checked.
   if (record.imageUrl !== undefined) httpsUrl(record.imageUrl);
-  if (sourceHost !== host && !sourceHost.endsWith(`.${host}`)) invalidMetadata();
   let previousEnd: string | undefined;
   for (const period of record.viewingPeriods) {
     if (
@@ -115,22 +109,13 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
 }
 
 export function exhibitionClosingTime(endDate: string, timeZone: string): number {
-  const end = moment.tz(endDate, "YYYY-MM-DD", true, timeZone);
-  if (!end.isValid()) invalidMetadata();
-  return end.endOf("day").valueOf();
+  return moment.tz(endDate, "YYYY-MM-DD", true, timeZone).endOf("day").valueOf();
 }
 
 function checkVenueKeys(venueKeys: string[]) {
   if (venueKeys.length > MAX_BATCH_SIZE) throw new ConvexError({ code: "batch_too_large" });
   if (venueKeys.some((key) => !key.trim() || key.length > 300)) invalidMetadata();
   if (new Set(venueKeys).size !== venueKeys.length) throw new ConvexError({ code: "duplicate_entry" });
-}
-
-function venueByKey(ctx: QueryCtx, venueKey: string) {
-  return ctx.db
-    .query("museums")
-    .withIndex("by_key", (q) => q.eq("key", venueKey))
-    .unique();
 }
 
 async function requireVenue(ctx: QueryCtx, venueKey: string) {
@@ -149,11 +134,6 @@ function exportRow(row: Doc<"exhibitions">, venueKey: string): Infer<typeof exhi
     ...fields
   } = row;
   return { exhibitionId: _id, venueKey, ...fields };
-}
-
-function pagination(options: { numItems: number; cursor: string | null }) {
-  if (!Number.isSafeInteger(options.numItems) || options.numItems < 1) invalidMetadata();
-  return { ...options, numItems: Math.min(options.numItems, MAX_PAGE_SIZE) };
 }
 
 export const commitBatch = internalMutation({
@@ -237,7 +217,7 @@ export async function saveExhibition(
     }
     return "inserted";
   }
-  const { _id, _creationTime, imagePending, searchText: storedSearchText, ...prior } = existing;
+  const { _id, _creationTime, imagePending, searchText: _searchText, ...prior } = existing;
   const {
     imageUrl: priorImage,
     imageCheckedAt: priorImageAt,
@@ -253,7 +233,7 @@ export async function saveExhibition(
     throw new ConvexError({ code: "conflict", reason: "timestamp_collision" });
   }
   if (category === undefined && priorCategory !== undefined) saved.category = priorCategory;
-  // A backfill can land while the model is running. Only an explicit import may replace that description.
+  // An import can land while the model is running. Only an explicit import may replace that description.
   if (source === "refresh" || description === undefined) {
     const priorDescription = existingDescription(existing, record.viewingPeriods);
     if (priorDescription !== undefined) saved.description = priorDescription;
@@ -274,7 +254,7 @@ export async function saveExhibition(
     if (nextAt < previousAt) throw new ConvexError({ code: "conflict", reason: "stale_image" });
     if (nextAt === previousAt) throw new ConvexError({ code: "conflict", reason: "image_timestamp_collision" });
   }
-  if (stableStringify(prior) === stableStringify(saved) && storedSearchText === searchText) return "unchanged";
+  if (stableStringify(prior) === stableStringify(saved)) return "unchanged";
   await ctx.db.replace("exhibitions", _id, {
     ...saved,
     searchText,
@@ -402,7 +382,6 @@ export const regions = query({
   },
 });
 
-/** A region's shows that have not closed, with their museums. */
 export const inRegion = query({
   args: { region: v.string(), asOf: v.number() },
   returns: exploreRegionCatalog,
@@ -526,69 +505,6 @@ export const search = query({
   },
 });
 
-/** Sets each show's search text from its title, a page at a time; reruns change nothing already set. */
-export const backfillSearchText = internalMutation({
-  args: { cursor: v.optional(v.union(v.string(), v.null())) },
-  returns: v.null(),
-  handler: async (ctx, { cursor = null }) => {
-    const page = await ctx.db.query("exhibitions").paginate({ cursor, numItems: BACKFILL_PAGE });
-    for (const row of page.page) {
-      const searchText = normalizeText(row.title);
-      if (row.searchText !== searchText) await ctx.db.patch("exhibitions", row._id, { searchText });
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.exhibitions.backfillSearchText, { cursor: page.continueCursor });
-    }
-    return null;
-  },
-});
-
-const MAX_CATEGORIES = 500;
-
-/**
- * Gives shows read before the listing model named categories the ones judged for them by hand. A show that has a
- * category already, from a later read, keeps it.
- */
-export const fillCategories = internalMutation({
-  args: { categories: v.array(v.object({ exhibitionId: v.id("exhibitions"), category: exhibitionCategory })) },
-  returns: v.object({ filled: v.number() }),
-  handler: async (ctx, { categories }) => {
-    if (categories.length > MAX_CATEGORIES) throw new ConvexError({ code: "batch_too_large" });
-    let filled = 0;
-    for (const { exhibitionId, category } of categories) {
-      const show = await ctx.db.get("exhibitions", exhibitionId);
-      if (!show || show.category !== undefined) continue;
-      await ctx.db.patch("exhibitions", exhibitionId, { category });
-      filled++;
-    }
-    return { filled };
-  },
-});
-
-const MAX_DESCRIPTIONS = 500;
-
-// A later edition can reuse an exported exhibition ID, so match the evidence timestamp too.
-export const fillDescriptions = internalMutation({
-  args: {
-    descriptions: v.array(
-      v.object({ exhibitionId: v.id("exhibitions"), checkedAt: v.number(), description: v.string() }),
-    ),
-  },
-  returns: v.object({ filled: v.number() }),
-  handler: async (ctx, { descriptions }) => {
-    if (descriptions.length > MAX_DESCRIPTIONS) throw new ConvexError({ code: "batch_too_large" });
-    if (descriptions.some(({ description }) => exhibitionDescription(description) !== description)) invalidMetadata();
-    let filled = 0;
-    for (const { exhibitionId, checkedAt, description } of descriptions) {
-      const show = await ctx.db.get("exhibitions", exhibitionId);
-      if (!show || show.checkedAt !== checkedAt || show.description !== undefined) continue;
-      await ctx.db.patch("exhibitions", exhibitionId, { description });
-      filled++;
-    }
-    return { filled };
-  },
-});
-
 /** Leaves out keys with no museum here, so the importer can name them. */
 export const venuesForImport = internalQuery({
   args: { venueKeys: v.array(v.string()) },
@@ -632,24 +548,5 @@ export const exportByTitles = internalQuery({
       if (row) result.push(exportRow(row, venueKey));
     }
     return result;
-  },
-});
-
-export const exportPage = internalQuery({
-  args: { paginationOpts: paginationOptsValidator },
-  returns: v.object({ page: v.array(exhibitionExport), isDone: v.boolean(), continueCursor: v.string() }),
-  handler: async (ctx, { paginationOpts }) => {
-    const {
-      page: rows,
-      isDone,
-      continueCursor,
-    } = await ctx.db.query("exhibitions").withIndex("by_museum_title").paginate(pagination(paginationOpts));
-    const page = [];
-    for (const row of rows) {
-      const museum = await ctx.db.get("museums", row.museumId);
-      if (!museum) throw new ConvexError({ code: "not_found" });
-      page.push(exportRow(row, museum.key));
-    }
-    return { page, isDone, continueCursor };
   },
 });

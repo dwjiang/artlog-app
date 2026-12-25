@@ -4,10 +4,8 @@ import {
   formatVisitDate,
   formatVisitStart,
   groupHistoryByMonth,
-  summarizeJournal,
   type JournalVisit,
 } from "./history";
-import { pageRows } from "./query";
 
 const visit = (localId: string, fields: Partial<JournalVisit> = {}): JournalVisit => ({
   visibility: "public" as const,
@@ -19,7 +17,6 @@ const visit = (localId: string, fields: Partial<JournalVisit> = {}): JournalVisi
   timeZone: "Pacific/Kiritimati",
   city: "París",
   country: "FR",
-  cityKey: "wikidata:Q90",
   startedAt: null,
   endedAt: null,
   reflection: null,
@@ -47,58 +44,6 @@ it("writes every visit day as month, day and year, or without the year, and noth
   expect(formatVisitDate("2026-10-09")).toBe("Oct 9, 2026");
   expect(formatVisitDate("2026-10-09", { year: false })).toBe("Oct 9");
   for (const value of [undefined, null, "", "2026-02-30", "invalid"]) expect(formatVisitDate(value)).toBe("");
-});
-
-it("counts repeat and empty visits, merges canonical cities and separates unresolved names", () => {
-  const rows = [
-    visit("1"),
-    visit("2"),
-    visit("3", { venueId: "museum-2" as never }),
-    visit("4", { venueId: "unresolved" as never, cityKey: null }),
-    visit("5", { venueId: "another-unresolved" as never, cityKey: null }),
-    visit("6", {
-      venueId: "texas" as never,
-      country: "US",
-      cityKey: "wikidata:Q16555",
-    }),
-    visit("7", { venueId: "country-only" as never, city: null, cityKey: null }),
-    visit("8", {
-      venueId: "missing" as never,
-      venueName: "Unknown Museum",
-      city: null,
-      cityKey: null,
-      country: null,
-    }),
-  ];
-  const places = summarizeJournal(rows, "place");
-  expect(places).toHaveLength(6);
-  expect(places.find((row) => row.key === "wikidata:Q90")).toMatchObject({
-    museumCount: 2,
-    visitCount: 3,
-    latestVisitedOn: "2024-02-29",
-  });
-  expect(places.find((row) => row.key === "country:FR")).toMatchObject({
-    name: "France",
-  });
-  expect(places.find((row) => row.key === "venue:missing")).toMatchObject({
-    name: "Unknown Museum",
-  });
-  expect(summarizeJournal(rows, "museum").find((row) => row.key === "museum")).toMatchObject({
-    visitCount: 2,
-  });
-});
-
-it("uses stable cursors and rejects cursors from a different owner or filter", () => {
-  const key = (row: JournalVisit) => `${row.visitedOn}|${row.localId}`;
-  const rows = [visit("a"), visit("b"), visit("c")];
-  const first = pageRows(rows, key, "owner-a", { limit: 1 });
-  const second = pageRows([visit("d"), ...rows], key, "owner-a", {
-    limit: 2,
-    cursor: first.cursor,
-  });
-  expect(second.page.map((row) => row.localId)).toEqual(["b", "a"]);
-  expect(second.isDone).toBe(true);
-  expect(() => pageRows(rows, key, "owner-b", { cursor: first.cursor })).toThrow("invalid_pagination");
 });
 
 it("shows a visit start as a time on its own museum day and as a date afterwards", () => {
