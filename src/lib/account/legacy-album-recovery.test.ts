@@ -154,7 +154,7 @@ it("recovers a genuine legacy crop only after confirming the server album is emp
       recoveryStorageId: null,
     }),
   ]);
-  expect(mockDownload).toHaveBeenCalledWith("token", "scope", workId, "crop", "crop-file", undefined);
+  expect(mockDownload).toHaveBeenCalledWith("token", "scope", workId, "crop", "crop-file", workId);
 });
 
 it("retains deferred recovery if the account changes during the album pull", async () => {

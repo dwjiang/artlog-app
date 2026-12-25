@@ -19,13 +19,19 @@ import { photoSourceExists } from "@/lib/files/photo-transfer-needed";
 import { scanPreviewPath } from "@/lib/files/photos";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { isTransientError } from "@/lib/network-error";
+import { whenIdle } from "@/lib/when-idle";
 
 import { api } from "../../../convex/_generated/api";
 import { downloadCollectionPhoto, removePhotoFile, uploadCollectionPhoto } from "./photo-transfer";
 import { reportTransferFailure } from "./photo-transfer-failures";
 import type { SyncContext } from "./sync";
 
-export async function syncArtworkAlbums(context: SyncContext, token: string, isCurrent: () => boolean) {
+export async function syncArtworkAlbums(
+  context: SyncContext,
+  token: string,
+  isCurrent: () => boolean,
+  onRows?: () => void,
+) {
   while (isCurrent()) {
     const deleted = deletedAlbumPhotoFiles(context.owner);
     if (deleted.length === 0) break;
@@ -49,7 +55,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
   const key = `albumSync:${context.owner}`;
   let since = Number((await getSetting(key)) ?? 0);
   let recovering = hasLegacyAlbumRecovery(context.owner);
-  while (isCurrent()) {
+  for (let page = 0; isCurrent(); page++) {
     const pending = recovering ? { photos: [], encounters: [] } : pendingAlbum(context.owner);
     const result = await convex.mutation(api.artworkAlbums.sync, {
       scope: context.scope,
@@ -57,6 +63,8 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
       photos: pending.photos.map(photoInput),
       encounters: pending.encounters.map(encounterInput),
     });
+    // As in the journal sync: let the open screens catch up with the last page first.
+    if (page > 0) await whenIdle();
     if (!isCurrent()) return;
     await upsertVisitsFromRemote(result.visits, context.owner);
     if (!isCurrent()) return;
@@ -67,6 +75,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
     since = result.checkpoint;
     await setSetting(key, String(since));
     if (!isCurrent()) return;
+    if (result.photos.length > 0 || result.encounters.length > 0) onRows?.();
     if (recovering && !result.hasMore) {
       recoverLegacyAlbumPhotos(context.owner);
       recovering = false;
@@ -115,7 +124,8 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
           const work = !photo.storageId ? await getSavedWork(photo.savedLocalId, context.owner) : undefined;
           if (!isCurrent()) return;
           if (!photo.storageId && work?.cropStorageId !== storageId) continue;
-          // A legacy album may have been recovered from the save's crop. Read it through that owned source.
+          // A legacy album may have been recovered from the save's crop. Read it through that owned source, into a file
+          // named after the photo: the save's own crop may be downloading at the same time.
           const kind = photo.storageId ? "photo" : "crop";
           const path = await downloadCollectionPhoto(
             token,
@@ -123,7 +133,7 @@ export async function syncArtworkAlbums(context: SyncContext, token: string, isC
             photo.savedLocalId,
             kind,
             storageId,
-            kind === "photo" ? photo.localId : undefined,
+            photo.localId,
           );
           if (!isCurrent() || !updateAlbumTransfer(photo.localId, { path }, context.owner)) {
             removePhotoFile(path);

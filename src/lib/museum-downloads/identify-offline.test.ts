@@ -6,6 +6,7 @@ import { identifyOffline } from "./identify-offline";
 import type { LocalPackage, MuseumDownload } from "./model";
 
 const mockRead = jest.fn();
+const mockUnreadable = jest.fn((_entry: unknown) => false);
 const mockRecognize = jest.fn();
 const mockReportError = jest.fn();
 let mockDownloads: Record<string, MuseumDownload> = {};
@@ -15,6 +16,10 @@ jest.mock("./storage", () => ({
     getSnapshot: () => ({ downloads: mockDownloads }),
   },
   readEntries: (...args: unknown[]) => mockRead(...args),
+  decodeEntry: (entry: unknown) => {
+    if (mockUnreadable(entry)) throw new Error("Invalid string. Length must be a multiple of 4");
+    return entry;
+  },
 }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
 jest.mock("@/shared/offline/recognition", () => ({
@@ -51,6 +56,8 @@ const rankedIds = () => (mockRecognize.mock.calls[0][1] as MuseumEntry[]).map((m
 beforeEach(() => {
   mockRead.mockReset();
   mockRecognize.mockReset().mockReturnValue(undefined);
+  mockUnreadable.mockReset().mockReturnValue(false);
+  mockReportError.mockReset();
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -74,6 +81,65 @@ it("keeps matching the remaining museums when one downloaded package cannot be r
     data: { chunk_count: 1 },
   });
   expect(JSON.stringify(mockReportError.mock.calls)).not.toContain("damaged-v1");
+});
+
+it("gives no answer when a shortlisted work cannot be read, because a missing rival can make the wrong work look certain", async () => {
+  mockDownloads = { one: downloaded("one") };
+  mockRead.mockResolvedValue([
+    entry("obj-damaged", [1, 0]),
+    entry("obj-damaged-too", [2, 1]),
+    entry("obj-rival", [1, 1]),
+  ]);
+  mockUnreadable.mockImplementation((value) => (value as MuseumEntry).candidate.object._id !== "obj-rival");
+  mockRecognize.mockReturnValue({ outcome: "confident" });
+
+  expect(await identifyOffline(capture)).toBeUndefined();
+  expect(mockRecognize).not.toHaveBeenCalled();
+  expect(mockReportError.mock.calls).toEqual([
+    [expect.any(Error), "capture.offline_reference_unreadable", { level: "warning" }],
+  ]);
+});
+
+it("lets waiting timers run once the JS thread has been held for a frame, and not sooner", async () => {
+  mockDownloads = { one: downloaded("one") };
+  mockRead.mockResolvedValue([entry("obj-one", [1, 0])]);
+  const clock = jest.spyOn(performance, "now").mockReturnValue(0);
+  const timer = jest.fn();
+  mockRecognize.mockImplementation(async (_payload: unknown, _entries: unknown, pause: () => Promise<void>) => {
+    setTimeout(timer, 0);
+    clock.mockReturnValue(10);
+    await pause();
+    expect(timer).not.toHaveBeenCalled();
+    clock.mockReturnValue(30);
+    await pause();
+    expect(timer).toHaveBeenCalledTimes(1);
+    // The next frame counts from the pause, not from the start of the scan.
+    setTimeout(timer, 0);
+    clock.mockReturnValue(40);
+    await pause();
+    expect(timer).toHaveBeenCalledTimes(1);
+  });
+
+  await identifyOffline(capture);
+  expect(mockRecognize).toHaveBeenCalledTimes(1);
+});
+
+it("lets waiting timers run while the shortlist is unpacked", async () => {
+  mockDownloads = { one: downloaded("one") };
+  mockRead.mockResolvedValue([entry("obj-one", [1, 0]), entry("obj-two", [1, 1])]);
+  let now = 0;
+  jest.spyOn(performance, "now").mockImplementation(() => now);
+  const timer = jest.fn();
+  const timersRunBeforeEach: number[] = [];
+  mockUnreadable.mockImplementation(() => {
+    timersRunBeforeEach.push(timer.mock.calls.length);
+    setTimeout(timer, 0);
+    now += 20;
+    return false;
+  });
+
+  await identifyOffline(capture);
+  expect(timersRunBeforeEach).toEqual([0, 1]);
 });
 
 it("ranks across every package built for the bundled model and skips the others", async () => {
