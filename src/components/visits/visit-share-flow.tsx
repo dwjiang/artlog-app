@@ -120,7 +120,14 @@ function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boole
   };
   return (
     <ShareContext value={{ sharing, visit, edit, edited }}>
-      <Stack screenOptions={{ ...NavigationTheme, ...TransparentHeader, animation: reduced ? "fade" : "default" }}>
+      <Stack
+        screenOptions={{
+          ...NavigationTheme,
+          ...TransparentHeader,
+          animation: reduced ? "fade" : "default",
+          animationMatchesGesture: true,
+        }}
+      >
         <Stack.Screen name="index" options={{ title: "Share Visit" }} />
         <Stack.Screen name="photos" options={{ title: "Choose Photos" }} />
         <Stack.Screen name="companions" options={{ title: "Went With" }} />
