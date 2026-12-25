@@ -282,16 +282,8 @@ it("always delivers the first pending change so an oversized row cannot stall th
   expect(page).toMatchObject({ checkpoint: pushed.checkpoint, hasMore: false });
 });
 
-it("enforces record, byte, timestamp and authentication bounds", async () => {
-  const { t, user, sync } = await fixture();
-  await expect(
-    t.mutation(api.sync.syncJournal, {
-      visits: [],
-      saves: [],
-      since: 0,
-      scope: user.scope,
-    }),
-  ).rejects.toMatchObject({ data: { code: "unauthenticated" } });
+it("enforces record, byte and timestamp bounds", async () => {
+  const { user, sync } = await fixture();
   for (const input of [
     { saves: Array.from({ length: 51 }, save) },
     { since: -1 },

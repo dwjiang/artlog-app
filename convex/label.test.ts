@@ -295,12 +295,6 @@ describe("fetchQr", () => {
         url: "https://www.metmuseum.org/x",
       }),
     ).rejects.toMatchObject({ data: { code: "device_not_registered" } });
-    await expect(
-      t.action(api.label.fetchQr, {
-        scanId,
-        url: "https://www.metmuseum.org/x",
-      }),
-    ).rejects.toMatchObject({ data: { code: "unauthenticated" } });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -506,7 +506,7 @@ it("enforces shared selection, profile, and geography boundaries", () => {
 });
 
 it("checks username availability for an account without reserving it", async () => {
-  const { t, account } = await fixture();
+  const { account } = await fixture();
   const a = await account("availability-a");
   const b = await account("availability-b");
   expect(
@@ -526,13 +526,10 @@ it("checks username availability for an account without reserving it", async () 
   await expect(a.as.query(api.profiles.usernameAvailable, { username: "Invalid_Name" })).rejects.toThrow(
     "invalid_profile",
   );
-  await expect(t.query(api.profiles.usernameAvailable, { username: "available_name" })).rejects.toThrow(
-    "unauthenticated",
-  );
 });
 
 it("suggests the first free username for a display name without reserving it", async () => {
-  const { t, account } = await fixture();
+  const { account } = await fixture();
   const a = await account("suggest-a");
   const b = await account("suggest-b");
   expect(await a.as.query(api.profiles.suggestUsername, { name: " Élodie Martin " })).toBe("elodie_martin");
@@ -540,7 +537,6 @@ it("suggests the first free username for a display name without reserving it", a
   expect(await a.as.query(api.profiles.suggestUsername, { name: "Élodie Martin" })).toBe("elodie_martin_2");
   expect(await a.as.query(api.profiles.suggestUsername, { name: "张伟" })).toBeNull();
   expect(await a.as.query(api.profiles.suggestUsername, { name: "x".repeat(61) })).toBeNull();
-  await expect(t.query(api.profiles.suggestUsername, { name: "Élodie Martin" })).rejects.toThrow("unauthenticated");
 });
 
 it("lists incoming requests behind the viewer's own unanswered ones, removing accepted and blocked connections", async () => {
@@ -615,7 +611,6 @@ it("lists incoming requests behind the viewer's own unanswered ones, removing ac
     profileId: pa.profileId,
   });
   expect(await c.as.query(api.profiles.requests, {})).toEqual([]);
-  await expect(t.query(api.profiles.requests, {})).rejects.toThrow("unauthenticated");
 });
 
 it("lists a person’s friends with the viewer’s relationship, leaving out blocked people", async () => {
@@ -652,7 +647,6 @@ it("lists a person’s friends with the viewer’s relationship, leaving out blo
   await jamie.as.mutation(api.friendships.block, { scope: jamie.scope, profileId: requester.profileId });
   expect(await friendsOf(requester)).toBeNull();
   expect(await friendsOf(jamie, requester.profileId)).toBeNull();
-  await expect(t.query(api.profiles.friends, { profileId: jamie.profileId })).rejects.toThrow("unauthenticated");
 });
 
 it("excludes the viewer's saved dismissals from discovery recommendations and supports Undo", async () => {

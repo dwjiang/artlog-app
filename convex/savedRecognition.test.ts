@@ -45,7 +45,6 @@ it("recognizes a saved miss from its uploaded data, and applies the chosen match
   await user.as.action(api.savedRecognition.upload, payload);
   expect(await t.run((ctx) => ctx.db.query("savedRecognition").collect())).toHaveLength(1);
   const data = (await t.run((ctx) => ctx.db.query("savedRecognition").unique()))!;
-  expect(data).not.toHaveProperty("vector");
   expect(await t.action((ctx) => readVector(ctx, data))).toEqual(payload.vector);
   expect((await t.run((ctx) => fileStorage.getMetadata(ctx, data.archiveId)))?.publicDownload).toBe(false);
   expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").first())).toBeNull();

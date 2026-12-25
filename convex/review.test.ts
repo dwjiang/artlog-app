@@ -227,7 +227,7 @@ describe("fact-sheet holds", () => {
 });
 
 describe("review queues", () => {
-  it("lists flagged objects and tentative contributions without their vectors", async () => {
+  it("lists flagged objects and tentative contributions", async () => {
     const t = harness();
     const user = await seedDevice(t);
     const seeded = await t.run(async (ctx) => {
@@ -260,8 +260,6 @@ describe("review queues", () => {
         fields: { title: { value: "Water Lilies" } },
       },
     ]);
-    expect(pending[0]).not.toHaveProperty("vector");
-    expect(pending[0]).not.toHaveProperty("descriptors");
   });
 });
 

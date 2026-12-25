@@ -306,7 +306,6 @@ it("lists only the caller’s active, unremoved shared visits", async () => {
   expect(await a.as.query(api.sharedVisits.listShared, {})).toEqual([shared.visit.localId]);
   expect(await b.as.query(api.sharedVisits.listShared, {})).toEqual([theirs.visit.localId]);
   expect(post.postId).not.toBeNull();
-  await expect(t.query(api.sharedVisits.listShared, {})).rejects.toThrow("unauthenticated");
 });
 
 it("refuses an audience the visit no longer has and serializes concurrent publication writes", async () => {

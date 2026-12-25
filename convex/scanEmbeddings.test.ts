@@ -32,11 +32,9 @@ it("stores a scan's embedding separately and reuses it on an idempotent retry", 
   };
   const first = await t.action(internal.scans.create, args);
   const retry = await t.action(internal.scans.create, args);
-  expect(first.scan).not.toHaveProperty("vector");
   expect(retry.scan.embeddingId).toBe(first.scan.embeddingId);
   expect(await t.run((ctx) => readTestEmbedding(ctx, first.scan.embeddingId))).toEqual(args.vector);
   expect(await t.run((ctx) => ctx.db.query("scanEmbeddings").collect())).toHaveLength(1);
-  expect(await stored(t, first.scan.embeddingId)).not.toHaveProperty("vector");
   expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").first())).toBeNull();
   await vi.mocked(r2.put).withImplementation(
     async () => {

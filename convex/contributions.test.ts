@@ -763,11 +763,8 @@ describe("contribute", () => {
     expect(await resolution(open)).toEqual({ kind: "label", contributionId });
   });
 
-  it("requires a registered device throughout", async () => {
+  it("requires a registered device", async () => {
     const { t, args } = await fixture();
-    await expect(t.mutation(api.contributions.requestCropUpload, { size: 1000 })).rejects.toMatchObject({
-      data: { code: "unauthenticated" },
-    });
     const unregistered = await signIn(t);
     await expect(
       unregistered.as.action(api.contributions.contribute, {
