@@ -7,7 +7,6 @@ jest.mock("react-native-safe-area-context", () => ({
 }));
 const mockPush = jest.fn();
 const mockDismiss = jest.fn();
-const mockDismissAll = jest.fn();
 const mockBack = jest.fn();
 const mockLink = jest.fn();
 const mockToast = jest.fn();
@@ -44,7 +43,6 @@ jest.mock("expo-router", () => ({
     navigate: (...args: unknown[]) => mockPush(...args),
     push: (...args: unknown[]) => mockPush(...args),
     dismissTo: (...args: unknown[]) => mockDismiss(...args),
-    dismissAll: () => mockDismissAll(),
     back: () => mockBack(),
   },
   useLocalSearchParams: () => mockParams,
@@ -101,8 +99,7 @@ it("carries the chosen visit from an empty artwork picker into Scan", async () =
   mockParams = { visitId: "paris" };
   await render(<LinkArtworkScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenCalledWith({
+  expect(mockDismiss).toHaveBeenCalledWith({
     pathname: "/scan",
     params: { visitId: "paris" },
   });

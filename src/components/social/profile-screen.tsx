@@ -145,10 +145,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
         {!profileId || profile.data === null ? (
           <SocialState
             action="Back to Home"
-            onAction={() => {
-              router.dismissAll();
-              router.navigate("/");
-            }}
+            onAction={() => router.dismissTo("/")}
             title="Profile unavailable."
             detail="This public profile is no longer available."
           />

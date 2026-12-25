@@ -319,8 +319,7 @@ export function VisitShareScreen() {
       // Home opens on the feed the post belongs to; feeds order posts by visit date, not by when they were posted.
       showToast(POSTED[audience]);
       leave(() => {
-        router.dismissAll();
-        router.navigate({
+        router.dismissTo({
           pathname: "/",
           params: { feed: audience === "public" ? "global" : "friends", posted: String(Date.now()) },
         });

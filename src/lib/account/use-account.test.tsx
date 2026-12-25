@@ -23,8 +23,7 @@ const mockClearImages = jest.fn();
 const mockErase = jest.fn();
 const mockSuspend = jest.fn();
 const mockResumeIdentity = jest.fn();
-const mockDismissAll = jest.fn();
-const mockNavigate = jest.fn();
+const mockDismissTo = jest.fn();
 let mockAccount:
   | {
       linked: boolean;
@@ -73,7 +72,7 @@ jest.mock("@/lib/device-identity", () => ({
 }));
 jest.mock("./erase-local-data", () => ({ eraseLocalData: () => mockErase() }));
 jest.mock("expo-router", () => ({
-  router: { dismissAll: () => mockDismissAll(), navigate: (href: string) => mockNavigate(href) },
+  router: { dismissTo: (href: string) => mockDismissTo(href) },
 }));
 jest.mock("./collection-sync", () => ({
   completeJournalClaim: (account: unknown) => mockClaim(account),
@@ -328,13 +327,13 @@ it("leaves the session intact when unlink fails", async () => {
 it("deletes on the server, then erases this iPhone while identity setup waits, and returns home", async () => {
   const { result } = await renderHook(useAccount);
   await act(() => result.current.deleteAccount());
-  const order = [mockSuspend, mockMutation, mockEndSession, mockErase, mockResumeIdentity, mockDismissAll].map(
+  const order = [mockSuspend, mockMutation, mockEndSession, mockErase, mockResumeIdentity, mockDismissTo].map(
     (mock) => mock.mock.invocationCallOrder[0],
   );
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(mockMutation).toHaveBeenCalledWith("accounts:deleteAccount", {});
   expect(mockApple).not.toHaveBeenCalled();
-  expect(mockNavigate).toHaveBeenCalledWith("/");
+  expect(mockDismissTo).toHaveBeenCalledWith("/");
   expect(result.current.error).toBeUndefined();
 });
 
@@ -382,7 +381,7 @@ it("keeps this iPhone's data and resumes identity setup when the server deletion
   await act(() => result.current.deleteAccount());
   expect(mockErase).not.toHaveBeenCalled();
   expect(mockResumeIdentity).toHaveBeenCalledTimes(1);
-  expect(mockDismissAll).not.toHaveBeenCalled();
+  expect(mockDismissTo).not.toHaveBeenCalled();
   expect(result.current.error).toContain("try again");
 });
 

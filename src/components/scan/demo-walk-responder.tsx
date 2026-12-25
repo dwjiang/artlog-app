@@ -14,10 +14,8 @@ export function DemoWalkResponder() {
       const requested = walkRequestTime();
       if (requested === undefined || requested === answered) return;
       answered = requested;
-      // dismissTo closes every screen above the tabs, nested stacks included, and does nothing inside them, where
-      // navigate switches tabs. Either alone can leave the judge off Scan or push a second set of tabs.
+      // Closes every screen above the tabs, nested stacks included, and switches tabs inside them.
       router.dismissTo("/scan");
-      router.navigate("/scan");
     }, WALK_REQUEST_POLL_MS);
     return () => clearInterval(timer);
   }, []);

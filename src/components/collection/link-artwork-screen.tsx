@@ -255,8 +255,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
                         params: { savedId },
                       });
                     } else {
-                      router.dismissAll();
-                      router.navigate({ pathname: "/scan", params: { visitId } });
+                      router.dismissTo({ pathname: "/scan", params: { visitId } });
                     }
                   }}
                 />

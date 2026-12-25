@@ -8,7 +8,7 @@ let mockOffline = false;
 let mockDeviceError: Error | undefined;
 let mockFirstPage: { page: unknown[]; cursor: null; isDone: boolean } | undefined;
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ push: jest.fn(), dismissAll: jest.fn(), navigate: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), dismissTo: jest.fn() }),
 }));
 jest.mock("@/lib/catalog/use-catalog-ready", () => ({
   useCatalogReady: () => ({

@@ -180,8 +180,7 @@ export function useAccount() {
       } finally {
         resumeDeviceIdentity();
       }
-      router.dismissAll();
-      router.navigate("/");
+      router.dismissTo("/");
     });
 
   return {

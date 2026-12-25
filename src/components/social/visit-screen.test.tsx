@@ -51,7 +51,7 @@ jest.mock("@/components/settings/account-section", () => ({
 }));
 jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
-  router: { push: (...args: unknown[]) => mockPush(...args), dismissAll: jest.fn(), navigate: jest.fn() },
+  router: { push: (...args: unknown[]) => mockPush(...args), dismissTo: jest.fn() },
   useRouter: () => ({ push: mockPush }),
 }));
 // The frame is decoration with nothing to read, so the test finds it by its finish.

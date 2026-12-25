@@ -66,10 +66,7 @@ function VisitPost({
       ) : unavailable ? (
         <SocialState
           action="Back to Home"
-          onAction={() => {
-            router.dismissAll();
-            router.navigate("/");
-          }}
+          onAction={() => router.dismissTo("/")}
           title="Visit unavailable."
           detail="This visit is no longer shared with you."
         />

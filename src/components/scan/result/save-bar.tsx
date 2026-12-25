@@ -51,10 +51,7 @@ export function SaveBar({
       iconPosition="trailing"
       variant="filled"
       fullWidth
-      onPress={() => {
-        router.dismissAll();
-        router.navigate("/(tabs)/(scan)/scan");
-      }}
+      onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
     />
   );
   return (

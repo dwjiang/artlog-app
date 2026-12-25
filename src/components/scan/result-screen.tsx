@@ -375,10 +375,7 @@ function ScanResultScreen({ scanId }: { scanId: Id<"scans"> }) {
             <GalleryButton
               label="Scan another artwork"
               fullWidth
-              onPress={() => {
-                router.dismissAll();
-                router.navigate("/(tabs)/(scan)/scan");
-              }}
+              onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
             />
           )}
         </SafeAreaScrollView>

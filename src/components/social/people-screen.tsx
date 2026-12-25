@@ -269,10 +269,7 @@ export function PeopleScreen() {
                   label="Scan artwork"
                   variant="filled"
                   fullWidth
-                  onPress={() => {
-                    router.dismissAll();
-                    router.navigate("/scan");
-                  }}
+                  onPress={() => router.dismissTo("/scan")}
                 />
               </SocialInvitation>
             ) : undefined

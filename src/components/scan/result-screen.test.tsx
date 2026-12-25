@@ -57,7 +57,7 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockSign = jest.fn();
 const mockSaveMutation = jest.fn();
 const mockAuth = { isAuthenticated: true };
@@ -128,7 +128,7 @@ jest.mock("expo-router", () => {
       push: mockPush,
       navigate: mockPush,
       replace: mockReplace,
-      dismissAll: mockDismissAll,
+      dismissTo: mockDismissTo,
     }),
     useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect, mockFocusCount]),
     Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
@@ -143,8 +143,7 @@ jest.mock("convex/react", () => ({
 
 /** A save leaves the result for the camera, where a toast confirms it. */
 async function expectReturnedToCamera() {
-  await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-  expect(mockPush).toHaveBeenLastCalledWith("/(tabs)/(scan)/scan");
+  await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
 }
 
 beforeAll(async () => {
@@ -1207,8 +1206,7 @@ it("explains an invalid scan link without exposing server details and offers a w
   expect(await screen.findByText("This scan link is invalid or no longer available.")).toBeOnTheScreen();
   expect(screen.queryByText(/Request ID|Called by client/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Scan another artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockPush).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(mockReplace).not.toHaveBeenCalled();
 });
 
