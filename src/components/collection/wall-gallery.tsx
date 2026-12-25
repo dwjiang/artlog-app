@@ -138,7 +138,7 @@ export function WallGallery({
   children?: ReactNode;
 }) {
   const pieces = useUnchangedPieces(currentPieces);
-  // Handlers change whenever any artwork of the collection does; read from here, they redraw nothing on the wall.
+  // The handlers change with every saved artwork. Read from here, a new one draws nothing again.
   const handlers = useRef({ onSelect, onArrange });
   useEffect(() => {
     handlers.current = { onSelect, onArrange };
@@ -153,8 +153,8 @@ export function WallGallery({
   // earlier move's position.
   const drag = useSharedValue<Point>({ x: 0, y: 0 });
   const rest = useSharedValue({ id: "", x: 0, y: 0, since: 0, shown: true });
-  // Every worklet keeps its own copy of what it captures, so gestures read the artworks from here: captured, a full wall
-  // would be copied for each of its artworks again.
+  // A worklet copies everything it captures. Gestures read the artworks from here, or each artwork on a full wall would
+  // hold its own copy of the whole wall.
   const hung = useSharedValue<WallPiece[]>([]);
   useEffect(() => {
     hung.set(pieces);
