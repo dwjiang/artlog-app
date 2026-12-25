@@ -86,10 +86,6 @@ export const wallItemMediaContext = v.object({
   ...photoReference,
 });
 export const displayMediaContext = v.union(wallItemMediaContext, sharedVisitMediaContext);
-export const mediaContext = v.union(
-  v.object({ kind: v.literal("owner"), saveLocalId: v.string() }),
-  displayMediaContext,
-);
 const mediaMetadata = {
   credit: v.optional(v.string()),
   width: v.number(),
@@ -118,9 +114,7 @@ export const displayMedia = v.union(
   v.object({ ...derivativeMedia.fields, reference: displayMediaContext }),
   v.object({
     kind: v.literal("photo"),
-    credit: v.optional(v.string()),
-    width: v.number(),
-    height: v.number(),
+    ...mediaMetadata,
     reference: displayMediaContext,
     /** A shared visit photo with a feed-sized copy, served at `size=feed`. */
     feedSize: v.optional(v.literal(true)),
@@ -355,14 +349,6 @@ export function validateMedia(input: Infer<typeof mediaSource>): void {
         || !["public_domain", "licensed"].includes(input.rights)))
     || (input.kind === "derivative"
       && (input.rights !== "contributor_consent" || Math.max(input.width, input.height) > 256))
-  ) {
-    throw new ConvexError({ code: "invalid_media" });
-  }
-}
-export function validateMediaContext(input: Infer<typeof mediaContext>): void {
-  if (
-    (input.kind === "owner" && !isUuid(input.saveLocalId))
-    || (input.kind === "sharedVisit" && !isUuid(input.postId))
   ) {
     throw new ConvexError({ code: "invalid_media" });
   }

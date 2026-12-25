@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 
-import { sharedVisitMediaContext, validateMediaContext } from "../shared/social/contracts";
+import { sharedVisitMediaContext } from "../shared/social/contracts";
 import { internalQuery } from "./_generated/server";
 import { referencedPhotoFile } from "./lib/albumMedia";
 import { resolveDisplayAsset } from "./lib/displayMedia";
@@ -13,7 +13,6 @@ export const authorize = internalQuery({
   args: { context: sharedVisitMediaContext, size: v.optional(v.literal("feed")) },
   returns: v.string(),
   handler: async (ctx, { context, size }) => {
-    validateMediaContext(context);
     const profile = await optionalProfile(ctx);
     const { item, save } = await requireSharedVisitItem(ctx, context.postId, context.itemId, profile?._id);
     if (context.photoLocalId && !item.photoLocalIds?.includes(context.photoLocalId)) {

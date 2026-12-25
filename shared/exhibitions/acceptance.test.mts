@@ -22,7 +22,7 @@ function validate(
     dateText: "September 12, 2026 – January 3, 2027",
     titleEvidence: "A View of the Bay",
     venueEvidence: "Example Art Museum",
-    dateEvidence: "September 12, 2026 – January 3, 2027",
+    dateEvidence: changes.dateText ?? "September 12, 2026 – January 3, 2027",
     kind: "temporary_exhibition",
     venueMatch: true,
     datePrecision: "day",
@@ -72,7 +72,6 @@ await test("rejects a month-only range even if the extractor claims day precisio
     startDate: "2026-09-01",
     endDate: "2027-01-31",
     dateText: "September 2026 – January 2027",
-    dateEvidence: "September 2026 – January 2027",
   });
   assert.ok(result.rejected[0]?.reasons.includes("dates_not_supported"));
 });
@@ -86,7 +85,6 @@ await test("infers the previous year only from a joined range crossing new year"
   assert.equal(
     validate({
       dateText: "September 12 – January 3, 2027",
-      dateEvidence: "September 12 – January 3, 2027",
     }).accepted.length,
     1,
   );
@@ -96,7 +94,6 @@ await test("rejects dates with no explicit year", () => {
   assert.ok(
     validate({
       dateText: "September 12 – January 3",
-      dateEvidence: "September 12 – January 3",
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -112,7 +109,6 @@ await test("does not infer a year by partially matching an explicitly malformed 
         startDate: "2026-10-01",
         endDate: "2026-11-03",
         dateText,
-        dateEvidence: dateText,
       }).rejected[0]?.reasons.includes("dates_not_supported"),
       dateText,
     );
@@ -124,7 +120,7 @@ const paris: ExhibitionMuseum = { ...museum, timeZone: "Europe/Paris", country: 
 await test("reads spaced numeric dates without swapping the museum-local day and month", () => {
   const dates = "17. 4. 2026 – 2. 1. 2028";
   const result = validate(
-    { startDate: "2026-04-17", endDate: "2028-01-02", dateText: dates, dateEvidence: dates },
+    { startDate: "2026-04-17", endDate: "2028-01-02", dateText: dates },
     { museum: { ...museum, timeZone: "Europe/Prague", country: "CZ" } },
   );
   assert.equal(result.accepted.length, 1);
@@ -135,7 +131,7 @@ await test("reads German dates whose printed day and month have no intervening s
   const dates = "24.Oktober 2026 bis zum 6.Juni 2027";
   assert.equal(
     validate(
-      { startDate: "2026-10-24", endDate: "2027-06-06", dateText: dates, dateEvidence: dates },
+      { startDate: "2026-10-24", endDate: "2027-06-06", dateText: dates },
       { museum: { ...museum, timeZone: "Europe/Berlin", country: "DE" } },
     ).accepted.length,
     1,
@@ -146,7 +142,7 @@ await test("reads an exhibition's Slovenian opening and closing labels", () => {
   const dates = "Od: 18 jun 2026 Do: 28 feb 2027";
   assert.equal(
     validate(
-      { startDate: "2026-06-18", endDate: "2027-02-28", dateText: dates, dateEvidence: dates },
+      { startDate: "2026-06-18", endDate: "2027-02-28", dateText: dates },
       { museum: { ...museum, timeZone: "Europe/Ljubljana", country: "SI" } },
     ).accepted.length,
     1,
@@ -159,7 +155,6 @@ await test("preserves a closure gap between German exhibition runs joined by und
     startDate: "2026-09-26",
     endDate: "2027-02-21",
     dateText: dates,
-    dateEvidence: dates,
     intervals: [
       { startDate: "2026-09-26", endDate: "2026-10-18", dateEvidence: dates },
       { startDate: "2026-11-14", endDate: "2027-02-21", dateEvidence: dates },
@@ -177,7 +172,6 @@ await test("preserves a closure gap between German exhibition runs joined by und
       startDate: "2026-09-26",
       endDate: "2027-02-21",
       dateText: dates,
-      dateEvidence: dates,
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -194,10 +188,7 @@ await test("accepts French, German, Italian, Spanish and Dutch day-first ranges"
     "15 oktober 2026 t/m 14 maart 2027",
     "van 15 oktober 2026 tot 14 maart 2027",
   ]) {
-    const result = validate(
-      { startDate: "2026-10-15", endDate: "2027-03-14", dateText, dateEvidence: dateText },
-      { museum: paris },
-    );
+    const result = validate({ startDate: "2026-10-15", endDate: "2027-03-14", dateText }, { museum: paris });
     assert.equal(result.accepted.length, 1, dateText);
   }
 });
@@ -211,7 +202,7 @@ await test("accepts Russian ranges and closing dates", () => {
     ["1 сентября 2026 – 31 мая 2027", "2026-09-01", "2027-05-31"],
     ["до 11 января 2027 г.", null, "2027-01-11"],
   ] as const) {
-    const result = validate({ startDate, endDate, dateText, dateEvidence: dateText }, { museum: moscow });
+    const result = validate({ startDate, endDate, dateText }, { museum: moscow });
     assert.equal(result.accepted.length, 1, dateText);
   }
 });
@@ -223,7 +214,7 @@ await test("accepts Japanese and Chinese dates", () => {
     ["2026年12月1日〜2027年1月10日", "2026-12-01", "2027-01-10"],
     ["2026年11月5日—2027年2月28日", "2026-11-05", "2027-02-28"],
   ] as const) {
-    const result = validate({ startDate, endDate, dateText, dateEvidence: dateText }, { museum: tokyo });
+    const result = validate({ startDate, endDate, dateText }, { museum: tokyo });
     assert.equal(result.accepted.length, 1, dateText);
   }
 });
@@ -231,24 +222,20 @@ await test("accepts Japanese and Chinese dates", () => {
 await test("reads days that share a month and year printed once", () => {
   for (const dateText of ["Du 3 au 15 mars 2027", "3.–15. März 2027", "dal 3 al 15 marzo 2027", "1–15 March 2027"]) {
     const startDate = dateText.startsWith("1–") ? "2027-03-01" : "2027-03-03";
-    const result = validate({ startDate, endDate: "2027-03-15", dateText, dateEvidence: dateText }, { museum: paris });
+    const result = validate({ startDate, endDate: "2027-03-15", dateText }, { museum: paris });
     assert.equal(result.accepted.length, 1, dateText);
   }
 });
 
 await test("reads opening and closing dates printed side by side only when both carry a year", () => {
   const dateText = "11 mars 2026 21 févr. 2027";
-  assert.equal(
-    validate({ startDate: "2026-03-11", endDate: "2027-02-21", dateText, dateEvidence: dateText }).accepted.length,
-    1,
-  );
+  assert.equal(validate({ startDate: "2026-03-11", endDate: "2027-02-21", dateText }).accepted.length, 1);
   const yearless = "11 mars 21 févr. 2027";
   assert.ok(
     validate({
       startDate: "2026-03-11",
       endDate: "2027-02-21",
       dateText: yearless,
-      dateEvidence: yearless,
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -261,12 +248,12 @@ await test("reads a numeric range whose year is printed once, after its closing 
     ["15.12.-10.01.2027", "2026-12-15", "2027-01-10", saoPaulo],
     ["9/4 - 10/18/2026", "2026-09-04", "2026-10-18", { ...museum, country: "US" }],
   ] as const) {
-    const result = validate({ startDate, endDate, dateText, dateEvidence: dateText }, { museum: from });
+    const result = validate({ startDate, endDate, dateText }, { museum: from });
     assert.equal(result.accepted.length, 1, dateText);
   }
   assert.ok(
     validate(
-      { startDate: "2026-04-09", endDate: "2026-10-18", dateText: "4.9-18.10.2026", dateEvidence: "4.9-18.10.2026" },
+      { startDate: "2026-04-09", endDate: "2026-10-18", dateText: "4.9-18.10.2026" },
       { museum: saoPaulo },
     ).rejected[0]?.reasons.includes("dates_not_supported"),
   );
@@ -278,7 +265,6 @@ await test("does not read a complete opening date's suffix as another shared-yea
       startDate: "2026-09-04",
       endDate: "2026-10-31",
       dateText,
-      dateEvidence: dateText,
     });
     assert.equal(result.accepted.length, 1, dateText);
     assert.equal(result.rejected.length, 0, dateText);
@@ -288,36 +274,33 @@ await test("does not read a complete opening date's suffix as another shared-yea
 await test("reads numeric dates in the order the museum's country writes them", () => {
   const french = "Du 01.07.2026 au 10.01.2027";
   assert.equal(
-    validate(
-      { startDate: "2026-07-01", endDate: "2027-01-10", dateText: french, dateEvidence: french },
-      { museum: paris },
-    ).accepted.length,
+    validate({ startDate: "2026-07-01", endDate: "2027-01-10", dateText: french }, { museum: paris }).accepted.length,
     1,
   );
   assert.ok(
     validate(
-      { startDate: "2026-01-07", endDate: "2027-10-01", dateText: french, dateEvidence: french },
+      { startDate: "2026-01-07", endDate: "2027-10-01", dateText: french },
       { museum: paris },
     ).rejected[0]?.reasons.includes("dates_not_supported"),
   );
   const american = "07.01.2026 - 01.10.2027";
   assert.equal(
     validate(
-      { startDate: "2026-07-01", endDate: "2027-01-10", dateText: american, dateEvidence: american },
+      { startDate: "2026-07-01", endDate: "2027-01-10", dateText: american },
       { museum: { ...museum, country: "US" } },
     ).accepted.length,
     1,
   );
   const dayOver12 = "31/10/2026 - 15/01/2027";
-  assert.equal(
-    validate({ startDate: "2026-10-31", endDate: "2027-01-15", dateText: dayOver12, dateEvidence: dayOver12 }).accepted
-      .length,
-    1,
-  );
+  assert.equal(validate({ startDate: "2026-10-31", endDate: "2027-01-15", dateText: dayOver12 }).accepted.length, 1);
 });
 
-await test("accepts closing dates stated in other languages", () => {
+await test("accepts a closing date in English or another language without inventing the opening date", () => {
   for (const dateText of [
+    "On view through March 14, 2027",
+    "Closes Sunday, 14 March 2027",
+    "Ends 14 March 2027",
+    "Closes Sun, March 14, 2027",
     "jusqu'au 14 mars 2027",
     "Jusqu’au 14 mars 2027",
     "bis 14. März 2027",
@@ -325,35 +308,14 @@ await test("accepts closing dates stated in other languages", () => {
     "hasta el 14 de marzo de 2027",
     "t/m 14 maart 2027",
   ]) {
-    const result = validate({ startDate: null, endDate: "2027-03-14", dateText, dateEvidence: dateText });
+    const result = validate({ startDate: null, endDate: "2027-03-14", dateText });
     assert.equal(result.accepted.length, 1, dateText);
   }
 });
 
 await test("ends a range at its explicit year even when opening hours follow", () => {
   const dateText = "17 July 2026 - 21 February 2027 10am – 5.30pm";
-  assert.equal(
-    validate({ startDate: "2026-07-17", endDate: "2027-02-21", dateText, dateEvidence: dateText }).accepted.length,
-    1,
-  );
-});
-
-await test("accepts an explicitly stated closing date without inventing the opening date", () => {
-  assert.equal(
-    validate({
-      startDate: null,
-      dateText: "On view through January 3, 2027",
-      dateEvidence: "On view through January 3, 2027",
-    }).accepted.length,
-    1,
-  );
-});
-
-await test("accepts a closing date announced with closes or ends, with or without its weekday", () => {
-  for (const dateText of ["Closes Sunday, 3 January 2027", "Ends 3 January 2027", "Closes Sun, January 3, 2027"]) {
-    const result = validate({ startDate: null, dateText, dateEvidence: dateText });
-    assert.equal(result.accepted.length, 1, dateText);
-  }
+  assert.equal(validate({ startDate: "2026-07-17", endDate: "2027-02-21", dateText }).accepted.length, 1);
 });
 
 await test("accepts SVMA's explicit US numeric dot dates without inventing day precision", () => {
@@ -363,7 +325,6 @@ await test("accepts SVMA's explicit US numeric dot dates without inventing day p
         startDate: "2027-02-06",
         endDate: "2027-06-13",
         dateText,
-        dateEvidence: dateText,
       }).accepted.length,
       1,
       dateText,
@@ -383,7 +344,6 @@ await test("accepts OMCA and SJMA date ranges whose endpoints include weekday la
         startDate: "2026-09-18",
         endDate: "2026-12-27",
         dateText,
-        dateEvidence: dateText,
       }).accepted.length,
       1,
       dateText,
@@ -398,7 +358,6 @@ await test("normalizes an HTML-split four-digit year in both captured quote bind
       startDate: "2026-09-18",
       endDate: "2027-01-03",
       dateText,
-      dateEvidence: dateText,
     }).accepted.length,
     1,
   );
@@ -408,7 +367,6 @@ await test("normalizes an HTML-split four-digit year in both captured quote bind
         startDate: "2026-09-18",
         endDate: "2027-01-03",
         dateText: "September 18, 2026 – January 3, 2027",
-        dateEvidence: "September 18, 2026 – January 3, 2027",
       },
       { text: `Example Art Museum\nA View of the Bay\n${dateText}` },
     ).accepted.length,
@@ -427,10 +385,7 @@ await test("rejoins a year split by markup wherever a date prints it", () => {
     ["2026年12月1日〜202\n7年1月10日", "2026-12-01", "2027-01-10", "JP"],
     ["2026-12-01 – 202\n7-01-10", "2026-12-01", "2027-01-10", "US"],
   ] as const) {
-    const result = validate(
-      { startDate, endDate, dateText, dateEvidence: dateText },
-      { museum: { ...museum, country } },
-    );
+    const result = validate({ startDate, endDate, dateText }, { museum: { ...museum, country } });
     assert.equal(result.accepted.length, 1, dateText);
   }
 });
@@ -442,10 +397,7 @@ await test("keeps a three-digit room or title number apart from the one-digit da
     ["A View of the Bay\nSalle 101", "3 au 15 mars 2027", "2027-03-03", "2027-03-15"],
     ["A View of the Bay 150", "5 October 2026 – 3 January 2027", "2026-10-05", "2027-01-03"],
   ] as const) {
-    const result = validate(
-      { titleEvidence, startDate, endDate, dateText, dateEvidence: dateText },
-      { museum: { ...museum, country: "DE" } },
-    );
+    const result = validate({ titleEvidence, startDate, endDate, dateText }, { museum: { ...museum, country: "DE" } });
     assert.equal(result.accepted.length, 1, `${titleEvidence} / ${dateText}`);
   }
 });
@@ -456,17 +408,13 @@ await test("subtracts de Saisset's explicit academic closure rather than bridgin
     ["2026-09-22", "2026-11-20"],
     ["2026-12-01", "2026-12-11"],
   ]) {
-    assert.equal(
-      validate({ startDate: startDate!, endDate: endDate!, dateText, dateEvidence: dateText }).accepted.length,
-      1,
-    );
+    assert.equal(validate({ startDate: startDate!, endDate: endDate!, dateText }).accepted.length, 1);
   }
   assert.ok(
     validate({
       startDate: "2026-09-22",
       endDate: "2026-12-11",
       dateText,
-      dateEvidence: dateText,
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
   assert.ok(
@@ -474,7 +422,6 @@ await test("subtracts de Saisset's explicit academic closure rather than bridgin
       startDate: "2026-11-21",
       endDate: "2026-11-30",
       dateText,
-      dateEvidence: dateText,
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -491,7 +438,6 @@ await test("rejects ambiguous, invalid and out-of-bounds closure dates", () => {
         startDate: "2026-09-22",
         endDate: "2026-11-20",
         dateText,
-        dateEvidence: dateText,
       }).rejected[0]?.reasons.includes("dates_not_supported"),
       dateText,
     );
@@ -502,7 +448,7 @@ await test("does not take a title that says closed for a closure", () => {
   const dateText = "September 22–December 11, 2026";
   for (const title of ["Behind Closed Doors", "Closed Circuit", "Closure"]) {
     const show = { title, titleEvidence: title, startDate: "2026-09-22", dateText };
-    assert.equal(validate({ ...show, endDate: "2026-12-11", dateEvidence: dateText }).accepted.length, 1, title);
+    assert.equal(validate({ ...show, endDate: "2026-12-11" }).accepted.length, 1, title);
     const withClosure = { ...show, dateEvidence: `${dateText} (Closed November 21–30 for academic break)` };
     assert.equal(validate({ ...withClosure, endDate: "2026-11-20" }).accepted.length, 1, title);
     assert.ok(
@@ -529,7 +475,7 @@ await test("reads a show's dates beside its museum's weekly closing days", () =>
     `closed Mondays and Tuesdays, ${dates}`,
     `Closed Mondays, ${dates} (closed Tuesdays)`,
   ]) {
-    assert.equal(validate({ dateText, dateEvidence: dateText }).accepted.length, 1, dateText);
+    assert.equal(validate({ dateText }).accepted.length, 1, dateText);
   }
 });
 
@@ -550,7 +496,7 @@ await test("does not take a bare closed for a closure of the show", () => {
     `${dates}. Open daily except when the museum is closed.`,
     `${dates}. Café temporarily closed.`,
   ]) {
-    assert.equal(validate({ dateText, dateEvidence: dateText }).accepted.length, 1, dateText);
+    assert.equal(validate({ dateText }).accepted.length, 1, dateText);
   }
 });
 
@@ -567,7 +513,7 @@ await test("still subtracts or rejects a dated closure named with a weekday", ()
     [`Closed Mondays, November 21–30, 2026; ${dates}`, "2026-09-22", "2026-12-11", 0],
     ["Opens September 22, 2026. Closed Mondays, November 21–30, 2026", "2026-11-21", "2026-11-30", 0],
   ] as const) {
-    const result = validate({ startDate, endDate, dateText, dateEvidence: dateText });
+    const result = validate({ startDate, endDate, dateText });
     assert.equal(result.accepted.length, accepted, `${dateText} as ${startDate} to ${endDate}`);
   }
 });
@@ -575,7 +521,7 @@ await test("still subtracts or rejects a dated closure named with a weekday", ()
 await test("still subtracts or rejects a break printed beside weekly closing days", () => {
   const dates = "September 22–December 11, 2026";
   const accepts = (dateText: string, startDate: string, endDate: string) =>
-    validate({ startDate, endDate, dateText, dateEvidence: dateText }).accepted.length === 1;
+    validate({ startDate, endDate, dateText }).accepted.length === 1;
   for (const dateText of [
     `Closed Mondays\n${dates} (Closed November 21–30 for academic break)`,
     `Closed Mondays, ${dates} (Closed November 21–30)`,
@@ -607,10 +553,7 @@ await test("still subtracts or rejects a break printed beside weekly closing day
 
 await test("allows an explicit-year closure in a published range crossing new year", () => {
   const dateText = "September 22, 2026–March 11, 2027 (Closed November 21–30, 2026)";
-  assert.equal(
-    validate({ startDate: "2026-12-01", endDate: "2027-03-11", dateText, dateEvidence: dateText }).accepted.length,
-    1,
-  );
+  assert.equal(validate({ startDate: "2026-12-01", endDate: "2027-03-11", dateText }).accepted.length, 1);
 });
 
 await test("resolves numeric short years near the museum-local as-of year and rejects century ties", () => {
@@ -618,7 +561,6 @@ await test("resolves numeric short years near the museum-local as-of year and re
     startDate: "1999-02-06",
     endDate: "1999-06-13",
     dateText: "02.06.99 - 06.13.99",
-    dateEvidence: "02.06.99 - 06.13.99",
   });
   assert.ok(archived.rejected[0]?.reasons.includes("expired"));
   assert.ok(!archived.rejected[0]?.reasons.includes("dates_not_supported"));
@@ -627,7 +569,6 @@ await test("resolves numeric short years near the museum-local as-of year and re
       startDate: "2099-02-06",
       endDate: "2099-06-13",
       dateText: "02.06.99 - 06.13.99",
-      dateEvidence: "02.06.99 - 06.13.99",
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
   assert.ok(
@@ -635,7 +576,6 @@ await test("resolves numeric short years near the museum-local as-of year and re
       startDate: "2076-02-06",
       endDate: "2076-06-13",
       dateText: "02.06.76 - 06.13.76",
-      dateEvidence: "02.06.76 - 06.13.76",
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -646,7 +586,6 @@ await test("does not turn a lone opening date into a same-day exhibition", () =>
       startDate: "2026-10-12",
       endDate: "2026-10-12",
       dateText: "Opens October 12, 2026",
-      dateEvidence: "Opens October 12, 2026",
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -658,7 +597,6 @@ await test("accepts leap day only in a valid calendar year", () => {
         startDate: "2028-02-29",
         endDate: "2028-03-01",
         dateText: "February 29 – March 1, 2028",
-        dateEvidence: "February 29 – March 1, 2028",
       },
       { asOfDate: "2028-02-29" },
     ).accepted.length,
@@ -677,7 +615,6 @@ await test("rejects fabricated days and dates collected from unrelated sentences
   assert.ok(
     validate({
       dateText: "Opening: September 12, 2026. Lecture: January 3, 2027.",
-      dateEvidence: "Opening: September 12, 2026. Lecture: January 3, 2027.",
     }).rejected[0]?.reasons.includes("dates_not_supported"),
   );
 });
@@ -690,7 +627,7 @@ await test("requires all quotations to come from the exact captured source page"
     ["dateText", "February 1 – December 1, 2026"],
   ] as const) {
     const result = validate(
-      { [field]: quote },
+      { dateEvidence: "September 12, 2026 – January 3, 2027", [field]: quote },
       { text: "Example Art Museum\nA View of the Bay\nSeptember 12, 2026 – January 3, 2027" },
     );
     assert.ok(result.rejected[0]?.reasons.includes("evidence_not_in_source"), field);
@@ -762,7 +699,6 @@ await test("binds detail-page dates to the main exhibition section", () => {
 await test("rejects a quote spanning two exhibition cards despite containing the requested title", () => {
   const result = validate({
     dateText: "September 12, 2026 – January 3, 2027\nAnother Show\nOctober 1, 2026 – December 31, 2026",
-    dateEvidence: "September 12, 2026 – January 3, 2027\nAnother Show\nOctober 1, 2026 – December 31, 2026",
   });
   assert.ok(result.rejected[0]?.reasons.includes("ambiguous_date_evidence"));
 });
@@ -771,7 +707,6 @@ await test("does not discard a quoted opening date from an explicit through rang
   const result = validate({
     startDate: null,
     dateText: "September 12, 2026 through January 3, 2027",
-    dateEvidence: "September 12, 2026 through January 3, 2027",
   });
   assert.ok(result.rejected[0]?.reasons.includes("dates_not_supported"));
 });
@@ -779,7 +714,6 @@ await test("does not discard a quoted opening date from an explicit through rang
 await test("requires explicit split runs to account for every quoted date interval", () => {
   const result = validate({
     dateText: "October 1–12, 2026; November 1–12, 2026",
-    dateEvidence: "October 1–12, 2026; November 1–12, 2026",
     intervals: [{ startDate: "2026-10-01", endDate: "2026-10-12", dateEvidence: "October 1–12, 2026" }],
   });
   assert.ok(result.rejected[0]?.reasons.includes("incomplete_intervals"));
@@ -925,7 +859,7 @@ await test("keeps separate candidates for every run beneath a title printed only
 await test("does not join periods separated by another show's title or descriptive text", () => {
   for (const separator of ["\nAnother Show\n", "; Another Show: ", "; a lecture runs "]) {
     const dates = `October 1–12, 2026${separator}November 1–12, 2026`;
-    const result = validate({ startDate: "2026-11-01", endDate: "2026-11-12", dateText: dates, dateEvidence: dates });
+    const result = validate({ startDate: "2026-11-01", endDate: "2026-11-12", dateText: dates });
     assert.ok(result.rejected[0]?.reasons.includes("ambiguous_date_evidence"));
   }
 });
@@ -933,7 +867,6 @@ await test("does not join periods separated by another show's title or descripti
 await test("checks each split run independently, including expired runs", () => {
   const result = validate({
     dateText: "September 1–12, 2026; November 1–12, 2026",
-    dateEvidence: "September 1–12, 2026; November 1–12, 2026",
     intervals: [
       { startDate: "2026-09-01", endDate: "2026-09-12", dateEvidence: "September 1–12, 2026" },
       { startDate: "2026-11-01", endDate: "2026-11-12", dateEvidence: "November 1–12, 2026" },

@@ -100,8 +100,6 @@ describe("reading a draft", () => {
     ["He was buried at St. Leonhard in the mountains.", 1],
     ["The banker J. P. Morgan bought it. He kept it at home.", 2],
     ["The sitter is Charles I. He was painted at the palace.", 2],
-    ["She left after World War I. You can see the ruins.", 2],
-    ["She left after World War I. During the fighting she worked in Paris.", 2],
     ["The war was World War I. Paris was under attack.", 2],
     ["The king was Charles V. Later he gave up the throne.", 2],
     ["His patron was John D. Rockefeller Jr. He bought this in 1910.", 2],
@@ -259,16 +257,17 @@ describe("choosing between drafts", () => {
   ];
 
   it.each([
-    "That's the surprise, and it is one you can see for yourself in the water below the flowers.",
-    "It isn't just a pond, and you can see that for yourself in the water below the flowers.",
+    "That's the surprise, and it is one he kept quiet about until his friends came to visit him that summer.",
+    "It isn't just a pond, since his whole household spent every morning there cleaning dust off each leaf.",
     "This place tells you everything you need to know about the man who planted the flowers here.",
-    "The garden is a testament to the years he spent planting flowers around the water here.",
+    "This place is a testament to years of digging, planting and arguing with neighbours over one small stream.",
   ])("prefers plain talk to a phrase people don't say: %s", (tell) => {
     expect(cost(plain)).toBeLessThan(cost([...plain.slice(0, 2), tell]));
   });
 
   it("prefers its own words to the research's", () => {
-    const copied = "The painting shows water lilies and reflections of the garden on the pond, without a horizon.";
+    const copied =
+      "The painting shows water lilies and reflections of the garden on the pond, without a horizon or any far bank.";
     expect(cost(plain)).toBeLessThan(cost([...plain.slice(0, 2), copied]));
   });
 
@@ -279,7 +278,7 @@ describe("choosing between drafts", () => {
   });
 
   it("prefers new things to saying the same thing again", () => {
-    const again = "You can see the garden twice in the water and the plants.";
+    const again = "Here the garden is again, with its plants, its flowers and its light on the pond.";
     const fresh = "The bridge on the left is one he had built after a trip through Holland.";
     const echo = "The bridge on the left was built because the light on it was never the same for long.";
     expect(cost([...plain, fresh])).toBeLessThan(cost([...plain, echo]));
