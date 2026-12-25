@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import {
@@ -62,6 +62,14 @@ export function listSavedWorks(owner = getLocalOwner(), includeDeleted = false) 
     .from(savedWorks)
     .where(and(eq(savedWorks.owner, owner), includeDeleted ? undefined : isNull(savedWorks.deletedAt)))
     .orderBy(desc(savedWorks.savedAt), desc(savedWorks.localId));
+}
+
+/** Which of these saves the owner still has. */
+export function selectSavedWorkIds(localIds: string[], owner = getLocalOwner()) {
+  return db
+    .select({ localId: savedWorks.localId })
+    .from(savedWorks)
+    .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt), inArray(savedWorks.localId, localIds)));
 }
 
 /** The owner's saves of catalog artworks, newest first, so catalog search and pages can open the saved copy. */
