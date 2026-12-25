@@ -24,7 +24,10 @@ jest.mock("@/lib/ui/toast", () => ({
 jest.mock("@/lib/settings/use-measurement-units", () => ({
   useMeasurementUnits: () => ({ units: "imperial", failed: false }),
 }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => false }));
+jest.mock("@/lib/use-device-ready", () => ({
+  useDeviceReady: () => false,
+  useDeviceStatus: () => ({ status: "pending" }),
+}));
 let mockCityMuseums: VenueRow[] = [];
 let mockHome: string | undefined;
 jest.mock("@/lib/venue/refresh", () => ({ refreshVenueTableInBackground: jest.fn() }));

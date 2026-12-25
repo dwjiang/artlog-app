@@ -965,8 +965,13 @@ describe("museum pictures", () => {
       ],
     };
     mockMuseumPhotos.set("letterform", commonsPhoto("Letterform_Archive.jpg"));
-    await render(<ExploreScreen />);
+    // Museums can load before the device check that photo lookups wait for.
+    mockDeviceStatus = "pending";
+    const view = await render(<ExploreScreen />);
     const row = await screen.findByTestId("museum-row");
+    expect(await within(row).findByLabelText("Loading photo of Letterform Archive")).toBeOnTheScreen();
+    mockDeviceStatus = "ready";
+    await view.rerender(<ExploreScreen />);
 
     expect(await within(row).findByLabelText("Photo of Letterform Archive")).toHaveProp("source", [
       { uri: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Letterform_Archive.jpg?width=960" },
