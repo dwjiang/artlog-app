@@ -244,7 +244,8 @@ a {
   color: var(--muted);
 }
 
-.picker-error {
+/* Named with its tray to outrank the `.steps p` reset. */
+.picker .picker-error {
   margin: 6px 4px 0;
 }
 
