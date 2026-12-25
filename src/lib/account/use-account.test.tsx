@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
+import { initializeOwner } from "./owner-store";
 import { takeProfileSetupOffer } from "./profile-setup-offer";
 import { useAccount } from "./use-account";
 
@@ -24,13 +25,15 @@ const mockSuspend = jest.fn();
 const mockResumeIdentity = jest.fn();
 const mockDismissAll = jest.fn();
 const mockNavigate = jest.fn();
-let mockAccount: {
-  linked: boolean;
-  deviceCount: number;
-  accountId?: string;
-  provider?: "apple" | "google";
-  scope?: string;
-};
+let mockAccount:
+  | {
+      linked: boolean;
+      deviceCount: number;
+      accountId?: string;
+      provider?: "apple" | "google";
+      scope?: string;
+    }
+  | undefined;
 
 jest.mock("@convex-dev/auth/react", () => ({
   useAuthActions: () => ({ signIn: mockSignIn, signOut: mockEndSession }),
@@ -85,6 +88,7 @@ jest.mock("@/lib/observability", () => ({
 beforeEach(() => {
   jest.resetAllMocks();
   takeProfileSetupOffer();
+  initializeOwner("test-installation");
   mockAccount = { linked: false, deviceCount: 0 };
   mockAvailable.mockResolvedValue(true);
   mockCanAttest.mockReturnValue(true);
@@ -98,6 +102,21 @@ beforeEach(() => {
     nonce: "assertion-nonce",
     assertionBase64: "assertion",
   });
+});
+
+it("tells an account from a guest by the journal's owner until the server answers", async () => {
+  mockAccount = undefined;
+  const { result, rerender } = await renderHook(useAccount);
+  expect(result.current.signedIn).toBe(false);
+  await act(() => initializeOwner("test-installation", "account:account"));
+  expect(result.current.signedIn).toBe(true);
+  mockAccount = { linked: false, deviceCount: 0 };
+  await rerender(undefined);
+  expect(result.current.signedIn).toBe(false);
+  await act(() => initializeOwner("test-installation"));
+  mockAccount = { linked: true, deviceCount: 1 };
+  await rerender(undefined);
+  expect(result.current.signedIn).toBe(true);
 });
 
 it("passes the challenge to native Apple sign-in and links after provider verification", async () => {
