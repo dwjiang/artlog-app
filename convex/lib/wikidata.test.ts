@@ -58,8 +58,7 @@ describe("Wikidata client", () => {
 
   it("searches items in English with an identified User-Agent", async () => {
     fetchMock.mockResolvedValueOnce(Response.json(wikidataSearchWaterLilies));
-    const hits = await searchEntities("Water Lilies");
-    expect(hits.map((hit) => hit.id)).toEqual(["Q1189907", "Q7973309", "Q93512"]);
+    expect(await searchEntities("Water Lilies")).toEqual(["Q1189907", "Q7973309", "Q93512"]);
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.origin + url.pathname).toBe("https://www.wikidata.org/w/api.php");
     expect(Object.fromEntries(url.searchParams)).toEqual({

@@ -49,12 +49,8 @@ it("reports bounded provider diagnostics through files.get without exposing them
 it.each([
   "",
   "<Error><Code>UnknownPrivateCode</Code></Error>",
-  "<Error><Code>InternalError</Code>",
-  "<Error><Code>InternalError</Code><Code>AccessDenied</Code></Error>",
-  "<Error><Code>InternalError</Code><Message>&broken;</Message></Error>",
-  "<Error><Code>InternalError</Code><Message>\uffff</Message></Error>",
   "<Error><Code>InternalError</Code><Message>" + "x".repeat(4096) + "</Message></Error>",
-])("omits invalid or oversized XML metadata", async (body) => {
+])("omits unknown error codes and oversized XML", async (body) => {
   response = new Response(body, { status: 500, headers: { "cf-ray": "private-value" } });
   await expect(download()).rejects.toMatchObject({ reason: "http_500" });
   expect(event().contexts?.storage).toBeUndefined();

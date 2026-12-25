@@ -89,7 +89,6 @@ const expectedCodes = new Set([
   "too_many_current_placements",
   "reference_descriptors_required",
   "batch_too_large",
-  "duplicate_descriptor_keys",
   "invalid_import_file",
   "unknown_key",
   "thumbnail_rights",
