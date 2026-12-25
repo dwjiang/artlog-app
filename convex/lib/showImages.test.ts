@@ -173,6 +173,7 @@ describe("show pictures", () => {
       { [TIDES_PAGE]: { status: 403 } },
       { [TIDES_PAGE]: { status: 404 } },
       { [TIDES_PAGE]: { body: page() } },
+      { [TIDES_PAGE]: { body: page(TIDES_IMAGE, "x".repeat(3 * 1024 * 1024)) } },
       { [TIDES_PAGE]: { status: 301, location: "https://tickets.example/tides" } },
       { [`${HOME}/robots.txt`]: { type: "text/plain", body: "User-agent: artlog-bot\nDisallow: /exhibitions/" } },
     ];
@@ -182,9 +183,12 @@ describe("show pictures", () => {
     }
   });
 
-  it("rejects pictures that are small, vector, missing or not images", async () => {
+  it("rejects pictures that are small, oversized, vector, missing or not images", async () => {
+    const oversized = new Uint8Array(5 * 1024 * 1024 + 1);
+    oversized.set(png(1200, 630));
     const cases: Reply[] = [
       { type: "image/png", body: png(120, 120) },
+      { type: "image/png", body: oversized },
       { type: "image/svg+xml", body: "<svg/>" },
       { status: 404 },
       { type: "text/html", body: "<html>Not found</html>" },

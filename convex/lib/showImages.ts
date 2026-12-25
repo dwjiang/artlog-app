@@ -2,7 +2,7 @@ import { imageSize } from "image-size";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 
 import { normalizeEvidence } from "../../shared/exhibitions/acceptance";
-import { sameSite, type politeClient } from "../../shared/exhibitions/polite-client";
+import { PoliteResponseTooLargeError, sameSite, type politeClient } from "../../shared/exhibitions/polite-client";
 import { contentRegion, documentTitle, listingLinks, showPage, showPages } from "./exhibitionListings";
 import { metaTags, tagAttributes } from "./pageExtract";
 
@@ -131,8 +131,9 @@ function namesShow(html: string, title: string): boolean {
   );
 }
 
-// Refusals and missing pages are answers; rate limits, server errors and network failures may pass.
+// Refusals, missing pages and oversized files are answers; rate limits, server errors and network failures may pass.
 const retryable = (status: number) => status === 429 || status >= 500;
+const unread = (error: unknown) => (error instanceof PoliteResponseTooLargeError ? "none" : "unavailable");
 
 async function readPage(follow: Follow, url: URL): Promise<Page> {
   try {
@@ -142,8 +143,8 @@ async function readPage(follow: Follow, url: URL): Promise<Page> {
     if (retryable(status)) return "unavailable";
     if (status !== 200 || !headers.get("content-type")?.includes("html")) return "none";
     return { url: followed.url.href, html: new TextDecoder().decode(body) };
-  } catch {
-    return "unavailable";
+  } catch (error) {
+    return unread(error);
   }
 }
 
@@ -151,8 +152,8 @@ async function loadsAsPicture(follow: Follow, imageUrl: string): Promise<ShowIma
   let followed: Awaited<ReturnType<Follow>>;
   try {
     followed = await follow(new URL(imageUrl), "image/*", MAX_IMAGE_BYTES, () => true);
-  } catch {
-    return "unavailable";
+  } catch (error) {
+    return unread(error);
   }
   if ("reason" in followed) return followed.reason === "robots_unavailable" ? "unavailable" : "none";
   const { status, headers, body } = followed.response;
