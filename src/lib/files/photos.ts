@@ -38,7 +38,7 @@ let documentsUri: string | undefined;
  * running, so the folder is read once per launch.
  */
 export function captureFileUri(path: string): string {
-  // File parses three URLs in JavaScript for each address, which blocks a long collection for over a second.
+  // File parses several URLs in JavaScript for each address, which blocks a long collection for over a second.
   if (!PLAIN_PATH.test(path)) return new File(Paths.document, path).uri;
   documentsUri ??= Paths.document.uri.replace(/\/?$/, "/");
   return documentsUri + path.replaceAll("%", "%25");

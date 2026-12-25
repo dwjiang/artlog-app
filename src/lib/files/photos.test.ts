@@ -28,7 +28,7 @@ jest.mock("expo-image-manipulator", () => ({
   },
 }));
 const contentBounds = { x: 0, y: 85, width: 512, height: 341 };
-let mockDocumentsUri = "file:///documents";
+let mockDocumentsUri = "file:///documents/";
 let mockUuid = 0;
 
 jest.mock("expo-crypto", () => ({ randomUUID: () => String(++mockUuid) }));
@@ -73,7 +73,7 @@ jest.mock("expo-file-system", () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockExisting.clear();
-  mockDocumentsUri = "file:///documents";
+  mockDocumentsUri = "file:///documents/";
   mockUuid = 0;
   mockCrop.mockReturnValue({
     renderAsync: async () => ({
@@ -101,6 +101,9 @@ it.each([
   "photos/%2e%2e/x.jpg",
   "photos/café.jpg",
   "photos/a#b?c&d.jpg",
+  "photos/a#b.jpg",
+  "photos/a?b.jpg",
+  "photos/a.jpg\n",
   "photos//x.jpg",
   "photos/../crops/x.jpg",
   "photos/./x.jpg",
@@ -286,7 +289,7 @@ it("finds persisted files after the app data container moves", async () => {
     localId: "cap-1",
     contentBounds,
   });
-  mockDocumentsUri = "file:///new-container/documents";
+  mockDocumentsUri = "file:///new-container/documents/";
   // iOS moves the container only between launches, and a launch loads the app's modules again.
   jest.resetModules();
   const relaunched = jest.requireActual<typeof import("./photos")>("./photos");
