@@ -484,6 +484,21 @@ describe("with unsaved edits", () => {
     expect(mockSave).not.toHaveBeenCalled();
   });
 
+  it("asks before Cancel leaves an undone name unsaved, since a save without a reply may have made it public", async () => {
+    mockSave.mockRejectedValue(new Error("Connection lost while action was in flight"));
+    await render(<EditProfileForm profile={profile} scope="account:a" />);
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await fireEvent.changeText(screen.getByLabelText("Name"), profile.name);
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).toHaveBeenCalledTimes(1);
+    // The undo's own save can lose its reply too.
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
   it("asks before a guest's typed name is thrown away, but not once it's saved", async () => {
     await removeSetting("local-profile-name");
     switchOwner(anonymousOwner());

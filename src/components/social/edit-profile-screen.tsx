@@ -13,7 +13,7 @@ import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/
 import { captureOwner, useLocalOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
-import { profileTextArgs } from "@/lib/social/profile-text";
+import { matchesProfileText, profileTextArgs } from "@/lib/social/profile-text";
 import { needsToJoin } from "@/lib/social/social-status";
 import type { PublicProfile } from "@/lib/social/types";
 import { useSocialQuery } from "@/lib/social/use-social-query";
@@ -95,12 +95,15 @@ export function EditProfileForm({
   const [error, setError] = useState<string>();
   // A save whose reply was lost can already have renamed the profile, and its own username checks as taken.
   const usernameChanged = username !== initial.username && username !== profile.username;
-  // For the same reason, what such a save sent goes out again even if the person has undone it since.
-  const attempted = useRef<{ bio?: string; username?: string }>({});
+  // For the same reason, what such a save sent goes out again even if the person has undone it since, and leaving
+  // without sending that undo asks first.
+  const [attempted, setAttempted] = useState<{ name?: string; bio?: string; username?: string }>({});
+  const draft = { name: name.trim(), username, bio: bio.trim() };
+  const undone = !matchesProfileText({ ...draft, ...attempted }, draft);
   // Convex settles a save only once it reconnects, so a drop must not lock the person in the sheet.
   const locked = busy && !offline;
   const leave = useDiscardEditsGuard({
-    edited: name !== initial.name || usernameChanged || bio !== initial.bio || !!picture,
+    edited: name !== initial.name || usernameChanged || bio !== initial.bio || !!picture || undone,
     busy: locked,
   });
   const check = useUsernameCheck(username, scope);
@@ -117,16 +120,16 @@ export function EditProfileForm({
     const owner = captureOwner();
     setBusy(true);
     setError(undefined);
-    const before = attempted.current;
     try {
       const pictureArgs = await profilePictureArgs(picture);
       if (!owner.isOwnerCurrent() || !mounted.current) return;
-      const changed = profileTextArgs(initial, { name, username, bio });
-      attempted.current = { ...before, ...changed };
+      const { name: sentName, ...changed } = profileTextArgs(initial, draft);
+      setAttempted({ ...attempted, ...changed, ...(sentName !== initial.name && { name: sentName }) });
       await save({
+        name: sentName,
         ...changed,
-        ...("bio" in attempted.current && { bio: bio.trim() }),
-        ...("username" in attempted.current && { username }),
+        ...("bio" in attempted && { bio: draft.bio }),
+        ...("username" in attempted && { username }),
         ...pictureArgs,
       });
       if (owner.isOwnerCurrent() && mounted.current) {
@@ -135,7 +138,7 @@ export function EditProfileForm({
       }
     } catch (cause) {
       // The server's refusal is a reply: it stored nothing.
-      if (cause instanceof ConvexError) attempted.current = before;
+      if (cause instanceof ConvexError) setAttempted(attempted);
       reportError(cause, "profile.update");
       if (owner.isOwnerCurrent() && mounted.current) {
         setError(socialErrorMessage(cause) ?? "Your profile was not saved. Please try again.");
