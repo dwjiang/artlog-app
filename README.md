@@ -3,7 +3,7 @@
 **Point your iPhone at a painting. Artlog tells you what it is and the story behind it, then
 remembers your visit.**
 
-![Artlog identifies Van Gogh’s Wheat Field with Cypresses and highlights the audio guide transcript as it plays. Other screens show nearby exhibitions, a show at SFMOMA, a gallery wall, visit notes and friends’ artwork photos.](docs/screenshots/app-screenshots.jpg)
+![Artlog screenshots on pastel backgrounds, opening with a wall of famous paintings. The app scans and identifies Van Gogh’s Wheat Field with Cypresses, then highlights the audio guide transcript as it plays. Other screens show nearby museums, a show at SFMOMA, a gallery wall, visit notes and a shared visit.](docs/screenshots/app-screenshots.jpg)
 
 Artlog is an iPhone app for museum visitors, built for the Nebius x NVIDIA Global AI Hackathon
 (Best Apps and Agents track). It is open source under the [AGPL-3.0](LICENSE).
