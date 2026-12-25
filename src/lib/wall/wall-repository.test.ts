@@ -108,7 +108,7 @@ it("updates acknowledged state only after the server replies", async () => {
   repository.dispose();
 });
 
-it("keeps the wall it shows when a read brings back the same one, and takes one that changed", async () => {
+it("keeps the wall it shows when a read brings back the same one, and takes one that changed, if only its revision", async () => {
   const { repository, transport } = fixture();
   await repository.refresh();
   transport.getMine.mockResolvedValueOnce(structuredClone(wall));
@@ -118,6 +118,12 @@ it("keeps the wall it shows when a read brings back the same one, and takes one 
   transport.getMine.mockResolvedValueOnce(reframed);
   await repository.refresh();
   expect(repository.getSnapshot().acknowledged).toBe(reframed);
+  // The server refuses a save that names an older revision.
+  transport.getMine.mockResolvedValueOnce({ ...reframed, revision: 5 });
+  await repository.refresh();
+  repository.setLayoutDraft(draft);
+  await repository.publishLayout();
+  expect(transport.setLayout).toHaveBeenCalledWith(expect.objectContaining({ revision: 5 }), expect.anything());
   repository.dispose();
 });
 
