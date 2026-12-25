@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { createContext, memo, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 
@@ -8,6 +7,7 @@ import { selectAllArtworkPhotos, selectArtworkEncounters } from "@/db/repos/artw
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { settings as settingsTable } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { getLocalOwner, subscribeOwnerSwitch, useInstallationOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
@@ -52,7 +52,8 @@ function useWidgetQueries(owner: string) {
 
 type WidgetData = ReturnType<typeof useWidgetQueries>;
 
-// Drizzle keeps errors and timestamps until remount. Only the reader should restart on sign-in or retry.
+// A mounted reader keeps its rows, timestamp and error until it reads again. Only the reader should restart on sign-in or
+// retry.
 const WidgetDataReader = memo(function WidgetDataReader({
   owner,
   onData,

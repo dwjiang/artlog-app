@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { router } from "expo-router";
 import { Pressable } from "react-native";
 
@@ -6,6 +5,7 @@ import { GlassSurface } from "@/components/glass-surface";
 import { TextSkeleton } from "@/components/loading-skeleton";
 import { ThemedText } from "@/components/themed-text";
 import { listVisits } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useLocalOwner } from "@/lib/account/owner-store";
 
 export function CaptureVisitPill({ visitId, light = false }: { visitId: string; light?: boolean }) {

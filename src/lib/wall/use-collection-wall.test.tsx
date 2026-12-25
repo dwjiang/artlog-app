@@ -9,7 +9,7 @@ import type { WallDraft } from "./wall-layout";
 let mockOwner = "device:a";
 let mockDraft: WallDraft | null = null;
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => ({ data: [] }) }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => ({ data: [] }) }));
 jest.mock("@/db/repos/artwork-album", () => ({ selectAllArtworkPhotos: jest.fn() }));
 jest.mock("@/lib/files/photos", () => ({ captureFileUri: (path: string) => path }));
 jest.mock("@/lib/account/owner-store", () => ({

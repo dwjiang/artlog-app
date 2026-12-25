@@ -1,11 +1,11 @@
 import { and, eq } from "drizzle-orm";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect } from "react";
 
 import { db } from "@/db/client";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { getVisit } from "@/db/repos/visits";
 import { settings, visits } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { reportError } from "@/lib/observability";
 
 /** One pending review per owner; a newer closed visit replaces an older unreviewed one. */

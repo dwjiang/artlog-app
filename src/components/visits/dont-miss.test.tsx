@@ -14,7 +14,7 @@ jest.mock("expo-router", () => ({ router: { push: (...args: unknown[]) => mockPu
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/db/repos/saved-works", () => ({ listSavedArtworkIds: () => ({}) }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => ({ data: mockSaved }) }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => ({ data: mockSaved }) }));
 jest.mock("convex/react", () => ({
   useQueries: (requests: Record<string, { args: unknown }>) => {
     mockRequests = requests;

@@ -10,7 +10,7 @@ const mockStopShares = jest.fn();
 let mockRows: Partial<PendingScan>[] = [];
 
 jest.mock("convex/react", () => ({ useConvexAuth: () => mockAuth }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({
+jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: mockRows }),
 }));
 jest.mock("@/db/repos/pending-scans", () => ({
