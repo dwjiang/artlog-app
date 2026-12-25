@@ -14,6 +14,7 @@ import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import { patchVisit } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
@@ -136,6 +137,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const saving = action === "saving";
   const busy = action !== undefined;
   const { noteEdited, onDraftChange } = useNoteEdited(visit.reflection);
+  const [noteFocused, setNoteFocused] = useState(false);
+  const { scrollRef, regionRef, onScroll, onFieldChange, onFieldContentSizeChange } = useKeyboardReveal(noteFocused);
   // What the review holds for Save & end visit: a visibility, and on the end review the note too.
   const leave = useDiscardEditsGuard({
     edited: ending && (heldVisibility !== undefined || (endingVisit && noteEdited)),
@@ -429,7 +432,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       {/* Native large-title collapse follows the first descendant; keep the scroll wrappers in the native tree. */}
       <View collapsable={false} style={[styles.page, detail.page]}>
         <View collapsable={false} style={{ flex: 1 }}>
-          <VisitPage>
+          <VisitPage ref={scrollRef} onScroll={onScroll}>
             {saveError && (
               <Text accessibilityRole="alert" style={styles.error}>
                 {saveError}
@@ -468,14 +471,19 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                 </Text>
               )}
             </View>
-            {/* A note jotted mid-visit keeps autosaving; only the end-visit review holds it for Save. */}
-            <VisitNotes
-              ref={notes}
-              visit={visit}
-              autoSave={!endingVisit}
-              editable={!saving}
-              onDraftChange={onDraftChange}
-            />
+            {/* A line typed or a failed save makes the notes taller, so their new size is revealed too. */}
+            <View ref={regionRef} onLayout={onFieldContentSizeChange}>
+              {/* A note jotted mid-visit keeps autosaving; only the end-visit review holds it for Save. */}
+              <VisitNotes
+                ref={notes}
+                visit={visit}
+                autoSave={!endingVisit}
+                editable={!saving}
+                onDraftChange={onDraftChange}
+                onFocusChange={setNoteFocused}
+                onChange={onFieldChange}
+              />
+            </View>
             <View>
               <View style={detail.sectionLabel}>
                 <Text accessibilityRole="header" style={styles.heading}>

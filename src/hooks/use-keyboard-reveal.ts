@@ -10,12 +10,12 @@ import {
 } from "react-native";
 
 /** The part of a region too tall for the gap between the bar and the keyboard that stays in view. */
-export type RevealKeep = "top" | "bottom" | "nearest";
+export type RevealKeep = "bottom" | "nearest";
 
 /**
  * The scroll offset closest to `offset` that shows the content between `top` and `bottom` below the bar and above the
- * keyboard. A region that can't fit fills the gap instead, showing its `keep` edge, or moving as little as possible
- * for `nearest`. Lower offsets would pull the content below its resting place under the bar. The scroll view fills the
+ * keyboard. A region that can't fit fills the gap instead, showing its bottom, or moving as little as possible for
+ * `nearest`. Lower offsets would pull the content below its resting place under the bar. The scroll view fills the
  * screen, so content and screen positions differ only by the offset.
  */
 export function revealOffset({
@@ -41,9 +41,7 @@ export function revealOffset({
   const y =
     fits || keep === "nearest"
       ? Math.min(Math.max(offset, Math.min(showsBottom, showsTop)), Math.max(showsBottom, showsTop))
-      : keep === "top"
-        ? showsTop
-        : showsBottom;
+      : showsBottom;
   return Math.max(-barBottom, y);
 }
 
@@ -93,7 +91,8 @@ export function useKeyboardReveal(active: boolean) {
       if (y !== current) scroll.scrollTo({ y, animated: true });
     });
   };
-  const revealOnShow = useEffectEvent((keyboardTop: number) => reveal(keyboardTop, "top"));
+  // React Native has just scrolled to the caret, so a region too tall for the gap stays where that left it.
+  const revealOnShow = useEffectEvent((keyboardTop: number) => reveal(keyboardTop, "nearest"));
   useEffect(() => {
     if (!active) return;
     const subscription = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) =>

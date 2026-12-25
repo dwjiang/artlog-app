@@ -4,7 +4,16 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { Profiler } from "react";
-import { AccessibilityInfo, Alert, DeviceEventEmitter, Text } from "react-native";
+import {
+  AccessibilityInfo,
+  Alert,
+  DeviceEventEmitter,
+  ScrollView,
+  Text,
+  View,
+  type HostInstance,
+  type ViewInstance,
+} from "react-native";
 
 import * as visits from "@/db/repos/visits";
 import { switchOwner } from "@/lib/account/owner-store";
@@ -208,9 +217,10 @@ jest.mock("@/lib/journal/visit-seen", () => ({
   markVisitSeen: (...args: unknown[]) => mockMarkSeen(...args),
 }));
 
-afterEach(() => {
+afterEach(async () => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+  await act(() => DeviceEventEmitter.emit("keyboardDidHide"));
 });
 beforeEach(() => {
   mockNetwork = {};
@@ -364,6 +374,33 @@ it("edits notes directly on the visit without navigating away or a save bar", as
   );
   expect(screen.getByText("Latest private note")).toBeOnTheScreen();
   expect(mockEnd).not.toHaveBeenCalled();
+});
+
+it("scrolls the warning about an unsaved note above the keyboard while the person types", async () => {
+  // Native layout puts the notes 420 pt down the content, 160 pt tall; the keyboard's top is at 600.
+  const nativeScroll = {} as HostInstance;
+  let height = 160;
+  jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
+  const scrollTo = jest.spyOn(ScrollView.prototype, "scrollTo").mockImplementation(() => {});
+  jest.spyOn(View.prototype as ViewInstance, "measureLayout").mockImplementation((relativeTo, onSuccess) => {
+    if (relativeTo === nativeScroll) onSuccess(16, 420, 370, height);
+  });
+  jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("disk full"));
+  await renderRouter(
+    { _layout: () => <Stack />, "journal/[visitId]": VisitDetailScreen },
+    { initialUrl: "/journal/visit" },
+  );
+  await fireEvent.press(screen.getByRole("button", { name: "Edit note" }));
+  const field = screen.getByLabelText("Notes");
+  await fireEvent(field, "focus");
+  const keyboard = { screenX: 0, screenY: 600, width: 402, height: 274 };
+  await act(() => DeviceEventEmitter.emit("keyboardDidShow", { endCoordinates: keyboard }));
+  await fireEvent.changeText(field, "The evening light");
+  const warning = await screen.findByText("Your note could not be saved. Try again.");
+  height = 240;
+  scrollTo.mockClear();
+  await fireEvent(warning, "layout", { nativeEvent: { layout: { x: 16, y: 420, width: 370, height } } });
+  expect(scrollTo).toHaveBeenCalledWith({ y: 420 + height + 12 - 600, animated: true });
 });
 
 it("saves the latest note when navigating to an artwork before autosave runs", async () => {

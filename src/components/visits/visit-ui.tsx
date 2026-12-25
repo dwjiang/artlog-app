@@ -1,6 +1,13 @@
 import { Image } from "expo-image";
-import type { ReactNode } from "react";
-import { type ScrollViewProps, StyleSheet, TextInput, type TextInputProps, View } from "react-native";
+import type { ReactNode, Ref } from "react";
+import {
+  type ScrollViewInstance,
+  type ScrollViewProps,
+  StyleSheet,
+  TextInput,
+  type TextInputProps,
+  View,
+} from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
@@ -46,17 +53,23 @@ export function VisitMessage({
   );
 }
 export function VisitPage({
+  ref,
   children,
   style,
   contentContainerStyle,
   bounces,
   scrollEnabled,
-}: Pick<ScrollViewProps, "children" | "style" | "contentContainerStyle" | "bounces" | "scrollEnabled">) {
+  onScroll,
+}: Pick<ScrollViewProps, "children" | "style" | "contentContainerStyle" | "bounces" | "scrollEnabled" | "onScroll"> & {
+  ref?: Ref<ScrollViewInstance>;
+}) {
   return (
     <SafeAreaScrollView
+      ref={ref}
       contentInsetAdjustmentBehavior="automatic"
       bounces={bounces}
       scrollEnabled={scrollEnabled}
+      onScroll={onScroll}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       automaticallyAdjustKeyboardInsets
