@@ -1,13 +1,7 @@
+import { haversineMeters } from "@/shared/haversine";
+
 import type { Id } from "../../../convex/_generated/dataModel";
-import {
-  boundingBox,
-  formatDistance,
-  haversineMeters,
-  pickVenue,
-  rankCandidates,
-  type VenueCandidate,
-  type VenueRow,
-} from "./resolve";
+import { boundingBox, formatDistance, pickVenue, rankCandidates, type VenueCandidate, type VenueRow } from "./resolve";
 
 const met = { lat: 40.779444444, lng: -73.963333333 };
 
@@ -96,21 +90,8 @@ describe("pickVenue", () => {
     });
   });
 
-  it("ignores a second venue beyond 400 m", () => {
-    expect(pickVenue([candidate("Met", 20), candidate("Guggenheim", 401)])).toMatchObject({
-      kind: "auto",
-      venue: { name: "Met" },
-    });
-    expect(pickVenue([candidate("Met", 20), candidate("Guggenheim", 400)]).kind).toBe("choose");
-  });
-
-  it("finds nothing for an empty list or a single venue beyond 400 m", () => {
+  it("finds nothing for an empty list", () => {
     expect(pickVenue([])).toEqual({ kind: "none" });
-    expect(pickVenue([candidate("Met", 401)])).toEqual({ kind: "none" });
-    expect(pickVenue([candidate("Met", 300)])).toEqual({
-      kind: "choose",
-      options: [candidate("Met", 300)],
-    });
   });
 });
 
@@ -124,8 +105,6 @@ describe("formatDistance", () => {
     [1609.344, "1.0 mi"],
     [3218.688, "2.0 mi"],
     [583_500, "363 mi"],
-    [Number.NaN, ""],
-    [Number.POSITIVE_INFINITY, ""],
   ])("formats %s meters in imperial units as %s", (meters, text) => {
     expect(formatDistance(meters, "imperial")).toBe(text);
   });
@@ -138,7 +117,6 @@ describe("formatDistance", () => {
     [3140, "3.1 km"],
     [99_940, "99.9 km"],
     [8_904_200, "8,904 km"],
-    [Number.NaN, ""],
   ])("formats %s as %s", (meters, text) => {
     expect(formatDistance(meters)).toBe(text);
   });

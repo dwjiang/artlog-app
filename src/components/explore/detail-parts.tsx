@@ -58,10 +58,7 @@ export function openDirections(museum: ExploreMuseum) {
   openMaps(`daddr=${museum.lat},${museum.lng}&q=${encodeURIComponent(museum.name)}`, "explore.directions");
 }
 
-/**
- * A detail page's map of `museum`. It takes no gestures, so a drag that starts on it scrolls the page; a tap opens the
- * museum in Maps.
- */
+/** The map takes no gestures, so a drag that starts on it scrolls the page. */
 export function LocationPreview({ museum, children }: { museum: ExploreMuseum; children?: ReactNode }) {
   return (
     <View style={detailStyles.section}>
@@ -85,7 +82,6 @@ export function LocationPreview({ museum, children }: { museum: ExploreMuseum; c
   );
 }
 
-/** Opens a page credited for a show or a photo; `context` names it in error reports. */
 export function openSourcePage(url: string, context: string) {
   openBrowserAsync(url).catch((error: unknown) => reportError(error, context, { level: "warning" }));
 }
@@ -161,7 +157,6 @@ export function StatusChip({ status }: { status: ExhibitionStatus }) {
   );
 }
 
-/** One fact about a visit, such as the dates, behind its symbol. With `onPress` it is a link. */
 export function FactRow({
   icon,
   children,

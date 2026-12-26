@@ -1,6 +1,5 @@
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
-import { addNetworkStateListener } from "expo-network";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 
@@ -11,6 +10,7 @@ import { getSetting, setSetting } from "@/db/repos/settings";
 import * as visits from "@/db/repos/visits";
 import { convex } from "@/lib/convex-client";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
+import { onForegroundOrReconnect } from "@/lib/foreground";
 import {
   convexErrorCode,
   isNetworkError,
@@ -18,7 +18,6 @@ import {
   rateLimitRetryAfterMs,
   SyncUnavailableError,
 } from "@/lib/network-error";
-import { hasInternetSignal } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { sqliteOpenFailureStorage } from "@/lib/sqlite-open-failure-storage";
 import { createStuckRetryTracker } from "@/lib/stuck-retry-tracker";
@@ -468,16 +467,10 @@ export function CollectionSync(): null {
   }, [deviceId, scope, accountId, signedIn]);
   useEffect(() => {
     const unsubscribe = onCollectionChange(() => scheduleSync());
-    const foreground = AppState.addEventListener("change", (state) => {
-      if (state === "active") retrySync();
-    });
-    const network = addNetworkStateListener((state) => {
-      if (hasInternetSignal(state)) retrySync();
-    });
+    const stopRetrying = onForegroundOrReconnect(retrySync);
     return () => {
       unsubscribe();
-      foreground.remove();
-      network.remove();
+      stopRetrying();
     };
   }, []);
   return null;

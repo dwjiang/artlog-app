@@ -3,20 +3,17 @@ import { getLocalOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import { labelEvidence, type LabelEvidence } from "../../../convex/lib/validators";
 import { LABEL_FIELD_NAMES, type FieldState, type LabelFormState } from "./fields";
 
 const key = (scanId: Id<"scans">, owner: string) => `labelDraft:${owner}:${scanId}`;
 
 type LabelDraft = { state: LabelFormState };
 
-const EVIDENCE = new Set<unknown>(labelEvidence.members.map((member) => member.value));
-
 const parseField = (stored: unknown): FieldState | undefined => {
   if (typeof stored !== "object" || stored === null) return;
-  const { value, original, evidence } = stored as Record<string, unknown>;
+  const { value, original } = stored as Record<string, unknown>;
   if (typeof value !== "string" || typeof original !== "string") return;
-  return EVIDENCE.has(evidence) ? { value, original, evidence: evidence as LabelEvidence } : { value, original };
+  return { value, original };
 };
 
 // Rebuilt field by field, so keys written by other builds (such as lock flags) never reach the form.

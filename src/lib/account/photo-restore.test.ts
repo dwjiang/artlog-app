@@ -12,9 +12,7 @@ import { useCropDownloadFailed } from "./crop-download-failures";
 import { switchOwner } from "./owner-store";
 import { restorePhotos } from "./photo-restore";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFreeSpace = jest.fn();
 jest.mock("expo-file-system", () => ({
   Paths: {
@@ -133,22 +131,26 @@ it("downloads the crop of an artwork whose edit is still waiting to sync", async
   expect(await saves.getSavedWork("a")).toMatchObject({ syncedAt: null, cropPath: "collection-photos/crop-a.jpg" });
 });
 
-it("stops when the connection drops and later fetches only what is missing", async () => {
-  for (let i = 0; i < 30; i++) remoteWork(String(i), i);
-  let answered = 0;
-  mockDownload.mockImplementation(async (storageId) => {
-    if (++answered > 12) throw new Error("Unable to download a file: The network connection was lost.");
-    return `collection-photos/${storageId}.jpg`;
-  });
-  await expect(restore()).rejects.toThrow("The network connection was lost");
-  expect(answered).toBeLessThanOrEqual(16);
-  expect(missing()).toHaveLength(48);
+it.each(["The network connection was lost.", "Die Netzwerkverbindung wurde unterbrochen."])(
+  "stops when the connection drops and later fetches only what is missing: %s",
+  async (reason) => {
+    for (let i = 0; i < 30; i++) remoteWork(String(i), i);
+    let answered = 0;
+    mockDownload.mockImplementation(async (storageId) => {
+      if (++answered > 12) throw new Error(`Unable to download a file: ${reason}`);
+      return `collection-photos/${storageId}.jpg`;
+    });
+    await expect(restore()).rejects.toThrow(reason);
+    expect(answered).toBeLessThanOrEqual(16);
+    expect(mockReport).not.toHaveBeenCalled();
+    expect(missing()).toHaveLength(48);
 
-  mockDownload.mockReset().mockImplementation(async (storageId) => `collection-photos/${storageId}.jpg`);
-  await restore();
-  expect(mockDownload).toHaveBeenCalledTimes(48);
-  expect(missing()).toEqual([]);
-});
+    mockDownload.mockReset().mockImplementation(async (storageId) => `collection-photos/${storageId}.jpg`);
+    await restore();
+    expect(mockDownload).toHaveBeenCalledTimes(48);
+    expect(missing()).toEqual([]);
+  },
+);
 
 /** Every download in `failing` is answered with `status`; the rest succeed. */
 function serverFails(failing: { has(storageId: string): boolean }, status: number) {

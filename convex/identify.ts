@@ -72,30 +72,19 @@ export const loadCandidates = internalQuery({
   },
   returns: v.array(loadedCandidate),
   handler: async (ctx, { recordIds, scores, now, venueId }): Promise<LoadedCandidate[]> => {
-    if (recordIds.length !== scores.length || recordIds.length > 2 * MAX_CANDIDATES) {
-      throw new ConvexError({ code: "bad_candidates" });
-    }
     // Read concurrently so latency does not grow with each additional match.
     const matched = await Promise.all(
       recordIds.map(async (recordId, i) => {
         const vectorId = ctx.db.normalizeId("vectors", recordId.split(":", 1)[0]);
-        const score = scores[i];
-        const perCrop = typeof score === "number" ? [score] : score;
-        if (
-          !vectorId
-          || perCrop.length === 0
-          || perCrop.length > MAX_ALTERNATE_CROPS + 1
-          || !perCrop.every((value) => value === null || Number.isFinite(value))
-        ) {
-          return null;
-        }
+        if (!vectorId) return null;
         const vector = await ctx.db.get("vectors", vectorId);
         if (!vector || searchRecordId(vector) !== recordId || !(await eligibleVector(ctx, vector))) return null;
         let object = await ctx.db.get("objects", vector.objectId);
         if (!object || object.reverted) return null;
         if (object.mergedInto) object = await ctx.db.get("objects", object.mergedInto);
         if (!object || !(await eligibleObject(ctx, object, venueId))) return null;
-        return { object, scores: perCrop };
+        const score = scores[i];
+        return { object, scores: typeof score === "number" ? [score] : score };
       }),
     );
     const byObject = new Map<Id<"objects">, Pick<LoadedCandidate, "object" | "similarity" | "cropScores">>();
@@ -183,7 +172,6 @@ export const proposeFromScan = mutation({
     return proposePlacementFromScan(ctx, {
       scan,
       objectId: scan.best.objectId,
-      proposedVenueId: scan.venueId,
       deviceId: device._id,
       beforeWrite: () => limitDevice(ctx, "placementProposal", device._id),
     });
@@ -330,7 +318,13 @@ export async function matchArtworkFromSearch(
         corners: verification?.verified ? (verification.corners ?? undefined) : undefined,
       }
     : undefined;
-  return { decision, verifications, best };
+  const runnerUps = decision.runnerUps.map(({ candidate, probability }) => ({
+    identityStatus: candidate.object.identityStatus,
+    objectId: candidate.object._id,
+    artworkId: candidate.artwork._id,
+    probability,
+  }));
+  return { decision, verifications, best, runnerUps };
 }
 
 async function handleOrbFailure(candidate: LoadedCandidate, error: unknown) {
@@ -381,7 +375,7 @@ async function matchStoredScan(
 async function recordMatch(
   ctx: ActionCtx,
   scan: Doc<"scans">,
-  { decision, verifications, best }: Awaited<ReturnType<typeof matchArtwork>>,
+  { decision, verifications, best, runnerUps }: Awaited<ReturnType<typeof matchArtwork>>,
 ): Promise<ScanDisplay> {
   const top = decision.best;
   const matches = [...(top ? [top] : []), ...decision.runnerUps];
@@ -394,12 +388,7 @@ async function recordMatch(
     status: "identified",
     outcome: decision.outcome,
     best,
-    runnerUps: decision.runnerUps.map(({ candidate, probability }) => ({
-      identityStatus: candidate.object.identityStatus,
-      objectId: candidate.object._id,
-      artworkId: candidate.artwork._id,
-      probability,
-    })),
+    runnerUps,
     candidateSignals: candidateSignals(matches, verifications),
     alternateOnlyObjectIds: alternateOnlyObjectIds.length > 0 ? alternateOnlyObjectIds : undefined,
     calibratorVersion: decision.calibratorVersion,

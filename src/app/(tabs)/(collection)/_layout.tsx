@@ -1,20 +1,18 @@
 import { Stack } from "expo-router/stack";
 
 import { VisitBand } from "@/components/visits/visit-band";
-import { NavigationTheme, ScrollTitleHeader } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { ScrollTitleHeader } from "@/constants/theme";
+import { useStackScreenOptions } from "@/hooks/use-stack-screen-options";
 
 export const unstable_settings = {
   anchor: "collection",
 };
 
 export default function CollectionLayout() {
-  const reduced = useReducedMotion();
+  const screenOptions = useStackScreenOptions();
   return (
     <>
-      <Stack
-        screenOptions={{ ...NavigationTheme, animation: reduced ? "fade" : "default", animationMatchesGesture: true }}
-      >
+      <Stack screenOptions={screenOptions}>
         <Stack.Screen name="collection" options={{ title: "Collection", headerShown: false }} />
         <Stack.Screen name="visit-place" options={ScrollTitleHeader} />
       </Stack>

@@ -250,7 +250,7 @@ it("reports a failed automatic-focus reset without rejecting the interaction", a
   expect(reportError).toHaveBeenCalledWith(error, "camera.reset_focus");
 });
 
-it("records bounded camera discovery evidence before forwarding the original failure", async () => {
+it("records camera discovery evidence before forwarding the original failure", async () => {
   const error = new Error("native failure");
   const onError = jest.fn(() => expect(addBreadcrumb).toHaveBeenCalled());
   await render(<TapToFocusCamera isActive onError={onError} />);

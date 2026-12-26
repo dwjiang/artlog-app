@@ -41,7 +41,6 @@ export function useSaveResult() {
     setState(next);
   };
   const completion = state.status === "saved" ? state.completion : undefined;
-  const retry = useRef<{ input: ContributeInput; savedLocalId: string } | undefined>(undefined);
   const sharingNow = useRef(false);
 
   useEffect(() => {
@@ -70,7 +69,11 @@ export function useSaveResult() {
   }
 
   // The shared index answers after the save has returned to the camera, so its outcome replaces the save's toast there.
-  async function trackContribution(attempt: Promise<ContributionAttempt>) {
+  async function trackContribution(
+    attempt: Promise<ContributionAttempt>,
+    input: ContributeInput,
+    savedLocalId: string,
+  ) {
     sharingNow.current = true;
     let error: string | undefined;
     try {
@@ -84,17 +87,13 @@ export function useSaveResult() {
     } finally {
       sharingNow.current = false;
     }
-    if (error) {
-      showErrorToast(`${error}. Your artwork is saved to your collection.`, () => void retrySharing(), { quiet: true });
-    }
+    if (!error) return;
+    const retry = () => {
+      if (!sharingNow.current) void trackContribution(shareSavedLabel(input, savedLocalId), input, savedLocalId);
+    };
+    showErrorToast(`${error}. Your artwork is saved to your collection.`, retry, { quiet: true });
   }
 
-  async function retrySharing() {
-    if (!retry.current || sharingNow.current) return;
-    await trackContribution(shareSavedLabel(retry.current.input, retry.current.savedLocalId));
-  }
-
-  // A card saves once: a running or completed save turns further saves away.
   const save = async ({ capture, ...input }: SaveInput): Promise<void> => {
     if (status.current !== "editing") return;
     if (!capture) {
@@ -122,8 +121,7 @@ export function useSaveResult() {
     moveTo({ status: "saved", savedId: localId, completion });
     confirmSave(completion);
     if (contribution && input.contribution) {
-      retry.current = { input: input.contribution, savedLocalId: localId };
-      void trackContribution(contribution);
+      void trackContribution(contribution, input.contribution, localId);
     }
     playSuccessHaptic();
   };
@@ -131,7 +129,6 @@ export function useSaveResult() {
   return {
     saving: state.status === "saving",
     savedId: state.status === "saved" ? state.savedId : undefined,
-    completion,
     error: state.status === "editing" ? state.error : undefined,
     save,
   };

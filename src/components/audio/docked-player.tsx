@@ -2,10 +2,17 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Gallery } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { useHasListeningTrack } from "@/lib/audio/use-listening";
 
-import { MiniPlayer } from "./mini-player";
+import { MINI_PLAYER_HEIGHT, MiniPlayer } from "./mini-player";
+
+const BORDER = 1;
+const bottomPadding = (bottomInset: number) => Math.max(Spacing.two, bottomInset);
+
+/** What the docked player takes from the bottom of a pushed screen. */
+export const dockedPlayerHeight = (bottomInset: number) =>
+  Spacing.two + 2 * BORDER + MINI_PLAYER_HEIGHT + bottomPadding(bottomInset);
 
 /**
  * Pushed screens cover the tab bar and its mini player, so each carries its own player along its bottom edge. Inside the
@@ -27,14 +34,14 @@ export function DockedPlayerLayout({ dockable, children }: { dockable: boolean; 
           style={{
             paddingLeft: insets.left + 20,
             paddingRight: insets.right + 20,
-            paddingTop: 8,
-            paddingBottom: Math.max(8, insets.bottom),
+            paddingTop: Spacing.two,
+            paddingBottom: bottomPadding(insets.bottom),
             backgroundColor: Gallery.paper,
           }}
         >
           <View
             style={{
-              borderWidth: 1,
+              borderWidth: BORDER,
               borderColor: Gallery.softBorder,
               borderRadius: 12,
               overflow: "hidden",

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -14,13 +14,6 @@ import { harness, runScheduled, type Harness } from "./test.helpers";
 vi.mock("./lib/fileStorage", async (importOriginal) => {
   const original = await importOriginal<typeof import("./lib/fileStorage")>();
   return { ...original, findFile: vi.fn<typeof findFile>(original.findFile) };
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 it("stores an HTTP request body, which the Convex runtime streams only once", async () => {

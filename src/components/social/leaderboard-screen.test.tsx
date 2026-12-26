@@ -1,7 +1,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import type { SocialSession } from "@/lib/social/use-social-session";
 import { dismissToast, useToast } from "@/lib/ui/toast";
@@ -10,7 +11,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { LeaderboardScreen } from "./leaderboard-screen";
 
 jest.mock("@/lib/account/use-account", () => ({
-  useAccount: () => ({ ready: true, available: false, busy: false }),
+  useAccount: () => ({ ready: true, busy: false }),
 }));
 
 const mockPush = jest.fn();
@@ -25,26 +26,24 @@ const mockSession = {
 };
 let mockVisibility: string | undefined = "off";
 let mockRefreshing = false;
-let mockRows = [
-  {
-    profile: {
-      profileId: "global-person",
-      name: "Ada",
-      username: "ada",
-      publishedWallCount: 2,
-    },
-    rank: 1,
-    score: 4,
+const ada = {
+  profile: {
+    profileId: "global-person",
+    name: "Ada",
+    username: "ada",
+    publishedWallCount: 2,
   },
-];
+  rank: 1,
+  score: 4,
+};
+let mockRows = [ada];
 const mockSettings = new Map<string, string>();
 let mockSheetDismiss: (() => void) | undefined;
 let mockSheetPresented: boolean | undefined;
 let mockSheetModifiers: { $type: string; isDisabled?: boolean }[] = [];
+const swipeLocked = () =>
+  mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
 
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
 jest.mock("@expo/ui/swift-ui", () => {
   const { View } = jest.requireActual("react-native");
   return {
@@ -66,45 +65,19 @@ jest.mock("@expo/ui/swift-ui", () => {
       mockSheetPresented = isPresented;
       return isPresented ? <View>{children}</View> : null;
     },
-    Menu: ({ label, children }: { label: ReactNode; children: ReactNode }) => (
-      <View>
-        {label}
-        {children}
-      </View>
-    ),
   };
 });
 jest.mock("expo-network", () => ({
   useNetworkState: () => ({ isConnected: true, isInternetReachable: true }),
 }));
-jest.mock("expo-router", () => {
-  const { Pressable, View } = jest.requireActual("react-native");
-  return {
-    router: {
-      push: (...args: unknown[]) => mockPush(...args),
-      navigate: (...args: unknown[]) => mockPush(...args),
-      dismissTo: (...args: unknown[]) => mockDismissTo(...args),
-    },
-    useRouter: () => ({ push: mockPush }),
-    useSegments: () => [],
-    Stack: {
-      Toolbar: Object.assign(View, {
-        Button: ({
-          accessibilityLabel,
-          hidden,
-          onPress,
-        }: {
-          accessibilityLabel: string;
-          hidden?: boolean;
-          onPress: () => void;
-        }) =>
-          hidden ? null : (
-            <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} />
-          ),
-      }),
-    },
-  };
-});
+jest.mock("expo-router", () => ({
+  router: {
+    push: (...args: unknown[]) => mockPush(...args),
+    navigate: (...args: unknown[]) => mockPush(...args),
+    dismissTo: (...args: unknown[]) => mockDismissTo(...args),
+  },
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
 jest.mock("@/db/repos/settings", () => ({
   getSetting: async (key: string) => mockSettings.get(key),
   setSetting: async (key: string, value: string) => {
@@ -144,18 +117,7 @@ beforeEach(() => {
   mockVisibility = "off";
   mockRefreshing = false;
   mockSheetPresented = undefined;
-  mockRows = [
-    {
-      profile: {
-        profileId: "global-person",
-        name: "Ada",
-        username: "ada",
-        publishedWallCount: 2,
-      },
-      rank: 1,
-      score: 4,
-    },
-  ];
+  mockRows = [ada];
 });
 afterEach(() => dismissToast());
 
@@ -190,11 +152,9 @@ it("keeps the ranking filter and participation action mounted across audiences",
   }
 });
 
-it("changes the ranking metric without time-period controls", async () => {
+it("changes the ranking metric", async () => {
   mockSession.status = "ready";
   await render(<LeaderboardScreen />);
-  expect(screen.queryByText("Time period")).toBeNull();
-  expect(screen.queryByRole("button", { name: "This month" })).toBeNull();
   expect(screen.getByRole("button", { name: "Museum Visits" })).toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Artworks" }));
   expect(mockQuery).toHaveBeenCalledWith("leaderboards:list", {
@@ -247,13 +207,12 @@ it("keeps Manage available with a ranking and only changes participation after S
   mockSession.profileId = "global-person" as Id<"profiles">;
   mockVisibility = "global";
   await render(<LeaderboardScreen />);
-  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  jest.spyOn(Alert, "alert").mockImplementation(() => {});
   await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
   await fireEvent.press(screen.getByRole("button", { name: "Friends only" }));
   expect(mockChange).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")?.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   await act(() => mockSheetDismiss?.());
   expect(mockChange).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
@@ -268,8 +227,6 @@ it("asks before Cancel drops a changed participation choice, and holds the sheet
   mockSession.status = "ready";
   mockVisibility = "global";
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
-  const swipeLocked = () =>
-    mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
   await render(<LeaderboardScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
   expect(swipeLocked()).toBe(false);
@@ -277,8 +234,7 @@ it("asks before Cancel drops a changed participation choice, and holds the sheet
   expect(swipeLocked()).toBe(true);
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
-  await act(() => buttons.find((button) => button.text === "Keep Editing")?.onPress?.());
+  await act(() => alertButton("Keep Editing").onPress?.());
   expect(screen.getByRole("button", { name: "Off" })).toBeSelected();
 
   // Choosing the saved audience again leaves nothing to discard.
@@ -294,19 +250,15 @@ it("asks before Cancel drops a changed participation choice, and holds the sheet
 
 it("holds Cancel while a participation save is pending so a dismissed sheet never outlives its screen state", async () => {
   mockSession.status = "ready";
-  let finish!: () => void;
-  mockChange.mockReturnValueOnce(
-    new Promise<null>((resolve) => {
-      finish = () => resolve(null);
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<null>();
+  mockChange.mockReturnValueOnce(promise);
   await render(<LeaderboardScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Join the leaderboard" }));
   await fireEvent.press(screen.getByRole("button", { name: "Friends only" }));
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await act(async () => {
-    finish();
+    finish(null);
   });
   await waitFor(() => expect(screen.queryByRole("header", { name: "Participation" })).toBeNull());
   // Save closes the sheet the way Cancel does: the native sheet is told to dismiss, not torn down while presented.
@@ -319,21 +271,15 @@ it("holds Cancel while a participation save is pending so a dismissed sheet neve
 it("holds the sheet against a swipe while an unchanged participation choice saves", async () => {
   mockSession.status = "ready";
   mockVisibility = "global";
-  let finish!: () => void;
-  mockChange.mockReturnValueOnce(
-    new Promise<null>((resolve) => {
-      finish = () => resolve(null);
-    }),
-  );
-  const swipeLocked = () =>
-    mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
+  const { promise, resolve: finish } = Promise.withResolvers<null>();
+  mockChange.mockReturnValueOnce(promise);
   await render(<LeaderboardScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Manage participation" }));
   expect(swipeLocked()).toBe(false);
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(swipeLocked()).toBe(true);
   await act(async () => {
-    finish();
+    finish(null);
   });
   expect(mockChange).toHaveBeenCalledWith({ visibility: "global" });
 });
@@ -349,21 +295,16 @@ it("keeps a cancelled sheet closed when its failed save is retried from the toas
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(toast.result.current).toMatchObject({ action: { label: "Retry" } });
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")?.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(mockSheetPresented).toBe(false);
-  let finish!: () => void;
-  mockChange.mockReturnValueOnce(
-    new Promise<null>((resolve) => {
-      finish = () => resolve(null);
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<null>();
+  mockChange.mockReturnValueOnce(promise);
   await act(() => toast.result.current?.action?.onPress());
   expect(mockChange).toHaveBeenLastCalledWith({ visibility: "friends" });
   expect(mockSheetPresented).toBe(false);
   expect(screen.queryByRole("header", { name: "Participation" })).toBeNull();
   await act(async () => {
-    finish();
+    finish(null);
   });
   expect(mockSheetPresented).toBe(false);
   alert.mockRestore();
@@ -420,7 +361,6 @@ it("offers creation for the selected metric while preserving actual participatio
   expect(screen.getByRole("header", { name: "No rankings yet." })).toBeOnTheScreen();
   await fireEvent.press(await screen.findByRole("button", { name: "Add visit" }));
   expect(mockPush).toHaveBeenLastCalledWith("/visit-add");
-  expect(screen.queryByText("LOGGED VISITS")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Artworks" }));
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
   expect(mockDismissTo.mock.calls).toEqual([["/scan"]]);

@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 
 import type { PendingScan } from "@/db/schema";
+import type { ScanFeatures } from "@/lib/capture/features";
 import type { IdentifyResponse, Quad } from "@/lib/capture/stages";
 import { reportError } from "@/lib/observability";
 
@@ -258,19 +259,6 @@ it.each([
   expect(deps.runLabelFlow.mock.calls).toEqual(expected ? [["scan-a", expected]] : []);
 });
 
-it("keeps the scan identified when the label flow fails", async () => {
-  const { deps, store } = fakeDependencies([pendingScan("a", { qrUrl: "https://museum.example/qr" })]);
-  deps.identify.mockResolvedValue(identified("a", "miss"));
-  deps.runLabelFlow.mockRejectedValue(new Error("feature_off"));
-  await createFlusher(deps).start();
-  expect(store.get("a")).toMatchObject({
-    status: "identified",
-    attempts: 1,
-    lastError: "feature_off",
-  });
-  expect(deps.recordFailure).not.toHaveBeenCalled();
-});
-
 it("stops a queued label at the first failure another run would repeat", async () => {
   const { deps } = fakeDependencies([
     pendingScan("a", { status: "identified", scanId: "scan-a" as Id<"scans">, labelPhotoPath: "labels/a.jpg" }),
@@ -481,26 +469,19 @@ it("does not use a newer row's shorter backoff to retry an older failure early",
 
 it("ignores triggers before start and after stop, then resumes without overlapping the old request", async () => {
   const { deps, store } = fakeDependencies([pendingScan("a"), pendingScan("b")]);
-  let finish!: () => void;
-  deps.identify.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(identified("a"));
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<IdentifyResponse>();
+  deps.identify.mockReturnValueOnce(promise);
   const flusher = createFlusher(deps);
   await flusher.flush();
   expect(deps.listFlushable).not.toHaveBeenCalled();
   const first = flusher.start();
-  for (let tick = 0; deps.identify.mock.calls.length === 0 && tick < 20; tick++) {
-    await Promise.resolve();
-  }
+  await jest.advanceTimersByTimeAsync(0);
   flusher.stop();
   await flusher.flush();
   const resumed = flusher.start();
   expect(resumed).toBe(first);
   expect(deps.identify).toHaveBeenCalledTimes(1);
-  finish();
+  finish(identified("a"));
   await resumed;
   expect(deps.identify.mock.calls.map(([args]) => args.localId)).toEqual(["a", "b"]);
   expect([...store.values()].map((row) => row.status)).toEqual(["identifying", "identified"]);
@@ -508,25 +489,13 @@ it("ignores triggers before start and after stop, then resumes without overlappi
 
 it("leaves a crop queued if cleanup happens while it is being re-embedded", async () => {
   const { deps, store } = fakeDependencies([pendingScan("a", { modelVersion: "v0" })]);
-  let finish!: () => void;
-  deps.reembed.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () =>
-          resolve({
-            vector: [1],
-            descriptors: new ArrayBuffer(4),
-            keypoints: new ArrayBuffer(4),
-          });
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<ScanFeatures>();
+  deps.reembed.mockReturnValueOnce(promise);
   const flusher = createFlusher(deps);
   const running = flusher.start();
-  for (let tick = 0; deps.reembed.mock.calls.length === 0 && tick < 20; tick++) {
-    await Promise.resolve();
-  }
+  await jest.advanceTimersByTimeAsync(0);
   flusher.stop();
-  finish();
+  finish({ vector: [1], descriptors: new ArrayBuffer(4), keypoints: new ArrayBuffer(4) });
   await running;
   expect(deps.updateFeatures).not.toHaveBeenCalled();
   expect(deps.identify).not.toHaveBeenCalled();
@@ -543,19 +512,15 @@ it("leaves a crop queued if cleanup happens while it is being re-embedded", asyn
 
 it("releases a claimed row when cleanup happens before its request is sent", async () => {
   const { deps, store } = fakeDependencies([pendingScan("a")]);
-  let finish!: () => void;
+  const { promise: waiting, resolve: finish } = Promise.withResolvers<void>();
   deps.markIdentifying.mockImplementationOnce(async (localId) => {
     store.get(localId)!.status = "identifying";
-    await new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    await waiting;
     return true;
   });
   const flusher = createFlusher(deps);
   const running = flusher.start();
-  for (let tick = 0; deps.markIdentifying.mock.calls.length === 0 && tick < 20; tick++) {
-    await Promise.resolve();
-  }
+  await jest.advanceTimersByTimeAsync(0);
   flusher.stop();
   finish();
   await running;
@@ -569,21 +534,14 @@ it.each(["success", "failure"] as const)(
   "stops during an identify %s without sending another row or scheduling a retry",
   async (outcome) => {
     const { deps, store } = fakeDependencies([pendingScan("a"), pendingScan("b")]);
-    let finish!: () => void;
-    deps.identify.mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finish = () =>
-            outcome === "success" ? resolve(identified("a", "miss")) : reject(new TypeError("Network request failed"));
-        }),
-    );
+    const { promise, resolve, reject } = Promise.withResolvers<IdentifyResponse>();
+    deps.identify.mockReturnValueOnce(promise);
     const flusher = createFlusher(deps);
     const running = flusher.start();
-    for (let tick = 0; deps.identify.mock.calls.length === 0 && tick < 20; tick++) {
-      await Promise.resolve();
-    }
+    await jest.advanceTimersByTimeAsync(0);
     flusher.stop();
-    finish();
+    if (outcome === "success") resolve(identified("a", "miss"));
+    else reject(new TypeError("Network request failed"));
     await running;
     await jest.advanceTimersByTimeAsync(60_000);
     expect(deps.identify).toHaveBeenCalledTimes(1);

@@ -3,6 +3,7 @@ import { reportError } from "@/lib/observability";
 import { decodeOrbFeatures } from "@/shared/orb/features";
 import { verifyOrb } from "@/shared/orb/verify";
 
+import { cosine } from "../../../convex/lib/cosine";
 import type { ImageCheck } from "../../../convex/lib/validators";
 
 /** Mirrors `IMAGE_MATCH_COSINE` in convex/lib/labelVerify.ts: the server ignores checks below it. */
@@ -23,15 +24,7 @@ export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): nu
   if (a.length !== b.length) {
     throw new Error(`Cannot compare vectors of ${a.length} and ${b.length} values`);
   }
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
-  }
-  return normA && normB ? dot / Math.sqrt(normA * normB) : 0;
+  return cosine(a, b);
 }
 
 /**

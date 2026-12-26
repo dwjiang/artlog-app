@@ -38,6 +38,7 @@ type Env = {
   readonly APP_ATTEST_ALLOW_DEV: string | undefined;
   readonly APP_ATTEST_APP_ID: string | undefined;
   readonly APP_ATTEST_REQUIRED: string | undefined;
+  readonly APP_FEATURES_OFF: string | undefined;
   readonly CRAWLER_CONTACT: string | undefined;
   readonly DAILY_TAVILY_CREDIT_CAP: string | undefined;
   readonly DAILY_TOKEN_FACTORY_CALL_CAP: string | undefined;

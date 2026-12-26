@@ -52,7 +52,6 @@ enum TextRecognizer {
     )
   }
 
-  /// Groups lines into rows by vertical overlap, then orders rows top to bottom and each row left to right.
   static func readingOrder(_ lines: [RecognizedLine]) -> [RecognizedLine] {
     var rows: [[RecognizedLine]] = []
     for line in lines.sorted(by: { $0.bounds.midY < $1.bounds.midY }) {

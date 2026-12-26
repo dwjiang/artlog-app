@@ -17,12 +17,14 @@ import { useKeyboardOffsetProps } from "@/components/safe-area-scroll";
 import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ProfileForm } from "@/components/social/profile-form";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, NavigationTheme, PanelLayout, Spacing, TransparentHeader, Typography } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing, TransparentHeader, Typography } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import type { ArtworkPhoto } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useReportError } from "@/hooks/use-report-error";
+import { useStackScreenOptions } from "@/hooks/use-stack-screen-options";
 import { useOwnerGeneration } from "@/lib/account/owner-store";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { photoSourceExists, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
@@ -39,6 +41,7 @@ import { horizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { showToast } from "@/lib/ui/toast";
 import { arrangeShareGrid, sharedOrder } from "@/lib/visits/share-order";
 import { useVisitSharing } from "@/lib/visits/use-visit-sharing";
+import type { ShareSelection } from "@/lib/visits/visit-sharing-transport";
 import { useFramedPhotos } from "@/lib/wall/framed-crop";
 import { useArtworkFrames } from "@/lib/wall/use-artwork-frames";
 import type { VisitVisibility } from "@/shared/journal/contracts";
@@ -61,13 +64,27 @@ const ShareContext = createContext<{
   visit: VisitSummary;
   /** Changes the draft, which lives only in this flow until it posts. */
   edit: Sharing["controller"]["edit"];
-  /** Whether the person changed the draft, so closing the flow asks before discarding it. */
+  /** Whether the draft holds the person's changes, so closing the flow asks before discarding them. */
   edited: boolean;
 } | null>(null);
 function useShareFlow() {
   const value = use(ShareContext);
   if (!value) throw new Error("Visit sharing requires a visit");
   return value;
+}
+/** What a draft would post, in a form that is equal again once a change is undone. */
+function draftContent({ photoSelections = [], frames = [], ...draft }: ShareSelection) {
+  return JSON.stringify([
+    draft.audience,
+    [draft.color, draft.pattern],
+    !!draft.withoutReflection,
+    [...draft.companionIds].sort(),
+    draft.saveLocalIds.map((id) => [
+      id,
+      photoSelections.find((row) => row.saveLocalId === id)?.photoLocalIds,
+      frames.find((row) => row.saveLocalId === id)?.frame,
+    ]),
+  ]);
 }
 const POSTED: Record<VisitVisibility, string> = {
   private: "Visit posted. Only you can see it.",
@@ -98,7 +115,7 @@ export function VisitShareLayout() {
   return <ShareProvider key={`${owner}:${visitId}`} visit={visit} loading={loading} />;
 }
 function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boolean }) {
-  const reduced = useReducedMotion();
+  const screenOptions = useStackScreenOptions();
   const { audience } = useLocalSearchParams<{ audience?: string }>();
   const sharing = useVisitSharing(
     visit.localId,
@@ -106,28 +123,23 @@ function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boole
     audience === "friends" ? audience : undefined,
   );
   const generation = useOwnerGeneration();
-  const { controller, token } = sharing;
+  const { controller, token, draft } = sharing;
   // A visit can arrive before its works. The initial draft needs the complete list for its photo selections.
-  const waitingForWorks = !sharing.draft && loading;
+  const waitingForWorks = !draft && loading;
   useEffect(() => {
     if (!waitingForWorks) void controller.load();
   }, [controller, token, generation, waitingForWorks]);
-  const [edited, setEdited] = useState(false);
+  // The draft as it stood before the person's first change.
+  const [original, setOriginal] = useState<ShareSelection | null>(null);
+  const edited = !!original && !!draft && draftContent(original) !== draftContent(draft);
   const edit: Sharing["controller"]["edit"] = (patch) => {
     const applied = controller.edit(patch);
-    if (applied) setEdited(true);
+    if (applied) setOriginal((current) => current ?? draft);
     return applied;
   };
   return (
     <ShareContext value={{ sharing, visit, edit, edited }}>
-      <Stack
-        screenOptions={{
-          ...NavigationTheme,
-          ...TransparentHeader,
-          animation: reduced ? "fade" : "default",
-          animationMatchesGesture: true,
-        }}
-      >
+      <Stack screenOptions={{ ...screenOptions, ...TransparentHeader }}>
         <Stack.Screen name="index" options={{ title: "Share Visit" }} />
         <Stack.Screen name="photos" options={{ title: "Choose Photos" }} />
         <Stack.Screen name="companions" options={{ title: "Went With" }} />
@@ -202,7 +214,7 @@ async function publishVisit(
 ) {
   if (!notes) return false;
   const reviewed = notes.text().trim();
-  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds)) === "published";
+  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds));
 }
 export function VisitShareScreen() {
   const { sharing, visit, edit, edited } = useShareFlow();
@@ -240,9 +252,7 @@ export function VisitShareScreen() {
     }
     return bySave;
   }, [photos.data, visit.owner, visit.localId, worksById]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.share-photos.load");
-  }, [photos.error]);
+  useReportError(photos.error, "visit.share-photos.load");
   const { controller, draft, acknowledged } = sharing;
   const session = useSocialSession();
   const wall = useSocialQuery(

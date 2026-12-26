@@ -2,9 +2,8 @@ import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from
 import { AppState } from "react-native";
 
 import { hasInternetSignal, isOffline } from "./network-state";
-import { addBreadcrumb, reportError } from "./observability";
+import { addBreadcrumb, reportError, type DiagnosticData } from "./observability";
 
-type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
 type StallOptions = { data?: () => DiagnosticData; requiresNetwork?: boolean };
 
 export class StallError extends Error {

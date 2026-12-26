@@ -29,7 +29,7 @@ export function filterWorks<T extends Searchable>(works: T[], query: string): T[
 
 export function linkedVisitSearchTerms(
   owner: string,
-  encounters: readonly Pick<ArtworkEncounter, "owner" | "savedLocalId" | "visitLocalId" | "deletedAt">[],
+  encounters: readonly Pick<ArtworkEncounter, "owner" | "savedLocalId" | "visitLocalId">[],
   visits: (Pick<Visit, "owner" | "localId" | "venueName"> & {
     venueId: string;
   })[],
@@ -38,7 +38,7 @@ export function linkedVisitSearchTerms(
   const byVisit = new Map(visits.filter((visit) => visit.owner === owner).map((visit) => [visit.localId, visit]));
   const terms = new Map<string, string[]>();
   for (const encounter of encounters) {
-    if (encounter.owner !== owner || encounter.deletedAt !== null) continue;
+    if (encounter.owner !== owner) continue;
     const visit = byVisit.get(encounter.visitLocalId);
     if (!visit) continue;
     const city = metadata.get(visit.venueId)?.city;

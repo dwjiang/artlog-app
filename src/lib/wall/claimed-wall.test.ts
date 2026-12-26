@@ -11,9 +11,7 @@ import { createLocalWallRepository } from "./local-wall-repository";
 import { createWallRepository } from "./wall-repository";
 import type { LayoutInput, OwnerWall, WallTransport } from "./wall-transport";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: jest.fn(async () => {}) }));
 
@@ -51,18 +49,13 @@ const guestWall = {
 };
 
 function holdSync() {
-  let started!: () => void;
-  let finish!: () => void;
-  const running = new Promise<void>((resolve) => {
-    started = resolve;
-  });
+  const { promise: running, resolve: started } = Promise.withResolvers<void>();
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
   jest.mocked(flushCollectionMedia).mockImplementationOnce(() => {
     started();
-    return new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    return promise;
   });
-  return { running, finish: () => finish() };
+  return { running, finish };
 }
 
 let counter = 0;

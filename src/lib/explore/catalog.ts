@@ -1,8 +1,9 @@
 import type { FunctionReturnType } from "convex/server";
 
 import type { MeasurementUnits } from "@/lib/settings/measurement-units";
-import { formatDistance, haversineMeters, type Coordinate, type VenueRow } from "@/lib/venue/resolve";
+import { formatDistance, type Coordinate, type VenueRow } from "@/lib/venue/resolve";
 import { knownRegionName, regionName } from "@/lib/venue/venue-location";
+import { haversineMeters } from "@/shared/haversine";
 import { regionCountry } from "@/shared/sources/region-country";
 
 import type { api } from "../../../convex/_generated/api";

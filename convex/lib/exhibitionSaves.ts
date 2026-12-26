@@ -27,7 +27,6 @@ export async function findExhibitionSave(
     .unique();
 }
 
-/** Claims one batch of guest saves, dropping shows the account already saved. */
 export async function claimExhibitionSaves(ctx: MutationCtx, from: JournalOwner, to: JournalOwner) {
   if (sameOwner(from, to)) return { complete: true, moved: 0 };
   const saves = await newestExhibitionSaves(ctx, from, LIMITS.batchRecords);

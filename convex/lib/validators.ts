@@ -47,7 +47,7 @@ export const scanStatus = v.union(
 export const matchOutcome = v.union(v.literal("confident"), v.literal("soft"), v.literal("miss"));
 export type MatchOutcome = Infer<typeof matchOutcome>;
 
-export const labelEvidence = v.union(
+const labelEvidence = v.union(
   v.literal("accession"),
   v.literal("qr"),
   v.literal("wikidata"),
@@ -97,7 +97,6 @@ export const factSheetEntry = v.object({
 });
 export type FactSheetEntry = Infer<typeof factSheetEntry>;
 
-// A fact's citation as the card shows it: the text stays on the artwork.
 export const factChip = v.object({
   id: v.string(),
   sourceUrl: v.string(),
@@ -127,6 +126,15 @@ export const guideSentence = v.object({
 });
 export type GuideSentence = Infer<typeof guideSentence>;
 
+export const guideAudio = v.object({
+  uri: v.string(),
+  sentences: v.array(guideSentence),
+  renderId: v.string(),
+  // A playlist that grows while speech is still being generated, instead of the finished file.
+  live: v.boolean(),
+});
+export type GuideAudio = Infer<typeof guideAudio>;
+
 export const docentStatus = v.union(
   v.literal("ready"),
   v.literal("writing"),
@@ -140,15 +148,6 @@ export const rightNowCard = v.object({
   sourceUrl: v.string(),
   sourceLabel: v.string(),
 });
-
-export const snapshotFields = v.object({
-  title: v.string(),
-  artist: v.string(),
-  date: v.optional(v.string()),
-  medium: v.optional(v.string()),
-  institution: v.optional(v.string()),
-});
-export type SnapshotFields = Infer<typeof snapshotFields>;
 
 export const contributionField = v.object({
   value: v.string(),
@@ -166,7 +165,7 @@ export const accountProvider = v.union(v.literal("apple"), v.literal("google"));
 export type AccountProvider = Infer<typeof accountProvider>;
 export const challengePurpose = v.union(v.literal("attest"), v.literal("assert"), ...accountProvider.members);
 
-export const devicePurgePhase = v.union(
+const devicePurgePhase = v.union(
   v.literal("sessions"),
   v.literal("contributions"),
   v.literal("journal"),

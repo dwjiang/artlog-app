@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Alert } from "react-native";
 
-/** Swaps a result card for the crop editor, asking first when the card holds details the new crop discards. */
 export function useAdjustCrop({ hasEdits, discardEdits }: { hasEdits: boolean; discardEdits: () => void }) {
   const [editingCrop, setEditingCrop] = useState(false);
   const adjustCrop = () => {

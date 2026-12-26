@@ -175,7 +175,7 @@
     {
       // Tests type `jest.requireActual` and mock factories with `typeof import(...)`, pass methods to
       // `expect()` and stringify mocked fetch bodies.
-      "files": ["**/*.test.ts", "**/*.test.tsx", "**/__mocks__/**"],
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.testing.ts", "**/__mocks__/**"],
       "rules": {
         "typescript/consistent-type-imports": [
           "error",

@@ -11,15 +11,8 @@ import { enqueuePendingScan, getPendingScan, pendingScansQuery } from "./pending
 import { pendingSavedRecognition } from "./saved-recognition";
 import * as repository from "./saved-works";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    exists = true;
-  },
-}));
+jest.mock("@/db/client");
+jest.mock("expo-file-system", () => jest.requireActual("@/lib/files/file-system-mock").mockFileSystem(() => true));
 const mockRemove = jest.fn();
 jest.mock("@/lib/account/photo-transfer", () => ({
   removePhotoFile: (path: string) => mockRemove(path),

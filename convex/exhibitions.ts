@@ -6,7 +6,7 @@ import { stableStringify } from "../shared/attestation/stable-stringify";
 import { catalogSearchText, normalizeText } from "../shared/catalog/text";
 import { exhibitionDescription } from "../shared/exhibitions/description";
 import { sameSite } from "../shared/exhibitions/polite-client";
-import { isCalendarDate, isTimeZone, isTimestamp, utf8Bytes } from "../shared/journal/limits";
+import { isCalendarDate, isTimestamp, utf8Bytes } from "../shared/journal/limits";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -20,7 +20,7 @@ import {
   exploreRegion,
   exploreRegionCatalog,
 } from "./lib/exhibitionValidators";
-import { listedInDiscovery } from "./lib/museumDiscovery";
+import { listedInDiscovery, venueByKey } from "./lib/museumDiscovery";
 import { withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
 import { latestChangeVersion } from "./venueChanges";
@@ -84,7 +84,6 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
     || record.checkedAt > Date.now() + 60000
     || (record.imageCheckedAt !== undefined
       && (!isTimestamp(record.imageCheckedAt) || record.imageCheckedAt > Date.now() + 60000))
-    || !isTimeZone(record.timeZone)
     || record.timeZone !== tzLookup(venue.lat, venue.lng)
     || record.viewingPeriods.length === 0
     || record.viewingPeriods.length > 20
@@ -110,22 +109,13 @@ function checkRecord(record: VerifiedRecord, venue: Doc<"museums">): number {
 }
 
 export function exhibitionClosingTime(endDate: string, timeZone: string): number {
-  const end = moment.tz(endDate, "YYYY-MM-DD", true, timeZone);
-  if (!end.isValid()) invalidMetadata();
-  return end.endOf("day").valueOf();
+  return moment.tz(endDate, "YYYY-MM-DD", true, timeZone).endOf("day").valueOf();
 }
 
 function checkVenueKeys(venueKeys: string[]) {
   if (venueKeys.length > MAX_BATCH_SIZE) throw new ConvexError({ code: "batch_too_large" });
   if (venueKeys.some((key) => !key.trim() || key.length > 300)) invalidMetadata();
   if (new Set(venueKeys).size !== venueKeys.length) throw new ConvexError({ code: "duplicate_entry" });
-}
-
-function venueByKey(ctx: QueryCtx, venueKey: string) {
-  return ctx.db
-    .query("museums")
-    .withIndex("by_key", (q) => q.eq("key", venueKey))
-    .unique();
 }
 
 async function requireVenue(ctx: QueryCtx, venueKey: string) {
@@ -392,7 +382,6 @@ export const regions = query({
   },
 });
 
-/** A region's shows that have not closed, with their museums. */
 export const inRegion = query({
   args: { region: v.string(), asOf: v.number() },
   returns: exploreRegionCatalog,

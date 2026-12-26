@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 
 import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
 import { useLocalOwner } from "@/lib/account/owner-store";
+import { onForeground } from "@/lib/foreground";
 import { formatVisitStart } from "@/lib/journal/history";
 import { useVisitWorks } from "@/lib/journal/use-visit-works";
 import { reportError } from "@/lib/observability";
@@ -52,15 +53,15 @@ export function VisitActivitySync() {
   const writes = useRef(Promise.resolve());
   const deferredStart = useRef(false);
   const [resume, setResume] = useState(0);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active" && deferredStart.current) {
+  useEffect(
+    () =>
+      onForeground(() => {
+        if (!deferredStart.current) return;
         deferredStart.current = false;
         setResume((value) => value + 1);
-      }
-    });
-    return () => subscription.remove();
-  }, []);
+      }),
+    [],
+  );
   useEffect(() => {
     deferredStart.current = false;
     let cancelled = false;

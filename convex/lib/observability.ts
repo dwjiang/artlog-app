@@ -89,7 +89,6 @@ const expectedCodes = new Set([
   "too_many_current_placements",
   "reference_descriptors_required",
   "batch_too_large",
-  "duplicate_descriptor_keys",
   "invalid_import_file",
   "unknown_key",
   "thumbnail_rights",
@@ -131,6 +130,7 @@ const diagnosticCodes = new Set([
   "attest_failed",
   "purge_stalled",
   "object_revert_stalled",
+  "image_batch_died",
 ]);
 const errorTypes = new Set([
   "Error",

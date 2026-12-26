@@ -1,4 +1,5 @@
 import { setStringAsync } from "expo-clipboard";
+import { useNetworkState } from "expo-network";
 import { router, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -13,6 +14,8 @@ import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import { patchVisit } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
@@ -22,6 +25,7 @@ import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { useAnnouncement } from "@/lib/ui/announce";
 import { gridColumns } from "@/lib/ui/grid-columns";
@@ -77,7 +81,7 @@ export function VisitDetailScreen() {
   if (!visit) {
     const opening = loading && !error;
     return (
-      <VisitPage style={detail.page} scrollEnabled={!opening} bounces={false}>
+      <VisitPage scrollEnabled={!opening} bounces={false}>
         {opening ? (
           <VisitMessage loading skeleton="visit">
             Loading visit…
@@ -134,6 +138,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const saving = action === "saving";
   const busy = action !== undefined;
   const { noteEdited, onDraftChange } = useNoteEdited(visit.reflection);
+  const [noteFocused, setNoteFocused] = useState(false);
+  const { scrollRef, regionRef, onScroll, onFieldChange, onFieldContentSizeChange } = useKeyboardReveal(noteFocused);
   // What the review holds for Save & end visit: a visibility, and on the end review the note too.
   const leave = useDiscardEditsGuard({
     edited: ending && (heldVisibility !== undefined || (endingVisit && noteEdited)),
@@ -147,9 +153,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const columns = gridColumns(2, width, fontScale);
   const artworkWidth = (galleryWidth - Spacing.compact * (columns - 1)) / columns;
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.photos.load");
-  }, [photos.error]);
+  useReportError(photos.error, "visit.photos.load");
   const matches = useMemo(() => {
     const term = normalizeSearch(search);
     return visit.works.filter((work) => matchesSearch([work.title, work.artist], term));
@@ -163,10 +167,12 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   );
   const signedIn = visit.owner.startsWith("account:");
   const { controller, token } = sharing;
+  const offline = isOffline(useNetworkState());
+  // Waiting for a connection also repeats a check that failed offline once the phone reconnects.
   useFocusEffect(
     useCallback(() => {
-      if (signedIn && token && generation) void controller.load();
-    }, [controller, signedIn, token, generation]),
+      if (signedIn && token && generation && !offline) void controller.load();
+    }, [controller, signedIn, token, generation, offline]),
   );
   const [changingVisibility, setChangingVisibility] = useState(false);
   const [visibilityError, setVisibilityError] = useState<{
@@ -339,9 +345,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   }
   async function copyLink(id: string) {
     try {
-      const copied = await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
-      if (copied) showToast("Visit link copied.");
-      else showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
+      await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
+      showToast("Visit link copied.");
     } catch (cause) {
       reportError(cause, "visit.share.copy-link", { level: "warning" });
       showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
@@ -378,7 +383,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     }
   }
   const count = visit.works.length;
-  /** The open visit is discarded like a draft; a saved one is deleted. Either way its artworks stay. */
   function confirmDiscard() {
     const message = [
       count > 0 && "Its artworks and photos stay in your collection.",
@@ -423,9 +427,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   return (
     <>
       {/* Native large-title collapse follows the first descendant; keep the scroll wrappers in the native tree. */}
-      <View collapsable={false} style={[styles.page, detail.page]}>
+      <View collapsable={false} style={styles.page}>
         <View collapsable={false} style={{ flex: 1 }}>
-          <VisitPage>
+          <VisitPage ref={scrollRef} onScroll={onScroll}>
             {saveError && (
               <Text accessibilityRole="alert" style={styles.error}>
                 {saveError}
@@ -464,14 +468,19 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                 </Text>
               )}
             </View>
-            {/* A note jotted mid-visit keeps autosaving; only the end-visit review holds it for Save. */}
-            <VisitNotes
-              ref={notes}
-              visit={visit}
-              autoSave={!endingVisit}
-              editable={!saving}
-              onDraftChange={onDraftChange}
-            />
+            {/* A line typed or a failed save makes the notes taller, so their new size is revealed too. */}
+            <View ref={regionRef} onLayout={onFieldContentSizeChange}>
+              {/* A note jotted mid-visit keeps autosaving; only the end-visit review holds it for Save. */}
+              <VisitNotes
+                ref={notes}
+                visit={visit}
+                autoSave={!endingVisit}
+                editable={!saving}
+                onDraftChange={onDraftChange}
+                onFocusChange={setNoteFocused}
+                onChange={onFieldChange}
+              />
+            </View>
             <View>
               <View style={detail.sectionLabel}>
                 <Text accessibilityRole="header" style={styles.heading}>
@@ -605,7 +614,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
 }
 
 const detail = StyleSheet.create({
-  page: { backgroundColor: Gallery.groupedBackground },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",

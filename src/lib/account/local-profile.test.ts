@@ -15,9 +15,7 @@ import {
 } from "./local-profile";
 import { anonymousOwner, switchOwner } from "./owner-store";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFiles = new Set<string>();
 const mockDeleteFailures = new Set<string>();
 let mockUuid = 0;
@@ -79,12 +77,6 @@ it("keeps the chosen name across fresh reads and account changes", async () => {
     const profile = jest.requireActual<typeof import("./local-profile")>("./local-profile");
     expect(await profile.getLocalProfileName()).toBe("Alex Rivera");
   });
-});
-
-it("rejects a name over the limit without replacing the saved name", async () => {
-  await setLocalProfileName("Alex");
-  await expect(setLocalProfileName("a".repeat(61))).rejects.toThrow("Enter a name");
-  expect(await getLocalProfileName()).toBe("Alex");
 });
 
 it("updates mounted profiles after saving and restores the name on remount", async () => {

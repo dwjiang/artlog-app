@@ -14,7 +14,6 @@ const separator = (index: number, count: number) =>
 export const joinNames = (names: readonly string[]) =>
   names.map((name, index) => separator(index, names.length) + name).join("");
 
-/** The friends a visit's author went with; each name opens that person's profile. */
 export function WentWithLine({ people, style }: { people: readonly PublicProfile[]; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[styles.row, style]}>

@@ -21,8 +21,8 @@ export function venuePillLabel(
     case "choose":
       return "Which museum?";
     case "none":
-      // A failed fix doesn't know whether a museum is nearby, and the chooser still lists Apple Maps places and museums
-      // turned down with "Not here".
+      // A failed fix doesn't know whether a museum is nearby, and the chooser still lists Apple Maps places and
+      // declined museums.
       if (failure === "location") return "Location unavailable";
       return failure === "lookup" || options.length > 0 ? "Choose museum" : "No museum nearby";
     case "denied":

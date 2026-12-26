@@ -5,7 +5,6 @@ import { components } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
 
-// Centralize rate-limit tuning here so callers share the same limits.
 const limits = {
   friendRequest: { kind: "fixed window", rate: 20, period: HOUR },
   relationshipChange: { kind: "fixed window", rate: 60, period: MINUTE },

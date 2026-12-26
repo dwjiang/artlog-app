@@ -12,12 +12,8 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 it("keeps loading motion off until the preference is known and follows live changes", async () => {
-  let resolve!: (enabled: boolean) => void;
-  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockReturnValue(promise);
   const { result } = await renderHook(useReducedMotion);
   expect(result.current).toBe(true);
   await act(() => resolve(false));
@@ -27,12 +23,8 @@ it("keeps loading motion off until the preference is known and follows live chan
 });
 
 it("does not overwrite a changed preference with a late initial read", async () => {
-  let resolve!: (enabled: boolean) => void;
-  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockReturnValue(promise);
   const { result } = await renderHook(useReducedMotion);
   await act(() => DeviceEventEmitter.emit("reduceMotionChanged", true));
   await act(() => resolve(false));
@@ -53,15 +45,8 @@ it("shares the resolved preference and one native subscription with newly mounte
 });
 
 it("ignores a pending preference read after the last consumer unmounts", async () => {
-  let resolveOld!: (enabled: boolean) => void;
-  jest
-    .spyOn(AccessibilityInfo, "isReduceMotionEnabled")
-    .mockReturnValueOnce(
-      new Promise((done) => {
-        resolveOld = done;
-      }),
-    )
-    .mockResolvedValue(true);
+  const { promise, resolve: resolveOld } = Promise.withResolvers<boolean>();
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockReturnValueOnce(promise).mockResolvedValue(true);
   const previous = await renderHook(useReducedMotion);
   await previous.unmount();
   const current = await renderHook(useReducedMotion);

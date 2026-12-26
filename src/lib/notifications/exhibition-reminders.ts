@@ -37,14 +37,11 @@ export function reminderTimes({ startsOn, endsOn }: Pick<ReminderShow, "startsOn
   return times;
 }
 
-/**
- * "Thursday, Oct 23", or "Oct 23" when `short`, for a reminder time on the phone's clock; a year or more from `now`,
- * the year follows.
- */
-export function reminderDay(at: number, { short = false, now = Date.now() } = {}): string {
+/** "Thursday, Oct 23" for a reminder time on the phone's clock; a year or more from `now`, the year follows. */
+export function reminderDay(at: number, now = Date.now()): string {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   return new Intl.DateTimeFormat("en-US", {
-    weekday: short ? undefined : "long",
+    weekday: "long",
     month: "short",
     day: "numeric",
     year: isYearApart(calendarDate(now, timeZone), calendarDate(at, timeZone)) ? "numeric" : undefined,

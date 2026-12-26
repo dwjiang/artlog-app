@@ -9,29 +9,18 @@ import type { GuideSentence } from "../../../convex/lib/validators";
 import { NowPlayingScreen } from "./now-playing-screen";
 
 const mockAudio = {
-  renderId: "render-1" as string | undefined,
+  renderId: undefined as string | undefined,
   current: {
     work: {
       artworkId: "artwork-1",
       title: "Water Lilies",
       artist: "Claude Monet",
       opening: "This is Water Lilies, by Claude Monet, dated 1916.",
-      facts: [
-        {
-          id: "f1",
-          text: "The original research.",
-          sourceUrl: "https://museum.example/artwork",
-          sourceLabel: "Museum",
-          sourceScore: 1,
-        },
-      ],
+      facts: [{ id: "f1", sourceUrl: "https://museum.example/artwork", sourceLabel: "Museum", sourceScore: 1 }],
     },
   },
-  sentences: [{ sentence: "Take a moment to notice the lilies.", factIds: ["f1"], section: "hook" }] as
-    | GuideSentence[]
-    | undefined,
+  sentences: undefined as GuideSentence[] | undefined,
   phase: "ready",
-  waiting: false,
   position: 0,
   duration: 30,
   availableDuration: 0,
@@ -83,16 +72,21 @@ jest.mock("./player-transport", () => ({
   },
 }));
 
+beforeEach(() => {
+  mockAudio.renderId = "render-1";
+  mockAudio.sentences = [{ sentence: "Take a moment to notice the lilies.", factIds: ["f1"], section: "hook" }];
+  mockAudio.phase = "ready";
+  mockIdle = false;
+  mockInsets = { bottom: 0, left: 0, right: 0 };
+  mockVerticalBar = null;
+});
+
 it("lets the listener close an idle player", async () => {
   mockIdle = true;
-  try {
-    await render(<NowPlayingScreen />);
-    expect(screen.getByRole("header", { name: "No artwork is playing." })).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Close player" }));
-    expect(router.back).toHaveBeenCalled();
-  } finally {
-    mockIdle = false;
-  }
+  await render(<NowPlayingScreen />);
+  expect(screen.getByRole("header", { name: "No artwork is playing." })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Close player" }));
+  expect(router.back).toHaveBeenCalled();
 });
 
 it("reports the audio once it plays and the transcript once it shows", async () => {
@@ -123,7 +117,6 @@ it("keeps the failed recording reportable after playback stops", async () => {
   mockAudio.renderId = undefined;
   await rerender(<NowPlayingScreen />);
   expect(screen.queryByRole("button", { name: "Report audio" })).toBeNull();
-  mockAudio.renderId = "render-1";
 });
 
 it("returns from choosing saved works to Up next", async () => {
@@ -142,7 +135,6 @@ it("holds the transcript's place while the guide is prepared, and says when ther
   const { rerender } = await render(<NowPlayingScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Transcript and sources" }));
   expect(screen.getByRole("progressbar", { name: "Preparing narration…" })).toBeOnTheScreen();
-  expect(screen.queryByText("The original research.")).toBeNull();
   mockAudio.phase = "error";
   await rerender(<NowPlayingScreen />);
   expect(screen.getByText("The transcript will appear when your audio guide is ready.")).toBeOnTheScreen();
@@ -150,7 +142,6 @@ it("holds the transcript's place while the guide is prepared, and says when ther
 
 it("shows narration failures as a toast above the modal player", async () => {
   mockAudio.phase = "error";
-  mockAudio.waiting = false;
   const retry = jest.fn();
   await render(<NowPlayingScreen />);
   await act(() => showErrorToast("Narration is unavailable right now.", retry));
@@ -173,7 +164,6 @@ function scrollViewsAround(element: HostElement) {
 }
 
 it("scrolls the title and the controls together, so large text pushes the controls down instead of under them", async () => {
-  mockAudio.phase = "ready";
   await render(<NowPlayingScreen />);
   const [column] = scrollViewsAround(screen.getByText("Water Lilies"));
   expect(scrollViewsAround(screen.getByRole("button", { name: "Up next" }))).toEqual([column]);
@@ -181,8 +171,6 @@ it("scrolls the title and the controls together, so large text pushes the contro
 });
 
 it("leaves the transcript to scroll on its own above the controls", async () => {
-  mockAudio.phase = "ready";
-  mockAudio.sentences = [{ sentence: "Take a moment to notice the lilies.", factIds: ["f1"], section: "hook" }];
   await render(<NowPlayingScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Transcript and sources" }));
   const [transcript, column] = scrollViewsAround(screen.getByText("Take a moment to notice the lilies."));
@@ -192,8 +180,6 @@ it("leaves the transcript to scroll on its own above the controls", async () => 
 });
 
 it("bounds the transcript by the screen, so it scrolls in the height the controls leave instead of pushing them off", async () => {
-  mockAudio.phase = "ready";
-  mockAudio.sentences = [{ sentence: "Take a moment to notice the lilies.", factIds: ["f1"], section: "hook" }];
   await render(<NowPlayingScreen />);
   const [player] = scrollViewsAround(screen.getByText("Water Lilies"));
   await fireEvent(player, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 722 } } });
@@ -212,7 +198,6 @@ it("bounds the transcript by the screen, so it scrolls in the height the control
 });
 
 it("opens a list from the column's top, so where the player was scrolled cannot hide the list's heading", async () => {
-  mockAudio.phase = "ready";
   await render(<NowPlayingScreen />);
   const scrollTo = jest.spyOn(ScrollView.prototype, "scrollTo");
   scrollTo.mockClear();
@@ -224,7 +209,6 @@ it("opens a list from the column's top, so where the player was scrolled cannot 
 });
 
 it("keeps the controls mounted while switching views, so VoiceOver stays on the pressed button", async () => {
-  mockAudio.phase = "ready";
   await render(<NowPlayingScreen />);
   const mounts = mockTransportMounts;
   await fireEvent.press(screen.getByRole("button", { name: "Transcript and sources" }));
@@ -260,16 +244,9 @@ it.each([
 ])("keeps the header clear of $bars and lets only a side bar's empty column hold the player", async (bars) => {
   mockInsets = { bottom: 0, left: 0, right: 84 };
   mockVerticalBar = bars.verticalBar;
-  mockAudio.phase = "ready";
-  mockAudio.sentences = [{ sentence: "Take a moment to notice the lilies.", factIds: ["f1"], section: "hook" }];
-  try {
-    await render(<NowPlayingScreen />);
-    expect(rightInset(screen.getByRole("button", { name: "Minimize player" }))).toBe(84);
-    expect(rightInset(screen.getByRole("button", { name: "Up next" }))).toBe(bars.player);
-    await fireEvent.press(screen.getByRole("button", { name: "Transcript and sources" }));
-    expect(rightInset(screen.getByText("Take a moment to notice the lilies."))).toBeGreaterThanOrEqual(84);
-  } finally {
-    mockInsets = { bottom: 0, left: 0, right: 0 };
-    mockVerticalBar = null;
-  }
+  await render(<NowPlayingScreen />);
+  expect(rightInset(screen.getByRole("button", { name: "Minimize player" }))).toBe(84);
+  expect(rightInset(screen.getByRole("button", { name: "Up next" }))).toBe(bars.player);
+  await fireEvent.press(screen.getByRole("button", { name: "Transcript and sources" }));
+  expect(rightInset(screen.getByText("Take a moment to notice the lilies."))).toBeGreaterThanOrEqual(84);
 });

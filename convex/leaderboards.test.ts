@@ -1,13 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import type { JournalSave } from "../shared/journal/contracts";
 import { rankScores } from "../shared/social/leaderboard";
 import { api } from "./_generated/api";
-import { socialUser, befriend } from "./lib/socialTestFixtures";
+import { socialUser, befriend, startClaim } from "./lib/socialTestFixtures";
 import { seedMuseum, seedDevice, seedArtworkWithObject } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 const artworkQuery = {
   audience: "global",
@@ -19,6 +17,8 @@ const artworkSave = (savedAt = Date.now()) => ({
   snapshot: { title: "PRIVATE title", artist: "PRIVATE artist" },
   note: "PRIVATE note",
 });
+const syncSaves = (user: Awaited<ReturnType<typeof seedDevice>>, saves: JournalSave[]) =>
+  user.as.mutation(api.sync.syncJournal, { scope: user.scope, since: 0, visits: [], saves });
 
 it("counts a catalog artwork once per person across entries, objects, and save paths", async () => {
   const t = harness();
@@ -39,21 +39,11 @@ it("counts a catalog artwork once per person across entries, objects, and save p
     artworkId: work.artworkId,
     suggested: null,
   });
-  await ada.as.mutation(api.sync.syncJournal, {
-    scope: ada.scope,
-    since: 0,
-    visits: [],
-    saves: [
-      { ...artworkSave(), artworkId: work.artworkId },
-      { ...artworkSave(), objectId: alternateObjectId },
-    ],
-  });
-  await ben.as.mutation(api.sync.syncJournal, {
-    scope: ben.scope,
-    since: 0,
-    visits: [],
-    saves: [{ ...artworkSave(), artworkId: work.artworkId }],
-  });
+  await syncSaves(ada, [
+    { ...artworkSave(), artworkId: work.artworkId },
+    { ...artworkSave(), objectId: alternateObjectId },
+  ]);
+  await syncSaves(ben, [{ ...artworkSave(), artworkId: work.artworkId }]);
   const board = await ada.as.query(api.leaderboards.list, artworkQuery);
   expect(board.rows.map(({ profile, score }) => [profile.name, score])).toEqual([
     ["Ada", 1],
@@ -67,17 +57,12 @@ it("keeps different catalog artworks and unidentified entries separate despite i
   const user = await socialUser(t, "Ada");
   const first = await t.run((ctx) => seedArtworkWithObject(ctx));
   const second = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    visits: [],
-    saves: [
-      { ...artworkSave(), artworkId: first.artworkId },
-      { ...artworkSave(), artworkId: second.artworkId },
-      artworkSave(),
-      artworkSave(),
-    ],
-  });
+  await syncSaves(user, [
+    { ...artworkSave(), artworkId: first.artworkId },
+    { ...artworkSave(), artworkId: second.artworkId },
+    artworkSave(),
+    artworkSave(),
+  ]);
   expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(4);
 });
 
@@ -88,24 +73,17 @@ it("counts each artwork once across out-of-order saves and duplicate deletions",
   const current = { ...artworkSave(), artworkId };
   const older = { ...artworkSave(Date.UTC(2020, 0, 1)), artworkId };
   const duplicate = { ...current, localId: crypto.randomUUID() };
-  const sync = (saves: JournalSave[]) =>
-    user.as.mutation(api.sync.syncJournal, {
-      scope: user.scope,
-      since: 0,
-      visits: [],
-      saves,
-    });
   const total = async () => (await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score;
-  await sync([current, duplicate]);
+  await syncSaves(user, [current, duplicate]);
   expect(await total()).toBe(1);
-  await sync([older]);
+  await syncSaves(user, [older]);
   expect(await total()).toBe(1);
-  await sync([{ ...duplicate, deletedAt: Date.now() }]);
+  await syncSaves(user, [{ ...duplicate, deletedAt: Date.now() }]);
   expect(await total()).toBe(1);
-  await sync([{ ...older, deletedAt: Date.now() }]);
+  await syncSaves(user, [{ ...older, deletedAt: Date.now() }]);
   expect(await total()).toBe(1);
-  await sync([older]);
-  await sync([{ ...current, deletedAt: Date.now() }]);
+  await syncSaves(user, [older]);
+  await syncSaves(user, [{ ...current, deletedAt: Date.now() }]);
   expect(await total()).toBe(0);
 });
 
@@ -114,29 +92,12 @@ it("deduplicates guest saves against the account journal when claiming another d
   const user = await socialUser(t, "Ada");
   const device = await seedDevice(t);
   const { artworkId } = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    visits: [],
-    saves: [{ ...artworkSave(), artworkId }],
-  });
-  await device.as.mutation(api.sync.syncJournal, {
-    scope: device.scope,
-    since: 0,
-    visits: [],
-    saves: [
-      { ...artworkSave(Date.UTC(2020, 0, 1)), artworkId },
-      { ...artworkSave(), artworkId },
-    ],
-  });
-  await t.run(async (ctx) => {
-    await ctx.db.patch("devices", device.deviceId, { accountId: user.accountId });
-    await ctx.db.insert("journalClaims", {
-      deviceId: device.deviceId,
-      accountId: user.accountId,
-      phase: "saves",
-    });
-  });
+  await syncSaves(user, [{ ...artworkSave(), artworkId }]);
+  await syncSaves(device, [
+    { ...artworkSave(Date.UTC(2020, 0, 1)), artworkId },
+    { ...artworkSave(), artworkId },
+  ]);
+  await startClaim(t, device.deviceId, user.accountId, "saves");
   const scope = `account:${user.accountId}:0`;
   while (!(await device.as.mutation(api.journalClaims.resume, { scope })).complete) {}
   await device.as.mutation(api.journalClaims.resume, { scope });
@@ -149,18 +110,13 @@ it("rejects an artwork identity that conflicts with the saved object", async () 
   const first = await t.run((ctx) => seedArtworkWithObject(ctx));
   const second = await t.run((ctx) => seedArtworkWithObject(ctx));
   await expect(
-    user.as.mutation(api.sync.syncJournal, {
-      scope: user.scope,
-      since: 0,
-      visits: [],
-      saves: [
-        {
-          ...artworkSave(),
-          objectId: first.objectId,
-          artworkId: second.artworkId,
-        },
-      ],
-    }),
+    syncSaves(user, [
+      {
+        ...artworkSave(),
+        objectId: first.objectId,
+        artworkId: second.artworkId,
+      },
+    ]),
   ).rejects.toMatchObject({ data: { code: "invalid_artwork" } });
   expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(0);
 });
@@ -170,23 +126,16 @@ it("counts lifetime saved artworks once across retries and edits", async () => {
   const user = await socialUser(t, "Ada");
   const current = artworkSave();
   const older = artworkSave(Date.UTC(2020, 0, 1));
-  const sync = (saves: JournalSave[]) =>
-    user.as.mutation(api.sync.syncJournal, {
-      scope: user.scope,
-      since: 0,
-      visits: [],
-      saves,
-    });
-  await sync([current, older]);
-  await sync([current]);
-  await sync([{ ...current, note: "Edited private note" }]);
+  await syncSaves(user, [current, older]);
+  await syncSaves(user, [current]);
+  await syncSaves(user, [{ ...current, note: "Edited private note" }]);
   const board = await user.as.query(api.leaderboards.list, artworkQuery);
   expect(board.rows[0].score).toBe(2);
   expect(JSON.stringify(board)).not.toMatch(/PRIVATE|snapshot|savedAt|note|localId/);
   const removed = { ...current, deletedAt: Date.now() };
-  await sync([removed]);
-  await sync([removed]);
-  await sync([current]);
+  await syncSaves(user, [removed]);
+  await syncSaves(user, [removed]);
+  await syncSaves(user, [current]);
   expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(1);
 });
 
@@ -196,12 +145,7 @@ it("updates artwork totals for sync deletions and album merges without counting 
   const first = artworkSave();
   const second = artworkSave();
   const deleted = { ...artworkSave(), deletedAt: Date.now() };
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    visits: [],
-    saves: [first, second, deleted],
-  });
+  await syncSaves(user, [first, second, deleted]);
   await user.as.mutation(api.artworkAlbums.sync, {
     scope: user.scope,
     since: 0,
@@ -222,12 +166,7 @@ it("updates artwork totals for sync deletions and album merges without counting 
   await user.as.mutation(api.artworkAlbums.merge, merge);
   await user.as.mutation(api.artworkAlbums.merge, merge);
   expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(1);
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    visits: [],
-    saves: [{ ...first, deletedAt: Date.now() }],
-  });
+  await syncSaves(user, [{ ...first, deletedAt: Date.now() }]);
   expect((await user.as.query(api.leaderboards.list, artworkQuery)).rows[0].score).toBe(0);
 });
 
@@ -235,20 +174,8 @@ it("counts device artworks once when claimed, excluding deleted entries and resp
   const t = harness();
   const user = await socialUser(t, "Ada");
   const device = await seedDevice(t);
-  await device.as.mutation(api.sync.syncJournal, {
-    scope: device.scope,
-    since: 0,
-    visits: [],
-    saves: [artworkSave(), { ...artworkSave(), deletedAt: Date.now() }],
-  });
-  await t.run(async (ctx) => {
-    await ctx.db.patch("devices", device.deviceId, { accountId: user.accountId });
-    await ctx.db.insert("journalClaims", {
-      deviceId: device.deviceId,
-      accountId: user.accountId,
-      phase: "visits",
-    });
-  });
+  await syncSaves(device, [artworkSave(), { ...artworkSave(), deletedAt: Date.now() }]);
+  await startClaim(t, device.deviceId, user.accountId, "visits");
   const scope = `account:${user.accountId}:0`;
   while (!(await device.as.mutation(api.journalClaims.resume, { scope })).complete) {}
   await device.as.mutation(api.journalClaims.resume, { scope });
@@ -281,7 +208,7 @@ it("joins both boards by default and enforces opt-out, friends-only, and block v
   const t = harness();
   const a = await socialUser(t, "Ada");
   const b = await socialUser(t, "Ben");
-  const c = await socialUser(t, "Cam");
+  await socialUser(t, "Cam");
   const query = {
     metric: "visits" as const,
     audience: "friends" as const,
@@ -291,7 +218,6 @@ it("joins both boards by default and enforces opt-out, friends-only, and block v
   await b.as.mutation(api.leaderboards.setPreference, {
     visibility: "friends",
   });
-  await c.as.mutation(api.leaderboards.setPreference, { visibility: "global" });
   expect((await a.as.query(api.leaderboards.list, query)).rows.map((row) => row.profile.name)).toEqual(["Ada", "Ben"]);
   expect(
     (await a.as.query(api.leaderboards.list, { ...query, audience: "global" })).rows.map((row) => row.profile.name),
@@ -307,13 +233,10 @@ it("joins both boards by default and enforces opt-out, friends-only, and block v
 
 it("lets guests browse only opted-in Global profiles without exposing private activity", async () => {
   const t = harness();
-  const global = await socialUser(t, "Global");
+  await socialUser(t, "Global");
   const friends = await socialUser(t, "Friends");
   const off = await socialUser(t, "Off");
   await off.as.mutation(api.leaderboards.setPreference, { visibility: "off" });
-  await global.as.mutation(api.leaderboards.setPreference, {
-    visibility: "global",
-  });
   await friends.as.mutation(api.leaderboards.setPreference, {
     visibility: "friends",
   });
@@ -337,11 +260,6 @@ it("continues to hide blocked profiles from Global", async () => {
   const t = harness();
   const viewer = await socialUser(t, "Viewer");
   const blocked = await socialUser(t, "Blocked");
-  for (const person of [viewer, blocked]) {
-    await person.as.mutation(api.leaderboards.setPreference, {
-      visibility: "global",
-    });
-  }
   await viewer.as.mutation(api.friendships.block, {
     scope: viewer.scope,
     profileId: blocked.profileId,
@@ -374,7 +292,6 @@ it("deduplicates museum days across backdated visits and venue changes", async (
   const t = harness();
   const a = await socialUser(t, "Ada");
   const venueId = await t.run(seedMuseum);
-  await a.as.mutation(api.leaderboards.setPreference, { visibility: "global" });
   const day = "2026-09-01";
   const first = {
     visibility: "public" as const,
@@ -411,7 +328,6 @@ it("drops a museum day once its last visit there is discarded", async () => {
   const t = harness();
   const a = await socialUser(t, "Ada");
   const venueId = await t.run(seedMuseum);
-  await a.as.mutation(api.leaderboards.setPreference, { visibility: "global" });
   const first = {
     visibility: "public" as const,
     localId: crypto.randomUUID(),

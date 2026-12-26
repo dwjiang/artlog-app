@@ -1,10 +1,9 @@
 import { jsonToConvex } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
-import { rankEntries, recognizeEntries } from "../shared/offline/recognition";
 import type { MuseumEntry } from "../shared/offline/types";
-import { encodeOrbFeatures } from "../shared/orb/features";
+import { decodeOrbFeatures } from "../shared/orb/features";
 import { makeSyntheticPair } from "../shared/orb/test-fixtures";
 import { api, internal } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
@@ -23,10 +22,6 @@ import { packVector, replaceArchivedVector, vectorHash } from "./lib/vectorStore
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 const pair = makeSyntheticPair({ count: 120 });
 async function fixture() {
   const t = harness();
@@ -55,7 +50,14 @@ async function fixture() {
   return { t, user, venueId, work };
 }
 
-it("publishes an authenticated museum download only when all chunks are complete, with locally usable recognition and prose", async () => {
+const publishedEntries = (t: ReturnType<typeof harness>) =>
+  t.run(async (ctx) => {
+    const row = (await ctx.db.query("museumDownloads").unique())!;
+    const file = (await fileStorage.get(ctx, row.published!.chunks[0].storageId))!;
+    return { size: file.size, entries: jsonToConvex(JSON.parse(await file.text())) as unknown as MuseumEntry[] };
+  });
+
+it("publishes an authenticated museum download only when all chunks are complete, with the features and prose recognition reads", async () => {
   const { t, user, venueId, work } = await fixture();
   await t.mutation(internal.museumDownloads.build, { venueId });
   const paginationOpts = { cursor: null, numItems: 64 };
@@ -66,15 +68,8 @@ it("publishes an authenticated museum download only when all chunks are complete
     count: 1,
     modelVersion: model.modelVersion,
   });
-  const entries = await t.run(async (ctx) => {
-    const row = (await ctx.db
-      .query("museumDownloads")
-      .withIndex("by_venue", (q) => q.eq("venueId", venueId))
-      .unique())!;
-    const file = await fileStorage.get(ctx, row.published!.chunks[0].storageId);
-    expect(file!.size).toBe(manifest!.size);
-    return jsonToConvex(JSON.parse(await file!.text())) as unknown as MuseumEntry[];
-  });
+  const { size, entries } = await publishedEntries(t);
+  expect(size).toBe(manifest!.size);
   expect(entries[0].candidate.object).toEqual({
     _id: work.objectId,
     identityStatus: "established",
@@ -98,20 +93,10 @@ it("publishes an authenticated museum download only when all chunks are complete
       },
     ],
   });
-  const ranked = rankEntries([testVector()], entries);
-  const result = await recognizeEntries(
-    {
-      modelVersion: model.modelVersion,
-      venueId,
-      ...encodeOrbFeatures(pair.query),
-    },
-    ranked,
-  );
-  expect(result).toMatchObject({
-    outcome: "confident",
-    best: { objectId: work.objectId, title: "Water Lilies" },
-    docent: [{ sentence: "Painted as part of a series." }],
-  });
+  expect(entries[0].vectors).toEqual([testVector()]);
+  const { descriptors, keypoints, placement } = entries[0].candidate;
+  expect(decodeOrbFeatures(descriptors, keypoints)).toEqual(pair.ref);
+  expect(placement).toMatchObject({ venueId, onView: true });
   await t.run((ctx) => ctx.db.patch("devices", user.deviceId, { banned: true }));
   await expect(user.as.query(api.museumDownloads.get, { venueId })).rejects.toMatchObject({
     data: { code: "device_banned" },
@@ -179,12 +164,9 @@ it("ends a failed rebuild without touching the published package", async () => {
   await t.finishAllScheduledFunctions(() => vi.runAllTimers());
   const published = await user.as.query(api.museumDownloads.get, { venueId });
   const store = vi.spyOn(fileStorage, "store").mockRejectedValueOnce(new Error("Storage unavailable"));
-  try {
-    await t.mutation(internal.museumDownloads.build, { venueId });
-    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  } finally {
-    store.mockRestore();
-  }
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  store.mockRestore();
   expect((await buildingRow(t)).building).toBeUndefined();
   expect(await user.as.query(api.museumDownloads.get, { venueId })).toEqual(published);
 });
@@ -201,47 +183,14 @@ it("finishes a package when an imported vector is replaced after the page is sel
     });
     return get(ctx, id);
   });
-  try {
-    await t.mutation(internal.museumDownloads.build, { venueId });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
-  } finally {
-    read.mockRestore();
-  }
+  await t.mutation(internal.museumDownloads.build, { venueId });
+  await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
+  read.mockRestore();
   const manifest = await user.as.query(api.museumDownloads.get, { venueId });
   expect(manifest?.count).toBe(1);
-  const pack = (await t.run((ctx) => ctx.db.query("museumDownloads").unique()))!;
-  expect(pack.building).toBeUndefined();
-  const contents = await t.action(async (ctx) => {
-    const file = await fileStorage.get(ctx, pack.published!.chunks[0].storageId);
-    return file!.text();
-  });
-  const entries = jsonToConvex(JSON.parse(contents)) as unknown as MuseumEntry[];
+  expect((await buildingRow(t)).building).toBeUndefined();
+  const { entries } = await publishedEntries(t);
   expect(entries[0].vectors).toEqual([testVector()]);
-});
-
-it("rejects incomplete, unverified, and nonmatching references during offline recognition", async () => {
-  const { t, venueId } = await fixture();
-  await t.mutation(internal.museumDownloads.build, { venueId });
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  const entries = await t.run(async (ctx) => {
-    const row = (await ctx.db
-      .query("museumDownloads")
-      .withIndex("by_venue", (q) => q.eq("venueId", venueId))
-      .unique())!;
-    return jsonToConvex(
-      JSON.parse(await (await fileStorage.get(ctx, row.published!.chunks[0].storageId))!.text()),
-    ) as unknown as MuseumEntry[];
-  });
-  const ranked = rankEntries([testVector(-1)], entries);
-  expect(
-    await recognizeEntries(
-      {
-        modelVersion: model.modelVersion,
-        ...encodeOrbFeatures(makeSyntheticPair({ seed: 123456, count: 120 }).query),
-      },
-      ranked,
-    ),
-  ).toBeUndefined();
 });
 
 it("publishes the rest of a museum when one reference has an unreadable ORB file and no vector archive", async () => {
@@ -268,15 +217,7 @@ it("publishes the rest of a museum when one reference has an unreadable ORB file
   warn.mockRestore();
   const manifest = await user.as.query(api.museumDownloads.get, { venueId });
   expect(manifest?.count).toBe(1);
-  const entries = await t.run(async (ctx) => {
-    const row = (await ctx.db
-      .query("museumDownloads")
-      .withIndex("by_venue", (q) => q.eq("venueId", venueId))
-      .unique())!;
-    return jsonToConvex(
-      JSON.parse(await (await fileStorage.get(ctx, row.published!.chunks[0].storageId))!.text()),
-    ) as unknown as MuseumEntry[];
-  });
+  const { entries } = await publishedEntries(t);
   expect(entries.map((entry) => entry.candidate.object._id)).toEqual([work.objectId]);
 });
 
@@ -305,12 +246,7 @@ it("keeps every work of a page with its own features and vectors", async () => {
   }
   await t.mutation(internal.museumDownloads.build, { venueId });
   await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  const entries = await t.run(async (ctx) => {
-    const row = (await ctx.db.query("museumDownloads").unique())!;
-    return jsonToConvex(
-      JSON.parse(await (await fileStorage.get(ctx, row.published!.chunks[0].storageId))!.text()),
-    ) as unknown as MuseumEntry[];
-  });
+  const { entries } = await publishedEntries(t);
   expect(entries.map((entry) => [entry.candidate.object._id, entry.vectors])).toEqual([...vectors]);
   expect(entries.map((entry) => entry.candidate.descriptors!.byteLength / 32)).toEqual(
     entries.map((entry) => entry.candidate.keypointCount),

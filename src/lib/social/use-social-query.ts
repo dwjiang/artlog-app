@@ -6,12 +6,12 @@ import {
   type FunctionReference,
   type FunctionReturnType,
 } from "convex/server";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
-import { reportError } from "@/lib/observability";
+import { useReportError } from "@/hooks/use-report-error";
 
 import { CURSOR_PAGE_SIZE, readCursorPages, type CursorPage } from "./cursor-pages";
-import { useQueryBatchRefresh, useQueryRefresh } from "./use-query-refresh";
+import { useQueryBatchRefresh } from "./use-query-refresh";
 
 type Query = FunctionReference<"query", "public">;
 
@@ -52,9 +52,7 @@ export function useBatchedSocialQuery<Q extends Query>(query: Q, args: FunctionA
   if (stale) setHeld(undefined);
   const holding = held && !stale ? held : undefined;
   const result = answer ?? (enabled && !holding ? retry.error : undefined);
-  useEffect(() => {
-    if (result instanceof Error) reportError(result, `social.query.${name}`);
-  }, [result, name]);
+  useReportError(result instanceof Error ? result : undefined, `social.query.${name}`);
   const data = args.length === 0 ? [] : result instanceof Error ? undefined : result;
   return {
     data: holding ? holding.data : data,
@@ -68,14 +66,24 @@ export function useBatchedSocialQuery<Q extends Query>(query: Q, args: FunctionA
   };
 }
 
-export function useCursorPages<Q extends Query, T>(
+type PageItem<Q extends Query> = FunctionReturnType<Q> extends CursorPage<infer T> ? T : never;
+
+export function useCursorPages<Q extends Query, T = PageItem<Q>>(
   query: Q,
   args: Omit<FunctionArgs<Q>, "cursor" | "limit"> | "skip",
   scope: string,
-  select: (result: FunctionReturnType<Q>) => CursorPage<T>,
-  identify: (item: T) => string,
-  // A read started before the session allows it can fail because it was not allowed; it reports only once allowed.
-  { report = true, firstPageSize = CURSOR_PAGE_SIZE }: { report?: boolean; firstPageSize?: number } = {},
+  identify: (item: NoInfer<T>) => string,
+  {
+    report = true,
+    firstPageSize = CURSOR_PAGE_SIZE,
+    select,
+  }: {
+    /** A read started before the session allows it can fail because it was not allowed; it reports only once allowed. */
+    report?: boolean;
+    firstPageSize?: number;
+    /** Finds the page inside a result that is not one itself. */
+    select?: (result: FunctionReturnType<Q>) => CursorPage<T>;
+  } = {},
 ) {
   const name = getFunctionName(query);
   const serialized = JSON.stringify(args);
@@ -84,9 +92,9 @@ export function useCursorPages<Q extends Query, T>(
   const [state, setState] = useState(initial);
   const current = state.key === key ? state : initial;
   if (state.key !== key) setState(current);
-  const retry = useQueryRefresh(
+  const retry = useQueryBatchRefresh(
     query,
-    args === "skip" ? "skip" : ({ ...args, cursor: null, limit: firstPageSize } as FunctionArgs<Q>),
+    args === "skip" ? [] : [{ ...args, cursor: null, limit: firstPageSize } as FunctionArgs<Q>],
     scope,
   );
   const enabled = args !== "skip" && !retry.refreshing;
@@ -117,7 +125,8 @@ export function useCursorPages<Q extends Query, T>(
     current.cursors,
     // The refresh reads only the first page, so its failure stands in for that page alone.
     answers.map((answer, index) => (answer === undefined && index === 0 && enabled && !holding ? retry.error : answer)),
-    select,
+    // With `select ?? …` here the React Compiler would skip this hook.
+    (result) => (select ? select(result) : (result as CursorPage<T>)),
     identify,
   );
   if (enabled && live.validLength < current.cursors.length) {
@@ -128,9 +137,7 @@ export function useCursorPages<Q extends Query, T>(
   }
   const pages = holding ? { ...live, items: holding.items, first: holding.first } : live;
   const refreshing = retry.refreshing || holding !== undefined;
-  useEffect(() => {
-    if (pages.error && report) reportError(pages.error, `social.query.${name}`);
-  }, [pages.error, name, report]);
+  useReportError(report ? pages.error : undefined, `social.query.${name}`);
   return {
     ...pages,
     requestedPages: current.requestedPages,

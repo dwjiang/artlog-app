@@ -1,26 +1,20 @@
-import { act, renderHook, waitFor } from "@testing-library/react-native";
-import { AppState, type AppStateStatus } from "react-native";
+import { renderHook, waitFor } from "@testing-library/react-native";
 
 import { db } from "@/db/client";
 import { settings } from "@/db/schema";
+import { changeAppState, mockAppState } from "@/lib/app-state.testing";
 
 import { useNotificationPreferences } from "./preferences";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
+jest.mock("@/db/client");
 
-const appStateListeners = new Set<(state: AppStateStatus) => void>();
 const failNextRead = () =>
   jest.spyOn(db, "select").mockImplementationOnce(() => {
     throw new Error("database is locked");
   });
 
 beforeEach(async () => {
-  appStateListeners.clear();
-  jest.spyOn(AppState, "addEventListener").mockImplementation((_type, listener) => {
-    appStateListeners.add(listener);
-    return { remove: () => appStateListeners.delete(listener) };
-  });
+  mockAppState();
   await db.delete(settings);
 });
 
@@ -31,9 +25,7 @@ it("retries a failed first read when the app returns to the foreground", async (
   const { result } = await renderHook(useNotificationPreferences);
   await waitFor(() => expect(result.current).toEqual({ failed: true }));
 
-  await act(() => {
-    for (const listener of appStateListeners) listener("active");
-  });
+  await changeAppState("active");
 
   await waitFor(() => expect(result.current.failed).toBe(false));
   expect(result.current.preferences?.visitReminders).toBe(true);

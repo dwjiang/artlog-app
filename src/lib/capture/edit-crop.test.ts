@@ -11,9 +11,7 @@ import { saveEditedArtworkCrop, saveEditedScanCrop, snapScanCrop, type EditedCro
 import { readPhotoSession, updatePhotoSession } from "./photo-draft";
 import type { IdentifyResponse, Quad } from "./stages";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("../../../modules/vision-rect/src", () => ({
   getVisionRect: jest.fn(),
 }));
@@ -123,6 +121,17 @@ async function seedScan(savedPhotoLocalId?: string) {
     scanId: "old-scan" as Id<"scans">,
   });
 }
+function seedWork(overrides: Partial<Parameters<typeof insertSavedWork>[0]>) {
+  return insertSavedWork({
+    localId: "work",
+    title: "Painting",
+    artist: "",
+    savedAt: 1,
+    photoPath: "full.jpg",
+    cropPath: "old.preview.jpg",
+    ...overrides,
+  });
+}
 
 it("keeps an edited legacy capture in the unsaved queue instead of inheriting its album link", async () => {
   await seedScan("legacy-photo");
@@ -131,15 +140,7 @@ it("keeps an edited legacy capture in the unsaved queue instead of inheriting it
 });
 
 it("updates only the collection crop and its corners, preserves the original album photo, and queues an upload", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    photoPath: "full.jpg",
-    cropPath: "old.preview.jpg",
-    cropStorageId: "cloud" as string,
-  });
+  await seedWork({ cropStorageId: "cloud" as string });
   await saveEditedArtworkCrop("work", crop, owner);
   const work = await getSavedWork("work");
   expect(work).toMatchObject({
@@ -155,15 +156,7 @@ it("updates only the collection crop and its corners, preserves the original alb
 });
 
 it("keeps a crop linked to its source when it is cut from another album photo", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    photoPath: "full.jpg",
-    cropPath: "old.preview.jpg",
-    cropCorners: crop.corners,
-  });
+  await seedWork({ cropCorners: crop.corners });
   addArtworkPhoto(
     { localId: "detail-photo", savedLocalId: "work", path: "detail.jpg", kind: "detail", capturedAt: 2 },
     owner,
@@ -177,13 +170,7 @@ it("keeps a crop linked to its source when it is cut from another album photo", 
 });
 
 it("keeps the previous saved crop if writing the new file fails, and can retry the same preview", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    cropPath: "old.preview.jpg",
-  });
+  await seedWork({ photoPath: undefined });
   mockFailCopy = true;
   const failure = await saveEditedArtworkCrop("work", crop, owner).catch((error: unknown) => error);
   expect(failure).toEqual(new Error("copy failed"));
@@ -195,13 +182,7 @@ it("keeps the previous saved crop if writing the new file fails, and can retry t
 });
 
 it("refuses a crop save for another owner or a dismissed editor", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    cropPath: "old.preview.jpg",
-  });
+  await seedWork({ photoPath: undefined });
   await expect(saveEditedArtworkCrop("work", crop, "someone-else")).rejects.toThrow("Artwork unavailable");
   await expect(saveEditedArtworkCrop("work", crop, owner, () => false)).rejects.toThrow("Crop edit cancelled");
   expect((await getSavedWork("work"))?.cropPath).toBe("old.preview.jpg");
@@ -351,15 +332,7 @@ describe("snapping a recognized scan's crop to the painting", () => {
   it.each(["old.preview.jpg", "manually-edited.jpg"])(
     "updates an offline save only while it still uses the original preview: %s",
     async (savedCrop) => {
-      await insertSavedWork({
-        localId: "saved",
-        title: "Work",
-        artist: "Artist",
-        savedAt: 1,
-        photoPath: "full.jpg",
-        cropPath: savedCrop,
-        cropCorners: identified,
-      });
+      await seedWork({ localId: "saved", cropPath: savedCrop, cropCorners: identified });
       await snapScanCrop("scan", match, owner);
       const saved = await getSavedWork("saved", owner);
       const scan = (await getPendingScan("scan", owner))!;

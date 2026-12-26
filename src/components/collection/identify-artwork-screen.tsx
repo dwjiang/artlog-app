@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from "expo-router";
-import { StackActions, type ParamListBase } from "expo-router/react-navigation";
-import { useEffect, useState } from "react";
+import { CommonActions, StackActions, type ParamListBase } from "expo-router/react-navigation";
+import { useState } from "react";
 import { Alert, View } from "react-native";
 
 import { ListSkeleton } from "@/components/loading-skeleton";
@@ -10,45 +10,24 @@ import { SearchField } from "@/components/search-field";
 import { CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import { editSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved-works";
+import { editSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
-import { useLocalOwner } from "@/lib/account/owner-store";
+import { useReportError } from "@/hooks/use-report-error";
 import { mergeSavedWorks } from "@/lib/collection/merge-artworks";
 import { matchesSearch } from "@/lib/journal/query";
 import { reportError } from "@/lib/observability";
 import { normalizeSearch } from "@/shared/journal/limits";
 
-import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
 import { SavedRecognition } from "./saved-recognition";
 import { SavedWorkImage } from "./saved-work-image";
+import { SavedWorkQuery } from "./saved-work-query";
 
 export function IdentifyArtworkScreen() {
   const { savedId } = useLocalSearchParams<{ savedId: string }>();
-  const owner = useLocalOwner();
-  const [attempt, setAttempt] = useState(0);
-  return (
-    <ArtworkQuery
-      key={`${owner}:${savedId}:${attempt}`}
-      owner={owner}
-      savedId={savedId}
-      onRetry={() => setAttempt((value) => value + 1)}
-    />
-  );
-}
-function ArtworkQuery({ owner, savedId, onRetry }: { owner: string; savedId: string; onRetry: () => void }) {
-  const { data, error, updatedAt } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
-  useEffect(() => {
-    if (error) reportError(error, "collection.artwork.load");
-  }, [error]);
-  const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
-  return work ? (
-    <Editor key={`${owner}:${savedId}`} work={work} />
-  ) : (
-    <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
-  );
+  return <SavedWorkQuery savedId={savedId}>{(work) => <Editor work={work} />}</SavedWorkQuery>;
 }
 function Editor({ work }: { work: SavedWork }) {
   const [initial] = useState({
@@ -78,11 +57,7 @@ function Editor({ work }: { work: SavedWork }) {
   const merging = mergingInto !== undefined;
   const busy = merging || recognizing;
   const works = useLiveQuery(listSavedWorks(work.owner), [work.owner]);
-  useEffect(() => {
-    if (works.error) {
-      reportError(works.error, "collection.merge-destinations.load");
-    }
-  }, [works.error]);
+  useReportError(works.error, "collection.merge-destinations.load");
   const query = normalizeSearch(search);
   const matches = works.data.filter(
     (target) =>
@@ -104,21 +79,24 @@ function Editor({ work }: { work: SavedWork }) {
       // The person may have moved on or covered this page meanwhile. Swap the duplicate's topmost page by its key,
       // because `router.replace` would swap whatever screen is in front.
       const { key, index, routes } = navigation.getState();
-      const page = routes
+      const combined = { savedId: target.localId };
+      const opened = routes
         .slice(0, index + 1)
-        .findLast(
-          ({ name, params }) =>
-            (name === "identify-artwork" || name === "saved/[savedId]")
-            && (params as { savedId?: string } | undefined)?.savedId === work.localId,
-        );
+        .filter(({ params }) => (params as { savedId?: string } | undefined)?.savedId === work.localId);
+      const pages = opened.filter(({ name }) => name === "identify-artwork" || name === "saved/[savedId]");
+      const page = pages.pop();
       if (page) {
-        leave(() =>
-          navigation.dispatch({
-            ...StackActions.replace("saved/[savedId]", { savedId: target.localId }),
-            source: page.key,
-            target: key,
-          }),
-        );
+        leave(() => {
+          navigation.dispatch({ ...StackActions.replace("saved/[savedId]", combined), source: page.key, target: key });
+          // Back would reach the pages below it, which can only say that the duplicate is unavailable.
+          for (const below of pages) {
+            navigation.dispatch({ ...StackActions.pop(), source: below.key, target: key });
+          }
+        });
+      }
+      // Its photos moved to the combined artwork, so those still being added go there too.
+      for (const { key: source } of opened.filter(({ name }) => name === "add-photos")) {
+        navigation.dispatch({ ...CommonActions.setParams(combined), source, target: key });
       }
     } else if (outcome.kind === "failed") {
       setError("Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.");
@@ -168,13 +146,11 @@ function Editor({ work }: { work: SavedWork }) {
           {choosing && (
             <View style={{ gap: 12 }}>
               <SearchField
-                variant="capsule"
                 label="Find saved artwork"
                 placeholder="Search your collection"
                 value={search}
                 editable={!busy}
                 onChange={setSearch}
-                onClear={() => setSearch("")}
               />
               {works.error ? (
                 <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
@@ -191,6 +167,8 @@ function Editor({ work }: { work: SavedWork }) {
                 <GalleryButton
                   key={target.localId}
                   label={`${target.title} · ${target.artist}`}
+                  contentAlignment="leading"
+                  fullWidth
                   maskInReplay
                   busy={mergingInto === target.localId}
                   busyLabel="Combining artworks…"

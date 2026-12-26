@@ -53,7 +53,6 @@ jest.mock("@/lib/wall/wall-frame-assets", () => ({
     walnut: { source: 2, bounds: { width: 512, height: 512, left: 80, right: 80, top: 80, bottom: 80 } },
   },
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
 function artwork(frame: "oak" | "walnut") {
   return (

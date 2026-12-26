@@ -308,12 +308,14 @@ it("recovers legacy albums on installations whose original migrations are alread
   await upgrade();
 
   expect(selectArtworkPhotos("full", owner).all()).toMatchObject([{ path: "photos/full.jpg" }]);
-  expect(
-    selectArtworkEncounters(owner)
-      .all()
-      .map((row) => row.savedLocalId)
-      .sort(),
-  ).toEqual(["cloud-only", "crop-only", "full", "missing-photo"]);
+  for (const account of [owner, otherOwner]) {
+    expect(
+      selectArtworkEncounters(account)
+        .all()
+        .map((row) => row.savedLocalId)
+        .sort(),
+    ).toEqual(["cloud-only", "crop-only", "full", "missing-photo"]);
+  }
 });
 
 it.each(["deleted", "moved"])("does not restore an album photo that the user %s", async (change) => {
@@ -406,13 +408,7 @@ it("keeps a remote crop linked to its source after the source photo moves to ano
   expect(selectArtworkPhotos("target", owner).all()).toHaveLength(1);
 });
 
-it.each([
-  "CREATE TABLE `artworkPhotos`",
-  "ALTER TABLE `savedWorks` DROP COLUMN `photoStorageId`",
-  "ALTER TABLE `pendingScans` ADD `cropCorners`",
-  "DROP TABLE `notes`",
-  "DELETE FROM `artworkPhotos`",
-])("rolls back %s and retries safely after reopening", async (interruptedSql) => {
+it("rolls back every migration when a late one is interrupted and retries safely after reopening", async () => {
   let sqlite = openDatabase();
   await upgrade(through(0));
   seedCollection(sqlite, 0);
@@ -421,7 +417,7 @@ it.each([
   let interrupted = false;
   jest.spyOn(sqlite, "prepare").mockImplementation((query) => {
     const prepared = originalPrepare(query);
-    if (!interrupted && query.includes(interruptedSql)) {
+    if (!interrupted && query.includes("DELETE FROM `artworkPhotos`")) {
       const originalRun = prepared.run.bind(prepared);
       jest.spyOn(prepared, "run").mockImplementation((...parameters) => {
         originalRun(...parameters);

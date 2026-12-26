@@ -14,9 +14,7 @@ import {
 import { insertSavedWork, isPhotoFileReferenced, softDeleteSavedWork } from "./saved-works";
 import { upsertVisit } from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const owner = "device:test-installation";
 const deviceId = "device" as Id<"devices">;

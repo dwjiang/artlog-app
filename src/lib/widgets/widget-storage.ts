@@ -2,7 +2,7 @@ import { Asset } from "expo-asset";
 import Constants from "expo-constants";
 import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto";
 import { Directory, File } from "expo-file-system";
-import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { ImageManipulator, SaveFormat, type ImageRef } from "expo-image-manipulator";
 import { widgetsDirectory } from "expo-widgets";
 
 import { getLocalOwner } from "@/lib/account/owner-store";
@@ -44,19 +44,15 @@ export async function prepareWidgetPhoto(path: string, owner: string): Promise<W
       /* Rebuild incomplete cached metadata from the original photo. */
     }
   }
-  let loaded: Awaited<ReturnType<typeof loadLocalImage>> | undefined;
-  let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
-  let image: Awaited<ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>> | undefined;
+  let image: ImageRef;
   try {
-    try {
-      loaded = await loadLocalImage(source.uri, 1024);
-      if (!loaded.width || !loaded.height) return;
-      context = ImageManipulator.manipulate(loaded);
-      image = await context.renderAsync();
-    } catch {
-      /* A damaged or unavailable photo must not block the remaining collection. */
-      return;
-    }
+    image = await loadLocalImage(source.uri, 1024);
+  } catch {
+    /* A damaged or unavailable photo must not block the remaining collection. */
+    return;
+  }
+  try {
+    if (!image.width || !image.height) return;
     const result = await image.saveAsync({
       format: SaveFormat.JPEG,
       compress: 0.9,
@@ -68,13 +64,11 @@ export async function prepareWidgetPhoto(path: string, owner: string): Promise<W
       removeFileIfExists(target);
       return;
     }
-    const aspect = loaded.width / loaded.height;
+    const aspect = image.width / image.height;
     info.writeSync(JSON.stringify({ aspect }));
     return { uri: target.uri, aspect };
   } finally {
-    image?.release();
-    context?.release();
-    loaded?.release();
+    image.release();
   }
 }
 
@@ -217,9 +211,9 @@ export async function prepareVisitThumbnails(paths: string[]): Promise<string[]>
     );
     const target = new File(folder, `${key}.jpg`);
     if (!target.exists) {
-      let loaded: Awaited<ReturnType<typeof loadLocalImage>> | undefined;
+      let loaded: ImageRef | undefined;
       let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
-      let image: Awaited<ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>> | undefined;
+      let image: ImageRef | undefined;
       try {
         try {
           loaded = await loadLocalImage(source.uri, VISIT_THUMBNAIL_PIXELS * 4);

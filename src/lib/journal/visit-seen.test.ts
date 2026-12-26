@@ -6,9 +6,7 @@ import { reportError } from "@/lib/observability";
 
 import { markVisitSeen, useSeenVisits } from "./visit-seen";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
 beforeEach(() => {

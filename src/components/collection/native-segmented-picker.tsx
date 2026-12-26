@@ -1,4 +1,4 @@
-import { Button, Column, Host, Icon, Row, Text } from "@expo/ui";
+import { Button, Column, Host, Row, Text } from "@expo/ui";
 import { Background, Namespace, RoundedRectangle } from "@expo/ui/swift-ui";
 import {
   accessibilityAddTraits,
@@ -16,7 +16,7 @@ import {
   opacity,
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
-import { useId, type ComponentProps } from "react";
+import { useId } from "react";
 import { useWindowDimensions } from "react-native";
 
 import { CompactBarMaxTypeSize, Gallery, Motion, Radius, Spacing } from "@/constants/theme";
@@ -31,20 +31,14 @@ export function NativeSegmentedPicker<T extends string>({
   options,
   onChange,
   disabled = false,
-  compact = false,
   grouped = false,
   singleRow = false,
 }: {
   label: string;
   value?: T;
-  options: {
-    value: T;
-    label: string;
-    icon?: ComponentProps<typeof Icon>["name"];
-  }[];
+  options: { value: T; label: string }[];
   onChange: (value: T) => void;
   disabled?: boolean;
-  compact?: boolean;
   /** Darkens the track, which otherwise matches a grouped (gray) page. */
   grouped?: boolean;
   /**
@@ -58,7 +52,6 @@ export function NativeSegmentedPicker<T extends string>({
   const namespace = useId();
   const stacked = !singleRow && fontScale >= 1.5;
   const Layout = stacked ? Column : Row;
-  const fillWidth = !compact || stacked;
   const selectedIndex = options.findIndex((option) => option.value === value);
   const track = grouped ? Gallery.separator : Gallery.segmentTrack;
   const inactiveColor = grouped ? Gallery.widgetCaption : Gallery.muted;
@@ -66,12 +59,7 @@ export function NativeSegmentedPicker<T extends string>({
   const rows = stacked ? options.length : 1;
   const minHeight = rows * SEGMENT_MIN_HEIGHT + (rows - 1) * Spacing.one + 2 * Spacing.one;
   return (
-    <Host
-      key={fontScale}
-      matchContents={fillWidth ? { vertical: true } : true}
-      colorScheme="light"
-      style={{ minHeight, ...(fillWidth ? { width: "100%" } : {}) }}
-    >
+    <Host key={fontScale} matchContents={{ vertical: true }} colorScheme="light" style={{ minHeight, width: "100%" }}>
       <Namespace id={namespace}>
         <Layout
           alignment="center"
@@ -85,7 +73,7 @@ export function NativeSegmentedPicker<T extends string>({
             accessibilityElement("contain"),
             accessibilityLabel(label),
             ...(singleRow ? [dynamicTypeSize({ max: CompactBarMaxTypeSize })] : []),
-            ...(fillWidth ? [frame({ maxWidth: Infinity })] : []),
+            frame({ maxWidth: Infinity }),
             opacity(disabled ? 0.55 : 1),
             // The selection slides to the chosen segment: its shape carries one geometry id across them.
             ...(reduced ? [] : [animation(Animation.easeOut({ duration: Motion.state / 1000 }), selectedIndex)]),
@@ -107,7 +95,7 @@ export function NativeSegmentedPicker<T extends string>({
                   buttonStyle("plain"),
                   accessibilityLabel(option.label),
                   accessibilityAddTraits(selected ? ["isSelected"] : []),
-                  ...(fillWidth ? [frame({ maxWidth: Infinity })] : []),
+                  frame({ maxWidth: Infinity }),
                 ]}
               >
                 <Background>
@@ -119,14 +107,10 @@ export function NativeSegmentedPicker<T extends string>({
                       paddingVertical: Spacing.two,
                     }}
                     modifiers={[
-                      frame({
-                        ...(fillWidth ? { maxWidth: Infinity } : {}),
-                        minHeight: SEGMENT_MIN_HEIGHT,
-                      }),
+                      frame({ maxWidth: Infinity, minHeight: SEGMENT_MIN_HEIGHT }),
                       contentShape(shapes.rectangle()),
                     ]}
                   >
-                    {option.icon && <Icon name={option.icon} size={17} color={color} />}
                     <Text
                       textStyle={{ color }}
                       modifiers={[

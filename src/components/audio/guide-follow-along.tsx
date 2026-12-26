@@ -27,7 +27,6 @@ const READING_LINE = 0.25;
 // size (40 points, a native body line at the middle accessibility size) a line still holds a phrase.
 const SCRIPT_MAX_FONT_SCALE = 2;
 
-/** The spoken script, following the voice: the sentence being spoken is highlighted and kept in view. */
 export function GuideFollowAlong() {
   const audio = useListening();
   if (!audio.current) return null;

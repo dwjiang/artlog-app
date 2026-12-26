@@ -1,5 +1,6 @@
 import { DESCRIPTOR_BYTES, MAX_KEYPOINTS } from "../../shared/orb/features";
-import type { DescriptorMatcher, Match } from "../../shared/orb/match";
+import { type DescriptorMatcher, type Match, MATCH_MAX_DISTANCE, MATCH_RATIO } from "../../shared/orb/match";
+import { base64ToBytes } from "./base64";
 
 const REF_OFFSET = MAX_KEYPOINTS * DESCRIPTOR_BYTES;
 const RESULT_OFFSET = 2 * REF_OFFSET;
@@ -18,11 +19,11 @@ type MatcherExports = {
  * If Convex gets a JIT, delete this and use matchDescriptors, which the phone and the fallback already do.
  */
 export function createWasmMatcher(): DescriptorMatcher {
-  const bytes = Uint8Array.from(atob(MATCHER_WASM), (char) => char.charCodeAt(0));
-  const { memory, match } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports as MatcherExports;
+  const module = new WebAssembly.Module(base64ToBytes(MATCHER_WASM));
+  const { memory, match } = new WebAssembly.Instance(module).exports as MatcherExports;
   const input = new Uint8Array(memory.buffer, 0, RESULT_OFFSET);
   const results = new Int32Array(memory.buffer, RESULT_OFFSET, MAX_KEYPOINTS * 3);
-  return (query, ref, { ratio = 0.8, maxDistance = 64 } = {}) => {
+  return (query, ref, { ratio = MATCH_RATIO, maxDistance = MATCH_MAX_DISTANCE } = {}) => {
     input.set(query.descriptors);
     input.set(ref.descriptors, REF_OFFSET);
     const count = match(query.count, ref.count, ratio, maxDistance);

@@ -66,11 +66,9 @@ export function registerNotifications(triggers: Triggers<DataModel>) {
     const like = newDoc ?? oldDoc!;
     const publication = await ctx.db.get("sharedVisits", like.publicationId);
     if (!publication) return;
-    if (newDoc) {
-      await notify(ctx, like.profileId, publication.profileId, { kind: "visitLike", publicationId: publication._id });
-    } else {
-      await withdraw(ctx, like.profileId, publication.profileId, { kind: "visitLike", publicationId: publication._id });
-    }
+    const event = { kind: "visitLike" as const, publicationId: publication._id };
+    if (newDoc) await notify(ctx, like.profileId, publication.profileId, event);
+    else await withdraw(ctx, like.profileId, publication.profileId, event);
   });
 
   triggers.register("visitComments", async (ctx, { newDoc, oldDoc, operation }) => {
@@ -78,19 +76,9 @@ export function registerNotifications(triggers: Triggers<DataModel>) {
     const comment = newDoc ?? oldDoc!;
     const publication = await ctx.db.get("sharedVisits", comment.publicationId);
     if (!publication) return;
-    if (newDoc) {
-      await notify(ctx, comment.profileId, publication.profileId, {
-        kind: "visitComment",
-        publicationId: publication._id,
-        commentId: comment._id,
-      });
-    } else {
-      await withdraw(ctx, comment.profileId, publication.profileId, {
-        kind: "visitComment",
-        publicationId: publication._id,
-        commentId: comment._id,
-      });
-    }
+    const event = { kind: "visitComment" as const, publicationId: publication._id, commentId: comment._id };
+    if (newDoc) await notify(ctx, comment.profileId, publication.profileId, event);
+    else await withdraw(ctx, comment.profileId, publication.profileId, event);
   });
 
   // Each person named in a comment hears about it once; the post's author already hears "commented on your visit".

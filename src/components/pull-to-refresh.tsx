@@ -6,18 +6,15 @@ import { Gallery } from "@/constants/theme";
 /**
  * A plain pull-to-refresh control: the whole page moves and the spinner sits above it. A promise returned by
  * `onRefresh` keeps the spinner turning until it settles; otherwise `refreshing` drives it. While disabled it offers
- * no pull and reports no refresh. A negative `progressViewOffset` raises the spinner, for content that starts above the
- * scroll view's top inset.
+ * no pull and reports no refresh.
  */
 export function usePullToRefresh({
   enabled = true,
   refreshing = false,
-  progressViewOffset,
   onRefresh,
 }: {
   enabled?: boolean;
   refreshing?: boolean;
-  progressViewOffset?: number;
   onRefresh: () => void | Promise<unknown>;
 }) {
   const [pending, setPending] = useState(false);
@@ -28,7 +25,6 @@ export function usePullToRefresh({
       <RefreshControl
         refreshing={spinning}
         tintColor={Gallery.muted}
-        progressViewOffset={progressViewOffset}
         // UIKit puts the spinner behind the content, where paint above the content's top edge (the collection wall's
         // paper overscroll) would hide it.
         style={{ zIndex: 1 }}

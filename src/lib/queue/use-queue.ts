@@ -3,37 +3,32 @@ import { useEffect } from "react";
 
 import { pendingScansQuery, type RecentScan } from "@/db/repos/pending-scans";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { startPendingShareFlusher } from "@/lib/label/share-saved-label";
-import { reportError } from "@/lib/observability";
 
 import { startQueueFlusher } from "./queue";
 
 export type QueueState = {
-  pending: number;
   items: RecentScan[];
   loading: boolean;
   error?: Error;
 };
 
-/** Pending counts unfinished requests; items keep every unsaved capture available to resume. */
+/** Items keep every unsaved capture available to resume. */
 export function useQueue(): QueueState {
   const owner = useLocalOwner();
   const { data: rows, updatedAt, error } = useLiveQuery(pendingScansQuery(owner), [owner]);
-  useEffect(() => {
-    if (error) reportError(error, "queue.load");
-  }, [error]);
-  const data = rows.filter((row) => row.owner === owner);
+  useReportError(error, "queue.load");
   return {
-    pending: data.filter((row) => row.status === "queued" || row.status === "identifying").length,
-    items: data,
+    items: rows.filter((row) => row.owner === owner),
     loading: !updatedAt && !error,
     error,
   };
 }
 
 /** Runs the flushers once the anonymous session exists; identify and contribute reject callers before that. */
-export function useQueueFlusher(): void {
+export function QueueFlusher(): null {
   const generation = useOwnerGeneration();
   const { isAuthenticated } = useConvexAuth();
   useEffect(() => {
@@ -45,9 +40,5 @@ export function useQueueFlusher(): void {
       stopShares();
     };
   }, [isAuthenticated, generation]);
-}
-
-export function QueueFlusher(): null {
-  useQueueFlusher();
   return null;
 }

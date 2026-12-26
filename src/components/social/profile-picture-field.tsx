@@ -7,15 +7,16 @@ import type { ProfilePicture } from "@/lib/social/profile-picture";
 import { ProfileAvatar } from "./profile-avatar";
 import { ProfilePicturePicker } from "./profile-picture-picker";
 
-/** Edit profile's picture: the avatar as it will be saved, over the button that opens the picker. */
 export function ProfilePictureField({
   name,
   shown,
+  size = 90,
   disabled,
   onChoose,
 }: {
   name?: string;
   shown: ComponentProps<typeof ProfilePicturePicker>["shown"];
+  size?: number;
   disabled: boolean;
   onChoose: (picture: ProfilePicture) => void;
 }) {
@@ -23,7 +24,7 @@ export function ProfilePictureField({
   return (
     <>
       <View style={{ alignItems: "center", gap: 4 }}>
-        <ProfileAvatar name={name} photoUrl={shown.photoUrl} avatar={shown.avatar} size={90} />
+        <ProfileAvatar name={name} photoUrl={shown.photoUrl} avatar={shown.avatar} size={size} />
         <GalleryButton label="Change picture" disabled={disabled} onPress={() => setPicking(true)} />
       </View>
       <ProfilePicturePicker

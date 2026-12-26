@@ -236,35 +236,14 @@ export const configuration = internalAction({
   }),
 });
 
-const corpusKeys = v.array(v.object({ modelVersion: v.string(), viewKey: v.string() }));
-
-export const corpusRecords = internalQuery({
-  args: { keys: corpusKeys },
-  returns: v.array(schema.doc("vectors")),
-  handler: async (ctx, { keys }) => {
-    if (keys.length > 32) throw new ConvexError({ code: "batch_too_large" });
-    const records = [];
-    for (const key of keys) {
-      const row = await ctx.db
-        .query("vectors")
-        .withIndex("by_modelVersion_source_viewKey", (q) =>
-          q.eq("modelVersion", key.modelVersion).eq("source", "corpus").eq("viewKey", key.viewKey),
-        )
-        .unique();
-      if (row) {
-        records.push(row);
-      }
-    }
-    return records;
-  },
-});
-
 export const verifyCorpus = internalAction({
-  args: { keys: corpusKeys },
+  args: { keys: v.array(v.object({ modelVersion: v.string(), viewKey: v.string() })) },
   returns: v.boolean(),
   handler: async (ctx, { keys }): Promise<boolean> =>
     withErrorReporting("vectorSync.verifyCorpus", async () => {
-      const rows = await ctx.runQuery(internal.vectorSync.corpusRecords, { keys });
+      if (keys.length > 32) throw new ConvexError({ code: "batch_too_large" });
+      const found = await ctx.runQuery(internal.ingest.existingVectors, { rows: keys });
+      const rows = found.filter((row) => row !== null);
       if (rows.length !== keys.length) return false;
       const records = [];
       for (const row of rows) {

@@ -106,12 +106,7 @@ export function WidgetsScreen() {
     .map((visit) => ({
       visit,
       works: allArtworks.filter((art) =>
-        encounters.some(
-          (encounter) =>
-            encounter.deletedAt === null
-            && encounter.visitLocalId === visit.localId
-            && encounter.savedLocalId === art.id,
-        ),
+        encounters.some((encounter) => encounter.visitLocalId === visit.localId && encounter.savedLocalId === art.id),
       ),
     }))
     .filter((option) => option.works.length > 0);

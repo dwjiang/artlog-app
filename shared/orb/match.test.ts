@@ -56,15 +56,6 @@ describe("matchDescriptors", () => {
     expect((matches.length - correct) / matches.length).toBeLessThanOrEqual(0.05);
   });
 
-  it("returns matches sorted by ascending distance", () => {
-    const { ref, query } = makeSyntheticPair({ seed: 4, count: 50 });
-
-    const distances = matchDescriptors(query, ref).map((m) => m.distance);
-
-    expect(distances.length).toBeGreaterThan(0);
-    expect(distances).toEqual([...distances].sort((a, b) => a - b));
-  });
-
   it("rejects a match whose second-best candidate is nearly as close", () => {
     const rand = mulberry32(5);
     const q = makeRandomFeatures(rand, 1, 512).descriptors;

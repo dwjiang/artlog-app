@@ -1,9 +1,12 @@
 import type { VisitVisibility } from "../../shared/journal/contracts";
 import { api } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
 import type { Harness } from "../test.helpers";
 import { fileStorage } from "./fileStorage";
-import { seedContribution, seedDevice, seedJournalVisit, seedMuseum, seedScan } from "./testFactories";
+import { canonicalPair } from "./friendships";
+import { findPublication } from "./publicationAccess";
+import { seedContribution, seedDevice, seedJournalVisit, seedMuseum, seedSave, seedScan } from "./testFactories";
 
 export type SocialUser = Awaited<ReturnType<typeof seedDevice>> & {
   accountId: Id<"accounts">;
@@ -35,6 +38,62 @@ export async function socialUser(t: Harness, name = `user${++users}`): Promise<S
     scope: `account:${accountId}:0`,
   };
 }
+/** Only the rows of a signed-in person, for tests that seed hundreds of them in one transaction. */
+export async function seedProfile(
+  ctx: MutationCtx,
+  username: string,
+  leaderboardVisibility: Doc<"profiles">["leaderboardVisibility"] = "global",
+) {
+  const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: username });
+  const profileId = await ctx.db.insert("profiles", {
+    accountId,
+    username,
+    name: "Reader",
+    searchText: username,
+    active: true,
+    publishedWallCount: 0,
+    leaderboardVisibility,
+    updatedAt: 1,
+  });
+  return { accountId, profileId };
+}
+export function seedFriendship(ctx: MutationCtx, requesterId: Id<"profiles">, profileId: Id<"profiles">) {
+  const [firstProfileId, secondProfileId] = canonicalPair(requesterId, profileId);
+  return ctx.db.insert("friendships", {
+    firstProfileId,
+    secondProfileId,
+    requesterId,
+    state: "accepted",
+    revision: 2,
+    updatedAt: 1,
+  });
+}
+/** A post's row, for tests that need many posts at once or one in a state publishing never leaves. */
+export function seedPublication(
+  ctx: MutationCtx,
+  fields: Pick<Doc<"sharedVisits">, "profileId" | "visitId" | "visitLocalId">
+    & Partial<Omit<Doc<"sharedVisits">, "_id" | "_creationTime">>,
+) {
+  return ctx.db.insert("sharedVisits", {
+    postId: crypto.randomUUID(),
+    audience: "public",
+    status: "active",
+    visitedOn: "2026-09-01",
+    reflection: "",
+    publishedAt: 1,
+    updatedAt: 1,
+    publicationRevision: 1,
+    ...fields,
+  });
+}
+type ClaimPhase = Doc<"journalClaims">["phase"];
+/** Links a device to an account with its journal claim still at `phase`. */
+export async function startClaim(t: Harness, deviceId: Id<"devices">, accountId: Id<"accounts">, phase: ClaimPhase) {
+  await t.run(async (ctx) => {
+    await ctx.db.patch("devices", deviceId, { accountId });
+    await ctx.db.insert("journalClaims", { deviceId, accountId, phase });
+  });
+}
 export async function socialVisit(
   t: Harness,
   user: Awaited<ReturnType<typeof socialUser>>,
@@ -53,26 +112,21 @@ export async function socialVisit(
     const saves = [];
     for (let i = 0; i < count; i++) {
       const localId = crypto.randomUUID();
-      const id = await ctx.db.insert("collections", {
+      const id = await seedSave(ctx, user.deviceId, {
         owner,
         localId,
         visitId,
         visitLocalId: visit.localId,
         venueId,
         savedAt: i,
-        snapshot: {
-          title: `Work ${i}`,
-          artist: "Artist",
-          institution: "Test Museum",
-        },
-        updatedAt: 1,
-        updatedBy: user.deviceId,
+        snapshot: { title: `Work ${i}`, artist: "Artist", institution: "Test Museum" },
         changeVersion: i + 2,
       });
       saves.push({ id, localId });
     }
     return {
       visit,
+      journalInput: { localId: visit.localId, venueId, visitedOn, timeZone: visit.timeZone },
       saves,
       selection: {
         audience: "public" as const,
@@ -87,6 +141,25 @@ export async function socialVisit(
     };
   });
 }
+/** Where the app reads and uploads an album photo's private bytes. */
+export const albumPhotoPath = (scope: string, photo: { localId: string; savedLocalId: string }) =>
+  `/collection-photo?scope=${encodeURIComponent(scope)}&localId=${photo.savedLocalId}&photoId=${photo.localId}&kind=photo`;
+export const uploadAlbumPhoto = (
+  user: Pick<SocialUser, "as" | "scope">,
+  photo: { localId: string; savedLocalId: string },
+) =>
+  user.as.fetch(albumPhotoPath(user.scope, photo), {
+    method: "POST",
+    body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+    headers: { "Content-Type": "image/jpeg" },
+  });
+export async function publishedVisit(t: Harness, author: SocialUser) {
+  const { selection } = await socialVisit(t, author);
+  return (await author.as.action(api.sharedVisits.publish, selection)).postId!;
+}
+/** The stored post, whatever its visibility; reading it fails when there is none. */
+export const publicationOf = (t: Harness, postId: string) =>
+  t.run(async (ctx) => (await findPublication(ctx, postId))!);
 /** Saves the visit again through the journal with a new visibility, as a device does, and returns the owner's publication state. */
 export async function setVisitVisibility(
   t: Harness,

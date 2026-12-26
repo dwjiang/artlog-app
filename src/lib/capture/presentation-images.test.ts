@@ -1,10 +1,12 @@
 import type { ImageRef } from "expo-image-manipulator";
 
 import { loadLocalImage } from "@/lib/files/local-image";
+import { reportError } from "@/lib/observability";
 
 import { PRESENTATION_LOAD_TIMEOUT_MS, PresentationImages } from "./presentation-images";
 
 jest.mock("@/lib/files/local-image", () => ({ loadLocalImage: jest.fn() }));
+jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 const load = jest.mocked(loadLocalImage);
 const image = () => ({ release: jest.fn() }) as unknown as ImageRef;
 
@@ -31,12 +33,8 @@ it("holds decoded images after source files move, releasing each exactly once at
 });
 
 it("releases a late decoded image after cancellation", async () => {
-  let resolve!: (value: ImageRef) => void;
-  load.mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<ImageRef>();
+  load.mockReturnValue(promise);
   const images = new PresentationImages();
   const pending = images.load("file:///photo.jpg");
   images.release();
@@ -48,12 +46,8 @@ it("releases a late decoded image after cancellation", async () => {
 
 it("bounds a stalled image load and releases its eventual result", async () => {
   jest.useFakeTimers();
-  let resolve!: (value: ImageRef) => void;
-  load.mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<ImageRef>();
+  load.mockReturnValue(promise);
   const images = new PresentationImages();
   const pending = images.load("file:///photo.jpg");
   await jest.advanceTimersByTimeAsync(PRESENTATION_LOAD_TIMEOUT_MS);
@@ -62,4 +56,5 @@ it("bounds a stalled image load and releases its eventual result", async () => {
   resolve(photo);
   await jest.advanceTimersByTimeAsync(0);
   expect(photo.release).toHaveBeenCalledTimes(1);
+  expect(reportError).not.toHaveBeenCalled();
 });

@@ -1,29 +1,17 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { getFunctionName } from "convex/server";
-import {
-  AccessibilityInfo,
-  DeviceEventEmitter,
-  Dimensions,
-  ScrollView,
-  Text,
-  type HostInstance,
-  type TextInstance,
-} from "react-native";
+import { AccessibilityInfo, DeviceEventEmitter, Dimensions, ScrollView } from "react-native";
 
 import { placeholderTone } from "@/components/image-placeholder";
-import { Gallery } from "@/constants/theme";
+import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SharedArtwork } from "@/lib/social/types";
+import type { SocialSession } from "@/lib/social/use-social-session";
 
 import { ArtworkScreen } from "./artwork-screen";
 
 const mockQuery = jest.fn();
-let mockSession = {
-  key: "viewer",
-  status: "ready",
-  offline: false,
-  token: "private-token",
-  profileId: "viewer",
-};
+let mockSession: SocialSession;
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => mockSession,
 }));
@@ -49,12 +37,7 @@ const mockEnrichment = jest.fn();
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => mockEnrichment() }));
 const mockResearch = jest.fn();
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => mockResearch }));
-jest.mock("expo-image", () => ({
-  Image: (props: object) => {
-    const { View } = jest.requireActual("react-native");
-    return <View accessibilityRole="image" {...props} />;
-  },
-}));
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 
 const media = (photoLocalId: string): Extract<NonNullable<SharedArtwork["photos"]>[number], { kind: "photo" }> => ({
   kind: "photo",
@@ -72,13 +55,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockResearch.mockResolvedValue(true);
   process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
-  mockSession = {
-    key: "viewer",
-    status: "ready",
-    offline: false,
-    token: "private-token",
-    profileId: "viewer",
-  };
+  mockSession = readySession({ token: "private-token" });
   artwork = {
     itemId: "art-a" as never,
     profileId: "author" as never,
@@ -101,7 +78,6 @@ it("navigates only the selected shared photos and preserves authenticated media 
   await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   expect(screen.getByText("1 / 2")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Adjust crop/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Show photo 1" })).toBeSelected();
   await fireEvent.press(screen.getByRole("button", { name: "Show photo 2" }));
   expect(screen.getByRole("button", { name: "Show photo 2" })).toBeSelected();
@@ -121,37 +97,17 @@ it("navigates only the selected shared photos and preserves authenticated media 
 it("offers Report for someone else’s shared visit, not your own", async () => {
   const view = await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   expect(screen.getByText("Report sharedVisit post-a")).toBeOnTheScreen();
-  mockSession = { ...mockSession, profileId: "author" };
+  mockSession = { ...mockSession, profileId: "author" as never };
   await view.rerender(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   expect(screen.queryByText(/^Report sharedVisit/)).toBeNull();
 });
 
 it("names the artwork in the bar only while its title is scrolled under the bar", async () => {
-  // Native layout puts the title 500–540 pt down the scroll content.
-  const nativeScroll = {} as HostInstance;
-  const scrollRef = jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
-  const measure = jest
-    .spyOn(Text.prototype as TextInstance, "measureLayout")
-    .mockImplementation((relativeTo, onSuccess) => {
-      if (relativeTo === nativeScroll) onSuccess(20, 500, 362, 40);
-    });
-  try {
-    await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
-    const title = screen.getByRole("header", { name: "Starry Night" });
-    await fireEvent(title, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 362, height: 40 } } });
-    const scrollTo = (y: number) => fireEvent.scroll(title, { nativeEvent: { contentOffset: { x: 0, y } } });
-    await scrollTo(-116);
-    await scrollTo(423);
-    expect(mockSetOptions).toHaveBeenCalledWith({ title: "Starry Night" });
-    expect(mockSetOptions).not.toHaveBeenCalledWith({ headerTitleStyle: expect.anything() });
-    await scrollTo(424);
-    expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: Gallery.ink } });
-    await scrollTo(-116);
-    expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
-  } finally {
-    scrollRef.mockRestore();
-    measure.mockRestore();
-  }
+  await scrollTitleUnderBar(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />, mockSetOptions, {
+    title: "Starry Night",
+    top: 500,
+  });
+  expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
 });
 
 it("resets the gallery when a shared photo is removed and hides it when the session becomes unavailable", async () => {
@@ -237,7 +193,9 @@ it("shows shared photos at full size and their feed copies in the thumbnail stri
 it("keeps the artwork's color and distinct labels for a failed photo and thumbnail", async () => {
   await render(<ArtworkScreen kind="visit" postId="post-a" itemId="art-a" />);
   for (const label of ["Starry Night, photo 1", "Starry Night, thumbnail 1"]) {
-    await fireEvent(screen.getByRole("image", { name: label, includeHiddenElements: true }), "error");
+    await fireEvent(screen.getByRole("image", { name: label, includeHiddenElements: true }), "error", {
+      error: "Image data is nil",
+    });
     expect(screen.getByRole("image", { name: `${label}: image unavailable`, includeHiddenElements: true })).toHaveStyle(
       {
         backgroundColor: placeholderTone("Starry Night").ground,

@@ -5,9 +5,7 @@ import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { getSavedWork, upsertFromRemote } from "./saved-works";
 import { getVisit, moveVisit, upsertVisitsFromRemote } from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const owner = "device:test-installation";
 const deviceId = "device" as Id<"devices">;

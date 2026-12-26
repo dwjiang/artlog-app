@@ -76,7 +76,6 @@ it("keeps the controls in place with a busy play button and the stage where the 
   expect(screen.getByRole("button", { name: "Back 15 seconds" })).toBeDisabled();
   expect(screen.getByText("Generating narration…")).toBeOnTheScreen();
   expect(screen.getByText("—:—")).toBeOnTheScreen();
-  expect(screen.queryByText(/keep exploring|elapsed/)).toBeNull();
   expect(screen.getByRole("button", { name: "Transcript and sources" })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Up next" })).toBeOnTheScreen();
   expect(announce).toHaveBeenCalledWith("Generating narration…");

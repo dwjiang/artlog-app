@@ -3,7 +3,6 @@ import CoreVideo
 import Foundation
 import Vision
 
-/// Product tuning for subject lifting on the captured still.
 enum SubjectDetectorTuning {
   /// Long side of the image the mask is computed on; corner precision is bounded by it.
   static let analysisMaxPixelSize = 1024
@@ -93,13 +92,6 @@ struct MaskBitmap {
   /// The mask's Core Video pixel format as its four-character code.
   let formatDescription: String
 
-  init(width: Int, height: Int, pixels: [Bool], formatDescription: String = "bool") {
-    self.width = width
-    self.height = height
-    self.pixels = pixels
-    self.formatDescription = formatDescription
-  }
-
   /// Thresholds a one-component mask: 32-bit float or 8-bit, whichever Vision returns.
   init(mask: CVPixelBuffer, threshold: Float) {
     CVPixelBufferLockBaseAddress(mask, .readOnly)
@@ -129,7 +121,6 @@ struct MaskBitmap {
     self.pixels = pixels
   }
 
-  /// Share of the mask that is set.
   var coverage: Double {
     Double(pixels.lazy.filter { $0 }.count) / Double(max(pixels.count, 1))
   }
@@ -173,8 +164,9 @@ struct MaskBitmap {
       }
     }
     guard bestCount > 0 else { return nil }
-    let region = labels.map { $0 == bestLabel }
-    return (MaskBitmap(width: width, height: height, pixels: region), bestCount)
+    var region = self
+    region.pixels = labels.map { $0 == bestLabel }
+    return (region, bestCount)
   }
 
   /// Centers of the true pixels that touch a false pixel or the image edge.

@@ -19,30 +19,25 @@ import { VisitMessage, VisitPrivacyNote } from "./visit-ui";
 export function CollectionVisits({
   owner,
   visits,
-  search,
   header,
   collectionControls,
   paneRef,
   loading,
   error,
-  clearSearch,
-  onSearchChange,
   onRetry,
 }: {
   owner: string;
   visits: VisitSummary[];
-  search: string;
   header?: ReactElement;
   collectionControls?: ReactElement;
   paneRef?: Ref<PaneRoom>;
   loading: boolean;
   error?: Error;
-  clearSearch: () => void;
-  onSearchChange: (value: string) => void;
   onRetry: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const stacked = fontScale >= 1.5 || width < 340 * fontScale;
+  const [search, setSearch] = useState("");
   const [loaded, setLoaded] = useState<{ owner: string; visits: VisitSummary[] }>();
   if (!loading && !error && (loaded?.owner !== owner || loaded.visits !== visits)) {
     setLoaded({ owner, visits });
@@ -77,10 +72,8 @@ export function CollectionVisits({
         <SearchField
           value={search}
           label="Search your visits"
-          variant="capsule"
           showLabel={false}
-          onChange={onSearchChange}
-          onClear={clearSearch}
+          onChange={setSearch}
           style={stacked ? undefined : { flex: 1 }}
         />
         <GalleryButton
@@ -113,7 +106,7 @@ export function CollectionVisits({
         detail={
           searchTerm(search) === null ? `Use up to ${LIMITS.searchMax} characters.` : "Try a museum, city, or date."
         }
-        onClear={clearSearch}
+        onClear={() => setSearch("")}
       />
     );
   }

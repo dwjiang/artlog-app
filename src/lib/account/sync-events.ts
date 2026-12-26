@@ -1,12 +1,6 @@
-const listeners = new Set<() => void>();
+import { createListeners } from "@/lib/listeners";
 
-export function requestCollectionSync(): void {
-  for (const listener of listeners) listener();
-}
+const listeners = createListeners();
 
-export function onCollectionChange(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const requestCollectionSync = listeners.emit;
+export const onCollectionChange = listeners.subscribe;

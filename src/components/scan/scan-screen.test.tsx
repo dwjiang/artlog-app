@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import type { ReactNode } from "react";
 import { AccessibilityInfo, AppState, DeviceEventEmitter, Linking, type AppStateStatus } from "react-native";
 
+import { venueView } from "@/components/venue/venue-view.testing";
 import { Spacing } from "@/constants/theme";
 import type { CaptureFeedback, CaptureState } from "@/lib/capture/capture-controller";
 import { WALK_REQUEST_POLL_MS, type DemoVideo } from "@/lib/capture/demo-viewfinder";
@@ -41,7 +42,7 @@ let mockCameraProps: {
   onStopped: () => void;
   onError: (error: Error) => void;
 };
-let appStateListener: (state: AppStateStatus) => void;
+let changeAppState: (state: AppStateStatus) => void;
 const mockRequest = jest.fn();
 const mockPhoto = jest.fn();
 const mockPhotoOutput: { capturePhotoToFile: typeof mockPhoto; outputOrientation?: string } = {
@@ -82,10 +83,6 @@ const mockDemoPlay = jest.fn();
 const mockCopyForImport = jest.fn();
 const mockCameraRender = jest.fn();
 
-jest.mock("@shopify/react-native-skia", () => {
-  const { View } = jest.requireActual("react-native");
-  return { Canvas: View, Path: View };
-});
 jest.mock("react-native-reanimated", () => {
   const { View } = jest.requireActual("react-native");
   const { useRef } = jest.requireActual("react");
@@ -137,9 +134,7 @@ jest.mock("./capture-visit-pill", () => ({
 jest.mock("expo-router/react-navigation", () => ({
   useIsFocused: () => mockFocused,
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/ui/haptics");
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 60, bottom: 34, left: 0, right: 0 }),
@@ -260,31 +255,18 @@ beforeEach(() => {
   mockMessage = undefined;
   mockPresentation = undefined;
   mockPending = 0;
-  mockVenueView = {
-    hydrated: true,
+  mockVenueView = venueView({
     status: "resolved",
-    venue: {
-      kind: "seeded",
-      venueId: "museum-1" as never,
-      name: "Legion of Honor",
-    },
-    options: [],
-    resolve: jest.fn(),
-    confirm: jest.fn(),
-    dismiss: jest.fn(),
-    declinePrompt: jest.fn(),
-    promptChooser: jest.fn(),
-    keepLocated: jest.fn(),
-    end: jest.fn(),
-    discard: jest.fn(),
-    startVisit: jest.fn(),
-    move: jest.fn(),
-  };
+    venue: { kind: "seeded", venueId: "museum-1" as never, name: "Legion of Honor" },
+  });
   mockDetectorActive.length = 0;
   mockDemoVideo = undefined;
   AppState.currentState = "active";
   jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
-    appStateListener = listener;
+    changeAppState = (state) => {
+      AppState.currentState = state;
+      listener(state);
+    };
     return { remove: jest.fn() };
   });
   mockPhoto.mockResolvedValue({ filePath: "/photo.jpg" });
@@ -323,10 +305,10 @@ it("prompts for late nearby options only while the camera is active and has no c
   const view = await render(<ScanScreen />);
   expect(mockVenueView.promptChooser).not.toHaveBeenCalled();
   mockParams = {};
-  await act(() => appStateListener("background"));
+  await act(() => changeAppState("background"));
   await view.rerender(<ScanScreen />);
   expect(mockVenueView.promptChooser).not.toHaveBeenCalled();
-  await act(() => appStateListener("active"));
+  await act(() => changeAppState("active"));
   (mockVenueView.promptChooser as jest.Mock).mockClear();
   mockVenueView = { ...mockVenueView, options: [mockVenueView.venue!] };
   await view.rerender(<ScanScreen />);
@@ -349,10 +331,10 @@ it("keeps the museum current only while the camera can scan in front", async () 
   mockFocused = true;
   await view.rerender(<ScanScreen />);
   expect(keepLocated).toHaveBeenCalledTimes(2);
-  await act(() => appStateListener("inactive"));
+  await act(() => changeAppState("inactive"));
   expect(stop).toHaveBeenCalledTimes(2);
   mockParams = { visitId: "chosen-visit" };
-  await act(() => appStateListener("active"));
+  await act(() => changeAppState("active"));
   expect(keepLocated).toHaveBeenCalledTimes(2);
   mockParams = {};
   mockGranted = false;
@@ -694,11 +676,11 @@ it("pauses and resumes the camera, detector, and orientation updates with screen
   mockFocused = true;
   await view.rerender(<ScanScreen />);
   expect(mockStartOrientationUpdates).toHaveBeenCalledTimes(2);
-  await act(() => appStateListener("background"));
+  await act(() => changeAppState("background"));
   expect(mockCameraProps.isActive).toBe(false);
   expect(mockDetectorActive.at(-1)).toBe(false);
   expect(mockStopOrientationUpdates).toHaveBeenCalledTimes(2);
-  await act(() => appStateListener("active"));
+  await act(() => changeAppState("active"));
   expect(mockCameraProps.isActive).toBe(true);
   expect(mockDetectorActive.at(-1)).toBe(true);
   expect(mockStartOrientationUpdates).toHaveBeenCalledTimes(3);
@@ -799,7 +781,6 @@ it("shows and speaks corrective guidance and keeps detecting after a camera fail
     "Adjust the angle to reduce glare",
     "Move the camera to reframe, then hold steady.",
   ]);
-  expect(screen.queryByRole("button", { name: "Retake" })).toBeNull();
   expect(screen.getByRole("button", { name: "Scan artwork" })).toBeEnabled();
   expect(mockDetectorActive.at(-1)).toBe(true);
 });

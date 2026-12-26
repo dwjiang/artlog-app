@@ -28,13 +28,8 @@ it("cleans up camera files and keeps exactly the saved photos", async () => {
 });
 
 it("coalesces overlapping foreground runs and retries after an unexpected failure", async () => {
-  let finish!: () => void;
-  mockKeep.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockKeep.mockReturnValueOnce(promise);
   const first = maintainStoredPhotos();
   expect(maintainStoredPhotos()).toBe(first);
   finish();

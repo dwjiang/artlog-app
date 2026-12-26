@@ -23,7 +23,7 @@ export function PhotoButton(
 
 /**
  * An artwork's picture at the top of its page, as tall as the picture up to about a third of the screen, so the
- * title follows right under it. `children` are laid over the frame.
+ * title follows right under it.
  */
 export function ArtworkFrame({
   uri,
@@ -38,7 +38,6 @@ export function ArtworkFrame({
   wrapPhoto,
   onError,
   caption,
-  children,
 }: {
   uri?: string;
   /** The artwork's title, so its placeholder takes the color lists give it; else `unavailableTitle` or the label. */
@@ -54,9 +53,8 @@ export function ArtworkFrame({
   /** Hangs the picture in this frame, once its shape is known. */
   frame?: Frame;
   wrapPhoto?: WrapPhoto;
-  onError?: (message?: string) => void;
+  onError?: (message: string) => void;
   caption?: ReactNode;
-  children?: ReactNode;
 }) {
   const frameHeight = useArtworkFrameHeight();
   const maxHeight = Math.min(frameHeight, heightCap ?? frameHeight);
@@ -79,7 +77,7 @@ export function ArtworkFrame({
         setLoaded({ uri, width, height });
       }}
       onError={(event) => {
-        onError?.(event?.error);
+        onError?.(event.error);
         setFailedUri(uri);
       }}
     />
@@ -90,7 +88,6 @@ export function ArtworkFrame({
         {caption}
         <FramedPicture frame={frame} aspectRatio={aspectRatio} maxHeight={maxHeight} wrapPhoto={wrapPhoto}>
           {picture}
-          {children}
         </FramedPicture>
       </>
     );
@@ -117,7 +114,6 @@ export function ArtworkFrame({
             {unavailableTitle && <ThemedText>{unavailableTitle}</ThemedText>}
           </ImagePlaceholder>
         ))}
-      {available && children}
     </View>
   );
   return (

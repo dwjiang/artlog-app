@@ -1,10 +1,8 @@
 import { getNetworkStateAsync } from "expo-network";
 
-import { reportError } from "@/lib/observability";
+import { reportError, type DiagnosticData } from "@/lib/observability";
 
 import type { Playback } from "./listening-controller";
-
-type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
 
 // Streams and downloads also fail when the connection drops, which is not worth an event.
 export async function reportWhenOnline(message: string, operation: string, data: DiagnosticData) {

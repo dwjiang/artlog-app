@@ -1,13 +1,10 @@
-import { exhibitionsByTiming, isEndingSoon, isRunning } from "@/lib/explore/exhibition-timing";
+import { exhibitionsByTiming, isEndingSoon } from "@/lib/explore/exhibition-timing";
 import type { Exhibition, ExploreCatalog, ExploreMuseum } from "@/lib/explore/types";
-import { compareText } from "@/shared/compare-text";
 
 /** Shows at a museum that are on or have not opened: running ones by closing date, then upcoming by opening date. */
 export function museumExhibitions(data: ExploreCatalog, museum: ExploreMuseum): Exhibition[] {
   const here = data.exhibitions.filter((exhibition) => exhibition.museumId === museum.id);
-  const running = here.filter((exhibition) => isRunning(exhibition, data.today));
-  running.sort((a, b) => compareText(a.endsOn, b.endsOn));
-  return [...running, ...exhibitionsByTiming(here, "upcoming", data.today)];
+  return [...exhibitionsByTiming(here, "now", data.today), ...exhibitionsByTiming(here, "upcoming", data.today)];
 }
 
 /** The artwork of the most pressing show that has one. */

@@ -15,30 +15,35 @@ import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { playLightHaptic } from "@/lib/ui/haptics";
+import { showErrorToast } from "@/lib/ui/toast";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 
 import { api } from "../../../convex/_generated/api";
 import { ArtworkThumbnail } from "./artwork-thumbnail";
 
 const NARRATION_LOOKUP_TIMEOUT_MS = 15_000;
-type AddRequest = { status: "idle" } | { status: "pending"; localId: string } | { status: "error"; message: string };
 
 // The player around this list re-renders with every playback position, and a render here draws every saved work.
 export const AddSavedWorks = memo(function AddSavedWorks() {
   const owner = useLocalOwner();
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
-  const works = data.filter((work) => work.owner === owner && !work.deletedAt);
+  const works = data.filter((work) => work.owner === owner);
   const client = useConvex();
   const audio = useListeningTracks();
-  const [request, setRequest] = useState<AddRequest>({ status: "idle" });
-  const pending = request.status === "pending" ? request.localId : undefined;
+  const [pending, setPending] = useState<string>();
   const add = async (work: SavedWork) => {
     if (!work.artworkId || pending) return;
     const scope = captureOwner();
-    setRequest({ status: "pending", localId: work.localId });
-    // Every outcome leaves pending, so no lookup keeps the list disabled; one for a replaced owner ends silently.
-    const settle = (message?: string) =>
-      setRequest(message && scope.isOwnerCurrent() ? { status: "error", message } : { status: "idle" });
+    setPending(work.localId);
+    // A lookup for a replaced owner ends silently, as does one that Stop Listening outran: the queue is empty, and a
+    // work added now would start behind the next guide.
+    const wanted = () => scope.isOwnerCurrent() && !!audio.controller.snapshot().current;
+    // Every outcome leaves pending, so no lookup keeps the list disabled.
+    const settle = (message?: string, onRetry?: () => void) => {
+      setPending(undefined);
+      if (message && wanted()) showErrorToast(message, onRetry);
+    };
+    const retry = () => void add(work);
     try {
       // Offline, a one-shot Convex query waits for the socket to reconnect instead of failing.
       const enriched = await withTimeout(
@@ -46,8 +51,7 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
         NARRATION_LOOKUP_TIMEOUT_MS,
         "Narration lookup timed out",
       );
-      // Stop Listening empties the queue; a work added after it would start behind the next guide.
-      if (!scope.isOwnerCurrent() || !audio.controller.snapshot().current) {
+      if (!wanted()) {
         settle();
         return;
       }
@@ -76,20 +80,15 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
       const data = { artworkId: work.artworkId };
       if (cause instanceof TimeoutError) {
         void reportWhenOnline(cause.message, operation, data);
-        settle("Couldn’t load narration. Check your connection and try again.");
+        settle("Couldn’t load narration. Check your connection and try again.", retry);
       } else {
         reportError(cause, operation, { data });
-        settle("Narration is unavailable right now.");
+        settle("Narration is unavailable right now.", retry);
       }
     }
   };
   return (
     <ScrollView contentContainerStyle={{ padding: 24, gap: 12 }}>
-      {request.status === "error" && (
-        <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-          {request.message}
-        </Text>
-      )}
       {works.length === 0 && (
         <Text themeColor="textSecondary">
           {loadError
@@ -114,7 +113,11 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
               borderColor: Gallery.softBorder,
             }}
           >
-            <ArtworkThumbnail uri={work.cropPath ? captureFileUri(work.cropPath) : undefined} title={work.title} />
+            <ArtworkThumbnail
+              uri={work.cropPath ? captureFileUri(work.cropPath) : undefined}
+              title={work.title}
+              size={44}
+            />
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 14, fontWeight: "600" }}>{work.title}</Text>
               <Text variant="metadata" themeColor="textSecondary">

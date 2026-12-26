@@ -5,7 +5,6 @@ import { wallFrameInset } from "@/shared/wall/frames";
 import { SavedWorkImage } from "./saved-work-image";
 import { WallFrame } from "./wall-frame";
 
-/** What a frame needs to show an artwork, wherever it hangs. */
 export type FramedPicture = Pick<WallPiece, "artwork" | "cropPath" | "cropAspectRatio">;
 
 export function WallArtwork({

@@ -15,8 +15,9 @@ import {
   readableBy,
 } from "./lib/demoAccounts";
 import { fileStorage } from "./lib/fileStorage";
-import { canonicalPair } from "./lib/friendships";
-import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
+import { canonicalPair, findRelationship } from "./lib/friendships";
+import { findProfile } from "./lib/ownership";
+import { findVisitLike, insertVisitComment, insertVisitLike } from "./lib/visitReactions";
 
 export const storeImages = internalAction({
   args: { images: v.array(v.bytes()) },
@@ -58,15 +59,10 @@ export const seedSocial = internalMutation({
     for (const edge of input.friendships) {
       const from = await demoProfile(ctx, edge.from);
       const to = await demoProfile(ctx, edge.to);
-      const [firstProfileId, secondProfileId] = canonicalPair(from._id, to._id);
-      if (
-        await ctx.db
-          .query("friendships")
-          .withIndex("by_pair", (q) => q.eq("firstProfileId", firstProfileId).eq("secondProfileId", secondProfileId))
-          .unique()
-      ) {
+      if (await findRelationship(ctx, from._id, to._id)) {
         throw new ConvexError({ code: "invalid_relationship", from: edge.from, to: edge.to });
       }
+      const [firstProfileId, secondProfileId] = canonicalPair(from._id, to._id);
       await ctx.db.insert("friendships", {
         firstProfileId,
         secondProfileId,
@@ -79,11 +75,7 @@ export const seedSocial = internalMutation({
     }
     for (const like of input.likes) {
       const { profile, publication } = await readableBy(ctx, like.username, like.postId);
-      const existing = await ctx.db
-        .query("visitLikes")
-        .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
-        .unique();
-      if (existing) continue;
+      if (await findVisitLike(ctx, publication._id, profile._id)) continue;
       await insertVisitLike(ctx, publication._id, profile._id);
     }
     for (const comment of input.comments) {
@@ -109,10 +101,7 @@ export const clear = internalMutation({
   handler: async (ctx) => {
     const accounts = await demoAccountRange(ctx).take(200);
     for (const account of accounts) {
-      const profile = await ctx.db
-        .query("profiles")
-        .withIndex("by_accountId", (q) => q.eq("accountId", account._id))
-        .unique();
+      const profile = await findProfile(ctx, account._id);
       if (profile) await ctx.db.patch("profiles", profile._id, { active: false, publishedWallCount: 0 });
       for (const device of await ctx.db
         .query("devices")

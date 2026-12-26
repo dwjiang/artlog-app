@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { db } from "@/db/client";
 import { recoverArtworkVisits, selectArtworkEncounters } from "@/db/repos/artwork-album";
@@ -8,10 +8,11 @@ import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { setSetting } from "@/db/repos/settings";
 import { settings, type ArtworkEncounter, type SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import type { SavedCaptureContext } from "@/lib/capture/completion";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";
-import { notAVisitKey, parseNotAVisit } from "@/lib/journal/not-a-visit";
+import { notAVisitKey, parseIdList } from "@/lib/journal/not-a-visit";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { visitForSave } from "@/lib/venue/use-venue";
@@ -59,11 +60,9 @@ export function useVisitlessSavesToday(owner: string) {
   const setting = useLiveQuery(db.select().from(settings).where(eq(settings.key, key)), [key]);
   const removedIds = useRemovedWorkIds(owner);
   const error = works.error ?? encounters.error ?? setting.error;
-  useEffect(() => {
-    if (error) reportError(error, "journal.visitless-saves.load", { level: "warning" });
-  }, [error]);
+  useReportError(error, "journal.visitless-saves.load", { level: "warning" });
   const loaded = !!works.updatedAt && !!encounters.updatedAt && !!setting.updatedAt;
-  const dismissed = parseNotAVisit(setting.data.find((row) => row.key === key)?.value);
+  const dismissed = parseIdList(setting.data.find((row) => row.key === key)?.value);
   const saves =
     loaded && !error
       ? visitlessToday(

@@ -18,6 +18,7 @@ import { ToastLayer } from "@/components/toast";
 import { Gallery, PaperShadow, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import type { ListeningWork } from "@/lib/audio/narration";
 import { useListening } from "@/lib/audio/use-listening";
+import { fitPhoto } from "@/lib/capture/crop-geometry";
 import { artistLine } from "@/lib/catalog/artist-line";
 
 import { AddSavedWorks } from "./add-saved-works";
@@ -224,12 +225,8 @@ export function NowPlayingScreen() {
 function ArtworkPrint({ work, inset = Spacing.four }: { work: ListeningWork; inset?: number }) {
   const [space, setSpace] = useState({ width: 0, height: 0 });
   const [aspect, setAspect] = useState(1);
-  const fit = (ratio: number) => {
-    const width = Math.min(space.width, space.height * ratio);
-    const height = width / ratio;
-    // Placed absolutely, the print never adds to the height it is fitted into, so it cannot push the label away.
-    return { width, height, left: (space.width - width) / 2, top: (space.height - height) / 2 };
-  };
+  // Placed absolutely, the print never adds to the height it is fitted into, so it cannot push the label away.
+  const fit = (ratio: number) => fitPhoto({ width: ratio, height: 1 }, space);
   return (
     <View
       style={[styles.print, { marginHorizontal: inset }]}

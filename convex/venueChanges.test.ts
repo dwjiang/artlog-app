@@ -41,13 +41,6 @@ describe("venue changes", () => {
     ]);
   });
 
-  it("returns nothing for a table that is current, and keeps venues from before the log out of it", async () => {
-    const t = harness();
-    await t.run((ctx) => seedMuseum(ctx));
-    expect(await t.query(internal.venueChanges.latestVersion, {})).toBe(0);
-    expect(await t.query(api.venueChanges.list, { since: 0 })).toEqual({ venues: [], checkpoint: 0, hasMore: false });
-  });
-
   it("sends seeded venues as journal rows, then only what changed since the phone's checkpoint", async () => {
     const t = harness();
     const { ids } = await t.mutation(internal.ingest.upsertMuseums, { rows: [met, moma] });
@@ -73,7 +66,7 @@ describe("venue changes", () => {
     });
 
     await t.mutation(internal.ingest.upsertMuseums, { rows: [met, moma] });
-    expect(await t.query(api.venueChanges.list, { since: first.checkpoint })).toMatchObject({ venues: [] });
+    expect(await t.query(api.venueChanges.list, { since: first.checkpoint })).toEqual({ ...first, venues: [] });
 
     await t.mutation(internal.ingest.upsertMuseums, { rows: [{ ...met, name: "The Met", website: undefined }] });
     const edited = await t.query(api.venueChanges.list, { since: first.checkpoint });

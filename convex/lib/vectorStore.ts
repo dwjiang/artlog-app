@@ -97,7 +97,6 @@ export async function replaceArchivedVector(
       await queueVectorSync(ctx, row);
       await queueVectorSync(ctx, { ...fields, _id: row._id });
     }
-    if (row.archiveId !== archiveId) await expireVectorArchiveIfUnreferenced(ctx, row.archiveId);
   }
   if (identity.archiveId !== archiveId) {
     await expireVectorArchiveIfUnreferenced(ctx, identity.archiveId);
@@ -107,27 +106,18 @@ export async function replaceArchivedVector(
 export async function deleteVector(ctx: MutationCtx, row: Doc<"vectors">): Promise<void> {
   await ctx.db.delete("vectors", row._id);
   await queueVectorSync(ctx, row);
-  await expireVectorArchiveIfUnreferenced(ctx, row.archiveId);
 }
 
-export async function withVectorArchives<T>(
+export async function withVectorArchive<T>(
   ctx: Pick<ActionCtx, "runMutation">,
-  vectors: { vector: number[]; archiveId?: Id<"files"> }[],
-  commit: (archiveIds: Id<"files">[]) => Promise<T>,
+  vector: number[],
+  commit: (archiveId: Id<"files">) => Promise<T>,
 ): Promise<T> {
-  const uploaded: Id<"files">[] = [];
-  const archiveIds: Id<"files">[] = [];
+  const archiveId = await fileStorage.store(ctx, packVector(vector));
   try {
-    const stored = inOrder(vectors, async ({ vector, archiveId }) => {
-      if (archiveId) return archiveId;
-      const id = await fileStorage.store(ctx, packVector(vector));
-      uploaded.push(id);
-      return id;
-    });
-    for await (const id of stored) archiveIds.push(id);
-    return await commit(archiveIds);
+    return await commit(archiveId);
   } finally {
     // A commit response can be lost after success; never discard a referenced archive.
-    if (uploaded.length > 0) await ctx.runMutation(internal.vectorArchives.discard, { ids: uploaded });
+    await ctx.runMutation(internal.vectorArchives.discard, { ids: [archiveId] });
   }
 }

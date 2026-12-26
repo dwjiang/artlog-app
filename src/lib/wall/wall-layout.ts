@@ -17,6 +17,20 @@ export type WallPattern = NonNullable<Wallpaper["pattern"]>;
 export type WallFrame = WallLayout["frame"];
 export type WallCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
+/** Keeps only the fields the server accepts; the items of a wall it returned carry more. */
+export function copyWallDraft(draft: WallDraft): WallDraft {
+  return {
+    color: draft.color,
+    pattern: draft.pattern,
+    items: draft.items.map((item) => ({
+      placementId: item.placementId,
+      saveLocalId: item.saveLocalId,
+      photoLocalId: item.photoLocalId,
+      layout: { ...item.layout },
+    })),
+  };
+}
+
 /**
  * Where artworks hang after one is dropped: onto another artwork, the two trade places and sizes; elsewhere, the
  * dropped artwork stays where it lands. Either way, artworks in the way move aside.

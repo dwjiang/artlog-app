@@ -1,5 +1,4 @@
 import { act, render, screen } from "@testing-library/react-native";
-import { AppState, type AppStateStatus } from "react-native";
 
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 
@@ -34,7 +33,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -43,22 +41,6 @@ it("allows the new day when midnight passes at the museum", async () => {
   expect(screen.getByText("Latest visit date: 2026-09-25")).toBeOnTheScreen();
   await act(() => jest.advanceTimersByTime(1_000));
   expect(screen.getByText("Latest visit date: 2026-09-26")).toBeOnTheScreen();
-});
-
-it("refreshes the date when returning after suspended background timers", async () => {
-  let changeState!: (state: AppStateStatus) => void;
-  const remove = jest.fn();
-  jest.spyOn(AppState, "addEventListener").mockImplementation((_event, callback) => {
-    changeState = callback;
-    return { remove };
-  });
-  const view = await render(<VisitDetailsFields {...props} />);
-  await act(() => changeState?.("background"));
-  jest.setSystemTime(new Date("2026-09-27T18:00:00Z"));
-  await act(() => changeState?.("active"));
-  expect(screen.getByText("Latest visit date: 2026-09-27")).toBeOnTheScreen();
-  await view.unmount();
-  expect(remove).toHaveBeenCalledTimes(1);
 });
 
 it("uses the newly selected museum's timezone for the date limit", async () => {

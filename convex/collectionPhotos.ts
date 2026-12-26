@@ -22,11 +22,6 @@ const args = {
   photoId: v.optional(v.string()),
 };
 
-async function requireCollection(ctx: QueryCtx | MutationCtx, scope: string, localId: string) {
-  const { owner } = await requireJournalOwner(ctx, scope);
-  return requireOwnedSave(ctx, owner, localId);
-}
-
 // A save carries only its crop; every full-frame photo is an album row addressed by photoId.
 async function target(
   ctx: QueryCtx | MutationCtx,
@@ -35,7 +30,8 @@ async function target(
   kind: CollectionPhotoKind,
   photoId?: string,
 ) {
-  const save = await requireCollection(ctx, scope, localId);
+  const { owner } = await requireJournalOwner(ctx, scope);
+  const save = await requireOwnedSave(ctx, owner, localId);
   if (kind === "crop") {
     if (photoId) await ownedAlbumPhoto(ctx, save, photoId);
     return { save, photo: undefined };
@@ -173,22 +169,9 @@ export const upload = httpAction(async (ctx, request) => {
     return Response.json(result);
   } catch (error) {
     await reportBackendError(error, "collectionPhotos.upload");
-    if (uploaded) {
-      await ctx.runMutation(internal.collectionPhotos.discard, {
-        storageId: uploaded,
-      });
-    }
+    if (uploaded) await fileStorage.delete(ctx, uploaded);
     return failure(error);
   }
-});
-
-export const discard = internalMutation({
-  args: { storageId: v.id("files") },
-  returns: v.null(),
-  handler: async (ctx, { storageId }) => {
-    await fileStorage.delete(ctx, storageId);
-    return null;
-  },
 });
 
 export const download = httpAction(async (ctx, request) => {

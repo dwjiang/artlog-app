@@ -1,5 +1,5 @@
 import { useAction } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { View } from "react-native";
 
 import { ActionStack } from "@/components/action-stack";
@@ -8,6 +8,7 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SettingsGroup } from "@/components/settings/settings-group";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
+import { useMounted } from "@/hooks/use-mounted";
 import { useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
@@ -41,13 +42,7 @@ function ProfileFormFields({ onCreated, introduction }: ProfileFormProps) {
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
   const [state, setState] = useState<Submit>({ created: false, phase: "idle" });
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   const session = useSocialSession();
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");

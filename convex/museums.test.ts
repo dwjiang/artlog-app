@@ -1,22 +1,17 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { sha256 } from "./lib/appAttest";
 import { authenticatorData, makeSigner, signAssertion } from "./lib/appAttest.fixtures";
-import { seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedDevice, seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, type SignedIn } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("APP_ATTEST_REQUIRED", "false");
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
 });
 
 async function proof(user: SignedIn, payload: object) {
@@ -224,13 +219,7 @@ it("a probe with no collection leaves the site unset", async () => {
 
 it("honors registry-only opt-outs: the probe never fetches", async () => {
   const { t, venueId } = await fixture();
-  await t.run((ctx) =>
-    ctx.db.insert("optOuts", {
-      target: { kind: "venue", venueId },
-      requester: "museum",
-      receivedAt: Date.now(),
-    }),
-  );
+  await t.run((ctx) => seedOptOut(ctx, venueId));
   const fetchMock = vi.fn<typeof fetch>(async () => new Response("eMuseum"));
   vi.stubGlobal("fetch", fetchMock);
   await t.action(internal.museums.probeCollectionSite, { venueId });
@@ -243,13 +232,7 @@ it("ignores a successful probe if an opt-out is recorded while it is fetching", 
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId },
-          requester: "museum",
-          receivedAt: Date.now(),
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, venueId));
       return new Response("eMuseum");
     }),
   );
@@ -287,18 +270,7 @@ it("probes again later after a temporary failure and records the site it then fi
 });
 
 it("returns the canonical geography when MapKit confirms an existing museum", async () => {
-  const { t, user, venueId } = await fixture({
-    name: poi.name,
-    lat: poi.lat,
-    lng: poi.lng,
-  });
-  await t.run((ctx) =>
-    ctx.db.patch("museums", venueId, {
-      city: "Paris",
-      country: "FR",
-      cityKey: "wikidata:Q90",
-    }),
-  );
+  const { user, venueId } = await fixture({ ...poi, city: "Paris", country: "FR", cityKey: "wikidata:Q90" });
   expect(await confirm(user, { ...poi, city: "Unverified city", country: "US" })).toMatchObject({
     venueId,
     venue: {

@@ -19,9 +19,7 @@ const mockReportError = jest.fn();
 const mockPrepareThumbnails = jest.fn(async (paths: string[]) => paths.map((path) => `file:///shared/${path}.jpg`));
 const mockPruneThumbnails = jest.fn();
 const mockPrepareFont = jest.fn(async () => {});
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: mockVisit, hydrated: mockHydrated }) }));
 jest.mock("@/lib/journal/use-visit-works", () => ({
@@ -51,14 +49,6 @@ const visit: CurrentVisit = {
   visitedOn: "2026-10-02",
   timeZone: "America/New_York",
 };
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
 
 let changeState: (state: AppStateStatus) => void;
 
@@ -102,7 +92,7 @@ it("waits for visit hydration and its artwork count before adopting the restored
 });
 
 it("waits for an orphan's native end before starting a newly restored visit", async () => {
-  const ended = deferred();
+  const ended = Promise.withResolvers<void>();
   const activity = {
     update: jest.fn(),
     end: jest.fn(async () => {
@@ -125,7 +115,7 @@ it("waits for an orphan's native end before starting a newly restored visit", as
 });
 
 it("finishes an older native update before applying the newest artwork count", async () => {
-  const firstUpdate = deferred();
+  const firstUpdate = Promise.withResolvers<void>();
   let displayedCount = 0;
   const activity = {
     update: jest.fn(async (props: VisitActivityProps) => {
@@ -199,7 +189,7 @@ it("starts the activity in the system font when the widget font cannot be prepar
 });
 
 it("defers a start when preparation crosses into background and resumes with the latest snapshot", async () => {
-  const prepared = deferred();
+  const prepared = Promise.withResolvers<void>();
   mockPrepareFont.mockImplementationOnce(() => prepared.promise);
   mockHydrated = true;
   mockVisit = visit;
@@ -252,7 +242,7 @@ it("adopts an activity found on resume instead of creating a duplicate", async (
 });
 
 it("discards a superseded preparation and starts only the newest visit", async () => {
-  const prepared = deferred();
+  const prepared = Promise.withResolvers<void>();
   mockPrepareFont.mockImplementationOnce(() => prepared.promise);
   mockHydrated = true;
   mockVisit = visit;

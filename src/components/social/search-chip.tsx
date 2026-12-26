@@ -6,12 +6,10 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing, Typography } from "@/constants/theme";
 
-/** Chips that wrap onto as many lines as they need. */
 export function SearchChips({ children }: { children: ReactNode }) {
   return <View style={styles.chips}>{children}</View>;
 }
 
-/** A white chip on the grouped Search page, for a recent search or a popular tag. */
 export function SearchChip({
   label,
   detail,
@@ -21,12 +19,10 @@ export function SearchChip({
   onRemove,
 }: {
   label: string;
-  /** Muted text after the label, such as a post count. */
   detail?: string;
   leading?: ReactNode;
   accessibilityLabel: string;
   onPress: () => void;
-  /** Adds a remove button after the label. */
   onRemove?: () => void;
 }) {
   const content = (

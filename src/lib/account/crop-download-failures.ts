@@ -1,21 +1,13 @@
 import { useSyncExternalStore } from "react";
 
+import { createListeners } from "@/lib/listeners";
+
 import { subscribeOwnerSwitch } from "./owner-store";
 
 // Server crops whose download failed for a reason a retry alone will not fix. Session-only: after a relaunch a tile
 // shows the download skeleton again until the next sweep fails. Later sweeps keep retrying either way.
 const failed = new Set<string>();
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const { subscribe, emit } = createListeners();
 
 let ownerSubscription: (() => void) | undefined;
 

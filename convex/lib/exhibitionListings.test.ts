@@ -20,12 +20,40 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-10-09T19:00:00Z");
 const PAGE = "https://museum.example/exhibitions";
 
+function candidate(title: string, dates: string, startDate: string | null, endDate: string): ExhibitionCandidate {
+  return {
+    title,
+    url: PAGE,
+    startDate,
+    endDate,
+    dateText: dates,
+    titleEvidence: title,
+    venueEvidence: "Verified Museum",
+    dateEvidence: `${title}, ${dates}`,
+    kind: "temporary_exhibition",
+    venueMatch: true,
+    datePrecision: "day",
+  };
+}
+
 describe("listing text", () => {
   it("leads with the document title and keeps card headers and footers inside main", () => {
     const html = `<html><head><title>Exhibitions | Verified Museum</title><script>var tracking = 1;</script></head>
       <body><nav>Visit Shop Join</nav><main><article><header><h2>Tides of Light</h2></header>
       <footer>October 1 &ndash; October 31, 2026</footer></article><svg><text>icon</text></svg></main></body></html>`;
     expect(listingText(html)).toBe("Exhibitions | Verified Museum\nTides of Light October 1 – October 31, 2026");
+  });
+
+  it.each([
+    ["text", "Ours is a long story. ".repeat(100_000)],
+    ["tags", "<b>a</b>".repeat(60_000)],
+  ])("reads the start of a page with far more %s than one can safely parse", (_kind, filler) => {
+    const html = `<title>Exhibitions | Museum</title><main><h1>Tides of Light</h1><p>Until October 31, 2026</p>
+      <a href="/tides">Tides of Light</a>${filler}<a href="/last">Last page</a></main>`;
+
+    expect(listingText(html)).toMatch(/^Exhibitions \| Museum\nTides of Light Until October 31, 2026/);
+    expect(showPage(html).singleShow?.heading).toBe("Tides of Light");
+    expect(listingLinks(html, PAGE)).toEqual([{ url: "https://museum.example/tides", text: "Tides of Light" }]);
   });
 
   it("names the site from og:site_name, else the last part of the title", () => {
@@ -101,21 +129,7 @@ describe("show pages", () => {
     const shows = verifiedShows({
       museum: { museumId: "m1", name: "Verified Museum", timeZone: "Europe/Berlin", country: "DE", sourceUrls: [PAGE] },
       pages: await capturePages([{ url: PAGE, ...page }], NOW),
-      candidates: [
-        {
-          title: "verzuckert",
-          url: PAGE,
-          startDate,
-          endDate,
-          titleEvidence: "verzuckert",
-          venueEvidence: "Verified Museum",
-          dateText: dates,
-          dateEvidence: dates,
-          kind: "temporary_exhibition",
-          datePrecision: "day",
-          venueMatch: true,
-        },
-      ],
+      candidates: [{ ...candidate("verzuckert", dates, startDate, endDate), dateEvidence: dates }],
       asOfDate: "2026-10-09",
     });
     expect(shows).toEqual([expect.objectContaining({ title: "verzuckert", viewingPeriods: [{ startDate, endDate }] })]);
@@ -128,26 +142,13 @@ describe("show pages", () => {
   });
 
   it("keeps names encoded as HTML entities quotable in the main section and the captured page", async () => {
+    const dates = "Until October 31, 2026";
     const page = showPage(`<title>Exhibition | Verified Museum</title><main>
-      <h1>Ren&eacute; &amp; friends</h1><p>Until October 31, 2026</p></main>`);
+      <h1>Ren&eacute; &amp; friends</h1><p>${dates}</p></main>`);
     const shows = verifiedShows({
       museum: { museumId: "m1", name: "Verified Museum", timeZone: "America/Los_Angeles", sourceUrls: [PAGE] },
       pages: await capturePages([{ url: PAGE, ...page }], NOW),
-      candidates: [
-        {
-          title: "René & friends",
-          url: PAGE,
-          startDate: null,
-          endDate: "2026-10-31",
-          titleEvidence: "René & friends",
-          venueEvidence: "Verified Museum",
-          dateText: "Until October 31, 2026",
-          dateEvidence: "Until October 31, 2026",
-          kind: "temporary_exhibition",
-          datePrecision: "day",
-          venueMatch: true,
-        },
-      ],
+      candidates: [{ ...candidate("René & friends", dates, null, "2026-10-31"), dateEvidence: dates }],
       asOfDate: "2026-10-09",
     });
     expect(shows.map((show) => show.title)).toEqual(["René & friends"]);
@@ -205,22 +206,6 @@ describe("verified shows", () => {
     "Exhibitions | Verified Museum\nVerified Museum presents Tides of Light, October 1 – October 31, 2026. "
     + "Paper Worlds, January 10 – March 1, 2027 and April 5 – May 30, 2027. "
     + "Echo, May 1 – June 30, 2027 and June 1 – July 30, 2027.";
-
-  function candidate(title: string, dates: string, startDate: string, endDate: string): ExhibitionCandidate {
-    return {
-      title,
-      url: PAGE,
-      startDate,
-      endDate,
-      dateText: dates,
-      titleEvidence: title,
-      venueEvidence: "Exhibitions | Verified Museum",
-      dateEvidence: `${title}, ${dates}`,
-      kind: "temporary_exhibition",
-      venueMatch: true,
-      datePrecision: "day",
-    };
-  }
 
   it("keeps one show per title with its runs in order, and drops unquoted or overlapping ones", async () => {
     const pages = await capturePages([{ url: PAGE, text }], NOW);

@@ -35,9 +35,7 @@ export async function chooseProfilePhoto(): Promise<string | undefined> {
 }
 
 export async function profilePhotoBytes(uri: string): Promise<ArrayBuffer> {
-  const file = new File(uri);
-  if (file.size > 512 * 1024) throw new Error("Choose a smaller photo.");
-  return file.arrayBuffer();
+  return new File(uri).arrayBuffer();
 }
 
 export function removeProfilePhotoDraft(uri?: string) {

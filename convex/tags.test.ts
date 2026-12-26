@@ -1,14 +1,17 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
+import {
+  befriend,
+  publicationOf,
+  setVisitVisibility,
+  socialUser,
+  socialVisit,
+  type SocialUser,
+} from "./lib/socialTestFixtures";
 import { seedArtworkWithObject } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 async function post(
   t: Harness,
@@ -47,14 +50,6 @@ async function showCatalogImage(t: Harness, saveId: Id<"collections">, url: stri
   return source;
 }
 
-const publicationOf = (t: Harness, postId: string) =>
-  t.run(
-    async (ctx) =>
-      (await ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", postId))
-        .unique())!,
-  );
 const listed = async (viewer: { query: SocialUser["as"]["query"] }, tag: string) =>
   (await viewer.query(api.sharedVisits.listByTag, { tag })).page.map((visit) => visit.postId);
 const tagRows = (t: Harness, publicationId: Id<"sharedVisits">) =>

@@ -188,7 +188,6 @@ it("shows the profile card and shares it as a PNG through the native share sheet
   expect(screen.getByRole("header", { name: "Jamie Lee" })).toBeOnTheScreen();
   expect(screen.getByText("@jamielee")).toBeOnTheScreen();
   expect(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   await displayQr();
   await fireEvent.press(screen.getByRole("button", { name: "Share" }));
   await waitFor(() =>

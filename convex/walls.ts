@@ -11,7 +11,7 @@ import { activeProfile, optionalProfile, requireClaimComplete, requireProfile } 
 import { projectArtworkDetail } from "./lib/projections";
 import { projectArtworkStory, publicArtworkStory } from "./lib/publicArtworkStory";
 import { requirePublicWallItem, requireSharedVisitItem } from "./lib/publicationAccess";
-import { activeWallItems, publicWallProjection } from "./lib/publicWall";
+import { activeWallItems, findWall, publicWallProjection } from "./lib/publicWall";
 import { setWallLayout, wallEdit } from "./lib/wallLayouts";
 
 const ownerItem = v.object({
@@ -36,10 +36,7 @@ async function wallOwner(ctx: QueryCtx, scope?: string) {
 }
 async function readMine(ctx: QueryCtx): Promise<Infer<typeof ownerWall>> {
   const { profile, scope } = await wallOwner(ctx);
-  const wall = await ctx.db
-    .query("walls")
-    .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
-    .unique();
+  const wall = await findWall(ctx, profile._id);
   const items = [];
   for (const item of await activeWallItems(ctx, wall)) {
     const current = await publicWallProjection(ctx, item);
@@ -83,10 +80,7 @@ export const getPublic = query({
     if (!(await activeProfile(ctx, profileId))) return null;
     const viewer = await optionalProfile(ctx);
     if (viewer && (await blockedEitherWay(ctx, viewer._id, profileId))) return null;
-    const wall = await ctx.db
-      .query("walls")
-      .withIndex("by_profileId", (q) => q.eq("profileId", profileId))
-      .unique();
+    const wall = await findWall(ctx, profileId);
     const items = [];
     const saves = new Set<string>();
     for (const item of await activeWallItems(ctx, wall)) {

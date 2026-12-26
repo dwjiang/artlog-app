@@ -1,14 +1,23 @@
 import { ConvexError } from "convex/values";
 
-// Fetch and iOS URL loading messages for a failed connection, as opposed to a failed server or request.
+// A failed connection as React Native, the app itself and iOS in English word it, as opposed to a failed server or request.
 const TRANSPORT_FAILURE =
   /^(?:Network request failed|Network request timed out|Failed to fetch|Load failed|The Internet connection appears to be offline|The request timed out|The network connection was lost|Could not connect to the server|A server with the specified hostname could not be found|A data connection is not currently allowed|International roaming is currently off)\.?$/i;
+
+// expo/fetch and native transfers put their own English context before the reason.
+const TRANSFER_CONTEXT = /^(?:Unable to (?:download|upload) a file|fetch failed):\s*/;
+
+// iOS words a lost connection in the phone's language, so every reason counts as one except these: the libraries' own
+// answers, cancellations and file checks and iOS's refusal of an insecure address, which are in English on every phone,
+// and a full phone or an invalid address, which iOS translates too, so they are told apart on a phone in English only.
+const OTHER_TRANSFER_FAILURE =
+  /^(?:response has status |no response$|No HTTP response received$|no file url$|unspecified error$|the response does not give |File does not exist$|Fetch request has been canceled$|The operation was aborted\.$|Redirect is not allowed |Unable to store the response body |Unknown error$|The resource could not be loaded because the App Transport Security policy |.*No space left on device|Cannot (?:create|open|write|move) file$|(?:bad|unsupported) URL$)/;
 
 /** Transport failures: the request never reached the server or its reply never arrived. */
 export function isNetworkError(error: unknown): boolean {
   if (error instanceof ConvexError || !(error instanceof Error)) return false;
-  // Native transfers and expo/fetch prefix the URL loading error with their own context.
-  const message = error.message.replace(/^(?:Unable to (?:download|upload) a file|fetch failed):\s*/, "");
+  const { message } = error;
+  if (TRANSFER_CONTEXT.test(message)) return !OTHER_TRANSFER_FAILURE.test(message.replace(TRANSFER_CONTEXT, ""));
   return (
     TRANSPORT_FAILURE.test(message)
     || /^(?:\[CONVEX A\([^\n]+\)\] )?Connection lost while action was in flight(?:\n  Called by client)?$/.test(message)

@@ -18,13 +18,11 @@ export function ChoiceMenu<T extends string>({
   value,
   options,
   onChange,
-  disabled = false,
 }: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
-  disabled?: boolean;
 }) {
   return (
     <Host matchContents colorScheme="light">
@@ -32,7 +30,7 @@ export function ChoiceMenu<T extends string>({
         label={label}
         selection={value}
         onSelectionChange={onChange}
-        modifiers={[pickerStyle("menu"), tint(Gallery.accent), disabledModifier(disabled), frame({ minHeight: 44 })]}
+        modifiers={[pickerStyle("menu"), tint(Gallery.accent), frame({ minHeight: 44 })]}
       >
         {options.map((option) => (
           <Text key={option.value} modifiers={[tag(option.value)]}>

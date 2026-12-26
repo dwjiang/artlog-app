@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ComponentProps, ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import { wholePhoto } from "@/lib/capture/crop-geometry";
 import type { Quad } from "@/lib/capture/stages";
 
@@ -32,12 +33,7 @@ jest.mock("@/lib/ui/toast", () => ({
   showErrorToast: (...args: unknown[]) => mockToast(...args),
   useLiftToasts: () => {},
 }));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0 }),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("expo-image-manipulator", () => ({
   ImageManipulator: {
     manipulate: () => ({
@@ -178,8 +174,7 @@ it("asks before Cancel drops moved corners, and cancels at once while they're un
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
   expect(onCancel).not.toHaveBeenCalled();
-  const buttons = alert.mock.lastCall![2] as AlertButton[];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")!.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(onCancel).toHaveBeenCalledTimes(1);
 
   await act(() => mockCropProps!.onChange(wholePhoto));

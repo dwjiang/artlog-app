@@ -118,7 +118,6 @@ export function extractCredits(pages: number, depth: ExtractDepth): number {
 }
 
 export async function extract(urls: string[], depth: ExtractDepth = "advanced"): Promise<TavilyExtractResponse> {
-  if (urls.length === 0 || urls.length > MAX_EXTRACT_URLS) throw new ConvexError({ code: "invalid_reference_count" });
   const value = (await requestJson(
     "https://api.tavily.com/extract",
     {

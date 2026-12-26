@@ -35,10 +35,7 @@ export function CancelToolbar({ onPress, disabled = false }: { onPress: () => vo
   );
 }
 
-/**
- * The edit's commit as a prominent bar button; while `busy`, a spinner holds its slot under `busyLabel`. With
- * `onDone`, Done leads it to finish editing a field, wherever the field has scrolled.
- */
+/** `onDone` puts Done in the bar, reachable wherever the edited field has scrolled. */
 export function CommitToolbar({
   label,
   busyLabel = "Saving…",

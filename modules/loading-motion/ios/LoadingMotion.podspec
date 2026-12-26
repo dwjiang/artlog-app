@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description    = 'Repeats the placeholder pulse and the spinner turn in the system render server, so waiting costs the app nothing per frame.'
   s.author         = 'artlog'
   s.homepage       = 'https://github.com/dwjiang/artlog-app'
-  s.license        = 'UNLICENSED'
+  s.license        = 'AGPL-3.0-only'
   s.platforms      = { :ios => '17.0' }
   s.source         = { git: 'https://github.com/dwjiang/artlog-app.git' }
   s.static_framework = true

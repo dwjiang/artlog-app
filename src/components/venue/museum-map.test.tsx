@@ -3,7 +3,6 @@ import { Platform } from "react-native";
 
 import { MuseumMap } from "./museum-map";
 
-jest.mock("@/lib/venue/venue-db", () => ({ venueMetadataForIds: jest.fn() }));
 jest.mock("expo-maps", () => {
   const { Pressable, Text } = jest.requireActual("react-native");
   return {

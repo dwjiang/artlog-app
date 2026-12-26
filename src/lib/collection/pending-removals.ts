@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import { softDeleteSavedWork } from "@/db/repos/saved-works";
+import { appStateLabel } from "@/lib/app-state";
+import { createListeners } from "@/lib/listeners";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 
 type Removal = {
@@ -26,17 +28,11 @@ let pending: Removal[] = [];
 const committed = new Map<string, RemovedWork>();
 let hidden: RemovedWork[] = [];
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
-const listeners = new Set<() => void>();
+const listeners = createListeners();
 const key = (item: RemovedWork) => `${item.owner}:${item.localId}`;
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
 function emit() {
   hidden = [...committed.values(), ...pending.filter((item) => item.status !== "failed")];
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 function phase(item: RemovedWork): Phase {
   if (committed.has(key(item))) return "committed";
@@ -71,8 +67,7 @@ export function commitRemoval(item: Removal) {
 }
 
 async function commit(item: Omit<Removal, "status">, trigger: CommitTrigger) {
-  const state = AppState.currentState;
-  const appState = state === "active" || state === "inactive" || state === "background" ? state : "unknown";
+  const appState = appStateLabel();
   const from = transition(item, "saving");
   if (!from) return;
   addBreadcrumb("collection.remove.commit", {
@@ -113,10 +108,10 @@ export function isRemovalPending(item: RemovedWork) {
   return current === "undoable" || current === "saving";
 }
 export function usePendingRemovals() {
-  return useSyncExternalStore(subscribe, () => pending);
+  return useSyncExternalStore(listeners.subscribe, () => pending);
 }
 export function useRemovedWorkIds(owner: string) {
-  return useSyncExternalStore(subscribe, () => hidden)
+  return useSyncExternalStore(listeners.subscribe, () => hidden)
     .filter((item) => item.owner === owner)
     .map((item) => item.localId);
 }

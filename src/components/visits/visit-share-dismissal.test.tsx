@@ -2,8 +2,9 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { AccessibilityInfo, Alert, Text, View, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, Text, View } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import type { useVisitSharing } from "@/lib/visits/use-visit-sharing";
 
@@ -22,26 +23,31 @@ const mockVisit = {
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({ owner: mockVisit.owner, visits: [mockVisit], loading: false }),
 }));
-const mockEdit = jest.fn(() => true);
 jest.mock("@/lib/visits/use-visit-sharing", () => ({
-  useVisitSharing: () =>
-    ({
+  useVisitSharing: () => {
+    const [draft, setDraft] = jest.requireActual("react").useState({
+      audience: "public",
+      visitLocalId: "visit",
+      revision: 0,
+      saveLocalIds: [],
+      color: "#CDD0CA",
+      pattern: "stripe",
+      companionIds: [],
+    });
+    const edit = (patch: object) => {
+      setDraft({ ...draft, ...patch });
+      return true;
+    };
+    return {
       acknowledged: { audience: "public", status: "private", removed: false, revision: 0, companions: [] },
-      draft: {
-        audience: "public",
-        visitLocalId: "visit",
-        revision: 0,
-        saveLocalIds: [],
-        color: "#CDD0CA",
-        pattern: "stripe",
-        companionIds: [],
-      },
+      draft,
       profileRequired: false,
       conflict: false,
       busy: false,
-      controller: { load: jest.fn(), edit: mockEdit, publish: jest.fn() },
+      controller: { load: jest.fn(), edit, publish: jest.fn() },
       token: "token",
-    }) as unknown as ReturnType<typeof useVisitSharing>,
+    } as unknown as ReturnType<typeof useVisitSharing>;
+  },
 }));
 jest.mock("react-native-sortables", () => ({ __esModule: true, default: { Grid: () => null } }));
 jest.mock("@/db/use-live-query", () => ({
@@ -91,11 +97,10 @@ it("runs the Reduce Motion fade under the finger when swiping back to Share Visi
 it("asks before Cancel dismisses the whole flow with a changed draft, and dismisses it on Discard", async () => {
   const view = await open();
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-  expect(mockEdit).toHaveBeenCalledWith({ audience: "friends" });
+  expect(screen.getByRole("button", { name: "Friends", selected: true })).toBeOnTheScreen();
   await act(() => router.dismiss());
   expect(view.getPathname()).toBe("/visit-share/visit");
   expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  const [, , buttons] = alert.mock.lastCall as [string, undefined, AlertButton[]];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")?.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(view.getPathname()).toBe("/");
 });

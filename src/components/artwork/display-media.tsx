@@ -18,7 +18,7 @@ type Props = {
   /** Stable across photos and thumbnails when the accessibility label includes a position. */
   title?: string;
   width: number;
-  height?: number;
+  height: number;
   token?: string | null;
   /** Thumbnails fill their square; full views show the whole artwork. */
   fit?: "contain" | "cover";
@@ -81,13 +81,8 @@ function MediaImage({
       setState("loading");
     }, retrying);
   }, [state, retrying]);
-  const validDimensions =
-    Number.isFinite(media.width) && Number.isFinite(media.height) && media.width > 0 && media.height > 0;
-  const missing = !uri || state === "failed" || !validDimensions;
-  const size = {
-    width,
-    height: height ?? (missing ? width : (width * media.height) / media.width),
-  };
+  const missing = !uri || state === "failed";
+  const size = { width, height };
   const placeholder = { subject: "artwork", seed: title, label: `${label}: image unavailable` } as const;
   if (missing) return <ImagePlaceholder {...placeholder} style={size} />;
   // The placeholder stays through every retry, so an outage does not flicker.
@@ -122,12 +117,12 @@ function MediaImage({
             setState("loaded");
           }}
           onError={(event) => {
-            if (isImageConnectionError(event?.error)) {
+            if (isImageConnectionError(event.error)) {
               setState("disconnected");
               return;
             }
             if (retrying) connectionWorks();
-            reportError(new Error(event?.error || "Artwork image could not load"), "media.display", {
+            reportError(new Error(event.error || "Artwork image could not load"), "media.display", {
               level: "warning",
               data: { kind: media.kind },
             });

@@ -2,9 +2,7 @@ import { render, screen } from "@testing-library/react-native";
 
 import { CaptureContextButton } from "./capture-context-button";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({
   useFocusEffect: (callback: () => void) => jest.requireActual("react").useEffect(callback, [callback]),
   router: { push: jest.fn() },

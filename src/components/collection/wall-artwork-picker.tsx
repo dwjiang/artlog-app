@@ -103,9 +103,6 @@ function PickerContent({
   const showSelection = selected.length > 0 || atLimit;
   const inlineFooter = landscape && fontScale <= 1.4 && showSelection;
   const validIds = selected.map((work) => work.localId);
-  useEffect(() => {
-    if (selectedIds.some((id) => !validIds.includes(id))) onChange(validIds);
-  });
   function libraryFilter({ visitId, notOnWall }: ArtworkFilters) {
     const visit = visits.find((item) => item.localId === visitId);
     return { search, visit, notOnWall, hungIds };
@@ -183,7 +180,7 @@ function PickerContent({
         ListHeaderComponent={compact && searchRow ? searchRow : undefined}
         renderItem={({ item }) => {
           const hung = hungIds.has(item.localId);
-          const checked = hung || chosen.has(item.localId);
+          const checked = hung || validIds.includes(item.localId);
           const syncing = !canHangArtwork(item, signedIn);
           return (
             <ArtworkOption
@@ -195,7 +192,7 @@ function PickerContent({
               disabled={disabled || (!checked && atLimit)}
               onPress={() => {
                 playToggleHaptic(!checked);
-                onChange(checked ? selectedIds.filter((id) => id !== item.localId) : [...selectedIds, item.localId]);
+                onChange(checked ? validIds.filter((id) => id !== item.localId) : [...validIds, item.localId]);
               }}
             />
           );

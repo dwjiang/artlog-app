@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,13 +10,14 @@ import { ListRow } from "@/components/list-row";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { SearchField } from "@/components/search-field";
-import { SocialState, StateScreen } from "@/components/social/social-state";
+import { SocialState, SocialStateScreen } from "@/components/social/social-state";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { linkArtworkVisits, linkArtworksVisit, selectArtworkEncounters } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { formatVisitDate } from "@/lib/journal/history";
@@ -54,14 +55,12 @@ export function LinkArtworkScreen() {
 
 function LinkUnavailable() {
   return (
-    <StateScreen>
-      <SocialState
-        title="Link unavailable."
-        detail="Open an artwork or visit before linking."
-        action="Go back"
-        onAction={() => router.back()}
-      />
-    </StateScreen>
+    <SocialStateScreen
+      title="Link unavailable."
+      detail="Open an artwork or visit before linking."
+      action="Go back"
+      onAction={() => router.back()}
+    />
   );
 }
 
@@ -72,15 +71,12 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
   const visits = useLiveQuery(listVisits(owner), [owner]);
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
   const queryError = works.error ?? visits.error ?? encounters.error;
-  useEffect(() => {
-    if (queryError) reportError(queryError, "collection.link-options.load");
-  }, [queryError]);
+  useReportError(queryError, "collection.link-options.load");
   const [search, setSearch] = useState("");
   const { bottom } = useSafeAreaInsets();
   const footerPadding = useHorizontalSafeAreaPadding(styles.footer);
   const [selected, setSelected] = useState<string[]>([]);
   const destination = visits.data.find((visit) => visit.localId === visitId && visit.owner === owner);
-  const clearSearch = () => setSearch("");
   const rows = savedId
     ? visits.data
         .filter((row) => row.owner === owner)
@@ -167,7 +163,6 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
                 label={savedId ? "Search visits" : "Search artworks"}
                 showLabel={false}
                 onChange={setSearch}
-                onClear={clearSearch}
               />
             )}
             {rows.length > 0 && (
@@ -233,7 +228,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
             <SearchEmptyState
               title="No matches."
               detail={savedId ? "Try a museum or visit date." : "Try another title or artist."}
-              onClear={clearSearch}
+              onClear={() => setSearch("")}
             />
           ) : (
             <EmptyState

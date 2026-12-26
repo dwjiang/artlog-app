@@ -16,7 +16,7 @@ export type NotRightSheetProps = {
   runnerUps: ResultCandidate[];
   onOpen: (candidate: ResultCandidate) => void;
   onLabel: () => void;
-  onManual?: () => void;
+  onManual: () => void;
   onSavePhoto?: () => void;
   /** A one-line note when the rejection could not be recorded; the choices stay usable. */
   notice?: string;
@@ -54,17 +54,15 @@ export function NotRightSheet({
           fullWidth
           onPress={onLabel}
         />
-        {onManual && (
-          <GalleryButton
-            label="Enter details manually"
-            icon="pencil"
-            variant="filled"
-            tone="neutral"
-            size="compact"
-            fullWidth
-            onPress={onManual}
-          />
-        )}
+        <GalleryButton
+          label="Enter details manually"
+          icon="pencil"
+          variant="filled"
+          tone="neutral"
+          size="compact"
+          fullWidth
+          onPress={onManual}
+        />
         {onSavePhoto && (
           <GalleryButton
             label="Save photo only"

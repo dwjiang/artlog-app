@@ -1,6 +1,5 @@
 /** Folder in the app's Documents where the judges' demo host copies `www/media/phone/` and the judges' uploads. */
 export const JUDGES_DEMO_FOLDER = "judges-demo";
-/** Names inside that folder. */
 export const JUDGES_DEMO_FILES = {
   /** The viewfinder video, from `www/scripts/render-viewfinder.py`: an idle loop, then one walk up to each painting. */
   video: "viewfinder.mp4",

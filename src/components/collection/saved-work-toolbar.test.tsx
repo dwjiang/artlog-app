@@ -6,54 +6,22 @@ import { scheduleRemoval } from "@/lib/collection/pending-removals";
 
 import { SavedWorkToolbar } from "./saved-work-toolbar";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/collection/pending-removals", () => ({
   scheduleRemoval: jest.fn(),
 }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 const mockShare = jest.fn(async (_uri: string, _options: object) => {});
 jest.mock("expo-sharing", () => ({
   shareAsync: (uri: string, options: object) => mockShare(uri, options),
 }));
 const mockBack = jest.fn();
 const mockPush = jest.fn();
-jest.mock("expo-router", () => {
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  const Button = ({
-    children,
-    accessibilityLabel,
-    disabled,
-    onPress,
-  }: {
-    children: string;
-    accessibilityLabel?: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={onPress}>
-      <Text>{children}</Text>
-    </Pressable>
-  );
-  const Group = ({ children }: { children: unknown }) => <View>{children as never}</View>;
-  const Menu = ({ children, accessibilityLabel }: { children: unknown; accessibilityLabel?: string }) => (
-    <View accessibilityLabel={accessibilityLabel ?? "Menu section"}>{children as never}</View>
-  );
-  return {
-    router: { push: (...args: unknown[]) => mockPush(...args) },
-    useRouter: () => ({ back: mockBack, push: mockPush }),
-    Stack: {
-      Toolbar: Object.assign(Group, {
-        Button,
-        Menu,
-        MenuAction: Button,
-      }),
-    },
-  };
-});
+jest.mock("expo-router", () => ({
+  router: { push: (...args: unknown[]) => mockPush(...args) },
+  useRouter: () => ({ back: mockBack, push: mockPush }),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
 
 beforeAll(async () => {
   await insertSavedWork({

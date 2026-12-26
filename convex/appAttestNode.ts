@@ -23,7 +23,6 @@ export const verifyAttestation = internalAction({
   returns: v.object({
     ok: v.boolean(),
     publicKeySpkiBase64: v.optional(v.string()),
-    counter: v.optional(v.number()),
     reason: v.optional(v.string()),
   }),
   handler: async (_ctx, args) => {
@@ -46,7 +45,6 @@ export const verifyAttestation = internalAction({
       return {
         ok: true,
         publicKeySpkiBase64: pemToBase64(String(result.publicKey)),
-        counter: 0,
       };
     } catch (error) {
       return {

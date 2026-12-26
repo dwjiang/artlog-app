@@ -19,11 +19,11 @@ import { markVisitsSeen } from "@/lib/journal/visit-seen";
 import { validateVisit } from "@/shared/journal/contracts";
 
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
-import { tombstoneEncounters } from "./artwork-album";
+import { linkArtworkVisit, tombstoneEncounters } from "./artwork-album";
 import { changesRow } from "./changes-row";
 
 /** Sync state is owned by markVisitsSynced and upsertVisitsFromRemote; callers describe only the visit itself. */
-export type VisitDraft = Omit<NewVisit, "owner" | "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
+export type VisitDraft = Omit<NewVisit, "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
 export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), artworkLocalId?: string): Promise<void> {
   validateVisit(visitInput(visit));
   db.transaction((tx) => {
@@ -70,36 +70,7 @@ export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), ar
         })
         .run();
     }
-    if (artworkLocalId) {
-      const encounter = tx
-        .select()
-        .from(artworkEncounters)
-        .where(
-          and(
-            eq(artworkEncounters.owner, owner),
-            eq(artworkEncounters.savedLocalId, artworkLocalId),
-            eq(artworkEncounters.visitLocalId, visit.localId),
-          ),
-        )
-        .get();
-      if (!encounter || encounter.deletedAt !== null) {
-        tx.insert(artworkEncounters)
-          .values({
-            owner,
-            savedLocalId: artworkLocalId,
-            visitLocalId: visit.localId,
-          })
-          .onConflictDoUpdate({
-            target: [artworkEncounters.owner, artworkEncounters.savedLocalId, artworkEncounters.visitLocalId],
-            set: {
-              deletedAt: null,
-              syncedAt: null,
-              revision: sql`${artworkEncounters.revision} + 1`,
-            },
-          })
-          .run();
-      }
-    }
+    if (artworkLocalId) linkArtworkVisit(artworkLocalId, visit.localId, owner);
   });
   requestCollectionSync();
 }
@@ -132,7 +103,7 @@ export async function findVisitOnDay(
     .get();
 }
 /** Started visits that have neither ended nor been discarded; a visit logged by hand without times is never open. */
-export async function listOpenVisits(owner = getLocalOwner()) {
+export async function listOpenVisits(owner: string) {
   const rows = await db
     .select()
     .from(visits)
@@ -216,7 +187,7 @@ export function discardVisit(localId: string, owner = getLocalOwner(), at = Date
   requestCollectionSync();
 }
 /** When the visit's latest artwork was saved, so a visit closed after its day ends where its saves stopped. */
-export async function latestVisitSaveAt(localId: string, owner = getLocalOwner()): Promise<number | undefined> {
+export async function latestVisitSaveAt(localId: string, owner: string): Promise<number | undefined> {
   const row = db
     .select({
       savedAt: sql<

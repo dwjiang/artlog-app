@@ -10,7 +10,6 @@ let mockStatuses: PendingScanStatus[] = [];
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/lib/queue/use-queue", () => ({
   useQueue: () => ({
-    pending: mockStatuses.filter((status) => status === "queued" || status === "identifying").length,
     items: mockStatuses.map((status) => ({ status })),
   }),
 }));

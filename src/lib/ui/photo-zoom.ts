@@ -12,7 +12,6 @@ export const PINCH_CLOSE_SCALE = 0.75;
 const MIN_PINCH_SCALE = 0.5;
 const RUBBER_BAND = 0.3;
 
-/** The size `content` draws at when fitted inside `frame` without cropping; the whole frame while it's unknown. */
 export function containSize(content: Size | undefined, frame: Size): Size {
   "worklet";
   if (!content || content.width <= 0 || content.height <= 0) return frame;
@@ -40,7 +39,6 @@ export function clampOffset(offset: Point, limits: Point): Point {
   return { x: clamp(offset.x, limits.x), y: clamp(offset.y, limits.y) };
 }
 
-/** A drag past `limit` moves at a fraction of the finger's speed. */
 export function rubberBand(value: number, limit: number): number {
   "worklet";
   const over = Math.abs(value) - limit;
@@ -75,7 +73,6 @@ export function settledZoom(scale: number, offset: Point, fitted: Size, frame: S
   };
 }
 
-/** A double tap zooms in on the tapped point, or back out to fit once zoomed. */
 export function doubleTapZoom(scale: number, point: Point, fitted: Size, frame: Size) {
   "worklet";
   if (scale > 1.01) return { scale: 1, offset: { x: 0, y: 0 } };
@@ -90,7 +87,6 @@ export function shouldDismiss(translation: number, velocity: number, frameHeight
   return !returning && (Math.abs(velocity) > 800 || Math.abs(translation) > frameHeight * 0.15);
 }
 
-/** How far a dismissing drag has gone, from 0 at rest to 1, for fading the backdrop and shrinking the picture. */
 export function dismissProgress(translation: number, frameHeight: number): number {
   "worklet";
   return Math.min(1, Math.abs(translation) / (frameHeight * 0.4));

@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { politeClient } from "../../shared/exhibitions/polite-client";
-import { png } from "./showImageFixtures";
+import { jpeg, png } from "./showImageFixtures";
 import { findShowImages, previewImage, type MuseumShows } from "./showImages";
 
 type Reply = { status?: number; type?: string; body?: string | Uint8Array; location?: string } | "network error";
@@ -48,8 +48,6 @@ const ownPages = {
   [TIDES_IMAGE]: PICTURE,
   [PAPER_IMAGE]: PICTURE,
 };
-
-afterEach(() => vi.restoreAllMocks());
 
 describe("show pictures", () => {
   it("takes each show's picture from the page its listing links under the show's title", async () => {
@@ -130,9 +128,13 @@ describe("show pictures", () => {
   });
 
   it("treats a page several shows cite as a listing even when discovery did not record it", async () => {
-    const { images } = lookUp(ownPages, { listingUrls: [], due: [TIDES], checked: [{ sourceUrl: LISTING }] });
+    const banner = "https://cdn.museum.example/listing.jpg";
+    const { images } = lookUp(
+      { [LISTING]: { body: page(banner, "<h2>Tides of Light</h2>") }, [banner]: PICTURE },
+      { listingUrls: [], due: [TIDES], checked: [{ sourceUrl: LISTING }] },
+    );
 
-    expect(await images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+    expect(await images).toEqual(["none"]);
   });
 
   it("leaves out pictures the home page, the listing or several shows also offer", async () => {
@@ -246,6 +248,25 @@ describe("show pictures", () => {
       const { images } = lookUp({ ...ownPages, ...site }, { due: [TIDES] });
       expect(await images).toEqual(["none"]);
     }
+  });
+
+  it("accepts a large picture within the size limit by its header", async () => {
+    const body = new Uint8Array(4 * 1024 * 1024);
+    body.set(png(1200, 630));
+    const { images } = lookUp({ ...ownPages, [TIDES_IMAGE]: { type: "image/png", body } }, { due: [TIDES] });
+
+    expect(await images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+  });
+
+  it("reads the whole picture when metadata pushes its size past the header", async () => {
+    const lookUpPicture = (body: Uint8Array) =>
+      lookUp({ ...ownPages, [TIDES_IMAGE]: { type: "image/jpeg", body } }, { due: [TIDES] });
+
+    expect(await lookUpPicture(jpeg(1200, 630, 17)).images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+    expect(await lookUpPicture(jpeg(120, 120, 17)).images).toEqual(["none"]);
+    const unreadable = lookUpPicture(new Uint8Array(1024 * 1024).fill(1));
+    expect(await unreadable.images).toEqual(["none"]);
+    expect(unreadable.requests.filter((url) => url === TIDES_IMAGE)).toHaveLength(2);
   });
 
   it("rejects pictures that are small, oversized, vector, missing or not images", async () => {

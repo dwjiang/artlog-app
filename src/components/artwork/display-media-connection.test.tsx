@@ -57,7 +57,9 @@ const photo = (name: string, variant?: "crop") => ({
   reference: { kind: "sharedVisit" as const, postId: "post", itemId: name as never, photoLocalId: "photo", variant },
 });
 const pictures = (names = NAMES, token = "first", fit?: "cover") =>
-  names.map((name) => <DisplayMedia key={name} media={photo(name)} label={name} width={90} token={token} fit={fit} />);
+  names.map((name) => (
+    <DisplayMedia key={name} media={photo(name)} label={name} width={90} height={120} token={token} fit={fit} />
+  ));
 const take = () => mockRequests.splice(0);
 const pass = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
 const asked = ({ uri }: (typeof mockRequests)[number]) => new URL(uri).searchParams.get("itemId");
@@ -259,7 +261,9 @@ it("asks at once when the phone comes back online", async () => {
 
 it("never asks again for a picture the server refuses, and reports it once", async () => {
   const onError = jest.fn();
-  await render(<DisplayMedia media={photo("Irises")} label="Irises" width={90} token="first" onError={onError} />);
+  await render(
+    <DisplayMedia media={photo("Irises")} label="Irises" width={90} height={120} token="first" onError={onError} />,
+  );
   await take()[0]!.answer("refused");
   await pass(120_000);
   await online();
@@ -285,7 +289,14 @@ it("keeps a picture blank that stopped being shared during the outage and still 
 it("waits for a framed crop instead of falling back to the whole photo when the connection drops", async () => {
   const onError = jest.fn();
   await render(
-    <DisplayMedia media={photo("Irises", "crop")} label="Irises" width={90} token="first" onError={onError} />,
+    <DisplayMedia
+      media={photo("Irises", "crop")}
+      label="Irises"
+      width={90}
+      height={120}
+      token="first"
+      onError={onError}
+    />,
   );
   await take()[0]!.answer("lost");
   await pass(2_000);

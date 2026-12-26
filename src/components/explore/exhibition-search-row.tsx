@@ -1,11 +1,10 @@
-import { CatalogThumbnail } from "@/components/catalog/catalog-rows";
+import { ArtworkThumbnail } from "@/components/audio/artwork-thumbnail";
 import { ListRow } from "@/components/list-row";
 import { exhibitionStatus } from "@/lib/explore/exhibition-timing";
 import type { Exhibition, ExploreMuseum } from "@/lib/explore/types";
 
 import { ExhibitionStatusLine } from "./exhibition-status";
 
-/** A show in a grouped list of search results, with its timing and museum. */
 export function ExhibitionSearchRow({
   exhibition,
   museum,
@@ -29,7 +28,7 @@ export function ExhibitionSearchRow({
       title={exhibition.title}
       query={query}
       subtitle={<ExhibitionStatusLine status={status} detail={museum?.name} />}
-      leading={<CatalogThumbnail uri={exhibition.image?.uri} title={exhibition.title} subject={exhibition.category} />}
+      leading={<ArtworkThumbnail uri={exhibition.image?.uri} title={exhibition.title} subject={exhibition.category} />}
       accessory="chevron"
       accessibilityLabel={[exhibition.title, status.label, museum?.name].filter(Boolean).join(", ")}
       first={first}

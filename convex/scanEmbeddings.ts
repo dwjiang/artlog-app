@@ -6,7 +6,7 @@ import { internalAction, type MutationCtx, type QueryCtx } from "./_generated/se
 import { internalMutation } from "./functions";
 import { withErrorReporting } from "./lib/observability";
 import type { EmbeddingArchive } from "./lib/validators";
-import { expireVectorArchiveIfUnreferenced, retainVectorArchive } from "./lib/vectorStore";
+import { retainVectorArchive } from "./lib/vectorStore";
 
 export const SCAN_VECTOR_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const EXPIRE_BATCH = 256;
@@ -40,7 +40,6 @@ export async function deleteEmbedding(ctx: MutationCtx, id: Id<"scanEmbeddings">
   const row = await getEmbedding(ctx, id);
   if (!row) return;
   await ctx.db.delete("scanEmbeddings", row._id);
-  await expireVectorArchiveIfUnreferenced(ctx, row.archiveId);
 }
 
 export const expireBatch = internalMutation({

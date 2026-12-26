@@ -84,7 +84,6 @@ export function useKeyboardOffsetProps(
   };
 }
 
-/** The wrapper's own ref to its view, which it also hands to the caller's `ref`. */
 function useInnerRef<T>(ref: Ref<T> | undefined) {
   const inner = useRef<T>(null);
   useImperativeHandle(ref, () => inner.current as T);

@@ -1,11 +1,12 @@
 import { GoogleSignin, isCancelledResponse } from "@react-native-google-signin/google-signin";
 import { AppState } from "react-native";
 
+import { appStateLabel } from "@/lib/app-state";
 import { isTransientError } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 
-import { diagnosticAppState, signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
-import { googleSignInCancelled, googleSignInErrorData, googleSignInMissingWindow } from "./google-sign-in-diagnostics";
+import { signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
+import { googleSignInErrorData, googleSignInMissingWindow } from "./google-sign-in-diagnostics";
 import { presentWhenActive } from "./sign-in-presentation";
 
 const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
@@ -19,30 +20,25 @@ export async function googleSignIn() {
     diagnostic_version: 2,
     ios_client_configured: !!iosClientId,
     web_client_configured: !!webClientId,
-    start_state: diagnosticAppState(AppState.currentState),
+    start_state: appStateLabel(),
     lifecycle_changes: 0,
     saw_inactive: false,
     saw_background: false,
   };
   let stage = "configuration";
   let stageStarted = started;
-  let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
   const elapsed = (since: number) => Math.min(600_000, Math.max(0, Date.now() - since));
   const enter = (next: string) => {
     data[`${stage}_ms`] = elapsed(stageStarted);
     stage = next;
     stageStarted = Date.now();
   };
+  const subscription = AppState.addEventListener("change", (state) => {
+    data.lifecycle_changes = Math.min(100, Number(data.lifecycle_changes) + 1);
+    if (state === "inactive") data.saw_inactive = true;
+    if (state === "background") data.saw_background = true;
+  });
   try {
-    try {
-      subscription = AppState.addEventListener("change", (state) => {
-        data.lifecycle_changes = Math.min(100, Number(data.lifecycle_changes) + 1);
-        if (state === "inactive") data.saw_inactive = true;
-        if (state === "background") data.saw_background = true;
-      });
-    } catch {
-      data.lifecycle_listener_unavailable = true;
-    }
     if (!googleSignInAvailable) throw new Error("Google sign-in is not configured");
     GoogleSignin.configure({ iosClientId, webClientId });
     enter("sign_out");
@@ -54,7 +50,7 @@ export async function googleSignIn() {
         enter("presentation_snapshot");
         const before = await signInPresentationSnapshot();
         for (const [key, value] of Object.entries(before)) data[`before_${key}`] = value;
-        data.before_state = diagnosticAppState(AppState.currentState);
+        data.before_state = appStateLabel();
         enter("native_sign_in");
         // The SDK also awaits its configuration promise here; this does not mean a sheet opened.
         return GoogleSignin.signIn();
@@ -75,16 +71,12 @@ export async function googleSignIn() {
       name: result.data.user.name?.trim(),
     };
   } catch (cause) {
-    if (googleSignInCancelled(cause)) {
-      addBreadcrumb("auth.google_sign_in.cancelled");
-      return null;
-    }
     // Preserve the shared reporter's existing offline/retry exclusions.
     if (isTransientError(cause)) throw cause;
     data.failed_stage = stage;
     data.stage_ms = elapsed(stageStarted);
     data.elapsed_ms = elapsed(started);
-    data.failure_state = diagnosticAppState(AppState.currentState);
+    data.failure_state = appStateLabel();
     Object.assign(data, googleSignInErrorData(cause));
     const after = await signInPresentationSnapshot();
     for (const [key, value] of Object.entries(after)) data[`after_${key}`] = value;
@@ -102,10 +94,6 @@ export async function googleSignIn() {
     reportError(error, "auth.google_sign_in", { data });
     throw error;
   } finally {
-    try {
-      subscription?.remove();
-    } catch {
-      /* Diagnostic cleanup must not replace an authentication result. */
-    }
+    subscription.remove();
   }
 }

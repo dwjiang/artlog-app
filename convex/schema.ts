@@ -642,8 +642,7 @@ export default defineSchema({
   })
     .index("by_expiresAt", ["expiresAt"])
     .index("by_object", ["objectId"])
-    .index("by_device", ["deviceId"])
-    .index("by_save", ["saveId"]),
+    .index("by_device", ["deviceId"]),
 
   feedbackRebuilds: defineTable({
     objectId: v.id("objects"),
@@ -1100,7 +1099,7 @@ export default defineSchema({
     commentId: v.id("visitComments"),
     likeCount: v.number(),
   }).index("by_comment", ["commentId"]),
-  // Expires after 30 days; database triggers on likes, comments, and friendships write and withdraw these rows.
+  // Expires after 30 days; the triggers in lib/notifications.ts write and withdraw these rows.
   notifications: defineTable({
     expiresAt: v.number(),
     recipientId: v.id("profiles"),

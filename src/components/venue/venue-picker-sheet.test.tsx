@@ -2,16 +2,16 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { ConvexError } from "convex/values";
 import { Dimensions, Linking } from "react-native";
 
+import { venueView } from "@/components/venue/venue-view.testing";
 import { removeSetting } from "@/db/repos/settings";
 import { setMeasurementUnits } from "@/lib/settings/measurement-units";
 import type { VenueView } from "@/lib/venue/use-venue";
 import type { CurrentVisit, VenueOption } from "@/lib/venue/venue-reducer";
 
+import type { MuseumPin } from "./museum-map";
 import { VenuePickerSheet } from "./venue-picker-sheet";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-localization", () => ({
   getLocales: () => [{ measurementSystem: "metric" }],
 }));
@@ -20,6 +20,7 @@ jest.mock("@/lib/venue/venue-db", () => ({
   openVenueDb: async () => ({}),
   filterExcludedPlaces: async (_db: unknown, places: unknown[]) => places,
 }));
+const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
 const mockSearchByName = jest.fn();
 jest.mock("../../../modules/poi-search/src", () => ({
   getPoiSearch: () => ({ searchByName: (...args: unknown[]) => mockSearchByName(...args) }),
@@ -49,10 +50,12 @@ jest.mock("expo-router", () => ({
 }));
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => mockView }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: (message: string) => mockToast(message) }));
-jest.mock("./museum-map", () => ({
-  MuseumMap: () => null,
-  useOptionCoordinates: () => new Map(),
-}));
+jest.mock("./museum-map", () => {
+  const { Text } = jest.requireActual("react-native");
+  return {
+    MuseumMap: ({ pins }: { pins: MuseumPin[] }) => <Text>{`Pins: ${pins.map((pin) => pin.name).join(", ")}`}</Text>,
+  };
+});
 jest.mock("expo-location", () => ({
   useForegroundPermissions: () => [mockLocation, () => mockRequestLocation()],
 }));
@@ -61,6 +64,8 @@ const seeded: VenueOption = {
   kind: "seeded",
   venueId: "id-met" as never,
   name: "Metropolitan Museum of Art",
+  lat: 40.7794,
+  lng: -73.9633,
   distanceM: 42,
   website: "https://www.metmuseum.org/",
 };
@@ -78,6 +83,18 @@ const poi: VenueOption = {
   distanceM: 1250,
   category: "landmark",
 };
+const frick = {
+  id: "id-frick",
+  key: "wikidata:Q682827",
+  name: "The Frick Collection",
+  lat: 40.7711,
+  lng: -73.9674,
+  website: null,
+  region: "new-york",
+  city: "New York",
+  cityKey: "new-york",
+  country: "US",
+};
 const visit: CurrentVisit = {
   localId: "visit-1",
   venueId: "id-met" as never,
@@ -93,27 +110,22 @@ beforeEach(async () => {
   mockConfirm.mockImplementation(async (option: VenueOption) =>
     option.kind === "seeded" ? option.venueId : "id-confirmed-place",
   );
-  mockEnd.mockResolvedValue(undefined);
+  searchVenues.mockResolvedValue([]);
   mockSearchByName.mockResolvedValue([]);
   mockStartVisit.mockImplementation(async (venueId: string) => ({ ...visit, localId: "visit-new", venueId }));
   mockParams = {};
   mockLocation = { granted: false, canAskAgain: false };
   mockRequestLocation = async () => ({ granted: true });
-  mockView = {
-    hydrated: true,
+  mockView = venueView({
     status: "choose",
     options: [seeded, neighbour],
     resolve: mockResolve,
     confirm: mockConfirm,
     dismiss: mockDismiss,
     declinePrompt: mockDeclinePrompt,
-    promptChooser: jest.fn(),
-    keepLocated: jest.fn(),
     end: mockEnd,
-    discard: jest.fn(),
     startVisit: mockStartVisit,
-    move: jest.fn(),
-  };
+  });
 });
 
 describe("the location prompt", () => {
@@ -135,9 +147,14 @@ describe("the location prompt", () => {
       signal: expect.any(AbortSignal),
       replaceVisitLocalId: undefined,
     });
-    expect(mockEnd).not.toHaveBeenCalled();
     expect(mockToast).toHaveBeenCalledWith("Visit started.");
     expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins the listed museums and Apple Maps places whose position is known", async () => {
+    mockView = { ...mockView, options: [seeded, neighbour, poi] };
+    await render(<VenuePickerSheet />);
+    expect(screen.getByText("Pins: Metropolitan Museum of Art, Corner Gallery")).toBeOnTheScreen();
   });
 
   it("selects the nearest museum again when a new fix no longer lists the selected one", async () => {
@@ -173,21 +190,7 @@ describe("the location prompt", () => {
   });
 
   it("searches in place of the map, and starts the visit at a museum found there", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-    searchVenues.mockResolvedValue([
-      {
-        id: "id-frick",
-        key: "wikidata:Q682827",
-        name: "The Frick Collection",
-        lat: 40.7711,
-        lng: -73.9674,
-        website: null,
-        region: "new-york",
-        city: "New York",
-        cityKey: "new-york",
-        country: "US",
-      },
-    ]);
+    searchVenues.mockResolvedValue([frick]);
     await render(<VenuePickerSheet />);
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "Frick");
     const found = await screen.findByRole("button", { name: "The Frick Collection, New York, United States" });
@@ -208,8 +211,6 @@ describe("the location prompt", () => {
   });
 
   it("starts the visit at an Apple Maps place when our table has no match, keeping it as a museum picked by hand", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-    searchVenues.mockResolvedValue([]);
     mockView = { ...mockView, fix: { lat: 37.77, lng: -122.42, at: 1 } };
     mockSearchByName.mockResolvedValue([
       { name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, city: "San Francisco", country: "US", category: "store" },
@@ -259,6 +260,19 @@ describe("the location prompt", () => {
   });
 });
 
+it.each(["choose", undefined])(
+  "scrolls its buttons clear of the keyboard when no museum is nearby, in mode %s",
+  async (mode) => {
+    mockParams = { mode };
+    const view = await render(<VenuePickerSheet />);
+    mockView = { ...mockView, status: "none", options: [] };
+    await view.rerender(<VenuePickerSheet />);
+    let page = screen.getByRole("button", { name: "Continue without a museum" });
+    while (page.parent && page.type !== "RCTScrollView") page = page.parent;
+    expect(page).toHaveProp("automaticallyAdjustKeyboardInsets", true);
+  },
+);
+
 describe("choosing a museum", () => {
   it("uses saved imperial units and updates when the preference changes", async () => {
     await setMeasurementUnits("imperial");
@@ -276,7 +290,6 @@ describe("choosing a museum", () => {
     await render(<VenuePickerSheet />);
     expect(screen.getByRole("header", { name: "Choose museum" })).toBeOnTheScreen();
     expect(screen.getByText("40 m")).toBeOnTheScreen();
-    expect(screen.queryByText("Nearest")).toBeNull();
     expect(screen.getByText("310 m")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: seeded.name }));
     expect(mockConfirm).toHaveBeenCalledWith(seeded, expect.any(AbortSignal));
@@ -285,8 +298,6 @@ describe("choosing a museum", () => {
   });
 
   it("names Apple Maps when it cannot be reached and searches again on Try again", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-    searchVenues.mockResolvedValue([]);
     mockSearchByName
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValue([{ name: "Fraenkel Gallery", lat: 37.79, lng: -122.4, category: "store" }]);
@@ -298,8 +309,6 @@ describe("choosing a museum", () => {
   });
 
   it("keeps the no-museum exit available while searching and when nothing matches", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-    searchVenues.mockResolvedValue([]);
     await render(<VenuePickerSheet />);
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "Missing museum");
     expect(screen.getByRole("button", { name: "Continue without a museum" })).toBeOnTheScreen();
@@ -307,24 +316,12 @@ describe("choosing a museum", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Continue without a museum" }));
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(mockDismiss).toHaveBeenCalledTimes(1);
+    expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the nearby list, then the last results, on screen while the next search runs", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
     const answers: ((rows: unknown[]) => void)[] = [];
     searchVenues.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
-    const frick = {
-      id: "id-frick",
-      key: "wikidata:Q682827",
-      name: "The Frick Collection",
-      lat: 40.7711,
-      lng: -73.9674,
-      website: null,
-      region: "new-york",
-      city: "New York",
-      cityKey: "new-york",
-      country: "US",
-    };
     await render(<VenuePickerSheet />);
     await fireEvent.changeText(screen.getByLabelText("Search museums"), "Fri");
     await waitFor(() => expect(answers).toHaveLength(1));
@@ -350,7 +347,6 @@ describe("choosing a museum", () => {
   });
 
   it("searches in place of an earlier query's empty or failed answer until the new query answers", async () => {
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
     const answers: { resolve: (rows: unknown[]) => void; reject: (cause: Error) => void }[] = [];
     searchVenues.mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
     const searching = { name: "Searching museums…" };
@@ -372,18 +368,6 @@ describe("choosing a museum", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("progressbar", searching)).toBeOnTheScreen();
     await waitFor(() => expect(answers).toHaveLength(3));
-    const frick = {
-      id: "id-frick",
-      key: "wikidata:Q682827",
-      name: "The Frick Collection",
-      lat: 40.7711,
-      lng: -73.9674,
-      website: null,
-      region: "new-york",
-      city: "New York",
-      cityKey: "new-york",
-      country: "US",
-    };
     await act(async () => answers[2].resolve([frick]));
     expect(
       await screen.findByRole("button", { name: "The Frick Collection, New York, United States" }),
@@ -393,31 +377,17 @@ describe("choosing a museum", () => {
 
   it("confirms a searched museum by hand for the museum’s current day", async () => {
     jest.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 8, 19, 2, 30));
-    const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-    searchVenues.mockResolvedValue([
-      {
-        id: "id-met",
-        key: "wikidata:Q160236",
-        name: "Metropolitan Museum of Art",
-        lat: 40.7794,
-        lng: -73.9633,
-        website: null,
-        region: "new-york",
-        city: "New York",
-        cityKey: "new-york",
-        country: "US",
-      },
-    ]);
+    searchVenues.mockResolvedValue([frick]);
     await render(<VenuePickerSheet />);
-    await fireEvent.changeText(screen.getByLabelText("Search museums"), "Metropolitan");
-    await fireEvent.press(
-      await screen.findByRole("button", { name: "Metropolitan Museum of Art, New York, United States" }),
-    );
+    await fireEvent.changeText(screen.getByLabelText("Search museums"), "Frick");
+    await fireEvent.press(await screen.findByRole("button", { name: "The Frick Collection, New York, United States" }));
     expect(mockConfirm).toHaveBeenCalledWith(
       {
         kind: "seeded",
-        venueId: "id-met",
-        name: "Metropolitan Museum of Art",
+        venueId: "id-frick",
+        name: "The Frick Collection",
+        lat: frick.lat,
+        lng: frick.lng,
         manual: { timeZone: "America/New_York", visitedOn: "2026-09-18" },
       },
       expect.any(AbortSignal),
@@ -427,12 +397,8 @@ describe("choosing a museum", () => {
   it("can cancel a pending single-place confirmation without ending a paused visit", async () => {
     mockParams = { mode: "choose" };
     mockView = { ...mockView, visit, options: [seeded] };
-    let finish!: () => void;
-    mockConfirm.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-    );
+    const { promise, resolve: finish } = Promise.withResolvers<void>();
+    mockConfirm.mockReturnValue(promise);
     await render(<VenuePickerSheet />);
     const confirm = screen.getByRole("button", { name: "Start visit" });
     await fireEvent.press(confirm);
@@ -473,8 +439,6 @@ describe("choosing a museum", () => {
   ] as const)(
     "names a failed %s fix in place of “No nearby museums found.” until a search answers",
     async (failure, title) => {
-      const { searchVenues } = jest.requireMock("@/lib/venue/search-venues");
-      searchVenues.mockResolvedValue([]);
       mockView = { ...mockView, status: "none", options: [], failure };
       await render(<VenuePickerSheet />);
       expect(screen.getByText(title)).toBeOnTheScreen();
@@ -561,37 +525,28 @@ describe("choosing a museum", () => {
     expect(mockResolve).not.toHaveBeenCalled();
   });
 
-  it("waits for the first fix instead of saying no museums are nearby", async () => {
-    mockView = { ...mockView, status: "idle", options: [] };
-    await render(<VenuePickerSheet />);
-    expect(screen.getByRole("progressbar", { name: "Locating your museum" })).toBeOnTheScreen();
-    expect(screen.queryByText("No nearby museums found.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Continue without a museum" })).toBeOnTheScreen();
-  });
-
-  it("allows continuing without a museum while locating", async () => {
-    mockView = { ...mockView, status: "locating", options: [] };
-    await render(<VenuePickerSheet />);
-    expect(screen.getByRole("progressbar", { name: "Locating your museum" })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: "Continue without a museum" })).toBeOnTheScreen();
-    expect(screen.queryByText("Finding your museum…")).toBeNull();
-  });
+  it.each(["idle", "locating"] as const)(
+    "waits for the first fix without claiming none are nearby (%s)",
+    async (status) => {
+      mockView = { ...mockView, status, options: [] };
+      await render(<VenuePickerSheet />);
+      expect(screen.getByRole("progressbar", { name: "Locating your museum" })).toBeOnTheScreen();
+      expect(screen.queryByText("No nearby museums found.")).toBeNull();
+      expect(screen.getByRole("button", { name: "Continue without a museum" })).toBeOnTheScreen();
+    },
+  );
 
   it("marks the confirming row busy without swapping its detail for text", async () => {
     mockConfirm.mockReturnValue(new Promise<void>(() => {}));
     await render(<VenuePickerSheet />);
     await fireEvent.press(screen.getByRole("button", { name: "Metropolitan Museum of Art" }));
     expect(screen.getByRole("button", { name: "Metropolitan Museum of Art" })).toBeBusy();
-    expect(screen.queryByText("Confirming…")).toBeNull();
+    expect(screen.getByText("40 m")).toBeOnTheScreen();
   });
 
   it.each(["Not here", "swipe"])("cancels a pending confirmation on %s without navigating again", async (method) => {
-    let finish!: () => void;
-    mockConfirm.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-    );
+    const { promise, resolve: finish } = Promise.withResolvers<void>();
+    mockConfirm.mockReturnValue(promise);
     const view = await render(<VenuePickerSheet />);
     await fireEvent.press(screen.getByRole("button", { name: seeded.name }));
     if (method === "Not here") {
@@ -653,11 +608,9 @@ describe("the open visit", () => {
     await render(<VenuePickerSheet />);
     expect(screen.getByRole("header", { name: "Choose museum" })).toBeOnTheScreen();
     expect(screen.getByText("Neue Galerie")).toBeOnTheScreen();
-    expect(screen.queryByText(/^Since /)).toBeNull();
-    expect(screen.queryByRole("button", { name: "End visit" })).toBeNull();
+    expect(screen.queryByText("Metropolitan Museum of Art")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Continue without a museum" }));
     expect(mockDismiss).toHaveBeenCalledTimes(1);
-    expect(mockEnd).not.toHaveBeenCalled();
   });
 
   describe("a prompt while the visit is paused elsewhere", () => {
@@ -703,13 +656,8 @@ describe("recovering or cancelling a prompted visit start", () => {
   });
 
   it.each(["decline", "swipe"])("cancels a pending visit start on %s", async (action) => {
-    let fail!: (error: Error) => void;
-    mockStartVisit.mockImplementation(
-      () =>
-        new Promise((_resolve, reject) => {
-          fail = reject;
-        }),
-    );
+    const { promise, reject: fail } = Promise.withResolvers<never>();
+    mockStartVisit.mockReturnValue(promise);
     const ui = await render(<VenuePickerSheet />);
     await fireEvent.press(screen.getByRole("button", { name: "Start visit" }));
     const signal = mockStartVisit.mock.calls[0][1]?.signal;

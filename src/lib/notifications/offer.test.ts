@@ -9,7 +9,7 @@ import { reportError } from "@/lib/observability";
 
 import { markNotificationsOffered, offerNotifications } from "./offer";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 

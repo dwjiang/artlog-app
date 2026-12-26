@@ -7,7 +7,7 @@ import { artworkPhotos, artworkEncounters, savedWorks, settings } from "@/db/sch
 import { readPhotoDraft, writePhotoDraft, updatePhotoSession, isLabelCapture } from "@/lib/capture/photo-draft";
 import type { Quad } from "@/lib/capture/stages";
 import { contributeLabel } from "@/lib/label/contribute";
-import { formStateFromFlow } from "@/lib/label/fields";
+import { formStateFromValues } from "@/lib/label/fields";
 
 import { chosenSaveContextChanged, saveErrorMessage, saveResult } from "./save";
 import { draftFromCandidate } from "./snapshot";
@@ -21,9 +21,7 @@ const mockVisitByDefault = jest.fn();
 const mockLinkVisitForSave = jest.fn();
 let mockUuid = 0;
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({
   convex: {
     mutation: (fn: unknown, args: unknown) =>
@@ -105,17 +103,7 @@ const contribution = {
     descriptors: new ArrayBuffer(0),
     keypoints: new ArrayBuffer(0),
   },
-  state: formStateFromFlow({
-    stage: "verified",
-    moderation: "clear",
-    evidence: ["ocr"],
-    warnings: [],
-    updatedAt: 1,
-    fields: {
-      title: { value: "Water Lilies", evidence: "ocr", locked: false },
-      artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-    },
-  }),
+  state: formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" }),
 };
 
 it("automatically shares a confirmed label after the artwork is saved locally", async () => {
@@ -216,7 +204,6 @@ beforeEach(() => {
       timeZone: "UTC",
     };
     await upsertVisit(visit);
-    // The controller opens the visit it starts, as the app's would.
     mockOpenVisitId = STARTED_VISIT;
     return { visit, outcome: "started" };
   });
@@ -293,7 +280,7 @@ it("keeps the suggestion when the title was edited so the server decides the con
 });
 
 it("starts the museum visit for a venue-only capture, dated by the shutter, and confirms the scan into it", async () => {
-  const view = toResultViewState(softScan, { chosenObjectId: bridge.objectId });
+  const view = toResultViewState(softScan, bridge.objectId);
   const venueOnly = { ...capture, visitLocalId: null, visitId: null };
   const { localId, synced, completion } = await saveResult({
     scanId: SCAN_ID,
@@ -682,21 +669,17 @@ it("stops confirming a scan when saving a venue-only capture without its venue",
   });
 });
 
-it("keeps label-first captures classified as identification material after saving", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    primaryKind: "label",
-  });
+it("keeps captures filed as a label classified as identification material after saving again", async () => {
+  await saveResult({ capture, draft: draftFromCandidate() });
+  editArtworkPhoto(capture.localId, { kind: "label" });
   const result = await saveResult({ capture, draft: draftFromCandidate() });
   expect(selectArtworkPhotos(result.localId).all()[0].kind).toBe("label");
   expect(isLabelCapture(capture)).toBe(true);
 });
 
 it("preserves label classification when a deleted label photo is saved again", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    primaryKind: "label",
-  });
   await saveResult({ capture, draft: draftFromCandidate() });
-  editArtworkPhoto(capture.localId, { deletedAt: 2000 });
+  editArtworkPhoto(capture.localId, { kind: "label", deletedAt: 2000 });
   const restored = await saveResult({ capture, draft: draftFromCandidate() });
   expect(selectArtworkPhotos(restored.localId).all()[0]).toMatchObject({
     path: capture.photoPath,

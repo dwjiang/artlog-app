@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
+import { EARTH_RADIUS_M, haversineMeters } from "../shared/haversine";
 import { journalVenue } from "../shared/journal/venue";
 import { validateGeography } from "../shared/social/contracts";
 import { normalizeVenueName } from "../shared/venue-name";
@@ -18,31 +19,12 @@ import { isVenueOptedOut } from "./lib/venueOptOut";
 import schema from "./schema";
 import { recordVenueChanges } from "./venueChanges";
 
-const signedPayload = {
-  nonce: v.string(),
-  assertionBase64: v.string(),
-  payloadJson: v.string(),
-};
 // A website that answers 408, 429 or 5xx, or not at all, is probed again later, a few times at most.
 const PROBE_ATTEMPTS = 3;
 const PROBE_RETRY_MS = 60 * 60 * 1000;
 
-function checkPayload(payloadJson: string, expected: object) {
-  if (payloadJson !== stableStringify(expected)) {
-    throw new ConvexError({ code: "invalid_payload" });
-  }
-}
-
-function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
-  const rad = Math.PI / 180;
-  const h =
-    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2
-    + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  return 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, h)));
-}
-
 async function nearby(ctx: QueryCtx, lat: number, lng: number, radius: number) {
-  const delta = ((radius / 6371000) * 180) / Math.PI;
+  const delta = ((radius / EARTH_RADIUS_M) * 180) / Math.PI;
   const rows = await ctx.db
     .query("museums")
     .withIndex("by_lat", (q) => q.gte("lat", Math.max(-90, lat - delta)).lte("lat", Math.min(90, lat + delta)))
@@ -51,7 +33,7 @@ async function nearby(ctx: QueryCtx, lat: number, lng: number, radius: number) {
     throw new ConvexError({ code: "venue_search_too_large" });
   }
   return rows
-    .map((venue) => ({ venue, distance: distanceMeters({ lat, lng }, venue) }))
+    .map((venue) => ({ venue, distance: haversineMeters({ lat, lng }, venue) }))
     .filter(({ distance }) => distance <= radius)
     .sort((a, b) => a.distance - b.distance);
 }
@@ -64,26 +46,17 @@ export const confirmPoiVenue = mutation({
     website: v.optional(v.string()),
     lat: v.number(),
     lng: v.number(),
-    ...signedPayload,
+    nonce: v.string(),
+    assertionBase64: v.string(),
+    payloadJson: v.string(),
   },
   returns: v.object({ venueId: v.id("museums"), venue: journalVenue }),
   handler: async (ctx, args) => {
-    const fields = {
-      city: args.city,
-      country: args.country,
-      name: args.name,
-      website: args.website,
-      lat: args.lat,
-      lng: args.lng,
-    };
-    checkPayload(args.payloadJson, {
-      action: "museums.confirmPoiVenue",
-      ...fields,
-    });
-    const device = await requireAttestedWrite(ctx, {
-      ...args,
-      payload: args.payloadJson,
-    });
+    const { nonce, assertionBase64, payloadJson, ...fields } = args;
+    if (payloadJson !== stableStringify({ action: "museums.confirmPoiVenue", ...fields })) {
+      throw new ConvexError({ code: "invalid_payload" });
+    }
+    const device = await requireAttestedWrite(ctx, { nonce, assertionBase64, payload: payloadJson });
     await limitDevice(ctx, "venueConfirm", device._id);
     if (
       !Number.isFinite(args.lat)

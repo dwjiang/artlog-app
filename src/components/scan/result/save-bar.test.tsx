@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Dimensions, Text } from "react-native";
 
-import { LABEL_BUTTON, SaveBar } from "./save-bar";
+import { SaveBar } from "./save-bar";
 
 const handlers = {
   onSave: jest.fn(),
@@ -26,7 +26,6 @@ it("disables invalid details before saving and swaps to the collection link once
   expect(screen.getByText("Shorten these details to save this work.")).toBeOnTheScreen();
   await view.rerender(<SaveBar canSave saving={false} savedId="saved-1" {...handlers} />);
   expect(screen.queryByRole("button", { name: "Save to collection" })).toBeNull();
-  expect(screen.queryByText(LABEL_BUTTON)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "View artwork" }));
   expect(handlers.onViewSaved).toHaveBeenCalledTimes(1);
 });

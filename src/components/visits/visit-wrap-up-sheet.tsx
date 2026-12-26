@@ -149,7 +149,7 @@ export function VisitWrapUpSheet() {
             {meta}
           </ThemedText>
         </View>
-        {count > 0 && <ArtworkPreviews works={visit.works} size={72} limit={3} overflow />}
+        {count > 0 && <ArtworkPreviews works={visit.works} />}
       </View>
       <VisitNotes ref={notes} visit={visit} autoSave={false} editable={!busy} onDraftChange={onDraftChange} />
       {failure && (

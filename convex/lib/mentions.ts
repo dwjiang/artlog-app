@@ -5,7 +5,7 @@ import { extractMentions, MAX_NOTIFIED_MENTIONS } from "../../shared/social/ment
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { blockedEitherWay, findRelationship } from "./friendships";
-import { activeProfile } from "./ownership";
+import { activeProfile, findProfileByUsername } from "./ownership";
 import { visibleParticipant } from "./visitReactions";
 
 export type Mention = Infer<typeof mention>;
@@ -24,12 +24,7 @@ export async function resolveMentions(
   const resolved: Mention[] = [];
   for (const username of extractMentions(text)) {
     const known = previous.find((row) => row.username === username);
-    const found = known
-      ? await activeProfile(ctx, known.profileId)
-      : await ctx.db
-          .query("profiles")
-          .withIndex("by_username", (q) => q.eq("username", username))
-          .unique();
+    const found = known ? await activeProfile(ctx, known.profileId) : await findProfileByUsername(ctx, username);
     const profile = found && (await activeProfile(ctx, found._id));
     if (!profile || (await blockedEitherWay(ctx, writerId, profile._id))) continue;
     resolved.push({ username, profileId: profile._id });
@@ -37,7 +32,6 @@ export async function resolveMentions(
   return resolved;
 }
 
-/** Whether someone may read a post: its author, anyone for a public post, otherwise the author's friends. */
 export async function canSeePost(ctx: QueryCtx, post: Post, profileId: Id<"profiles">) {
   if (profileId === post.profileId) return true;
   if (await blockedEitherWay(ctx, post.profileId, profileId)) return false;
@@ -63,7 +57,6 @@ export async function linkedMentions(
   return linked;
 }
 
-/** The people a mention notice goes to: the first few named who can read the post, minus the people in `skip`. */
 export async function mentionRecipients(
   ctx: QueryCtx,
   mentions: readonly Mention[] | undefined,
@@ -89,6 +82,5 @@ export async function postMentionRecipients(
   return mentionRecipients(ctx, post.mentions, post, [post.profileId, ...companions]);
 }
 
-/** Whether a stored mention list still names someone among the people it notifies. */
 export const notifiesPerson = (mentions: readonly Mention[] | undefined, profileId: Id<"profiles">) =>
   (mentions ?? []).slice(0, MAX_NOTIFIED_MENTIONS).some((row) => row.profileId === profileId);

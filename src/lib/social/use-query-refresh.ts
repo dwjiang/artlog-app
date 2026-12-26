@@ -1,19 +1,10 @@
 import { useAuthToken } from "@convex-dev/auth/react";
-import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionArgs, type FunctionReference } from "convex/server";
-import { fetch as expoFetch } from "expo/fetch";
 import { useEffect, useRef, useState } from "react";
 
 import { captureOwner } from "@/lib/account/owner-store";
+import { convexHttpClient } from "@/lib/convex-http-client";
 import { reportError } from "@/lib/observability";
-
-export function useQueryRefresh<Q extends FunctionReference<"query", "public">>(
-  query: Q,
-  args: FunctionArgs<Q> | "skip",
-  scope: string,
-) {
-  return useQueryBatchRefresh(query, args === "skip" ? [] : [args], scope);
-}
 
 export function useQueryBatchRefresh<Q extends FunctionReference<"query", "public">>(
   query: Q,
@@ -48,11 +39,7 @@ export function useQueryBatchRefresh<Q extends FunctionReference<"query", "publi
     request.current = controller;
     setState({ key, busy: true });
     // A fresh HTTP read retries query failures even when the live subscription has cached the error.
-    const client = new ConvexHttpClient(process.env.EXPO_PUBLIC_CONVEX_URL!, {
-      auth: token ?? undefined,
-      logger: false,
-      fetch: (input, options) => expoFetch(input, { ...options, signal: controller.signal }),
-    });
+    const client = convexHttpClient(token, controller.signal);
     let error: Error | undefined;
     try {
       await Promise.all(args.map((batch) => client.query(query, batch)));

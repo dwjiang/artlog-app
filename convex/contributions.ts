@@ -1,7 +1,6 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
 import { contributionPayload } from "../shared/attestation/attested-payloads";
-import { DESCRIPTOR_BYTES, KEYPOINT_BYTES } from "../shared/orb/features";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalQuery, type MutationCtx } from "./_generated/server";
@@ -184,6 +183,22 @@ async function deleteUnreferencedCrop(
   await fileStorage.delete(ctx, cropStorageId);
 }
 
+/** The answer for a scan that was already contributed, once the crop its retry uploaded is dropped. */
+async function existingResult(
+  ctx: MutationCtx,
+  scanId: Id<"scans">,
+  cropStorageId: Id<"files">,
+  deviceId: Id<"devices">,
+): Promise<ContributionResult | null> {
+  const existing = await ctx.db
+    .query("contributions")
+    .withIndex("by_scanId", (q) => q.eq("scanId", scanId))
+    .unique();
+  if (!existing) return null;
+  if (existing.cropStorageId !== cropStorageId) await deleteUnreferencedCrop(ctx, cropStorageId, deviceId);
+  return { contributionId: existing._id, status: existing.status, reason: existing.rejectedReason };
+}
+
 async function validateSubmission(
   ctx: MutationCtx,
   scan: Doc<"scans">,
@@ -246,23 +261,8 @@ export const authorize = internalMutation({
     if (!scan || scan.deviceId !== device._id || !scan.venueId) {
       throw new ConvexError({ code: "invalid_scan" });
     }
-    const existing = await ctx.db
-      .query("contributions")
-      .withIndex("by_scanId", (q) => q.eq("scanId", scanId))
-      .unique();
-    if (existing) {
-      if (existing.cropStorageId !== cropStorageId) {
-        await deleteUnreferencedCrop(ctx, cropStorageId, device._id);
-      }
-      return {
-        kind: "existing",
-        result: {
-          contributionId: existing._id,
-          status: existing.status,
-          reason: existing.rejectedReason,
-        },
-      };
-    }
+    const existing = await existingResult(ctx, scanId, cropStorageId, device._id);
+    if (existing) return { kind: "existing", result: existing };
     await validateSubmission(ctx, scan, args.fields, cropStorageId, true);
     // This transaction commits the charge and assertion before any search, including searches that fail.
     await limitDevice(ctx, "contribute", device._id);
@@ -343,29 +343,13 @@ export const commit = internalMutation({
     if (scan.generation !== args.generation) {
       throw new ConvexError({ code: "scan_restarted" });
     }
-    const existing = await ctx.db
-      .query("contributions")
-      .withIndex("by_scanId", (q) => q.eq("scanId", scanId))
-      .unique();
-    if (existing) {
-      if (existing.cropStorageId !== cropStorageId) {
-        await deleteUnreferencedCrop(ctx, cropStorageId, device._id);
-      }
-      return {
-        contributionId: existing._id,
-        status: existing.status,
-        reason: existing.rejectedReason,
-      };
-    }
+    const existing = await existingResult(ctx, scanId, cropStorageId, device._id);
+    if (existing) return existing;
     // Paginated queries span transactions; repeat the check if another submission committed meanwhile.
     if ((device.lastContributionId ?? null) !== args.previousContributionId) {
       throw new ConvexError({ code: "contributions_changed" });
     }
     const { flow, fields } = await validateSubmission(ctx, scan, args.fields, cropStorageId);
-    const orb = await fileStorage.getMetadata(ctx, args.orbStorageId);
-    if (!orb || orb.size !== args.keypointCount * (DESCRIPTOR_BYTES + KEYPOINT_BYTES)) {
-      throw new ConvexError({ code: "bad_orb_file" });
-    }
     if ((await readGroupRevision(ctx, { venueId: scan.venueId, fields })) !== args.groupRevision) {
       throw new ConvexError({ code: "contributions_changed" });
     }
@@ -451,7 +435,6 @@ export const contribute = action({
         if (
           !blob
           || blob.size !== crop.size
-          || blob.size > MAX_CROP_BYTES
           || blob.type !== CROP_CONTENT_TYPE
           || header?.[0] !== 0xff
           || header[1] !== 0xd8
@@ -548,9 +531,8 @@ export const contribute = action({
         }
         throw new ConvexError({ code: "contribution_busy" });
       } finally {
-        await ctx.runMutation(internal.orbFiles.discard, {
-          storageIds: [orb.storageId],
-        });
+        // A lost action response can follow a successful commit; only an unreferenced file is deleted.
+        await fileStorage.delete(ctx, orb.storageId);
       }
     }),
 });

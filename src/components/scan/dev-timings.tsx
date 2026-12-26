@@ -5,6 +5,7 @@ import { ThemedText } from "@/components/themed-text";
 import { Colors, Spacing } from "@/constants/theme";
 import type { CaptureFeedback } from "@/lib/capture/capture-controller";
 import type { CaptureTimings } from "@/lib/capture/stages";
+import { createListeners } from "@/lib/listeners";
 import { useDevTimings } from "@/lib/settings/use-dev-timings";
 
 import type { RectDetection } from "../../../modules/vision-rect/src";
@@ -24,21 +25,13 @@ export function formatDetection(samples: DetectionSample[], feedback: CaptureFee
   return `Detect ${hits}/${samples.length} frames · best ${best.toFixed(2)} · ${state}`;
 }
 
-/**
- * Development builds only: the detector's hit rate and best confidence over the last second, and what the
- * controller made of it. Only `DevTimings` subscribes, so recording every detection re-renders nothing else.
- */
+/** Only `DevTimings` subscribes, so recording every detection re-renders nothing else. */
 export class DetectionLog {
   private samples: DetectionSample[] = [];
   private line?: string;
-  private listeners = new Set<() => void>();
+  private listeners = createListeners();
 
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe = this.listeners.subscribe;
   readonly getLine = () => this.line;
 
   record(detection: RectDetection, feedback: CaptureFeedback) {
@@ -49,13 +42,12 @@ export class DetectionLog {
       { at, found: detection.observations.length > 0, confidence: detection.observations[0]?.confidence ?? 0 },
     ];
     this.line = formatDetection(this.samples, feedback);
-    this.listeners.forEach((listener) => listener());
+    this.listeners.emit();
   }
 }
 
 const unsubscribed = () => () => {};
 
-/** Development builds only: the stage breakdown of the last capture and the live detection line, tucked bottom-left over the preview. */
 export function DevTimings({ timings, detection }: { timings?: CaptureTimings; detection?: DetectionLog }) {
   const { enabled } = useDevTimings();
   const on = __DEV__ && enabled === true;

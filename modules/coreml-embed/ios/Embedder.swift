@@ -65,7 +65,6 @@ final class Embedder {
     self.manifest = manifest
   }
 
-  /// The tracked model directory contains `model-manifest.json` plus the `.mlmodelc`.
   convenience init(modelsDirectory: URL) throws {
     let manifestURL = modelsDirectory.appendingPathComponent("model-manifest.json")
     guard FileManager.default.fileExists(atPath: manifestURL.path) else {

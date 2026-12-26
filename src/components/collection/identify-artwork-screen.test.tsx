@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, within } from "@testing-library/react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
-import { Alert, Text, type AlertButton } from "react-native";
+import { Alert, Text } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import { withholdTextChanges } from "@/components/scan/result/__fixtures__/pending-input";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { mergeSavedWorks, type MergeOutcome } from "@/lib/collection/merge-artworks";
@@ -11,38 +12,51 @@ import { LIMITS } from "@/shared/journal/limits";
 
 import { IdentifyArtworkScreen } from "./identify-artwork-screen";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
+// At the standard text size, where only buttons asked to fill the width do.
+jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => ({
+  __esModule: true,
+  default: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }),
 }));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: jest.fn() } }));
 jest.mock("@/lib/collection/merge-artworks", () => ({ mergeSavedWorks: jest.fn() }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 // The page's own Stack.Toolbar renders inline; the test layout keeps the real stack from expo-router/stack.
 jest.mock("expo-router", () => ({
   ...jest.requireActual("expo-router"),
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
 
-const open = async (initialUrl = "/") => {
-  const view = await renderRouter(
+function AddPhotosRoute() {
+  const { draftId, savedId } = useLocalSearchParams<{ draftId: string; savedId: string }>();
+  return (
+    <Text>
+      Add {draftId} to {savedId}
+    </Text>
+  );
+}
+
+const renderApp = (initialUrl = "/") =>
+  renderRouter(
     {
       _layout: () => <Stack />,
       index: () => <Text>Water Lilies</Text>,
       "identify-artwork": IdentifyArtworkScreen,
       "saved/[savedId]": () => <Text>Combined artwork</Text>,
       "museum/[museumId]": () => <Text>Museum</Text>,
-      "add-photos": () => <Text>Add photos</Text>,
+      "add-photos": AddPhotosRoute,
     },
     { initialUrl },
   );
+const openDetails = async () => {
   await act(() => router.push({ pathname: "/identify-artwork", params: { savedId: "lilies" } }));
   await screen.findByLabelText("Title");
+};
+const open = async (initialUrl?: string) => {
+  const view = await renderApp(initialUrl);
+  await openDetails();
   return view;
 };
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 let alert: jest.SpyInstance;
 beforeAll(async () => {
@@ -143,6 +157,13 @@ it("searches saved artworks by artist and title", async () => {
   expect(screen.getByRole("button", { name: "Nymphéas · Claude Monet" })).toBeOnTheScreen();
 });
 
+it("gives each artwork to combine the full width, so a long title wraps", async () => {
+  await open();
+  await chooseSaved();
+  const artwork = await screen.findByRole("button", { name: "Nymphéas · Claude Monet" });
+  expect(artwork.parent).toHaveStyle({ width: "100%" });
+});
+
 it("clears the search with the first tap while the keyboard shows", async () => {
   await open();
   await chooseSaved();
@@ -185,7 +206,8 @@ const leaveMidMerge = async (...leave: (() => void)[]) => {
 };
 const goBack = () => router.back();
 const openMuseum = () => router.push("/museum/met");
-const openAddPhotos = () => router.push({ pathname: "/add-photos", params: { savedId: "lilies" } });
+const openAddPhotos = () =>
+  router.push({ pathname: "/add-photos", params: { draftId: "saved:lilies", savedId: "lilies" } });
 
 it("leaves the screen in front alone when the person left the duplicate before the merge finished", async () => {
   const view = await leaveMidMerge(goBack, () => router.replace("/museum/met"));
@@ -207,6 +229,30 @@ it.each([
   expect(view.getPathname()).toBe(pathname);
   await act(goBack);
   expect(view.getPathname()).toBe("/saved/lilies-earlier");
+});
+
+it("goes back from the combined artwork past the pages of the duplicate it replaced", async () => {
+  jest.mocked(mergeSavedWorks).mockResolvedValue({ kind: "merged" });
+  const view = await renderApp();
+  await act(() => router.push("/saved/lilies"));
+  await act(openMuseum);
+  await act(() => router.push("/saved/lilies"));
+  await openDetails();
+  await combineInto("Nymphéas · Claude Monet");
+  const passed = [view.getPathname()];
+  while (router.canGoBack()) {
+    await act(goBack);
+    passed.push(view.getPathname());
+  }
+  expect(passed).toEqual(["/saved/lilies-earlier", "/museum/met", "/"]);
+});
+
+it.each([
+  ["the duplicate's page", [goBack, openAddPhotos]],
+  ["the collection", [goBack, () => router.replace("/"), openAddPhotos]],
+])("adds photos to the combined artwork from a form opened for the duplicate over %s", async (_, leave) => {
+  await leaveMidMerge(...leave);
+  expect(screen.getByText("Add saved:lilies to lilies-earlier")).toBeOnTheScreen();
 });
 
 it("stays on the artwork with an error when the merge fails", async () => {
