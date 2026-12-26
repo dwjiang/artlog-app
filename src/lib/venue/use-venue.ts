@@ -31,7 +31,7 @@ import { convex } from "@/lib/convex-client";
 import { prepareCaptureVisit } from "@/lib/journal/capture-visit";
 import { museumDay } from "@/lib/journal/visit-date";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
-import { clearWrapUp, markWrapUp } from "@/lib/journal/wrap-up";
+import { markWrapUp } from "@/lib/journal/wrap-up";
 import { createListeners } from "@/lib/listeners";
 import { SyncUnavailableError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
@@ -133,7 +133,10 @@ export type VenueController = {
   promptChooser: () => void;
   /** Ends the open visit by hand. Closes it only while it is still `localId`; a stale end-visit review is a no-op. */
   end: (localId: string) => Promise<void>;
-  /** Discards a visit; the open one ends first, so saves at its museum start no visit by themselves for the rest of the day. */
+  /**
+   * Discards a visit, or leaves it as it was when that fails. The open one counts as ended, so saves at its museum start
+   * no visit by themselves for the rest of the day.
+   */
   discard: (localId: string) => Promise<void>;
   /** Opens today's visit without a save; a prompt may replace the named open visit. Cancellation is honored until commit. */
   startVisit: (venueId: Id<"museums">, options?: StartVisitOptions) => Promise<CurrentVisit>;
@@ -800,10 +803,11 @@ export function createVenueController(): VenueController {
   function discard(localId: string): Promise<void> {
     const ownership = captureOwner();
     return updateLocally(async () => {
-      const { visit } = state;
-      if (visit?.localId === localId && ownership.isOwnerCurrent()) closeVisit(visit, Date.now(), ownership.owner);
-      discardVisit(localId, ownership.owner);
-      await clearWrapUp(ownership.owner, localId);
+      const at = Date.now();
+      discardVisit(localId, ownership.owner, at);
+      if (state.visit?.localId !== localId) return;
+      dispatch({ type: "visitEnded", localId, at });
+      void syncRemoteVisit();
     });
   }
 

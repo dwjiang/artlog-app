@@ -19,6 +19,7 @@ import {
 } from "./use-venue";
 
 const mockActivateVisit = jest.fn();
+const mockDiscardVisit = jest.fn();
 const mockRequestPermission = jest.fn();
 const mockGetPermission = jest.fn();
 const mockGetPosition = jest.fn();
@@ -40,9 +41,6 @@ const mockDeviceId = "this-phone" as Id<"devices">;
 jest.mock("@/lib/journal/wrap-up", () => ({
   markWrapUp: async (owner: string, visitId: string) => {
     mockSettings.set(`wrapUpVisit:${owner}`, visitId);
-  },
-  clearWrapUp: async (owner: string, visitId: string) => {
-    if (mockSettings.get(`wrapUpVisit:${owner}`) === visitId) mockSettings.delete(`wrapUpVisit:${owner}`);
   },
 }));
 const mockVisits = new Map<string, Visit>();
@@ -158,10 +156,7 @@ jest.mock("@/db/repos/visits", () => ({
     [...mockVisits.values()].filter(
       (visit) => visit.startedAt !== null && visit.endedAt === null && visit.deletedAt === null,
     ),
-  discardVisit: (localId: string) => {
-    const row = mockVisits.get(localId);
-    if (row) mockVisits.set(localId, { ...row, deletedAt: mockNow, reflection: null, syncedAt: null });
-  },
+  discardVisit: (...args: unknown[]) => mockDiscardVisit(...args),
 }));
 jest.mock("@/lib/observability", () => ({
   reportError: jest.fn(),
@@ -326,6 +321,15 @@ beforeEach(() => {
       mockSettings.set(`currentVisit:${owner}`, visit.localId);
     },
   );
+  mockDiscardVisit.mockImplementation((localId: string, owner: string, at: number) => {
+    const row = mockVisits.get(localId);
+    if (!row || row.deletedAt !== null) throw new Error("not_found");
+    mockVisits.set(localId, { ...row, deletedAt: at, reflection: null, syncedAt: null });
+    if (mockSettings.get(`currentVisit:${owner}`) === localId) mockSettings.set(`endedVisit:${owner}`, localId);
+    for (const key of [`currentVisit:${owner}`, `manualVisit:${owner}`, `wrapUpVisit:${owner}`]) {
+      if (mockSettings.get(key) === localId) mockSettings.delete(key);
+    }
+  });
   mockRequestPermission.mockResolvedValue({ granted: true });
   mockGetPermission.mockResolvedValue({ granted: true });
   mockGetPosition.mockResolvedValue({
@@ -1550,22 +1554,49 @@ describe("pausing, ending and the day", () => {
     expect(mockVisits.size).toBe(1);
   });
 
-  it("discards the open visit as an ending, so saves at its museum start no visit for the rest of the day", async () => {
+  it("discards the open visit as an ending and syncs it, so saves at its museum start no visit for the rest of the day", async () => {
     mockNearest.mockResolvedValue([metRow]);
     await controller.resolve();
     await controller.visitForSave(metId, mockNow);
-    mockSettings.set("wrapUpVisit:device:test-installation", "uuid-1");
+    await controller.syncRemoteVisit();
     mockNow += 10 * 60 * 1000;
     await controller.discard("uuid-1");
-    expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: mockNow, deletedAt: mockNow });
-    expect(mockSettings.has(CURRENT)).toBe(false);
-    expect(mockSettings.has("wrapUpVisit:device:test-installation")).toBe(false);
+    expect(mockVisits.get("uuid-1")).toMatchObject({ deletedAt: mockNow });
+    expect(mockMutation).toHaveBeenLastCalledWith("syncVisit", expect.objectContaining({ deletedAt: mockNow }));
     expect(controller.getState().visit).toBeUndefined();
     expect(controller.visitByDefault(metId)).toBe(false);
     const relaunched = createVenueController();
     await relaunched.hydrate();
     expect(relaunched.getState().visit).toBeUndefined();
     expect(relaunched.visitByDefault(metId)).toBe(false);
+  });
+
+  it("keeps the open visit as it was when the phone cannot discard it, and discards it on a retry", async () => {
+    mockNearest.mockResolvedValue([metRow]);
+    await controller.resolve();
+    await controller.visitForSave(metId, mockNow);
+    await controller.syncRemoteVisit();
+    const { visit } = controller.getState();
+    const row = { ...mockVisits.get("uuid-1") };
+    const settings = [...mockSettings];
+    mockMutation.mockClear();
+    mockNow += 10 * 60 * 1000;
+    mockDiscardVisit.mockImplementationOnce(() => {
+      throw new Error("Storage unavailable");
+    });
+    await expect(controller.discard("uuid-1")).rejects.toThrow("Storage unavailable");
+    await controller.syncRemoteVisit();
+    expect(mockVisits.get("uuid-1")).toEqual(row);
+    expect([...mockSettings]).toEqual(settings);
+    expect(mockMutation).not.toHaveBeenCalled();
+    expect(controller.getState().visit).toEqual(visit);
+    const relaunched = createVenueController();
+    await relaunched.hydrate();
+    expect(relaunched.getState().visit).toMatchObject({ localId: "uuid-1", startedAt: visit?.startedAt });
+
+    await controller.discard("uuid-1");
+    expect(mockVisits.get("uuid-1")).toMatchObject({ deletedAt: mockNow });
+    expect(controller.getState().visit).toBeUndefined();
   });
 
   it("carries a move and a discard of the open visit into the venue state when the sync scope changes before they run", async () => {
