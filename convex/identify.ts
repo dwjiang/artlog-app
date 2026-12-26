@@ -96,9 +96,9 @@ export const loadCandidates = internalQuery({
         ...mergeCropScores(match.scores, previous?.cropScores),
       });
     }
-    const ranked = selectCropCandidates([...byObject.values()], 20, (candidate) => candidate);
+    const { selected } = selectCropCandidates([...byObject.values()], 20);
     const loaded = await Promise.all(
-      ranked.map(async ({ object, similarity, cropScores }): Promise<LoadedCandidate | null> => {
+      selected.map(async ({ object, similarity, cropScores }): Promise<LoadedCandidate | null> => {
         const [artwork, descriptors, placement] = await Promise.all([
           ctx.db.get("artworks", object.artworkId),
           readObjectOrb(ctx, object),
@@ -264,23 +264,25 @@ export async function matchArtworkFromSearch(
     });
   const [establishedCandidates, tentativeCandidates] = await Promise.all([load(established), load(tentative)]);
   const candidates = [...establishedCandidates, ...tentativeCandidates];
-  const references = [establishedCandidates, tentativeCandidates].flatMap((group) =>
-    selectCropCandidates(
+  const references = [establishedCandidates, tentativeCandidates].flatMap((group) => {
+    const { selected, primary } = selectCropCandidates(
       group.filter((candidate) => candidate.orbStorageId !== undefined),
       MAX_ORB_VERIFICATIONS,
-      (candidate) => candidate,
-    ),
-  );
-  const missing: { candidate: LoadedCandidate; error: unknown }[] = [];
+    );
+    // An alternate can promote a hit from below the primary verification cutoff.
+    return selected.map((candidate) => ({ candidate, required: primary.includes(candidate) }));
+  });
+  const missing: OrbFailure[] = [];
   await Promise.all(
-    references.map(async (candidate) => {
+    references.map(async ({ candidate, required }) => {
       try {
         Object.assign(candidate, await loadOrb(ctx, candidate.orbStorageId!, candidate.keypointCount!));
       } catch (error) {
+        const failure = { candidate, required, error };
         if (error instanceof ConvexError && error.data.code === "orb_file_missing") {
-          missing.push({ candidate, error });
+          missing.push(failure);
         } else {
-          await handleOrbFailure(candidate, error);
+          await handleOrbFailure(failure);
         }
       }
     }),
@@ -327,20 +329,23 @@ export async function matchArtworkFromSearch(
   return { decision, verifications, best, runnerUps };
 }
 
-async function handleOrbFailure(candidate: LoadedCandidate, error: unknown) {
-  if (candidate.cropScores?.[0] !== null) throw error;
+type OrbFailure = { candidate: LoadedCandidate; required: boolean; error: unknown };
+
+async function handleOrbFailure({ required, error }: OrbFailure) {
+  if (required) throw error;
   await reportBackendError(error, "identify.alternateOrb");
 }
 
 // Releasing an ORB reference deletes its file at once. Ignore a reference replaced or removed after loadCandidates.
-async function dropReleasedOrbs(ctx: ActionCtx, missing: { candidate: LoadedCandidate; error: unknown }[]) {
+async function dropReleasedOrbs(ctx: ActionCtx, missing: OrbFailure[]) {
   if (missing.length === 0) return;
   const current = await ctx.runQuery(internal.identify.loadOrbReferences, {
     objectIds: missing.map(({ candidate }) => candidate.object._id),
   });
-  for (const [index, { candidate, error }] of missing.entries()) {
-    if (current[index] === candidate.orbStorageId) await handleOrbFailure(candidate, error);
-    Object.assign(candidate, { orbStorageId: undefined, keypointCount: null, inputSize: undefined });
+  for (const [index, failure] of missing.entries()) {
+    const { candidate } = failure;
+    if (current[index] === candidate.orbStorageId) await handleOrbFailure(failure);
+    else Object.assign(candidate, { orbStorageId: undefined, keypointCount: null, inputSize: undefined });
   }
 }
 
