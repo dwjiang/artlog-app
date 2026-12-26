@@ -29,6 +29,7 @@ function preparationError(error: unknown) {
 // dropped, waits for the listener instead of starting on its own.
 const LATE_RENDER_MS = 2 * 60_000;
 const LATE_CHECK_MS = 5_000;
+const SOUNDING_SLACK_SECONDS = 2;
 // Time to download the next guide, about 1 MB, over slow museum cellular; one still arriving when needed is waited for.
 const PREPARE_NEXT_SECONDS = 40;
 
@@ -196,21 +197,21 @@ export class ListeningController {
     let received = arriving?.received;
     let progressedAt = Date.now();
     let checkedAt = progressedAt;
-    let silent = false;
     this.progressWatch = setInterval(() => {
       const now = Date.now();
-      if (arriving && now - checkedAt > LATE_CHECK_MS) {
+      const away = now - checkedAt;
+      checkedAt = now;
+      if (arriving && away > LATE_CHECK_MS) {
         // iOS puts the app to sleep once the sound has run out. The time asleep is no sign of a failure, but the
         // listener may have moved on or lost their headphones meanwhile, so the guide does not go on by itself.
         progressedAt = now;
-        if (silent) player.pause();
+        // iOS can call a silent player playing, so only its position tells whether it sounded all the while.
+        const played = player.currentStatus.currentTime - position;
+        if (Math.abs(played - (away / 1000) * this.state.rate) > SOUNDING_SLACK_SECONDS) player.pause();
       }
-      checkedAt = now;
       // AVPlayer can stop sending events while an HLS playlist returns 404. Read native state
       // so a lock-screen pause or background playback with delayed JS events is not a failure.
       const status = player.currentStatus;
-      // After a skip past what has come, or Pause and Play in the silence, iOS calls the silent player playing.
-      silent = ranDry(status) || (status.playing && status.currentTime === position);
       onStatus(status);
       if (this.player !== player || !(live || arriving)) return;
       // Audio that has run dry is still on its way while bytes arrive.

@@ -1206,11 +1206,23 @@ describe("a guide that is still downloading", () => {
     controller.dispose();
   });
 
-  it("plays on after the app was held up while the guide was sounding", async () => {
+  it("waits for the listener after a phone fell asleep right after a skip past what has come", async () => {
+    const { controller, player } = await runDry(arrivingAudio().guide, sounding);
+    await controller.seek(60);
+    jest.setSystemTime(Date.now() + 10 * 60_000);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: false, position: 60 });
+    controller.dispose();
+  });
+
+  it.each([1, 1.5])("plays on after the app was held up while the guide was sounding at %s×", async (rate) => {
     const { controller, player } = await runDry(arrivingAudio().guide);
+    controller.setRate(rate);
     player.emit({ currentTime: 10, playing: true });
     await jest.advanceTimersByTimeAsync(1000);
-    jest.setSystemTime(Date.now() + 60_000);
+    jest.setSystemTime(Date.now() + 40_000);
+    player.currentStatus = { ...player.currentStatus, currentTime: 10 + 41 * rate };
     await jest.advanceTimersByTimeAsync(10_000);
     expect(player.pause).not.toHaveBeenCalled();
     expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: true });
