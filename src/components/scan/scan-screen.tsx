@@ -297,7 +297,7 @@ export function ScanScreen() {
           topInset={Spacing.three + controls.top}
           bottomInset={audioInset}
           onImport={importPhoto}
-          fallback={source === "library" ? renderOverlay(false) : undefined}
+          fallback={busy || failedImport ? renderOverlay(false) : undefined}
           loading={cameraActive && !cameraReady && !cameraError}
         >
           <Sentry.Mask style={StyleSheet.absoluteFill}>

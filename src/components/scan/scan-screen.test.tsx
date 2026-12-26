@@ -732,10 +732,13 @@ it("reveals an imported photo and reports its failure while camera access is den
   expect(screen.queryByRole("button", { name: "Scan artwork" })).toBeNull();
 });
 
-it("keeps denied-camera imports visibly busy until identification finishes", async () => {
+it.each<[string, CaptureState]>([
+  ["in front", { phase: "processing", occupied: true, source: "library" }],
+  ["saved while the person was away", { phase: "searching", occupied: true }],
+])("keeps denied-camera imports visibly busy until identification finishes: %s", async (_case, state) => {
   mockGranted = false;
   mockCanRequest = false;
-  mockState = { phase: "processing", occupied: true, source: "library" };
+  mockState = state;
   await render(<ScanScreen />);
   expect(screen.getByText("Identifying artwork")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();

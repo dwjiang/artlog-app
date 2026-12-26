@@ -787,15 +787,20 @@ describe("leaving Scan during an import", () => {
   });
 
   // Recent Scans can discard it from there, and a discarded scan must not open.
-  it("leaves an import saved behind another screen to Recent Scans even when it is identified back on Scan", async () => {
+  it.each([
+    ["before", 1],
+    ["after", 0],
+  ])("leaves an import saved %s leaving to Recent Scans even when it is identified back on Scan", async (_, saved) => {
     const identified = Promise.withResolvers<IdentifyResponse>();
     mockIdentify.mockReturnValue(identified.promise);
     const cropped = Promise.withResolvers<void>();
+    if (saved) cropped.resolve();
     const hook = await scanTab(cropped.promise);
     let importing: Promise<void> | undefined;
     await act(async () => {
       importing = hook.result.current.importPhoto(pickPhoto);
     });
+    expect(store.enqueue).toHaveBeenCalledTimes(saved);
     await hook.rerender(away);
     await act(async () => cropped.resolve());
     expect(store.enqueue).toHaveBeenCalledTimes(1);
@@ -810,8 +815,11 @@ describe("leaving Scan during an import", () => {
     expect(hook.result.current.state).toMatchObject({ phase: "searching", occupied: false });
   });
 
-  it("keeps an import that failed behind another screen on Scan with its reason, and does not buzz", async () => {
-    triage.check.mockResolvedValue({ ok: false, message: "Hold steady and try again" });
+  it.each([
+    ["Hold steady and try again", async () => ({ ok: false, message: "Hold steady and try again" })],
+    ["Couldn’t use that photo.", async () => Promise.reject(new Error("Decode failed"))],
+  ])("keeps an import that failed behind another screen on Scan without a buzz: %s", async (message, check) => {
+    triage.check.mockImplementation(check);
     const cropped = Promise.withResolvers<void>();
     const hook = await scanTab(cropped.promise);
     let importing: Promise<void> | undefined;
@@ -825,7 +833,7 @@ describe("leaving Scan during an import", () => {
     });
     expect(playErrorHaptic).not.toHaveBeenCalled();
     await hook.rerender(front);
-    expect(hook.result.current.state).toMatchObject({ phase: "retry", message: "Hold steady and try again" });
+    expect(hook.result.current.state).toMatchObject({ phase: "retry", message });
     expect(hook.result.current.presentation?.photoUri).toBe("file:///library.jpg");
 
     await hook.rerender(away);
