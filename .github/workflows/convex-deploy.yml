@@ -42,11 +42,21 @@ jobs:
           export PR_LABELS
           npm run convex:compat
       - run: npm run typecheck
-      - run: npm run test:convex
       - run: npm run test:convex-api
 
+  convex-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run test:convex -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
   deploy:
-    needs: check
+    needs: [check, convex-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # The environment holds the production deploy key and only admits main.
