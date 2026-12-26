@@ -65,8 +65,22 @@ it("rejects an invalid response so it cannot overwrite a cached requirement", as
   await expect(fetchPolicy(new AbortController().signal)).rejects.toThrow("Invalid app compatibility response");
 });
 
-it("persists requirements and rollbacks for the next offline launch", async () => {
-  for (const answer of [policy, { minimum: null, modelSupported: false }, { minimum: null, modelSupported: true }]) {
+it.each([undefined, null, "guideStreaming"])("accepts a server whose switched-off list is %p", async (off) => {
+  jest
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      new Response(JSON.stringify({ status: "success", value: { ...policy, off }, logLines: [] }), { status: 200 }),
+    );
+  expect(await fetchPolicy(new AbortController().signal)).toEqual({ ...policy, off });
+});
+
+it("persists requirements, rollbacks and switched-off features for the next offline launch", async () => {
+  for (const answer of [
+    policy,
+    { minimum: null, modelSupported: false },
+    { minimum: null, modelSupported: true, off: ["guideStreaming"] },
+    { minimum: null, modelSupported: true, off: [] },
+  ]) {
     await cachePolicy(answer);
     expect(write).toHaveBeenLastCalledWith(cacheUri, expect.any(String));
     info.mockResolvedValue({ exists: true, uri: cacheUri, isDirectory: false, size: 1, modificationTime: 0 });
@@ -107,7 +121,9 @@ it("ignores a prior installation's file and does not use an older Keychain value
 
 it("still reads the old cache when no file has been written yet", async () => {
   getItem.mockResolvedValue(JSON.stringify({ deployment: process.env.EXPO_PUBLIC_CONVEX_URL, minimum: "42" }));
-  expect(await readCachedPolicy()).toEqual(policy);
+  const saved = await readCachedPolicy();
+  expect(saved).toEqual(policy);
+  expect(saved?.off).toBeUndefined();
 });
 
 it("does not carry a retired model block over to a replacement model or lose the build minimum", async () => {

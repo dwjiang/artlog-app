@@ -53,6 +53,44 @@ The update button opens Artlog's App Store listing by default. Set
 `itms-beta://` for TestFlight. A failed link leaves the update action available
 for retry.
 
+## Switch off an app feature
+
+`APP_FEATURES_OFF` on the Convex deployment turns features off for everyone
+without an app release. `appCompatibility:check` returns its comma-separated
+names, so an open app follows a change within seconds and a closed app at its
+next online launch. Something already running, such as a playing guide, is not
+stopped.
+
+| Name             | While it is off                                                      |
+| ---------------- | -------------------------------------------------------------------- |
+| `guideStreaming` | A finished audio guide plays once its whole file has been downloaded |
+| `modelLoadAhead` | The recognition model loads with the first scan, not while aiming    |
+
+Switch a feature off on production, and everything back on. Neither command
+needs a deploy, and both require explicit authorization:
+
+```sh
+npx convex env set APP_FEATURES_OFF guideStreaming --prod --env-file .context/production-target.env
+npx convex env remove APP_FEATURES_OFF --prod --env-file .context/production-target.env
+```
+
+`env set` replaces the whole list, so name every feature that has to stay off,
+as in `guideStreaming,modelLoadAhead`. Apps ignore a name they do not know,
+including a misspelled one, and the list still shows it. Compare what they
+receive under `off` letter by letter with the table:
+
+```sh
+npx convex run appCompatibility:check '{"modelVersion": ""}' --prod --env-file .context/production-target.env
+```
+
+A name covers every app version, so switching a repaired feature back on also
+turns it on in the faulty version. Give the repaired one a new name, or raise the
+minimum build first.
+
+The names live in `src/lib/feature-switch.ts`. A feature is also off while the
+app has no list from the server or its last saved answer. A missing or invalid
+list never affects the required update.
+
 ## Breaking backend changes
 
 Merging to `main` deploys the backend at once, while installed builds keep calling

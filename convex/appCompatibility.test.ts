@@ -6,14 +6,17 @@ import { harness } from "./test.helpers";
 
 it("checks recognition before sign-in even when no build minimum is set", async () => {
   vi.stubEnv("SUPPORTED_MODEL_VERSIONS", undefined);
+  vi.stubEnv("APP_FEATURES_OFF", undefined);
   const t = harness();
   expect(await t.query(api.appCompatibility.check, { modelVersion: model.modelVersion })).toEqual({
     minimum: null,
     modelSupported: true,
+    off: [],
   });
   expect(await t.query(api.appCompatibility.check, { modelVersion: "retired" })).toEqual({
     minimum: null,
     modelSupported: false,
+    off: [],
   });
 });
 
@@ -24,8 +27,23 @@ it("uses the same version list as identification and preserves the build-only lo
   expect(await t.query(api.appCompatibility.check, { modelVersion: "model-b" })).toEqual({
     minimum: "31",
     modelSupported: true,
+    off: [],
   });
   expect(await t.query(api.appCompatibility.get, {})).toBe("31");
+});
+
+it.each([
+  ["guideStreaming", ["guideStreaming"]],
+  [" guideStreaming , ,modelLoadAhead,", ["guideStreaming", "modelLoadAhead"]],
+  ["", []],
+])("lists the app features that %j switches off without changing the requirements", async (configured, off) => {
+  vi.stubEnv("APP_FEATURES_OFF", configured);
+  const t = harness();
+  expect(await t.query(api.appCompatibility.check, { modelVersion: model.modelVersion })).toEqual({
+    minimum: null,
+    modelSupported: true,
+    off,
+  });
 });
 
 it("only raises the minimum and records when each raise happened", async () => {

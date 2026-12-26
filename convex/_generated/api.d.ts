@@ -81,6 +81,7 @@ import type * as lib_displayMedia from "../lib/displayMedia.js";
 import type * as lib_docentPrompts from "../lib/docentPrompts.js";
 import type * as lib_docentSources from "../lib/docentSources.js";
 import type * as lib_docentValidator from "../lib/docentValidator.js";
+import type * as lib_envList from "../lib/envList.js";
 import type * as lib_exhibitionListings from "../lib/exhibitionListings.js";
 import type * as lib_exhibitionSaves from "../lib/exhibitionSaves.js";
 import type * as lib_exhibitionSourceValidators from "../lib/exhibitionSourceValidators.js";
@@ -301,6 +302,7 @@ declare const fullApi: ApiFromModules<{
   "lib/docentPrompts": typeof lib_docentPrompts;
   "lib/docentSources": typeof lib_docentSources;
   "lib/docentValidator": typeof lib_docentValidator;
+  "lib/envList": typeof lib_envList;
   "lib/exhibitionListings": typeof lib_exhibitionListings;
   "lib/exhibitionSaves": typeof lib_exhibitionSaves;
   "lib/exhibitionSourceValidators": typeof lib_exhibitionSourceValidators;
