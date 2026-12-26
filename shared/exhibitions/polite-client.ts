@@ -111,11 +111,13 @@ export function politeClient({
       });
       const body = await readBody(response, maxBytes, keepBytes);
       return { status: response.status, headers: response.headers, body };
-    } finally {
-      clearTimeout(timer);
+    } catch (error) {
       // Ends the download of a body left unread. A timeout has already done so, and a second abort makes Convex's runtime
       // stop the whole action.
       if (!controller.signal.aborted) controller.abort();
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
