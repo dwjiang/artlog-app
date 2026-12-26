@@ -752,6 +752,21 @@ it("speaks of identifying an import only once a photo is picked", async () => {
   expect(speak.mock.calls).toEqual([["Identifying artwork", { priority: "low" }]]);
 });
 
+it("speaks of an import that failed behind another screen once the person is back on Scan", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
+  mockFocused = false;
+  mockState = { phase: "processing", occupied: true, source: "library" };
+  const view = await render(<ScanScreen />);
+  mockState = { phase: "retry", occupied: false, source: "library" };
+  mockMessage = "Hold steady and try again";
+  await view.rerender(<ScanScreen />);
+  expect(speak).not.toHaveBeenCalled();
+  mockFocused = true;
+  await view.rerender(<ScanScreen />);
+  expect(speak.mock.calls).toEqual([["Hold steady and try again", { priority: "low" }]]);
+  expect(screen.getByRole("button", { name: "Choose another photo" })).toBeEnabled();
+});
+
 it("keeps the venue and queue entry points reachable without camera access", async () => {
   mockGranted = false;
   mockCanRequest = false;

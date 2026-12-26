@@ -23,22 +23,22 @@ const FRAMING_PROBLEMS: Partial<Record<Guidance, string>> = {
 // Detection reclassifies the framing every frame; a hint appears, switches or clears only once it holds this long.
 const HINT_SETTLE_MS = 600;
 
-/** `picking` keeps the caption quiet behind the photo picker, while there is no photo to identify yet. */
+/** `quiet` keeps VoiceOver from speaking the caption while it does not apply to what is on screen. */
 export function CaptureFeedback({
   controller,
   detecting,
   busy,
-  picking,
+  quiet,
 }: {
   controller: CaptureController;
   detecting: boolean;
   busy: boolean;
-  picking: boolean;
+  quiet: boolean;
 }) {
   return (
     <View style={styles.feedback}>
       {busy ? (
-        <OverlayCaption quiet={picking}>Identifying artwork</OverlayCaption>
+        <OverlayCaption quiet={quiet}>Identifying artwork</OverlayCaption>
       ) : (
         detecting && <FramingHint controller={controller} />
       )}

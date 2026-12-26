@@ -10,7 +10,14 @@ import { handOffAnswer } from "@/lib/result/use-scan";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 
 import { painting } from "./__fixtures__/painting";
-import type { CaptureDependencies, CaptureInput, CapturePayload, CaptureResult } from "./stages";
+import type {
+  CaptureDependencies,
+  CaptureInput,
+  CaptureOptions,
+  CapturePayload,
+  CaptureResult,
+  IdentifyResponse,
+} from "./stages";
 import { useCapture } from "./use-capture";
 import type { UprightPhoto } from "./use-upright-photo";
 
@@ -690,4 +697,159 @@ it("waits for processing to settle before cleaning an abandoned capture, and nev
   hook.result.current.completeReveal(attempt);
   expect(mockPush).not.toHaveBeenCalled();
   expect(mockRemoveCameraTempFile).toHaveBeenCalledWith(photoUri);
+});
+
+describe("leaving Scan during an import", () => {
+  const front = { active: true, focused: true };
+  const away = { active: false, focused: false };
+  const reads = {
+    embedder: { embed: async () => new Float32Array([1]) },
+    orb: { extract: async () => ({ descriptors: new ArrayBuffer(0), keypoints: new ArrayBuffer(0) }) },
+  };
+  const store = { enqueue: jest.fn(), recordResult: jest.fn(), requeue: jest.fn() };
+  const triage = { check: jest.fn() };
+  const pickPhoto = async () => ({ uri: "file:///library.jpg" });
+
+  /** Runs the real pipeline over photos that are cropped once `cropped` resolves. */
+  async function scanTab(cropped: Promise<void> = Promise.resolve()) {
+    const { runCapture } = jest.requireActual<typeof import("./pipeline")>("./pipeline");
+    const warper = {
+      warpCandidates: async () => {
+        await cropped;
+        return { candidates: [painting] };
+      },
+    };
+    mockPipeline.mockImplementation((input: CaptureInput, deps: CaptureDependencies, options: CaptureOptions) =>
+      runCapture(input, { ...deps, ...reads, warper, triage, store }, options),
+    );
+    return renderHook((props: { active: boolean; focused: boolean }) => useCapture(props), { initialProps: front });
+  }
+
+  beforeEach(() => {
+    jest.spyOn(console, "debug").mockImplementation(() => {});
+    triage.check.mockResolvedValue({ ok: true });
+    mockIdentify.mockResolvedValue(confidentScan);
+    switchOwner(anonymousOwner(), "test-scope");
+  });
+  afterEach(() => jest.mocked(console.debug).mockRestore());
+
+  it.each(["being loaded", "being cropped"])(
+    "saves a photo left %s for Recent Scans without opening its result over the other screen",
+    async (stage) => {
+      const loaded = Promise.withResolvers<{ uri: string }>();
+      const cropped = Promise.withResolvers<void>();
+      const hook = await scanTab(cropped.promise);
+      let importing: Promise<void> | undefined;
+      await act(async () => {
+        importing = hook.result.current.importPhoto(() => loaded.promise);
+        if (stage === "being cropped") loaded.resolve(await pickPhoto());
+      });
+      await hook.rerender(away);
+      await act(async () => {
+        loaded.resolve(await pickPhoto());
+        cropped.resolve();
+        await importing;
+      });
+      expect(store.enqueue).toHaveBeenCalledTimes(1);
+      expect(store.enqueue.mock.calls[0][0]).toMatchObject({ photoUri: "file:///library.jpg" });
+      expect(store.recordResult).toHaveBeenCalledTimes(1);
+
+      await hook.rerender(front);
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(playSuccessHaptic).not.toHaveBeenCalled();
+      expect(hook.result.current.state).toMatchObject({ phase: "searching", occupied: false });
+      expect(hook.result.current.presentation).toBeUndefined();
+    },
+  );
+
+  it("still shows the photo to someone back before it is saved, takes no second one, and opens its result", async () => {
+    const cropped = Promise.withResolvers<void>();
+    const hook = await scanTab(cropped.promise);
+    let importing: Promise<void> | undefined;
+    await act(async () => {
+      importing = hook.result.current.importPhoto(pickPhoto);
+    });
+    await hook.rerender(away);
+    await hook.rerender(front);
+    expect(hook.result.current.state).toMatchObject({ phase: "processing", occupied: true, source: "library" });
+    expect(hook.result.current.presentation?.photoUri).toBe("file:///library.jpg");
+    const pickAnother = jest.fn(pickPhoto);
+    await act(() => hook.result.current.importPhoto(pickAnother));
+    expect(pickAnother).not.toHaveBeenCalled();
+
+    await act(async () => {
+      cropped.resolve();
+      await importing;
+    });
+    await act(() => hook.result.current.completeReveal(hook.result.current.presentation!.attempt));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(store.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  // Recent Scans can discard it from there, and a discarded scan must not open.
+  it("leaves an import saved behind another screen to Recent Scans even when it is identified back on Scan", async () => {
+    const identified = Promise.withResolvers<IdentifyResponse>();
+    mockIdentify.mockReturnValue(identified.promise);
+    const cropped = Promise.withResolvers<void>();
+    const hook = await scanTab(cropped.promise);
+    let importing: Promise<void> | undefined;
+    await act(async () => {
+      importing = hook.result.current.importPhoto(pickPhoto);
+    });
+    await hook.rerender(away);
+    await act(async () => cropped.resolve());
+    expect(store.enqueue).toHaveBeenCalledTimes(1);
+    await hook.rerender(front);
+    expect(hook.result.current.state.occupied).toBe(true);
+    await act(async () => {
+      identified.resolve(confidentScan);
+      await importing;
+    });
+    expect(store.recordResult).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(hook.result.current.state).toMatchObject({ phase: "searching", occupied: false });
+  });
+
+  it("keeps an import that failed behind another screen on Scan with its reason, and does not buzz", async () => {
+    triage.check.mockResolvedValue({ ok: false, message: "Hold steady and try again" });
+    const cropped = Promise.withResolvers<void>();
+    const hook = await scanTab(cropped.promise);
+    let importing: Promise<void> | undefined;
+    await act(async () => {
+      importing = hook.result.current.importPhoto(pickPhoto);
+    });
+    await hook.rerender(away);
+    await act(async () => {
+      cropped.resolve();
+      await importing;
+    });
+    expect(playErrorHaptic).not.toHaveBeenCalled();
+    await hook.rerender(front);
+    expect(hook.result.current.state).toMatchObject({ phase: "retry", message: "Hold steady and try again" });
+    expect(hook.result.current.presentation?.photoUri).toBe("file:///library.jpg");
+
+    await hook.rerender(away);
+    await hook.rerender(front);
+    expect(hook.result.current.state).toMatchObject({ phase: "searching", message: undefined });
+  });
+
+  it("drops the import when the account changes behind another screen", async () => {
+    const cropped = Promise.withResolvers<void>();
+    const hook = await scanTab(cropped.promise);
+    let importing: Promise<void> | undefined;
+    await act(async () => {
+      importing = hook.result.current.importPhoto(pickPhoto);
+    });
+    await hook.rerender(away);
+    await act(async () => {
+      switchOwner("user:someone-else", "other-scope");
+      cropped.resolve();
+      await importing;
+    });
+    expect(store.enqueue).not.toHaveBeenCalled();
+    expect(reportError).not.toHaveBeenCalled();
+    await hook.rerender(front);
+    expect(hook.result.current.state).toMatchObject({ phase: "searching", occupied: false });
+    await act(() => switchOwner(anonymousOwner(), "test-scope"));
+  });
 });

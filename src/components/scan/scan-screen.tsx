@@ -170,8 +170,8 @@ export function ScanScreen() {
   const usesLocation = active && !visitId && (hasPermission || !!demoVideo);
   useEffect(() => (usesLocation ? keepLocated() : undefined), [usesLocation, keepLocated]);
   useEffect(() => {
-    // Opening a sheet takes focus away and cancels an unfinished capture. The judges' demo leaves the museum to the
-    // venue pill, so the viewfinder is ready on arrival.
+    // Opening a sheet takes focus away and cancels an unfinished camera capture. The judges' demo leaves the museum to
+    // the venue pill, so the viewfinder is ready on arrival.
     if (active && searching && !visitId && !isJudgesDemo()) promptChooser();
   }, [active, searching, visitId, venueStatus, venueOptions, promptChooser]);
 
@@ -188,14 +188,17 @@ export function ScanScreen() {
         <DevTimings timings={busy ? undefined : capture.timings} detection={detecting ? detectionLog : undefined} />
         {message ? (
           <Animated.View entering={FAILURE_SHAKE} accessible accessibilityRole="alert">
-            <OverlayCaption hint={retryHint}>{message}</OverlayCaption>
+            <OverlayCaption hint={retryHint} quiet={!isFocused}>
+              {message}
+            </OverlayCaption>
           </Animated.View>
         ) : (
           <CaptureFeedback
             controller={capture.controller}
             detecting={detecting}
             busy={busy}
-            picking={phase === "capturing" && source === "library"}
+            // An import can go on behind another screen, and behind the photo picker there is no photo to identify yet.
+            quiet={!isFocused || (phase === "capturing" && source === "library")}
           />
         )}
         {failedImport ? (
