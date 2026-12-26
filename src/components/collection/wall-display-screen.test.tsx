@@ -24,6 +24,7 @@ jest.mock("@/lib/wall/use-collection-wall", () => ({
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
 jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: async () => {} }));
 jest.mock("@/db/client");
+jest.mock("@/lib/social/use-social-query", () => ({ useSocialQuery: () => ({}) }));
 jest.mock("@/lib/files/photos");
 jest.mock("./photo-visibility", () => ({ PhotoVisibility: () => null }));
 const mockSetOptions = jest.fn();

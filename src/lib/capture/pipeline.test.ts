@@ -110,6 +110,24 @@ it("warps, checks, embeds, extracts and stores the capture before sending rounde
   });
 });
 
+it("tells that the capture is stored after storing it, before it is identified", async () => {
+  const steps: string[] = [];
+  const deps = dependencies();
+  deps.store.enqueue.mockImplementation(async () => void steps.push("stored"));
+  deps.identify.mockImplementation(async () => {
+    steps.push("identified");
+    return response;
+  });
+  const onStored = jest.fn(() => void steps.push("told"));
+  await runCapture(input, { ...deps, onStored }, options);
+  expect(steps).toEqual(["stored", "told", "identified"]);
+
+  onStored.mockClear();
+  deps.store.enqueue.mockRejectedValue(new Error("Disk full"));
+  await expect(runCapture(input, { ...deps, onStored }, options)).rejects.toThrow("Disk full");
+  expect(onStored).not.toHaveBeenCalled();
+});
+
 it("returns a retake before extracting features", async () => {
   const deps: CaptureDependencies = dependencies();
   deps.triage.check = jest.fn(async () => ({

@@ -154,6 +154,23 @@ describe("identify action", () => {
     });
   });
 
+  it("verifies a candidate on the next try when its reference could not be downloaded", async () => {
+    const { t, user, args, work } = await fixture();
+    const reference = (await t.run((ctx) => readTestOrb(ctx, work!.objectId)))!;
+    const read = vi.mocked(r2.get).getMockImplementation()!;
+    vi.mocked(r2.get).mockImplementation(async (key) => {
+      if (key === reference.storageId) throw new Error("R2 request timed out");
+      return read(key);
+    });
+    const failed = user.as
+      .action(api.identify.identify, args)
+      .finally(() => vi.mocked(r2.get).mockImplementation(read));
+    await expect(failed).rejects.toThrow("R2 request timed out");
+    const result = await user.as.action(api.identify.identify, args);
+    expect(await storedCorners(t, result.scanId)).toHaveLength(4);
+    expect(await t.run((ctx) => ctx.db.query("scans").collect())).toHaveLength(1);
+  });
+
   it("scores a candidate without ORB when its reference is released while the identification reads it", async () => {
     const { t, user, args, work } = await fixture();
     const reference = (await t.run((ctx) => readTestOrb(ctx, work!.objectId)))!;

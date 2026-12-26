@@ -1,4 +1,4 @@
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { settings } from "@/db/schema";
@@ -11,6 +11,13 @@ export function readSetting(key: string): string | undefined {
 /** Synchronous, like `readSetting`. */
 export function writeSetting(key: string, value: string): void {
   db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();
+}
+
+/** Removes the keys that hold `value`; synchronous, like `readSetting`. */
+export function dropSettings(keys: string[], value: string): void {
+  db.delete(settings)
+    .where(and(inArray(settings.key, keys), eq(settings.value, value)))
+    .run();
 }
 
 export async function getSetting(key: string): Promise<string | undefined> {

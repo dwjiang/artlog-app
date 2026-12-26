@@ -113,6 +113,8 @@ export type CaptureDependencies = {
   /** Syncs a visit's pending edits before identification uses its museum, including visits with an existing remote ID. */
   resolveVisitId?: (visitLocalId: string) => Promise<CapturePayload["visitId"]>;
   store: CaptureStore;
+  /** The photo and its scan are on the phone, so nothing is lost if the capture is abandoned from here on. */
+  onStored?: () => void;
   /** Retain presentation images before enqueue moves their files. Visual errors must not fail capture. */
   onPrepared?: (painting: PreparedPainting) => Promise<void>;
 };
