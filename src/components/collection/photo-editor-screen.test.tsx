@@ -33,12 +33,8 @@ jest.mock("@/lib/ui/toast", () => ({
   ...jest.requireActual("@/lib/ui/toast"),
   showErrorToast: jest.fn(),
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 // The page's own Stack.Toolbar renders inline; the test layout keeps the real stack from expo-router/stack.
 jest.mock("expo-router", () => ({
   ...jest.requireActual("expo-router"),

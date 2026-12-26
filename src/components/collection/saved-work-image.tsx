@@ -68,7 +68,7 @@ export function SavedWorkImage(props: Props) {
             if (source.width > 0 && source.height > 0) onLoad?.(source);
           }}
           onError={(event) => {
-            reportError(new Error(event?.error || "Saved artwork photo could not load"), "collection.photo.load", {
+            reportError(new Error(event.error || "Saved artwork photo could not load"), "collection.photo.load", {
               level: "warning",
             });
             setFailedPath(path);

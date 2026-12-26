@@ -7,6 +7,7 @@ import { requestCollectionSync } from "@/lib/account/sync-events";
 import { visitInput } from "@/lib/journal/visit-payload";
 import { validateVisit } from "@/shared/journal/contracts";
 
+import { writeSetting } from "./settings";
 import type { VisitDraft } from "./visits";
 
 export function visitSettingKeys(owner: string) {
@@ -60,10 +61,7 @@ export function activateVisit(
       .where(inArray(settings.key, [keys.ended, keys.manual]))
       .run();
     if (manual) tx.insert(settings).values({ key: keys.manual, value: visit.localId }).run();
-    tx.insert(settings)
-      .values({ key: keys.current, value: visit.localId })
-      .onConflictDoUpdate({ target: settings.key, set: { value: visit.localId } })
-      .run();
+    writeSetting(keys.current, visit.localId);
   });
   requestCollectionSync();
 }
@@ -89,10 +87,7 @@ export function deactivateVisit(localId: string, owner: string, at: number): num
     tx.delete(settings)
       .where(and(inArray(settings.key, [keys.current, keys.manual]), eq(settings.value, localId)))
       .run();
-    tx.insert(settings)
-      .values({ key: keys.ended, value: localId })
-      .onConflictDoUpdate({ target: settings.key, set: { value: localId } })
-      .run();
+    writeSetting(keys.ended, localId);
     return ended;
   });
   if (earlier !== null) return earlier;

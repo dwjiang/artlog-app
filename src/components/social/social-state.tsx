@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -28,6 +28,14 @@ export function StateScreen({ scrollEnabled, children }: { scrollEnabled?: boole
     >
       {children}
     </SafeAreaScrollView>
+  );
+}
+
+export function SocialStateScreen(props: ComponentProps<typeof SocialState>) {
+  return (
+    <StateScreen>
+      <SocialState {...props} />
+    </StateScreen>
   );
 }
 
@@ -73,6 +81,12 @@ export function SocialState({
       {actions}
     </EmptyState>
   );
+}
+
+/** Content that is no longer shared, so the only way on is Home. */
+export function UnavailableState({ title, detail }: { title: string; detail: string }) {
+  const router = useRouter();
+  return <SocialState title={title} detail={detail} action="Back to Home" onAction={() => router.dismissTo("/")} />;
 }
 
 export const FRIENDS_SIGN_IN = {

@@ -1,3 +1,4 @@
+import { Host } from "@expo/ui";
 import { randomUUID } from "expo-crypto";
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -27,15 +28,13 @@ import { calendarDate, LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { MuseumSearch } from "./museum-search";
-import { VisitDatePicker } from "./visit-date-picker";
+import { VisitDateField } from "./visit-date-picker";
 import { VisitMessage, VisitNoteInput, VisitPage, VisitSymbol, visitStyles as styles } from "./visit-ui";
 
 function VisitFormPage({ children, scrollEnabled }: { children: ReactNode; scrollEnabled?: boolean }) {
   return (
     <>
-      <VisitPage style={{ backgroundColor: Gallery.groupedBackground }} scrollEnabled={scrollEnabled}>
-        {children}
-      </VisitPage>
+      <VisitPage scrollEnabled={scrollEnabled}>{children}</VisitPage>
       {/* These sheets open to full height, so unlike a fitted sheet they reach the home indicator. */}
       <ToastLayer offset={0} />
     </>
@@ -198,15 +197,17 @@ function CreateForm({ savedId, initialVenueId }: { savedId?: string; initialVenu
         <View style={[styles.card, styles.row, form.date]}>
           <VisitSymbol name="calendar" size={20} />
           <View style={{ flex: 1 }}>
-            <VisitDatePicker
-              value={date}
-              latest={today}
-              disabled={busy}
-              onChange={(value) => {
-                setPicked(true);
-                setDraft((current) => ({ ...current, date: value }));
-              }}
-            />
+            <Host matchContents={{ vertical: true }} colorScheme="light">
+              <VisitDateField
+                value={date}
+                latest={today}
+                disabled={busy}
+                onChange={(value) => {
+                  setPicked(true);
+                  setDraft((current) => ({ ...current, date: value }));
+                }}
+              />
+            </Host>
           </View>
         </View>
         {!validDate && (
@@ -312,27 +313,20 @@ export function VisitMuseumScreen() {
       setBusy(false);
     }
   };
-  const choose = async (row: VenueRow) => {
+  const choose = (row: VenueRow) => {
     if (!active.current || !visit || busy || captureOwner().owner !== visit.owner) return;
     if (row.id === visit.venueId) {
       router.back();
       return;
     }
-    await moveTo(row);
+    void moveTo(row);
   };
   return (
     <>
       <CancelToolbar onPress={cancel} />
       <VisitFormPage scrollEnabled={!opening}>
         {visit ? (
-          <>
-            <MuseumSearch
-              disabled={busy}
-              onChoose={(row) => {
-                void choose(row);
-              }}
-            />
-          </>
+          <MuseumSearch disabled={busy} onChoose={choose} />
         ) : opening ? (
           <ListSkeleton label="Loading visit…" rows={3} card />
         ) : (

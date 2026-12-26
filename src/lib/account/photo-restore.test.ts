@@ -12,9 +12,7 @@ import { useCropDownloadFailed } from "./crop-download-failures";
 import { switchOwner } from "./owner-store";
 import { restorePhotos } from "./photo-restore";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFreeSpace = jest.fn();
 jest.mock("expo-file-system", () => ({
   Paths: {

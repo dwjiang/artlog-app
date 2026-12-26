@@ -18,7 +18,7 @@ import { DemoWalkResponder } from "@/components/scan/demo-walk-responder";
 import { ToastLayer } from "@/components/toast";
 import { TabTitles } from "@/constants/tabs";
 import { Gallery, LargeTitleHeader, NavigationTheme, ScrollTitleHeader, TransparentHeader } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useStackScreenOptions } from "@/hooks/use-stack-screen-options";
 import { CollectionSync } from "@/lib/account/collection-sync";
 import { ListeningProvider } from "@/lib/audio/listening-provider";
 import { convex } from "@/lib/convex-client";
@@ -61,7 +61,7 @@ function RootLayout() {
 }
 
 function AppContent() {
-  const reduced = useReducedMotion();
+  const screenOptions = useStackScreenOptions();
   useEffect(limitImageCache, []);
   return (
     <DatabaseGate>
@@ -81,11 +81,7 @@ function AppContent() {
           <ThemeProvider value={navigationTheme}>
             <ListeningProvider>
               <Stack
-                screenOptions={{
-                  ...NavigationTheme,
-                  animation: reduced ? "fade" : "default",
-                  animationMatchesGesture: true,
-                }}
+                screenOptions={screenOptions}
                 screenLayout={({ route, options, children }) =>
                   options.presentation === "fullScreenModal" ? (
                     // UIKit takes the screens under a full-screen modal out of the window, so the root provider's
@@ -121,16 +117,7 @@ function AppContent() {
                 <Stack.Screen name="label/[scanId]" options={{ title: "Label" }} />
                 <Stack.Screen name="enter-details/[scanId]" options={{ title: "Details" }} />
                 <Stack.Screen name="match-preview" options={{ title: "" }} />
-                <Stack.Screen
-                  name="sign-in"
-                  dangerouslySingular
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
+                <Stack.Screen name="sign-in" dangerouslySingular options={fittedSheet} />
                 <Stack.Screen
                   name="welcome"
                   options={{
@@ -195,43 +182,10 @@ function AppContent() {
                   options={{ ...visitSheet, ...TransparentHeader, title: "Choose Museum" }}
                 />
                 <Stack.Screen name="visit-share/[visitId]" options={{ headerShown: false }} />
-                <Stack.Screen
-                  name="venue-picker"
-                  dangerouslySingular
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="visit-add"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="dont-miss"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="visit-wrap-up"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
+                <Stack.Screen name="venue-picker" dangerouslySingular options={fittedSheet} />
+                <Stack.Screen name="visit-add" options={fittedSheet} />
+                <Stack.Screen name="dont-miss" options={fittedSheet} />
+                <Stack.Screen name="visit-wrap-up" options={fittedSheet} />
                 <Stack.Screen
                   name="turn-on-notifications"
                   dangerouslySingular
@@ -243,34 +197,9 @@ function AppContent() {
                     headerShown: false,
                   }}
                 />
-                <Stack.Screen
-                  name="send-feedback"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="report"
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
-                <Stack.Screen
-                  name="queue"
-                  dangerouslySingular
-                  options={{
-                    presentation: "formSheet",
-                    sheetAllowedDetents: "fitToContents",
-                    sheetGrabberVisible: true,
-                    headerShown: false,
-                  }}
-                />
+                <Stack.Screen name="send-feedback" options={fittedSheet} />
+                <Stack.Screen name="report" options={fittedSheet} />
+                <Stack.Screen name="queue" dangerouslySingular options={fittedSheet} />
               </Stack>
               <NotificationResponder />
               {isJudgesDemo() && <DemoWalkResponder />}
@@ -290,6 +219,13 @@ const visitSheet = {
   sheetAllowedDetents: [1],
   sheetGrabberVisible: true,
   headerTintColor: Gallery.accent,
+};
+
+const fittedSheet = {
+  presentation: "formSheet" as const,
+  sheetAllowedDetents: "fitToContents" as const,
+  sheetGrabberVisible: true,
+  headerShown: false,
 };
 
 const navigationTheme = {

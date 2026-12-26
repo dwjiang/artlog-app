@@ -8,9 +8,7 @@ import * as saves from "./saved-works";
 import { getSetting, listSettings, setSetting } from "./settings";
 import * as visitRepo from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 beforeEach(async () => {
   await db.delete(savedWorks);
   await db.delete(pendingScans);

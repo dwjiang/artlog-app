@@ -6,7 +6,7 @@ import { artworkPhotos, pendingScans, savedWorks, settings, type PendingScanStat
 
 import { pendingSavedRecognition, recognitionSyncKey } from "./saved-recognition";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 
 const owner = "account:a";
 

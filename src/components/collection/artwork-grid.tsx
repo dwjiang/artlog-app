@@ -51,7 +51,6 @@ export function ArtworkSearch({
         editable={!disabled}
         maxLength={maxLength}
         onChange={onChange}
-        onClear={() => onChange("")}
       />
       <View style={[styles.action, active && { backgroundColor: Gallery.accent }]}>
         {children}

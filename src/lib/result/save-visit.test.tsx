@@ -28,7 +28,6 @@ jest.mock("@/lib/account/collection-sync", () => ({ flushJournal: jest.fn() }));
 jest.mock("@/lib/convex-client", () => ({ convex: {} }));
 jest.mock("@/lib/files/kept-photos", () => ({ keepPhotos: jest.fn() }));
 jest.mock("@/lib/label/share-saved-label", () => ({ shareSavedLabel: jest.fn() }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));

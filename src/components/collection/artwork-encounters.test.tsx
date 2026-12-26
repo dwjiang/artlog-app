@@ -13,9 +13,7 @@ import { dismissToast, useToast } from "@/lib/ui/toast";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { ArtworkEncounterList, useArtworkEncounters } from "./artwork-encounters";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/db/repos/artwork-album", () => {
   const actual = jest.requireActual<typeof import("@/db/repos/artwork-album")>("@/db/repos/artwork-album");
   return { ...actual, unlinkArtworkVisit: jest.fn(actual.unlinkArtworkVisit) };

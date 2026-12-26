@@ -62,7 +62,7 @@ function requireVisit(localId: string, owner: string, { discarded = false } = {}
   }
   return visit;
 }
-export function selectArtworkPhotos(savedLocalId: string, owner = getLocalOwner()) {
+export function selectArtworkPhotos(savedLocalId: string, owner = getLocalOwner(), visitLocalId?: string) {
   return db
     .select()
     .from(artworkPhotos)
@@ -70,6 +70,7 @@ export function selectArtworkPhotos(savedLocalId: string, owner = getLocalOwner(
       and(
         eq(artworkPhotos.owner, owner),
         eq(artworkPhotos.savedLocalId, savedLocalId),
+        visitLocalId === undefined ? undefined : eq(artworkPhotos.visitLocalId, visitLocalId),
         isNull(artworkPhotos.deletedAt),
       ),
     )
@@ -83,18 +84,7 @@ export function firstWallPhotoId(savedLocalId: string, owner = getLocalOwner()) 
 }
 /** Photos captured during one visit; a photo saved without a visit or at another visit belongs to neither share. */
 export function selectVisitArtworkPhotos(savedLocalId: string, visitLocalId: string, owner = getLocalOwner()) {
-  return db
-    .select()
-    .from(artworkPhotos)
-    .where(
-      and(
-        eq(artworkPhotos.owner, owner),
-        eq(artworkPhotos.savedLocalId, savedLocalId),
-        eq(artworkPhotos.visitLocalId, visitLocalId),
-        isNull(artworkPhotos.deletedAt),
-      ),
-    )
-    .orderBy(asc(artworkPhotos.capturedAt), asc(artworkPhotos.localId));
+  return selectArtworkPhotos(savedLocalId, owner, visitLocalId);
 }
 /** Any album row with this id, tombstoned or live; ids are stable so a capture's row outlives its file path. */
 export function findArtworkPhoto(localId: string, owner = getLocalOwner()) {
@@ -104,7 +94,7 @@ export function findArtworkPhoto(localId: string, owner = getLocalOwner()) {
     .where(and(eq(artworkPhotos.owner, owner), eq(artworkPhotos.localId, localId)))
     .get();
 }
-export function findCapturePhoto(localId: string, owner = getLocalOwner()) {
+export function findCapturePhoto(localId: string, owner: string) {
   const capture = db
     .select({ savedPhotoLocalId: pendingScans.savedPhotoLocalId })
     .from(pendingScans)
@@ -202,11 +192,7 @@ export function editArtworkPhoto(
   patch: Pick<Partial<ArtworkPhoto>, "kind" | "caption" | "deletedAt" | "savedLocalId">,
   owner = getLocalOwner(),
 ) {
-  const photo = db
-    .select()
-    .from(artworkPhotos)
-    .where(and(eq(artworkPhotos.owner, owner), eq(artworkPhotos.localId, localId)))
-    .get();
+  const photo = findArtworkPhoto(localId, owner);
   if (!photo || photo.deletedAt !== null) {
     throw new Error("Photo is unavailable");
   }
@@ -383,18 +369,10 @@ export function applyAlbum(photos: Doc<"artworkPhotos">[], encounters: Doc<"artw
       const where = and(eq(artworkPhotos.owner, owner), eq(artworkPhotos.localId, row.localId));
       const existing = tx.select().from(artworkPhotos).where(where).get();
       const fields = {
-        ...photoInput({
-          ...row,
-          caption: row.caption ?? null,
-          visitLocalId: row.visitLocalId ?? null,
-          deletedAt: row.deletedAt ?? null,
-          owner,
-          path: null,
-          storageId: row.storageId ?? null,
-          recoveryStorageId: null,
-          syncedAt: row.updatedAt,
-          revision: 0,
-        }),
+        localId: row.localId,
+        savedLocalId: row.savedLocalId,
+        kind: row.kind,
+        capturedAt: row.capturedAt,
         caption: row.caption ?? null,
         visitLocalId: row.visitLocalId ?? null,
         deletedAt: row.deletedAt ?? null,
@@ -669,7 +647,7 @@ export function clearDeletedAlbumPhotoPath(
   });
 }
 
-export function selectAllArtworkPhotos(owner = getLocalOwner()) {
+export function selectAllArtworkPhotos(owner: string) {
   return db
     .select()
     .from(artworkPhotos)
@@ -719,11 +697,7 @@ export function saveArtworkSession(
         .run();
     }
     for (const photo of photos) {
-      const existing = tx
-        .select()
-        .from(artworkPhotos)
-        .where(and(eq(artworkPhotos.owner, owner), eq(artworkPhotos.localId, photo.localId)))
-        .get();
+      const existing = findArtworkPhoto(photo.localId, owner);
       if (existing && existing.savedLocalId !== savedLocalId) {
         throw new Error("Photo belongs to another artwork");
       }

@@ -1,10 +1,11 @@
 import { useAuthToken } from "@convex-dev/auth/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Image } from "react-native";
 
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useLocalOwner, useOwnerGeneration, useServerScope } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
 import { convexErrorCode } from "@/lib/network-error";
@@ -121,31 +122,11 @@ export function useCollectionWall(works: readonly SavedWork[]) {
     if (!layoutDraft) setError(undefined);
   }
 
-  // Memoized by hand: the hooks called below keep the React Compiler from doing it.
-  const draft = useMemo(
-    () =>
-      layoutDraft
-      ?? (acknowledged
-        ? {
-            color: acknowledged.color,
-            pattern: acknowledged.pattern,
-            items: acknowledged.items.map(({ placementId, photoLocalId, saveLocalId, layout }) => ({
-              placementId,
-              photoLocalId,
-              saveLocalId,
-              layout,
-            })),
-          }
-        : null),
-    [acknowledged, layoutDraft],
-  );
-
-  const frameOf = useArtworkFrames(owner, (state.layoutDraft ?? state.acknowledged)?.items);
+  const draft: WallDraft | null = layoutDraft ?? acknowledged;
+  const frameOf = useArtworkFrames(owner, draft?.items);
 
   const albumPhotos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
-  useEffect(() => {
-    if (albumPhotos.error) reportError(albumPhotos.error, "wall.photos.load");
-  }, [albumPhotos.error]);
+  useReportError(albumPhotos.error, "wall.photos.load");
   const albumPhoto = (saveLocalId: string, photoLocalId?: string | null) =>
     photoLocalId
       ? albumPhotos.data.find(

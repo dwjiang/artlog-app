@@ -1,4 +1,4 @@
-import { calendarDate } from "./limits";
+import { calendarDate, peopleSearch } from "./limits";
 
 describe("calendarDate", () => {
   it.each([
@@ -48,4 +48,12 @@ describe("calendarDate", () => {
     expect(calendarDate(0, "UTC")).toBe("1970-01-01");
     expect(() => calendarDate(0, "Nope/Zone")).toThrow(RangeError);
   });
+});
+
+it("keeps only the people searches the server can run", () => {
+  expect(peopleSearch(" ")).toBeUndefined();
+  expect(peopleSearch("A")).toBe("a");
+  expect(peopleSearch("a".repeat(201))).toBeUndefined();
+  expect(peopleSearch(Array(17).fill("word").join(" "))).toBeUndefined();
+  expect(peopleSearch(" Alex  Chen ")).toBe("alex chen");
 });

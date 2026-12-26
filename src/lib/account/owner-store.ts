@@ -1,13 +1,15 @@
 import { useSyncExternalStore } from "react";
 
+import { createListeners } from "@/lib/listeners";
+
 let installationOwner: string | undefined;
 let activeOwner: string | undefined;
 let serverScope: string | undefined;
 let generation = 0;
 let ownerGeneration = 0;
-const listeners = new Set<() => void>();
-const ownerListeners = new Set<() => void>();
-const switchListeners = new Set<() => void>();
+const listeners = createListeners();
+const ownerListeners = createListeners();
+const switchListeners = createListeners();
 export function initializeOwner(installationId: string, restoredOwner?: string): void {
   const previous = activeOwner;
   installationOwner = `device:${installationId}`;
@@ -24,9 +26,9 @@ function invalidate(switched: boolean): void {
   serverScope = undefined;
   generation++;
   // Startup has no subscribers yet; erasing the installation does.
-  for (const listener of ownerListeners) listener();
-  if (switched) for (const listener of switchListeners) listener();
-  for (const listener of listeners) listener();
+  ownerListeners.emit();
+  if (switched) switchListeners.emit();
+  listeners.emit();
 }
 export function anonymousOwner(): string {
   if (!installationOwner) throw new Error("Journal owner is not initialized");
@@ -44,10 +46,10 @@ export function switchOwner(owner: string, scope?: string): void {
   generation++;
   if (changedOwner) {
     ownerGeneration++;
-    for (const listener of ownerListeners) listener();
-    for (const listener of switchListeners) listener();
+    ownerListeners.emit();
+    switchListeners.emit();
   }
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 export function captureOwner() {
   const owner = getLocalOwner();
@@ -60,55 +62,28 @@ export function captureOwner() {
     isOwnerCurrent: () => ownerGeneration === ownerVersion,
   };
 }
-export function subscribeOwner(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeOwner = listeners.subscribe;
 export function useLocalOwner(): string {
-  return useSyncExternalStore(subscribeOwner, getLocalOwner, getLocalOwner);
+  return useSyncExternalStore(subscribeOwner, getLocalOwner);
 }
 
 export function useInstallationOwner(): string {
-  return useSyncExternalStore(subscribeOwner, anonymousOwner, anonymousOwner);
+  return useSyncExternalStore(subscribeOwner, anonymousOwner);
 }
 
 export function useOwnerGeneration(): number {
-  return useSyncExternalStore(
-    subscribeOwner,
-    () => generation,
-    () => generation,
-  );
+  return useSyncExternalStore(subscribeOwner, () => generation);
 }
 
 export function useOwnerIdentityGeneration(): number {
-  return useSyncExternalStore(
-    subscribeOwnerChange,
-    () => ownerGeneration,
-    () => ownerGeneration,
-  );
+  return useSyncExternalStore(subscribeOwnerChange, () => ownerGeneration);
 }
 
 export function useServerScope(): string | undefined {
-  return useSyncExternalStore(
-    subscribeOwner,
-    () => serverScope,
-    () => serverScope,
-  );
+  return useSyncExternalStore(subscribeOwner, () => serverScope);
 }
 
-export function subscribeOwnerChange(listener: () => void): () => void {
-  ownerListeners.add(listener);
-  return () => {
-    ownerListeners.delete(listener);
-  };
-}
+export const subscribeOwnerChange = ownerListeners.subscribe;
 
 /** Fires when the journal owner changes; an auth pause invalidates account work but keeps the owner's local state. */
-export function subscribeOwnerSwitch(listener: () => void): () => void {
-  switchListeners.add(listener);
-  return () => {
-    switchListeners.delete(listener);
-  };
-}
+export const subscribeOwnerSwitch = switchListeners.subscribe;

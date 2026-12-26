@@ -57,7 +57,7 @@ it.each([
   },
 );
 
-it("shows the story as being written while the work loads, and asks once it has", async () => {
+it("shows the story as being written while the work loads, and asks for nothing when it already has one", async () => {
   mockEnrichment = undefined;
   const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
   expect(result.current.status).toBe("writing");

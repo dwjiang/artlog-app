@@ -47,7 +47,7 @@ export const scanStatus = v.union(
 export const matchOutcome = v.union(v.literal("confident"), v.literal("soft"), v.literal("miss"));
 export type MatchOutcome = Infer<typeof matchOutcome>;
 
-export const labelEvidence = v.union(
+const labelEvidence = v.union(
   v.literal("accession"),
   v.literal("qr"),
   v.literal("wikidata"),

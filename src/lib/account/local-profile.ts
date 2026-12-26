@@ -8,7 +8,6 @@ import { captureFileUri } from "@/lib/files/photos";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 import { reportError } from "@/lib/observability";
 import type { ProfilePicture } from "@/lib/social/profile-picture";
-import { LIMITS } from "@/shared/journal/limits";
 import { AVATARS, type AvatarId, isAvatarId } from "@/shared/social/avatars";
 
 const NAME_KEY = "local-profile-name";
@@ -44,11 +43,9 @@ async function localAvatar(): Promise<AvatarId> {
   return assigningAvatar;
 }
 
-// These are installation preferences, so changing the active journal owner cannot clear them. A blank name clears
-// the saved one.
+// These are installation preferences, so changing the active journal owner cannot clear them.
 export async function setLocalProfileName(value: string): Promise<void> {
   const name = value.trim();
-  if (name.length > LIMITS.name) throw new Error(`Enter a name of at most ${LIMITS.name} characters.`);
   if (name) await setSetting(NAME_KEY, name);
   else await removeSetting(NAME_KEY);
   for (const listener of listeners) listener();
@@ -73,7 +70,6 @@ export async function setLocalProfilePhoto(uri: string): Promise<void> {
   if (previous) removeProfileFile(captureFileUri(previous));
 }
 
-/** Choosing a painting replaces the photo. */
 export async function setLocalProfileAvatar(avatar: AvatarId): Promise<void> {
   const photo = await getSetting(PHOTO_KEY);
   await setSetting(AVATAR_KEY, avatar);
@@ -82,7 +78,6 @@ export async function setLocalProfileAvatar(avatar: AvatarId): Promise<void> {
   if (photo) removeProfileFile(captureFileUri(photo));
 }
 
-/** Keeps a newly chosen photo or painting; without one the saved picture stays. */
 export async function setLocalProfilePicture(picture: ProfilePicture | undefined): Promise<void> {
   if (picture?.kind === "photo") await setLocalProfilePhoto(picture.uri);
   if (picture?.kind === "avatar") await setLocalProfileAvatar(picture.avatar);

@@ -9,7 +9,6 @@ const TAG = /(^|[^\p{L}\p{M}\p{N}_/&#])#([\p{L}\p{M}\p{N}_]+)/gu;
 const TYPED_TAG = /(?:^|[^\p{L}\p{M}\p{N}_/&#])#([\p{L}\p{M}\p{N}_]*)$/u;
 const WORD_REST = /^[\p{L}\p{M}\p{N}_]+/u;
 
-export type TextSegment = { text: string; tag?: string };
 export type TagRange = { start: number; end: number };
 
 /** The start of a tag in stored form, for prefix search; null when no tag can start with `text`. */
@@ -24,26 +23,20 @@ export function normalizeHashtag(body: string): string | null {
   return tag && LETTER.test(tag) ? tag : null;
 }
 
-/** Splits text into plain runs and tags; each tag keeps its typed text and carries its normalized form. */
-export function hashtagSegments(text: string): TextSegment[] {
-  const segments: TextSegment[] = [];
-  let last = 0;
-  for (const match of text.matchAll(TAG)) {
-    const tag = normalizeHashtag(match[2]);
-    if (!tag) continue;
+/** Where `pattern` finds a sign and its word in `text`, for each word that `normalize` accepts. */
+export function findWords(text: string, pattern: RegExp, normalize: (word: string) => string | null) {
+  return [...text.matchAll(pattern)].flatMap((match) => {
+    const word = normalize(match[2]);
     const start = match.index + match[1].length;
-    const end = start + 1 + match[2].length;
-    if (start > last) segments.push({ text: text.slice(last, start) });
-    segments.push({ text: text.slice(start, end), tag });
-    last = end;
-  }
-  if (last < text.length) segments.push({ text: text.slice(last) });
-  return segments;
+    return word ? [{ start, end: start + 1 + match[2].length, word }] : [];
+  });
 }
+
+export const findHashtags = (text: string) => findWords(text, TAG, normalizeHashtag);
 
 /** The distinct tags a post is indexed under, in order of first use. */
 export function extractHashtags(text: string): string[] {
-  const tags = new Set(hashtagSegments(text).flatMap((segment) => (segment.tag ? [segment.tag] : [])));
+  const tags = new Set(findHashtags(text).map(({ word }) => word));
   return [...tags].slice(0, MAX_POST_TAGS);
 }
 

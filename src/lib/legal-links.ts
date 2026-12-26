@@ -6,12 +6,15 @@ import { showErrorToast } from "@/lib/ui/toast";
 // Proxies production's Convex pages (www/vercel.json), so every build shows the published policy.
 const LEGAL_SITE = "https://artlog.dwjiang.com";
 
-/** Opens a legal page (Privacy Policy, Terms of Service or Open source licenses) in the in-app browser. */
-export async function openLegalPage(page: "privacy" | "terms" | "licenses") {
+export async function openWebPage(url: string, context: string) {
   try {
-    await openBrowserAsync(`${LEGAL_SITE}/${page}`);
+    await openBrowserAsync(url);
   } catch (cause) {
-    reportError(cause, "legal.open", { level: "warning" });
-    showErrorToast("Couldn’t open the page.", () => void openLegalPage(page));
+    reportError(cause, context, { level: "warning" });
+    showErrorToast("Couldn’t open the page.", () => void openWebPage(url, context));
   }
+}
+
+export function openLegalPage(page: "privacy" | "terms" | "licenses") {
+  return openWebPage(`${LEGAL_SITE}/${page}`, "legal.open");
 }

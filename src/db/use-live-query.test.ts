@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react-native";
 import { eq, sql } from "drizzle-orm";
 
+import { announceChange, changeListeners } from "@/__mocks__/expo-sqlite";
 import { db } from "@/db/client";
 import { enqueuePendingScan, pendingScansQuery } from "@/db/repos/pending-scans";
 import { insertSavedWork, listSavedWorks, selectSavedWork } from "@/db/repos/saved-works";
@@ -9,21 +10,12 @@ import { artworkPhotos, pendingScans, savedWorks, settings } from "@/db/schema";
 
 import { useLiveQuery } from "./use-live-query";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
-const mockListeners = new Set<(event: { tableName: string }) => void>();
-jest.mock("expo-sqlite", () => ({
-  addDatabaseChangeListener: (listener: (event: { tableName: string }) => void) => {
-    mockListeners.add(listener);
-    return { remove: () => mockListeners.delete(listener) };
-  },
-}));
+jest.mock("@/db/client");
 
 /** Expo SQLite's events for a finished write: one per changed row, each delivered as its own task. */
 async function rowEvents(tableName: string, count = 1) {
   for (let row = 0; row < count; row++) {
-    await act(() => {
-      for (const listener of mockListeners) listener({ tableName });
-    });
+    await act(() => announceChange(tableName));
   }
 }
 const save = (localId: string, owner = "account:a") =>
@@ -122,7 +114,7 @@ it("switches to another account's rows, and forgets the first account's", async 
   expect(works.result.current.data).toEqual(before.data);
 
   await works.unmount();
-  expect(mockListeners.size).toBe(0);
+  expect(changeListeners.size).toBe(0);
 });
 
 it("keeps two works' rows apart, and keeps one current after the other closes", async () => {

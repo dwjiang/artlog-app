@@ -25,7 +25,6 @@ export function WallSheet({
   presented = true,
   size = "fit",
   grouped = false,
-  scrollAll = false,
   dismissDisabled = false,
 }: {
   title: string;
@@ -40,12 +39,10 @@ export function WallSheet({
   /** `presented={false}` animates the sheet out while it stays mounted; `onDismissed` fires once the presentation has fully ended. */
   presented?: boolean;
   onDismissed?: () => void;
-  scrollAll?: boolean;
   dismissDisabled?: boolean;
 }) {
-  const fitted = useFittedSheetHeight({ scrollAll });
+  const fitted = useFittedSheetHeight();
   const fit = size === "fit";
-  const pinned = !fit || !scrollAll;
   const heading = (
     <View onLayout={fitted.onHeaderLayout}>
       {header ?? (
@@ -59,7 +56,7 @@ export function WallSheet({
     </View>
   );
   const actions = footer && (
-    <View onLayout={fitted.onFooterLayout} style={pinned && PinnedFooterBorder}>
+    <View onLayout={fitted.onFooterLayout} style={PinnedFooterBorder}>
       {footer}
     </View>
   );
@@ -84,7 +81,7 @@ export function WallSheet({
           {/* Presented content needs its own React Native touch and measurement root. */}
           <RNHostView>
             <View style={{ height: fit ? fitted.height : fitted.maxHeight }}>
-              {pinned && heading}
+              {heading}
               {fit ? (
                 <ScrollView
                   accessibilityLabel={title}
@@ -92,14 +89,12 @@ export function WallSheet({
                   keyboardShouldPersistTaps="handled"
                   onContentSizeChange={fitted.onContentSizeChange}
                 >
-                  {scrollAll && heading}
                   {children}
-                  {scrollAll && actions}
                 </ScrollView>
               ) : (
                 children
               )}
-              {pinned && actions}
+              {actions}
               <ToastLayer offset={0} />
             </View>
           </RNHostView>

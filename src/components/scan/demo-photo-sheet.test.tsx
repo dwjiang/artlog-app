@@ -10,7 +10,6 @@ jest.mock("@/lib/capture/demo-photos", () => ({
   listDemoPhotos: () => mockPhotos,
   copyForImport: (uri: string) => mockCopyForImport(uri),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 const mockRemoveCameraTempFile = jest.fn();
 jest.mock("@/lib/files/camera-temp", () => ({ removeCameraTempFile: (uri: string) => mockRemoveCameraTempFile(uri) }));
 
@@ -33,13 +32,8 @@ async function open() {
 }
 
 function holdNextCopy() {
-  let finish!: (photo: { uri: string }) => void;
-  mockCopyForImport.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<{ uri: string }>();
+  mockCopyForImport.mockReturnValueOnce(promise);
   return (photo: { uri: string }) => act(async () => finish(photo));
 }
 

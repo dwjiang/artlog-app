@@ -12,9 +12,7 @@ const mockDismissTo = jest.fn();
 const mockBack = jest.fn();
 let mockScan: ScanResult | Error | undefined;
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({
   useRouter: () => ({ dismissTo: mockDismissTo, back: mockBack }),
   usePreventRemove: () => () => {},

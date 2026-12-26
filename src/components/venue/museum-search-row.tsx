@@ -2,7 +2,6 @@ import { ListIcon, ListRow } from "@/components/list-row";
 import type { VenueRow } from "@/lib/venue/resolve";
 import { venueLocation } from "@/lib/venue/venue-location";
 
-/** A museum found by name or place, with the typed letters highlighted. */
 export function MuseumSearchRow({
   venue,
   query,

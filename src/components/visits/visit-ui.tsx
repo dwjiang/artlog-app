@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import {
   type ScrollViewInstance,
   type ScrollViewProps,
@@ -26,28 +26,22 @@ export function VisitMessage({
   action,
   onAction,
 }: {
-  children: ReactNode;
+  children: string;
   loading?: boolean;
   skeleton?: "list" | "visit";
   action?: string;
   onAction?: () => void;
 }) {
   if (loading && skeleton) {
-    return skeleton === "visit" ? (
-      <VisitSkeleton label={typeof children === "string" ? children : "Loading visit…"} />
-    ) : (
-      <ListSkeleton label={typeof children === "string" ? children : "Loading visits…"} rows={3} />
-    );
+    return skeleton === "visit" ? <VisitSkeleton label={children} /> : <ListSkeleton label={children} rows={3} />;
   }
   return (
     <View style={visitStyles.section}>
-      {loading && (
-        <LoadingRing
-          accessibilityLabel={typeof children === "string" ? children : "Loading visits"}
-          color={Gallery.accent}
-        />
+      {loading ? (
+        <LoadingRing accessibilityLabel={children} color={Gallery.accent} />
+      ) : (
+        <Text style={visitStyles.body}>{children}</Text>
       )}
-      {!loading && <Text style={visitStyles.body}>{children}</Text>}
       {action && onAction && <GalleryButton label={action} onPress={onAction} />}
     </View>
   );
@@ -55,12 +49,10 @@ export function VisitMessage({
 export function VisitPage({
   ref,
   children,
-  style,
-  contentContainerStyle,
   bounces,
   scrollEnabled,
   onScroll,
-}: Pick<ScrollViewProps, "children" | "style" | "contentContainerStyle" | "bounces" | "scrollEnabled" | "onScroll"> & {
+}: Pick<ScrollViewProps, "children" | "bounces" | "scrollEnabled" | "onScroll"> & {
   ref?: Ref<ScrollViewInstance>;
 }) {
   return (
@@ -73,8 +65,8 @@ export function VisitPage({
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       automaticallyAdjustKeyboardInsets
-      style={[visitStyles.page, style]}
-      contentContainerStyle={[visitStyles.content, contentContainerStyle]}
+      style={visitStyles.page}
+      contentContainerStyle={visitStyles.content}
     >
       {children}
     </SafeAreaScrollView>
@@ -124,36 +116,28 @@ export function VisitPrivacyNote() {
     </View>
   );
 }
-export function ArtworkPreviews({
-  works,
-  size = 42,
-  limit = 5,
-  overflow = false,
-}: {
-  works: SavedWork[];
-  size?: number;
-  limit?: number;
-  overflow?: boolean;
-}) {
-  const unique = [...new Map(works.map((work) => [`${work.owner}:${work.localId}`, work])).values()];
-  const hidden = unique.length - limit;
+const PREVIEW_SIZE = 72;
+const PREVIEW_LIMIT = 3;
+
+export function ArtworkPreviews({ works }: { works: SavedWork[] }) {
+  const hidden = works.length - PREVIEW_LIMIT;
   return (
     <View style={visitStyles.previews}>
-      {unique.slice(0, limit).map((work) => (
+      {works.slice(0, PREVIEW_LIMIT).map((work) => (
         <SavedWorkImage
           key={`${work.owner}:${work.localId}`}
           path={work.cropPath}
           syncing={cropSyncing(work)}
           title={work.title}
           contain
-          style={{ width: size, height: size }}
+          style={{ width: PREVIEW_SIZE, height: PREVIEW_SIZE }}
         />
       ))}
-      {overflow && hidden > 0 && (
+      {hidden > 0 && (
         <View
           accessible
           accessibilityLabel={`${hidden} more ${hidden === 1 ? "artwork" : "artworks"}`}
-          style={[visitStyles.more, { height: size }]}
+          style={visitStyles.more}
         >
           <Text style={visitStyles.moreLabel}>+{hidden}</Text>
         </View>
@@ -177,6 +161,7 @@ export const visitStyles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   previews: { flexDirection: "row", gap: 5, flexWrap: "wrap" },
   more: {
+    height: PREVIEW_SIZE,
     minWidth: 32,
     paddingHorizontal: 6,
     borderRadius: 7,

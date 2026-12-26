@@ -29,24 +29,11 @@ export type ResultViewState = {
   error?: string;
 };
 
-export type ResultSelection = {
-  chosenObjectId?: Id<"objects">;
-};
-
-function dedupe(candidates: ResultCandidate[]): ResultCandidate[] {
-  const seen = new Set<Id<"objects">>();
-  return candidates.filter((candidate) => {
-    if (seen.has(candidate.objectId)) return false;
-    seen.add(candidate.objectId);
-    return true;
-  });
-}
-
 export function selectResultCandidates(
   result: Pick<NonNullable<ScanResult>, "best" | "runnerUps" | "outcome">,
   chosenObjectId?: Id<"objects">,
 ) {
-  const candidates = dedupe([...(result.best ? [result.best] : []), ...(result.runnerUps ?? [])]);
+  const candidates = [...(result.best ? [result.best] : []), ...(result.runnerUps ?? [])];
   const chosen = candidates.find((candidate) => candidate.objectId === chosenObjectId);
   // A miss keeps its low-probability best among the suggestions rather than naming it.
   const primary = chosen ?? (result.outcome === "miss" ? undefined : result.best);
@@ -59,33 +46,14 @@ export function selectResultCandidates(
 /** `identifyStalled`: the scan has stayed pending past the identify stall limit while online (useIdentifyStalled). */
 export function toResultViewState(
   scan: ScanResult | Error | undefined,
-  selection: ResultSelection = {},
+  selectedObjectId?: Id<"objects">,
   identifyStalled = false,
 ): ResultViewState {
-  if (scan === undefined) {
-    return { kind: "loading", runnerUps: [], editable: false };
-  }
-  if (scan instanceof Error) {
-    return {
-      kind: "failed",
-      runnerUps: [],
-      editable: false,
-      error: errorMessage(scan),
-    };
-  }
-  if (scan === null) {
-    return {
-      kind: "failed",
-      runnerUps: [],
-      editable: false,
-      error: "scan_not_found",
-    };
-  }
-  if (scan.status === "pending") {
-    return identifyStalled
-      ? { kind: "failed", runnerUps: [], editable: false }
-      : { kind: "loading", runnerUps: [], editable: false };
-  }
+  const blank = (kind: ResultKind, error?: string) => ({ kind, runnerUps: [], editable: false, error });
+  if (scan === undefined) return blank("loading");
+  if (scan instanceof Error) return blank("failed", errorMessage(scan));
+  if (scan === null) return blank("failed", "scan_not_found");
+  if (scan.status === "pending") return blank(identifyStalled ? "failed" : "loading");
   if (scan.confirmed) {
     return {
       kind: "confirmed",
@@ -97,24 +65,10 @@ export function toResultViewState(
       factSheet: scan.factSheet,
     };
   }
-  if (!scan.linked && scan.status === "unsupported_version") {
-    return {
-      kind: "unsupported",
-      runnerUps: [],
-      editable: false,
-      error: scan.error,
-    };
-  }
-  if (!scan.linked && scan.status === "failed") {
-    return {
-      kind: "failed",
-      runnerUps: [],
-      editable: false,
-      error: scan.error,
-    };
-  }
+  if (!scan.linked && scan.status === "unsupported_version") return blank("unsupported", scan.error);
+  if (!scan.linked && scan.status === "failed") return blank("failed", scan.error);
 
-  const chosenObjectId = scan.linked ? undefined : selection.chosenObjectId;
+  const chosenObjectId = scan.linked ? undefined : selectedObjectId;
   const { primary, runnerUps } = selectResultCandidates(scan, chosenObjectId);
   const picked = !!primary && primary.objectId === chosenObjectId;
   const kind: ResultKind = !primary

@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description    = 'Loads the compiled C-RADIOv3-B package fetched by `git lfs pull` and embeds letterboxed crops on the Neural Engine.'
   s.author         = 'artlog'
   s.homepage       = 'https://github.com/dwjiang/artlog-app'
-  s.license        = 'UNLICENSED'
+  s.license        = 'AGPL-3.0-only'
   s.platforms      = { :ios => '17.0' }
   s.source         = { git: 'https://github.com/dwjiang/artlog-app.git' }
   s.static_framework = true

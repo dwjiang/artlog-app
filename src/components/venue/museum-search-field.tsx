@@ -33,10 +33,8 @@ export function MuseumSearchField({
         value={value}
         maxLength={LIMITS.searchMax}
         editable={!disabled}
-        variant="capsule"
         showLabel={false}
         onChange={onChange}
-        onClear={() => onChange("")}
       />
     </View>
   );

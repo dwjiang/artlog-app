@@ -131,14 +131,11 @@ export function useCapture({
     // Keep the frozen artwork until the native transition takes focus away from Scan.
   }, [controller]);
 
-  const completeReveal = useCallback(
-    (attempt: CaptureAttempt) => {
-      if (!attempt.valid) return;
-      revealed.current = attempt;
-      navigate();
-    },
-    [navigate],
-  );
+  const completeReveal = (attempt: CaptureAttempt) => {
+    if (!attempt.valid) return;
+    revealed.current = attempt;
+    navigate();
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -225,15 +222,7 @@ export function useCapture({
               completeReveal(attempt);
               return;
             }
-            setPresentation({
-              attempt,
-              photoUri: input.photoUri,
-              source: input.source,
-              turns: input.turns,
-              photo,
-              crop,
-              painting,
-            });
+            setPresentation((value) => value && { ...value, photo, crop, painting });
             controller.revealing(attempt);
           },
           identify: ({
@@ -331,7 +320,6 @@ export function useCapture({
     return captureFromCamera(controller.begin("camera"), takePhoto);
   }
 
-  /** Takes the still for an attempt the controller started from a steady live detection. */
   function captureAutomatically(attempt: CaptureAttempt, takePhoto: () => Promise<UprightPhoto>) {
     AccessibilityInfo.announceForAccessibility("Artwork captured automatically.");
     return captureFromCamera(attempt, takePhoto);

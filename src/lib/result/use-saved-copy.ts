@@ -1,10 +1,8 @@
-import { useEffect } from "react";
-
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
-import { reportError } from "@/lib/observability";
 
 import { savedCopyOf } from "./save";
 import { buildSnapshot, type SnapshotDraft } from "./snapshot";
@@ -14,9 +12,7 @@ import type { ResultViewState } from "./state";
 export function useSavedCopy(view: ResultViewState, draft: SnapshotDraft): SavedWork | undefined {
   const owner = useLocalOwner();
   const { data, error } = useLiveQuery(listSavedWorks(owner), [owner]);
-  useEffect(() => {
-    if (error) reportError(error, "result.saved_copy");
-  }, [error]);
+  useReportError(error, "result.saved_copy");
   return savedCopyOf(
     data.filter((work) => work.owner === owner),
     view,

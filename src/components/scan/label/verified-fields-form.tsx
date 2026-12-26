@@ -40,7 +40,6 @@ export function VerifiedFieldsForm({ state, warnings, editable, onChange }: Veri
       {names.map((name) => (
         <FieldInput
           key={name}
-          variant="row"
           label={LABEL_FIELD_LABELS[name]}
           defaultValue={state[name].value}
           editable={editable}

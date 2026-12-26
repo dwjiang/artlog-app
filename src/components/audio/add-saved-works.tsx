@@ -27,7 +27,7 @@ const NARRATION_LOOKUP_TIMEOUT_MS = 15_000;
 export const AddSavedWorks = memo(function AddSavedWorks() {
   const owner = useLocalOwner();
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
-  const works = data.filter((work) => work.owner === owner && !work.deletedAt);
+  const works = data.filter((work) => work.owner === owner);
   const client = useConvex();
   const audio = useListeningTracks();
   const [pending, setPending] = useState<string>();
@@ -113,7 +113,11 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
               borderColor: Gallery.softBorder,
             }}
           >
-            <ArtworkThumbnail uri={work.cropPath ? captureFileUri(work.cropPath) : undefined} title={work.title} />
+            <ArtworkThumbnail
+              uri={work.cropPath ? captureFileUri(work.cropPath) : undefined}
+              title={work.title}
+              size={44}
+            />
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 14, fontWeight: "600" }}>{work.title}</Text>
               <Text variant="metadata" themeColor="textSecondary">

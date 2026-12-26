@@ -8,7 +8,7 @@ describe("verifyOrb", () => {
   it("verifies a synthetic positive pair and projects the corners within 3 px of the truth", () => {
     const { ref, query, truth } = makeSyntheticPair({ seed: 11, inputSize });
 
-    const result = verifyOrb(query, ref, { inputSize, seed: 1 });
+    const result = verifyOrb(query, ref, { inputSize });
 
     expect(result.verified).toBe(true);
     expect(result.inlierCount).toBeGreaterThanOrEqual(15);
@@ -65,14 +65,18 @@ describe("verifyOrb", () => {
     expect(result.verified).toBe(false);
   });
 
-  it("honours minInliers", () => {
-    const { ref, query } = makeSyntheticPair({ seed: 17, inputSize });
+  it.each([
+    [14, false],
+    [15, true],
+  ])("needs 15 inliers: %i matching features give %s", (count, verified) => {
+    const { ref, query } = makeSyntheticPair({
+      seed: 17,
+      count,
+      noiseSigma: 0,
+      bitFlipFraction: 0,
+      outlierFraction: 0,
+    });
 
-    const strict = verifyOrb(query, ref, { inputSize, minInliers: 10_000 });
-    const lenient = verifyOrb(query, ref, { inputSize, minInliers: 4 });
-
-    expect(strict.verified).toBe(false);
-    expect(lenient.verified).toBe(true);
-    expect(strict.inlierCount).toBe(lenient.inlierCount);
+    expect(verifyOrb(query, ref, { inputSize })).toMatchObject({ inlierCount: count, verified });
   });
 });

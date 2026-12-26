@@ -6,6 +6,7 @@ import { switchOwner } from "@/lib/account/owner-store";
 import { playErrorHaptic, playMediumHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 
 import { friendshipActions } from "./presentation";
+import { readySession } from "./social-session.testing";
 import type { Relationship } from "./types";
 import { useFriendship } from "./use-friendship";
 import type { SocialSession } from "./use-social-session";
@@ -31,18 +32,7 @@ jest.mock("./use-social-query", () => ({
     return { data: mockRelationship, refresh: mockRefresh };
   },
 }));
-const session: SocialSession = {
-  key: "scope-a",
-  scope: "scope-a",
-  token: "token-a",
-  profileId: "viewer" as never,
-  status: "ready",
-  offline: false,
-  accountReady: true,
-  prefetch: { public: false, profile: false },
-  error: undefined,
-  refresh: jest.fn(),
-};
+const session = readySession();
 const relationship = (patch: Partial<Relationship> = {}): Relationship => ({
   state: "none",
   revision: 0,
@@ -115,13 +105,8 @@ it.each([
 });
 
 it("prevents double submission while a friendship request is in flight", async () => {
-  let resolve!: (state: Relationship) => void;
-  mockMutation.mockImplementation(
-    () =>
-      new Promise<Relationship>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<Relationship>();
+  mockMutation.mockReturnValue(promise);
   const { result } = await renderHook(() => useFriendship("other" as never, session));
   await act(() => {
     void result.current.act("request");
@@ -161,13 +146,8 @@ it("hides the friendship and refuses actions while offline", async () => {
 });
 
 it("releases the controls when the session changes while a request is in flight", async () => {
-  let resolve!: (state: Relationship) => void;
-  mockMutation.mockImplementationOnce(
-    () =>
-      new Promise<Relationship>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<Relationship>();
+  mockMutation.mockReturnValueOnce(promise);
   const view = await renderHook(({ current }: { current: SocialSession }) => useFriendship("other" as never, current), {
     initialProps: { current: session },
   });

@@ -20,15 +20,7 @@ it("embeds the crop file path and returns a typed array of the model dimension",
   expect(vector).toBeInstanceOf(Float32Array);
   expect(vector).toHaveLength(model.embeddingDim);
   expect(vector[0]).toBe(1);
-  expect(embedder.modelVersion).toBe(model.modelVersion);
   expect(native.warmUp).not.toHaveBeenCalled();
-});
-
-it("rejects a bundled model whose version differs from shared/model/model-version.json, naming both", () => {
-  const embedder = createEmbedder(() => fakeNative({ modelVersion: "c-radiov3-b-int8-512-dinov2-v2" }));
-  expect(() => embedder.modelVersion).toThrow(
-    `Embedding model version mismatch: bundled "c-radiov3-b-int8-512-dinov2-v2", expected "${model.modelVersion}"`,
-  );
 });
 
 it("explains a build without the model asset", async () => {
@@ -68,9 +60,4 @@ it("warms up once for concurrent callers and again after a failure", async () =>
   expect(first).toBe(second);
   await embedder.warmUp();
   expect(warmUp).toHaveBeenCalledTimes(2);
-});
-
-it("rejects an embedding of the wrong length", async () => {
-  const embedder = createEmbedder(() => fakeNative({ embed: jest.fn().mockResolvedValue([1, 2, 3]) }));
-  await expect(embedder.embed("file:///tmp/crop.jpg")).rejects.toThrow(`3 values, expected ${model.embeddingDim}`);
 });

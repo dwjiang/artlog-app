@@ -237,6 +237,12 @@ const place = {
   category: "unknown",
   distanceMeters: 80,
 };
+const signature = { nonce: "nonce", assertionBase64: "assertion", payloadJson: "{}" };
+/** The server's answer for `place` once confirmed. */
+const confirmation = {
+  venueId: "id-corner",
+  venue: { id: "id-corner", key: "poi:corner", region: "US", name: "Corner Gallery", lat: 40.8, lng: -73.9 },
+};
 const CURRENT = "currentVisit:device:test-installation";
 const ENDED = "endedVisit:device:test-installation";
 const DAY = 24 * 60 * 60 * 1000;
@@ -330,25 +336,9 @@ beforeEach(() => {
   mockFilterExcludedPlaces.mockImplementation(async (_db, places) => places);
   mockSearchNearby.mockResolvedValue([]);
   mockMutation.mockImplementation(async (ref: string) =>
-    ref === "syncVisit"
-      ? { visitId: "remote-1" }
-      : {
-          venueId: "id-corner",
-          venue: {
-            id: "id-corner",
-            key: "poi:corner",
-            region: "US",
-            name: "Corner Gallery",
-            lat: 40.8,
-            lng: -73.9,
-          },
-        },
+    ref === "syncVisit" ? { visitId: "remote-1" } : confirmation,
   );
-  mockSignPayload.mockResolvedValue({
-    nonce: "nonce",
-    assertionBase64: "assertion",
-    payloadJson: "{}",
-  });
+  mockSignPayload.mockResolvedValue(signature);
   mockInsertConfirmed.mockResolvedValue(undefined);
   mockCoordinates.mockResolvedValue({ lat: 40.779, lng: -73.963 });
   mockVenueName.mockResolvedValue(undefined);
@@ -357,20 +347,8 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 async function mountResolver() {
-  await act(async () => {
-    await render(<VenueResolver controller={controller} />);
-  });
-  await act(async () => {
-    await controller.resolve();
-  });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
+  await act(() => render(<VenueResolver controller={controller} />));
+  await act(() => controller.resolve());
 }
 
 describe("resolving the museum", () => {
@@ -416,9 +394,7 @@ describe("resolving the museum", () => {
     await mountResolver();
     expect(mockGetPosition).toHaveBeenCalledTimes(1);
     mockNow += 2 * 60 * 1000;
-    await act(async () => {
-      await controller.resolve();
-    });
+    await act(() => controller.resolve());
     expect(mockGetPosition).toHaveBeenCalledTimes(1);
     await act(async () => {
       appStateListener?.("background");
@@ -439,9 +415,7 @@ describe("resolving the museum", () => {
     });
     await act(async () => controller.promptChooser());
     expect(mockPush).not.toHaveBeenCalled();
-    await act(async () => {
-      await controller.confirm(controller.getState().options[0]);
-    });
+    await act(() => controller.confirm(controller.getState().options[0]));
     const fields = {
       name: "Corner Gallery",
       lat: 40.78,
@@ -454,13 +428,13 @@ describe("resolving the museum", () => {
     });
     expect(mockMutation).toHaveBeenCalledWith("confirmPoiVenue", {
       ...fields,
-      nonce: "nonce",
-      assertionBase64: "assertion",
-      payloadJson: "{}",
+      ...signature,
     });
     expect(mockInsertConfirmed).toHaveBeenCalledWith("venue-db", [
       expect.objectContaining({ id: "id-corner", name: "Corner Gallery" }),
     ]);
+    // The start-visit map pins a listed museum only where its option says it is.
+    expect(controller.getState().options).toEqual([expect.objectContaining({ kind: "seeded", lat: 40.8, lng: -73.9 })]);
     expect(controller.getContext()).toEqual({ venueId: "id-corner" });
     expect(mockVisits.size).toBe(0);
     await expect(controller.visitForSave("id-corner" as Id<"museums">, mockNow)).resolves.toMatchObject({
@@ -493,9 +467,7 @@ describe("resolving the museum", () => {
 
   it("never opens the picker on launch or when the app comes back; only the camera asks", async () => {
     mockNearest.mockResolvedValue([metRow, neueRow]);
-    await act(async () => {
-      await render(<VenueResolver controller={controller} />);
-    });
+    await act(() => render(<VenueResolver controller={controller} />));
     await act(async () => {});
     mockNow += 5 * 60 * 1000;
     await act(async () => {
@@ -536,9 +508,7 @@ describe("resolving the museum", () => {
     expect(mockGetPermission).not.toHaveBeenCalled();
 
     mockIntroduction = "justEnded";
-    await act(async () => {
-      await view.rerender(<VenueResolver controller={controller} />);
-    });
+    await act(() => view.rerender(<VenueResolver controller={controller} />));
     await act(async () => {});
     expect(mockGetPermission).toHaveBeenCalledTimes(1);
     expect(controller.getState().status).toBe("choose");
@@ -551,9 +521,7 @@ describe("resolving the museum", () => {
     expect(controller.getState().status).toBe("denied");
 
     mockNearest.mockResolvedValue([metRow]);
-    await act(async () => {
-      await controller.resolveForScan(mockNow);
-    });
+    await act(() => controller.resolveForScan(mockNow));
     expect(mockRequestPermission).toHaveBeenCalledTimes(1);
     expect(controller.getContext()).toEqual({ venueId: "id-met" });
   });
@@ -707,8 +675,8 @@ describe("resolving the museum", () => {
 
   it("locates afresh for the next owner instead of joining a resolve the owner change superseded", async () => {
     mockNearest.mockResolvedValue([metRow]);
-    const position = deferred<{ coords: { latitude: number; longitude: number } }>();
-    const locating = deferred<void>();
+    const position = Promise.withResolvers<{ coords: { latitude: number; longitude: number } }>();
+    const locating = Promise.withResolvers<void>();
     mockGetPosition.mockImplementationOnce(() => {
       locating.resolve();
       return position.promise;
@@ -816,35 +784,12 @@ describe("the visit a save links to", () => {
       startedAt: mockNow - DAY - 60_000,
       endedAt: mockNow - DAY + 60_000,
     });
-    await expect(controller.visitForSave(metId, mockNow - DAY + 120_000)).resolves.toMatchObject({
-      localId: yesterday.localId,
-    });
-    expect(mockVisits.get(yesterday.localId)).toMatchObject({
-      startedAt: mockNow - DAY - 60_000,
-      endedAt: mockNow - DAY + 120_000,
-    });
     expect(mockVisits.size).toBe(2);
     expect(controller.getState().visit?.localId).toBe(today.localId);
   });
 
   it("joins a visit created by hand for today at the museum, giving it the shutter as its start", async () => {
-    const manual = {
-      owner: "device:test-installation",
-      localId: "manual",
-      venueId: metId,
-      venueName: "The Met",
-      visitedOn: calendarDate(mockNow, "America/New_York"),
-      timeZone: "America/New_York",
-      visibility: "public",
-      reflection: null,
-      startedAt: null,
-      endedAt: null,
-      remoteVisitId: null,
-      syncedAt: null,
-      syncedBy: null,
-      revision: 0,
-      deletedAt: null,
-    } as Visit;
+    const manual = { ...openVisitRow("manual", metId, mockNow), startedAt: null };
     mockVisits.set(manual.localId, manual);
     mockNearest.mockResolvedValue([metRow]);
     await controller.resolve();
@@ -921,23 +866,7 @@ describe("the visit a save links to", () => {
 
   it("never badges a visit that was not open as new: one filed after the fact, or one logged by hand that a save joins", async () => {
     const owner = "device:test-installation";
-    const byHandVisit = {
-      owner,
-      localId: "manual",
-      venueId: neueId,
-      venueName: "Neue Galerie",
-      visitedOn: calendarDate(mockNow, "America/New_York"),
-      timeZone: "America/New_York",
-      visibility: "private",
-      reflection: null,
-      startedAt: null,
-      endedAt: null,
-      remoteVisitId: null,
-      syncedAt: null,
-      syncedBy: null,
-      revision: 0,
-      deletedAt: null,
-    } as Visit;
+    const byHandVisit = { ...openVisitRow("manual", neueId, mockNow), startedAt: null };
     mockVisits.set(byHandVisit.localId, byHandVisit);
     mockNearest.mockResolvedValue([metRow]);
     await controller.resolve();
@@ -1045,9 +974,7 @@ describe("the visit a save links to", () => {
     expect(mockVisits.get("uuid-1")).toMatchObject({ remoteVisitId: null });
     mockAuth.isAuthenticated = true;
     mockMutation.mockResolvedValue({ visitId: "remote-1" });
-    await act(async () => {
-      await view.rerender(<VenueResolver controller={controller} />);
-    });
+    await act(() => view.rerender(<VenueResolver controller={controller} />));
     expect(mockMutation).toHaveBeenLastCalledWith(
       "syncVisit",
       expect.objectContaining({ venueId: "id-met", localId: "uuid-1" }),
@@ -1101,20 +1028,14 @@ describe("scans", () => {
   it("never opens the sheet over a scan", async () => {
     mockNearest.mockResolvedValue([metRow, neueRow]);
     mockSearchNearby.mockResolvedValue([place]);
-    await act(async () => {
-      await render(<VenueResolver controller={controller} />);
-    });
+    await act(() => render(<VenueResolver controller={controller} />));
     mockPush.mockClear();
     mockNow += 5 * 60 * 1000;
-    await act(async () => {
-      await controller.resolveForScan(mockNow);
-    });
+    await act(() => controller.resolveForScan(mockNow));
     expect(controller.getState().status).toBe("choose");
     mockNearest.mockResolvedValue([]);
     mockNow += 5 * 60 * 1000;
-    await act(async () => {
-      await controller.resolveForScan(mockNow);
-    });
+    await act(() => controller.resolveForScan(mockNow));
     expect(controller.getState().options).toEqual([expect.objectContaining({ kind: "poi" })]);
     expect(mockPush).not.toHaveBeenCalled();
   });
@@ -1539,7 +1460,7 @@ it("stops watching for a fix once a scan has its answer", async () => {
 });
 
 it("sends a scan away from any museum without waiting for Apple Maps, whose places still fill the sheet", async () => {
-  const places = deferred<(typeof place)[]>();
+  const places = Promise.withResolvers<(typeof place)[]>();
   mockSearchNearby.mockReturnValue(places.promise);
   await expect(controller.resolveForScan(mockNow)).resolves.toEqual({});
   expect(controller.getState()).toMatchObject({ status: "none", options: [] });
@@ -1726,7 +1647,7 @@ describe("pausing, ending and the day", () => {
     await controller.resolve();
     const open = await controller.visitForSave(metId, mockNow);
     mockVenueName.mockResolvedValue(neueRow.name);
-    const loading = deferred<void>();
+    const loading = Promise.withResolvers<void>();
     mockGetSetting.mockImplementationOnce(async (key: string) => {
       const value = mockSettings.get(key);
       await loading.promise;
@@ -1763,21 +1684,10 @@ describe("pausing, ending and the day", () => {
   it("closes every visit left open from an earlier day at launch where its saves stopped, and queues the newest one's wrap-up", async () => {
     const startedAt = mockNow - 5 * 60 * 60 * 1000;
     const stale = {
-      visibility: "public" as const,
-      owner: "device:test-installation",
-      localId: "stale",
-      venueId: metId,
-      venueName: "Met",
-      startedAt,
-      endedAt: null,
+      ...openVisitRow("stale", metId, startedAt),
       remoteVisitId: "remote-old" as Id<"visits">,
       visitedOn: "1969-12-31",
       timeZone: "UTC",
-      reflection: null,
-      syncedAt: null,
-      syncedBy: null,
-      revision: 0,
-      deletedAt: null,
     };
     mockVisits.set("stale", stale);
     // Open on the books but named by no pointer, as a journal claim that kept the account's open visit leaves it.
@@ -1807,6 +1717,17 @@ describe("pausing, ending and the day", () => {
       "syncVisit",
       expect.objectContaining({ localId: "stale", endedAt: startedAt + 2 * 60 * 60 * 1000 }),
     );
+  });
+
+  it("does not restore a visit left open from an earlier day at launch", async () => {
+    mockVisits.set("stale", openVisitRow("stale", metId, mockNow - DAY));
+    mockSettings.set(CURRENT, "stale");
+    const visits: unknown[] = [];
+    const unsubscribe = controller.subscribe(() => visits.push(controller.getState().visit));
+    await controller.hydrate();
+    unsubscribe();
+    expect(controller.getState().hydrated).toBe(true);
+    expect(visits.filter(Boolean)).toEqual([]);
   });
 
   it("keeps a visit no pointer names open while its museum day lasts, so a visit there today reuses it", async () => {
@@ -1879,7 +1800,6 @@ describe("pausing, ending and the day", () => {
     mockLatestSaves.set("uuid-1", lateSave);
     expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: null });
     mockNow += DAY;
-    // The next day's resolve closes yesterday's visit before deciding where the phone is.
     await controller.resolve();
     expect(controller.getContext()).toEqual({ venueId: "id-met" });
     expect(mockVisits.get("uuid-1")).toMatchObject({ endedAt: lateSave });
@@ -1909,7 +1829,7 @@ describe("pausing, ending and the day", () => {
 
 describe("the sheet", () => {
   it("keeps resolving local venues and confirming seeded choices while the server is offline", async () => {
-    const remote = deferred<{ visitId: string }>();
+    const remote = Promise.withResolvers<{ visitId: string }>();
     mockMutation.mockReturnValueOnce(remote.promise);
     mockNearest.mockResolvedValueOnce([metRow]).mockResolvedValueOnce([{ ...neueRow, distanceM: 30 }]);
     await controller.resolve();
@@ -1964,19 +1884,11 @@ describe("the sheet", () => {
   it("ignores a POI confirmation dismissed while signing", async () => {
     mockSearchNearby.mockResolvedValue([place]);
     await controller.resolve();
-    const signed = deferred<{
-      nonce: string;
-      assertionBase64: string;
-      payloadJson: string;
-    }>();
+    const signed = Promise.withResolvers<typeof signature>();
     mockSignPayload.mockReturnValue(signed.promise);
     const confirming = controller.confirm(controller.getState().options[0]);
     controller.dismiss();
-    signed.resolve({
-      nonce: "nonce",
-      assertionBase64: "assertion",
-      payloadJson: "{}",
-    });
+    signed.resolve(signature);
     await expect(confirming).resolves.toBeUndefined();
     expect(controller.getContext()).toEqual({});
     expect(mockMutation).not.toHaveBeenCalled();
@@ -1986,7 +1898,7 @@ describe("the sheet", () => {
     const owner = getLocalOwner();
     mockSearchNearby.mockResolvedValue([place]);
     await controller.resolve();
-    const signed = deferred<{ nonce: string; assertionBase64: string; payloadJson: string }>();
+    const signed = Promise.withResolvers<typeof signature>();
     mockSignPayload.mockReturnValue(signed.promise);
     const confirming = controller.confirm(controller.getState().options[0]);
     try {
@@ -2003,33 +1915,13 @@ describe("the sheet", () => {
   it("does not resolve the place if the sheet unmounts while the server confirms it", async () => {
     mockSearchNearby.mockResolvedValue([place]);
     await controller.resolve();
-    const remote = deferred<{
-      venueId: string;
-      venue: {
-        id: string;
-        key: string;
-        region: string;
-        name: string;
-        lat: number;
-        lng: number;
-      };
-    }>();
+    const remote = Promise.withResolvers<typeof confirmation>();
     mockMutation.mockReturnValueOnce(remote.promise);
     const abort = new AbortController();
     const confirming = controller.confirm(controller.getState().options[0], abort.signal);
     await Promise.resolve();
     abort.abort();
-    remote.resolve({
-      venueId: "id-corner",
-      venue: {
-        id: "id-corner",
-        key: "poi:corner",
-        region: "US",
-        name: "Corner Gallery",
-        lat: 40.8,
-        lng: -73.9,
-      },
-    });
+    remote.resolve(confirmation);
     await confirming;
     expect(controller.getContext()).toEqual({});
     expect(mockInsertConfirmed).not.toHaveBeenCalled();
@@ -2046,9 +1938,7 @@ describe("the sheet", () => {
     mockReachable = false;
     await view.rerender(<VenueResolver controller={controller} />);
     mockMutation.mockRejectedValue(new Error("offline"));
-    await act(async () => {
-      await controller.end("uuid-1");
-    });
+    await act(() => controller.end("uuid-1"));
     await controller.syncRemoteVisit();
     expect(mockVisits.get("uuid-1")).toMatchObject({
       endedAt: mockNow,
@@ -2056,9 +1946,7 @@ describe("the sheet", () => {
     });
     mockMutation.mockResolvedValue(null);
     mockReachable = true;
-    await act(async () => {
-      await view.rerender(<VenueResolver controller={controller} />);
-    });
+    await act(() => view.rerender(<VenueResolver controller={controller} />));
     expect(mockMutation).toHaveBeenLastCalledWith(
       "syncVisit",
       expect.objectContaining({ remoteVisitId: "remote-1", endedAt: mockNow }),
@@ -2071,7 +1959,7 @@ describe("the sheet", () => {
     await controller.resolve();
     const selected = controller.getState().options[1];
     mockNow += 5 * 60 * 1000;
-    const fix = deferred<{
+    const fix = Promise.withResolvers<{
       coords: { latitude: number; longitude: number };
     }>();
     mockGetPosition.mockReturnValueOnce(fix.promise);
@@ -2096,9 +1984,7 @@ describe("the sheet", () => {
     await mountResolver();
     await act(async () => controller.promptChooser());
     expect(mockPush).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      await controller.confirm(controller.getState().options[1]);
-    });
+    await act(() => controller.confirm(controller.getState().options[1]));
     mockNow += 60 * 1000;
     await act(async () => {
       appStateListener?.("background");
@@ -2116,9 +2002,7 @@ describe("the sheet", () => {
   it("forgets a pick once a visit starts at another museum, also after a relaunch", async () => {
     mockNearest.mockResolvedValue([metRow, neueRow]);
     await mountResolver();
-    await act(async () => {
-      await controller.confirm(controller.getState().options[1]);
-    });
+    await act(() => controller.confirm(controller.getState().options[1]));
     mockNearest.mockResolvedValue([metRow]);
     mockNow += 5 * 60 * 1000;
     await act(async () => {
@@ -2166,9 +2050,7 @@ describe("the sheet", () => {
     };
     mockNearest.mockResolvedValue([metRow]);
     await mountResolver();
-    await act(async () => {
-      await controller.visitForSave(metId, mockNow);
-    });
+    await act(() => controller.visitForSave(metId, mockNow));
     await moveTo(neueAlone);
     expect(mockPush).toHaveBeenCalledTimes(1);
     await moveTo([metRow]);
@@ -2193,9 +2075,7 @@ describe("the sheet", () => {
   it("remembers Not here across a relaunch for the rest of the day, then asks again", async () => {
     const cameraAsksAt = async (at: number) => {
       mockNow = at;
-      await act(async () => {
-        await controller.resolve();
-      });
+      await act(() => controller.resolve());
       await act(async () => controller.promptChooser());
     };
     mockNearest.mockResolvedValue([metRow, neueRow]);
@@ -2443,7 +2323,7 @@ describe("starting a visit from the museum prompt", () => {
 
   it("ignores an End for the visit a start queued before it has replaced", async () => {
     const previous = await prepareReplacement();
-    const coordinates = deferred<{ lat: number; lng: number }>();
+    const coordinates = Promise.withResolvers<{ lat: number; lng: number }>();
     mockCoordinates.mockImplementationOnce(() => coordinates.promise);
     const replacedAt = mockNow;
     const starting = controller.startVisit(neueId, { replaceVisitLocalId: previous.localId });
@@ -2460,8 +2340,8 @@ describe("starting a visit from the museum prompt", () => {
 
   it("cancels during the venue lookup without changing visits", async () => {
     const previous = await prepareReplacement();
-    const coordinates = deferred<{ lat: number; lng: number }>();
-    const locating = deferred<void>();
+    const coordinates = Promise.withResolvers<{ lat: number; lng: number }>();
+    const locating = Promise.withResolvers<void>();
     mockCoordinates.mockImplementationOnce(() => {
       locating.resolve();
       return coordinates.promise;

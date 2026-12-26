@@ -1,11 +1,9 @@
-import { useEffect } from "react";
-
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
 import type { RecentScan } from "@/db/repos/pending-scans";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import type { PhotoSessionDraft } from "@/lib/capture/photo-draft";
 import { artistLine } from "@/lib/catalog/artist-line";
-import { reportError } from "@/lib/observability";
 import { selectResultCandidates } from "@/lib/result/state";
 import { useScan } from "@/lib/result/use-scan";
 
@@ -14,9 +12,7 @@ export function useRecentScanMetadata(item: RecentScan, session: PhotoSessionDra
     item.localId,
     item.owner,
   ]);
-  useEffect(() => {
-    if (error) reportError(error, "queue.load_offline_metadata");
-  }, [error]);
+  useReportError(error, "queue.load_offline_metadata");
   const offline = data.find((row) => row.owner === item.owner && row.localId === item.localId)?.result;
   const scan = useScan(
     !session.saveInput && !offline && (updatedAt || error) && item.status === "identified"

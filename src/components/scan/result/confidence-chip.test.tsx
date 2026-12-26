@@ -6,8 +6,6 @@ it.each([
   ["confident", "Match"],
   ["soft", "Maybe"],
   ["unidentified", "Unidentified"],
-  ["unsupported", "Identification unavailable"],
-  ["failed", "Identification failed"],
 ] as const)("describes %s confidence in words", async (kind, label) => {
   await render(<ConfidenceChip kind={kind} />);
   expect(screen.getByText(label)).toBeOnTheScreen();
@@ -23,8 +21,8 @@ it.each([
   expect(screen.getByLabelText(label)).toBeOnTheScreen();
 });
 
-it.each(["unidentified", "failed"] as const)("keeps a percentage off a %s chip", async (kind) => {
-  await render(<ConfidenceChip kind={kind} probability={0.2} />);
+it("keeps a percentage off an unidentified chip", async () => {
+  await render(<ConfidenceChip kind="unidentified" probability={0.2} />);
   expect(screen.queryByText("20% confidence")).toBeNull();
 });
 

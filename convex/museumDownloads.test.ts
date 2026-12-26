@@ -2,9 +2,8 @@ import { jsonToConvex } from "convex/values";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
-import { rankEntries, recognizeEntries } from "../shared/offline/recognition";
 import type { MuseumEntry } from "../shared/offline/types";
-import { encodeOrbFeatures } from "../shared/orb/features";
+import { decodeOrbFeatures } from "../shared/orb/features";
 import { makeSyntheticPair } from "../shared/orb/test-fixtures";
 import { api, internal } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
@@ -58,7 +57,7 @@ const publishedEntries = (t: ReturnType<typeof harness>) =>
     return { size: file.size, entries: jsonToConvex(JSON.parse(await file.text())) as unknown as MuseumEntry[] };
   });
 
-it("publishes an authenticated museum download only when all chunks are complete, with locally usable recognition and prose", async () => {
+it("publishes an authenticated museum download only when all chunks are complete, with the features and prose recognition reads", async () => {
   const { t, user, venueId, work } = await fixture();
   await t.mutation(internal.museumDownloads.build, { venueId });
   const paginationOpts = { cursor: null, numItems: 64 };
@@ -94,20 +93,10 @@ it("publishes an authenticated museum download only when all chunks are complete
       },
     ],
   });
-  const ranked = rankEntries([testVector()], entries);
-  const result = await recognizeEntries(
-    {
-      modelVersion: model.modelVersion,
-      venueId,
-      ...encodeOrbFeatures(pair.query),
-    },
-    ranked,
-  );
-  expect(result).toMatchObject({
-    outcome: "confident",
-    best: { objectId: work.objectId, title: "Water Lilies" },
-    docent: [{ sentence: "Painted as part of a series." }],
-  });
+  expect(entries[0].vectors).toEqual([testVector()]);
+  const { descriptors, keypoints, placement } = entries[0].candidate;
+  expect(decodeOrbFeatures(descriptors, keypoints)).toEqual(pair.ref);
+  expect(placement).toMatchObject({ venueId, onView: true });
   await t.run((ctx) => ctx.db.patch("devices", user.deviceId, { banned: true }));
   await expect(user.as.query(api.museumDownloads.get, { venueId })).rejects.toMatchObject({
     data: { code: "device_banned" },

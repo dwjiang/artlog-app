@@ -38,18 +38,8 @@ afterEach(() => {
 });
 afterAll(() => Object.assign(AppState, { currentState: presetState }));
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 it("reports a task that has not settled after the limit, once, then notes when it finishes", async () => {
-  const task = deferred<string>();
+  const task = Promise.withResolvers<string>();
   const watched = reportIfStalled(task.promise, "test.request", 15_000, { data: () => ({ stage: "identify" }) });
   await jest.advanceTimersByTimeAsync(14_999);
   expect(reportError).not.toHaveBeenCalled();
@@ -67,7 +57,7 @@ it("reports a task that has not settled after the limit, once, then notes when i
 });
 
 it("stays silent for a task that settles in time and keeps its rejection", async () => {
-  const task = deferred<string>();
+  const task = Promise.withResolvers<string>();
   const failure = new Error("server failed");
   const watched = reportIfStalled(task.promise, "test.request", 15_000);
   task.reject(failure);
@@ -79,7 +69,7 @@ it("stays silent for a task that settles in time and keeps its rejection", async
 });
 
 it("stops watching once the app goes to the background", async () => {
-  const task = deferred<string>();
+  const task = Promise.withResolvers<string>();
   void reportIfStalled(task.promise, "test.request", 15_000);
   onChange?.("inactive");
   onChange?.("background");
@@ -89,7 +79,7 @@ it("stops watching once the app goes to the background", async () => {
 });
 
 it("still reports when collecting diagnostics throws", async () => {
-  void reportIfStalled(deferred<string>().promise, "test.request", 1_000, {
+  void reportIfStalled(Promise.withResolvers<string>().promise, "test.request", 1_000, {
     data: () => {
       throw new Error("unavailable");
     },
@@ -102,7 +92,7 @@ it("still reports when collecting diagnostics throws", async () => {
 });
 
 it("reports a network request that stalls while online and releases its listeners", async () => {
-  const task = deferred<string>();
+  const task = Promise.withResolvers<string>();
   const watched = reportIfStalled(task.promise, "test.network", 20_000, { requiresNetwork: true });
   expect(watched).toBe(task.promise);
   await jest.advanceTimersByTimeAsync(20_000);
@@ -115,7 +105,7 @@ it("reports a network request that stalls while online and releases its listener
 
 it("does not report a request started offline, and preserves its rejection", async () => {
   jest.mocked(getNetworkStateAsync).mockResolvedValue(offline);
-  const task = deferred<string>();
+  const task = Promise.withResolvers<string>();
   const watched = reportIfStalled(task.promise, "test.network", 20_000, { requiresNetwork: true });
   await jest.advanceTimersByTimeAsync(20_000);
   expect(reportError).not.toHaveBeenCalled();
@@ -127,7 +117,7 @@ it("does not report a request started offline, and preserves its rejection", asy
 });
 
 it("stops a network watch after connectivity drops, even if it reconnects before the deadline", async () => {
-  void reportIfStalled(deferred<string>().promise, "test.network", 20_000, { requiresNetwork: true });
+  void reportIfStalled(Promise.withResolvers<string>().promise, "test.network", 20_000, { requiresNetwork: true });
   await jest.advanceTimersByTimeAsync(19_000);
   onNetworkChange?.(offline);
   onNetworkChange?.(online);
@@ -139,7 +129,7 @@ it("stops a network watch after connectivity drops, even if it reconnects before
 
 it("keeps a local watchdog active without consulting connectivity", async () => {
   jest.mocked(getNetworkStateAsync).mockResolvedValue(offline);
-  void reportIfStalled(deferred<string>().promise, "camera.start_stalled", 8_000);
+  void reportIfStalled(Promise.withResolvers<string>().promise, "camera.start_stalled", 8_000);
   await jest.advanceTimersByTimeAsync(8_000);
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(getNetworkStateAsync).not.toHaveBeenCalled();
@@ -148,7 +138,7 @@ it("keeps a local watchdog active without consulting connectivity", async () => 
 
 it("stays silent if connectivity cannot be determined without changing the task's result", async () => {
   jest.mocked(getNetworkStateAsync).mockRejectedValue(new Error("Network state unavailable"));
-  const task = deferred<string>();
+  const task = Promise.withResolvers<string>();
   const watched = reportIfStalled(task.promise, "test.network", 20_000, { requiresNetwork: true });
   await jest.advanceTimersByTimeAsync(20_000);
   expect(reportError).not.toHaveBeenCalled();

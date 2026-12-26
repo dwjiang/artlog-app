@@ -1,4 +1,4 @@
-import { optionalNativeModule } from "../../optional-native-module";
+import { requireNativeModule } from "expo";
 
 export type OrbDetection = {
   width: number;
@@ -21,12 +21,6 @@ export type OpenCVFeatures = {
   measureTriage(path: string, size: number, glareLevel: number): Promise<TriageMetrics>;
 };
 
-const lookUp = optionalNativeModule<OpenCVFeatures>("OpenCVFeatures");
-
 export function getOpenCVFeatures(): OpenCVFeatures {
-  const instance = lookUp();
-  if (!instance) {
-    throw new Error("The OpenCVFeatures native module is unavailable; rebuild the dev client");
-  }
-  return instance;
+  return requireNativeModule<OpenCVFeatures>("OpenCVFeatures");
 }

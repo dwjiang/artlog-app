@@ -29,10 +29,6 @@ const mockAudio = {
 jest.mock("@/lib/audio/use-listening", () => ({
   useListening: () => mockAudio,
 }));
-jest.mock("@shopify/react-native-skia", () => {
-  const { View } = jest.requireActual("react-native");
-  return { Canvas: View, Path: View };
-});
 
 beforeEach(() => {
   mockAudio.phase = "ready";

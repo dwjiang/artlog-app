@@ -9,7 +9,7 @@ import { isJudgesDemo } from "@/lib/judges-demo";
 import { isNetworkError, OfflineError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
-import { GUIDE_SECTIONS, validateGuide } from "@/shared/audio/guide";
+import { GUIDE_SECTIONS } from "@/shared/audio/guide";
 
 import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
 import { ArrivingGuide, type ListeningFrom } from "./arriving-guide";
@@ -61,7 +61,7 @@ function storedEntry(renderId: string) {
   return entry.audio.exists && entry.audio.size > 0 && entry.transcript.exists ? entry : undefined;
 }
 
-export async function cachedNarrationUri(renderId: string) {
+export function cachedNarrationUri(renderId: string) {
   return storedEntry(renderId)?.audio.uri;
 }
 
@@ -252,16 +252,11 @@ async function downloadAll(uri: string, guide: ArrivingGuide, cancel: AbortSigna
   }
 }
 
-function storedGuide(renderId: string, facts: FactChip[]): Rendered | undefined {
-  const factIds = new Set(facts.map((fact) => fact.id));
+function storedGuide(renderId: string): Rendered | undefined {
   const entry = storedEntry(renderId);
   if (!entry) return undefined;
   try {
-    const saved: unknown = JSON.parse(entry.transcript.textSync());
-    // The render id names one script, so its saved opening is checked as written rather than against the
-    // track's, which goes stale when the work's title or date is corrected after it was queued.
-    const opening = Array.isArray(saved) ? saved[0]?.sentence : undefined;
-    const sentences = typeof opening === "string" ? validateGuide(saved, factIds, opening) : null;
+    const sentences = guideScript(JSON.parse(entry.transcript.textSync()));
     return sentences ? { uri: entry.audio.uri, sentences, renderId, live: false } : undefined;
   } catch {
     return undefined; /* A missing or damaged transcript is downloaded with its audio again. */
@@ -285,7 +280,7 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
     if (!sentences) throw new Error("Narration transcript is invalid.");
     const { facts, researchUpdatedAt, renderId } = answer;
     // Speech still being generated plays from its playlist; a later play downloads the finished file.
-    const ready = answer.live ? { ...answer, sentences } : storedGuide(renderId, facts);
+    const ready = answer.live ? { ...answer, sentences } : storedGuide(renderId);
     if (ready) {
       const guide = { ...ready, facts, researchUpdatedAt };
       return { guide, saved: Promise.resolve(guide) };
@@ -348,7 +343,7 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       const request = new AbortController();
       const work: UpNext = { artworkId, request, due: new AbortController() };
       next = work;
-      if (track.work.renderId && storedGuide(track.work.renderId, track.work.facts)) return;
+      if (track.work.renderId && storedGuide(track.work.renderId)) return;
       void finished({ artworkId })
         .then((guide) => {
           if (!guide || request.signal.aborted) return;
@@ -373,7 +368,7 @@ export function createNarrationRenderer(generate: Generate, finished: Finished) 
       const request = prepared?.request ?? new AbortController();
       pending = request;
       cacheDirectory().create({ intermediates: true, idempotent: true });
-      const known = track.work.renderId ? storedGuide(track.work.renderId, track.work.facts) : undefined;
+      const known = track.work.renderId ? storedGuide(track.work.renderId) : undefined;
       if (known) return known;
       if (prepared?.incoming) {
         onStage?.("downloading");

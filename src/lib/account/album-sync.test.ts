@@ -9,20 +9,10 @@ import { artworkPhotos, artworkEncounters, savedWorks, settings, visits } from "
 import type { Id } from "../../../convex/_generated/dataModel";
 import { syncArtworkAlbums } from "./album-sync";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    uri: string;
-    exists: boolean;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
-      this.exists = !this.uri.includes("gone");
-    }
-  },
-}));
+jest.mock("@/db/client");
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => !uri.includes("gone")),
+);
 const mockMutation = jest.fn();
 const mockUpload = jest.fn();
 const mockDownload = jest.fn();

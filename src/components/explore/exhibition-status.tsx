@@ -11,7 +11,6 @@ const TONES = {
   muted: { icon: "sf:calendar", color: Gallery.muted },
 } as const;
 
-/** The status in its tone; `detail`, such as the museum, follows in muted text. */
 export function ExhibitionStatusLine({ status, detail }: { status: ExhibitionStatus; detail?: string }) {
   const { fontScale } = useWindowDimensions();
   const { icon, color } = TONES[status.tone];

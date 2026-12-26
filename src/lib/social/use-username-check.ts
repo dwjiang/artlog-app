@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { LIMITS } from "@/shared/journal/limits";
 import { isAllowedIdentity } from "@/shared/social/offensive-text";
 import { isUsername } from "@/shared/social/username";
@@ -17,11 +16,7 @@ export function canSubmitUsername(check: UsernameCheck): boolean {
 export function useUsernameCheck(username: string, scope: string): UsernameCheck {
   const valid = isUsername(username);
   const allowed = valid && isAllowedIdentity(username);
-  const [settled, setSettled] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(username), 300);
-    return () => clearTimeout(timer);
-  }, [username]);
+  const settled = useDebouncedValue(username, 300, "");
   const available = useSocialQuery(
     api.profiles.usernameAvailable,
     allowed && username === settled ? { username } : "skip",

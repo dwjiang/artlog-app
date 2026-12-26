@@ -1,7 +1,7 @@
 import { useAction } from "convex/react";
 import { ConvexError } from "convex/values";
 import { router } from "expo-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SettingsGroup } from "@/components/settings/settings-group";
@@ -9,6 +9,7 @@ import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useMounted } from "@/hooks/use-mounted";
 import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useLocalOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
@@ -108,13 +109,7 @@ export function EditProfileForm({
   });
   const check = useUsernameCheck(username, scope);
   const usernameBlocked = usernameChanged && !canSubmitUsername(check);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   const submit = async () => {
     if (busy || !name.trim() || usernameBlocked) return;
     const owner = captureOwner();
@@ -243,7 +238,6 @@ function ProfileStateSheet({ children }: { children: ReactNode }) {
   );
 }
 
-/** Edit profile's sheet: Cancel and Save in the bar, then the fields and any save error. */
 function ProfileFormSheet({
   busy,
   locked = busy,

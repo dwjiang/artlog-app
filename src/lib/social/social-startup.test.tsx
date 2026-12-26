@@ -19,7 +19,6 @@ jest.mock("convex/browser", () => ({
   },
 }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("@/lib/notifications/offer", () => ({ offerNotifications: jest.fn() }));
 jest.mock("@/lib/social/use-social-query", () => ({
@@ -64,12 +63,8 @@ it.each([false, true])(
 );
 
 it("clears a pending friendship action after the same account restores its journal scope", async () => {
-  let finish!: (value: unknown) => void;
-  mockMutation.mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<unknown>();
+  mockMutation.mockReturnValue(promise);
   const { result } = await renderHook(() => {
     const session = useSocialSession();
     return { session, friendship: useFriendship(jamie.profileId, session) };

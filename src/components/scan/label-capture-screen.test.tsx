@@ -13,6 +13,7 @@ import model from "@/shared/model/model-version.json";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
+import { captureRow } from "./__fixtures__/capture-row";
 import { LabelCaptureScreen, QR_FOUND, QUEUED_MESSAGE, QUEUED_ONLINE_MESSAGE } from "./label-capture-screen";
 import { CONFIRM_BUTTON } from "./label/confirm-details-form";
 import { STEP_LABELS } from "./label/progress-steps";
@@ -39,7 +40,6 @@ let mockCanRequestCamera = false;
 let mockCameraProps: CameraProps;
 let mockQr: { enabled: boolean; onCode: (url: string) => void };
 const mockPhoto = jest.fn();
-const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockDismissTo = jest.fn();
 const mockBack = jest.fn();
@@ -71,8 +71,6 @@ const mockPicker = jest.fn();
 
 jest.mock("expo-router", () => ({
   useRouter: () => ({
-    push: mockPush,
-    navigate: mockPush,
     replace: mockReplace,
     dismissTo: mockDismissTo,
     back: mockBack,
@@ -91,9 +89,6 @@ jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
 jest.mock("expo-image-picker", () => ({
   requestMediaLibraryPermissionsAsync: () => mockPermission(),
   launchImageLibraryAsync: (options: unknown) => mockPicker(options),
-}));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 60, bottom: 34, left: 0, right: 0 }),
 }));
 jest.mock("react-native-vision-camera", () => ({
   useCameraDevices: () => [],
@@ -114,9 +109,7 @@ jest.mock("@/lib/capture/use-qr-scanner", () => ({
     return enabled ? { kind: "qr-output" } : undefined;
   },
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/db/repos/pending-scans", () => ({
   MAX_IDENTIFY_ATTEMPTS: 5,
   MAX_LABEL_ATTEMPTS: 5,
@@ -155,32 +148,13 @@ jest.mock("@/lib/label/crop", () => ({
 }));
 
 const scanId = "scan-1" as Id<"scans">;
-const capture = {
-  owner: "device:test-installation",
-  localId: "cap-1",
+const capture = captureRow("cap-1", {
   photoPath: "photos/c1.jpg",
   cropPath: "crops/c1.jpg",
-  cropCorners: null,
-  modelCropGeometry: null,
-  savedPhotoLocalId: null,
-  vector: [0.1],
-  descriptors: new ArrayBuffer(4),
-  keypoints: new ArrayBuffer(4),
-  alternates: null,
-  modelVersion: "m",
-  attemptModelVersion: "m",
   venueId: "museum-1" as Id<"museums">,
-  visitId: null,
-  visitLocalId: null,
-  capturedAt: 1,
-  labelPhotoPath: null,
-  qrUrl: null,
   status: "identified",
-  attempts: 0,
-  lastError: null,
   scanId,
-  createdAt: 1,
-} satisfies PendingScan;
+});
 const verified: LabelFlowDisplay = {
   stage: "verified",
   evidence: ["tavily+image", "wikidata"],
@@ -218,7 +192,6 @@ async function start(props: Partial<Parameters<typeof LabelCaptureScreen>[0]> = 
   return view;
 }
 
-/** The details the screen confirmed, or undefined when nothing was confirmed. */
 function confirmedFields() {
   const call = mockMutation.mock.calls.find(([fn]) => getFunctionName(fn) === "scans:confirm");
   return call?.[1] as { scanId: string; source: string; fields: Record<string, string> } | undefined;
@@ -248,11 +221,6 @@ beforeEach(() => {
   mockPersistLabel.mockResolvedValue("labels/cap-1.jpg");
   mockRun.mockResolvedValue(verified);
   mockMutation.mockResolvedValue(null);
-  mockPermission.mockResolvedValue({
-    granted: false,
-    status: "denied",
-    canAskAgain: false,
-  });
   mockPicker.mockResolvedValue({
     canceled: false,
     assets: [{ uri: "file:///picked/label.jpg" }],
@@ -272,9 +240,9 @@ it("prompts for the label over the camera with the QR scanner running", async ()
   expect(mockCaptureId).toHaveBeenCalledWith(scanId);
 });
 
-it("disables capture until the camera starts and keeps both controls busy during a photo", async () => {
-  let finish!: (photo: { filePath: string }) => void;
-  mockPhoto.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+it("disables capture until the camera starts, then locks both controls and ignores QR codes during a photo", async () => {
+  const { promise, resolve: finish } = Promise.withResolvers<{ filePath: string }>();
+  mockPhoto.mockReturnValue(promise);
   await render(<LabelCaptureScreen scanId={scanId} />);
   expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeEnabled();
@@ -286,8 +254,12 @@ it("disables capture until the camera starts and keeps both controls busy during
   expect(screen.getByText("Reading the label")).toBeOnTheScreen();
   expect(mockQr.enabled).toBe(false);
   await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+  await act(async () => mockQr.onCode("https://museum.example/work"));
   expect(mockPhoto).toHaveBeenCalledTimes(1);
+  expect(playLightHaptic).toHaveBeenCalledTimes(1);
+  expect(mockRun).not.toHaveBeenCalled();
   await act(async () => finish({ filePath: "/tmp/label.jpg" }));
+  expect(mockRun).toHaveBeenCalledTimes(1);
   expect(await screen.findByText("Confirm artwork details")).toBeOnTheScreen();
 });
 
@@ -495,7 +467,7 @@ it("enters details by hand after an unreadable label, keeping a still-queued sca
 it.each([
   { canceled: true, assets: null },
   { canceled: false, assets: [] },
-])("imports a label despite denied library access and ignores an empty selection: %s", async (result) => {
+])("imports a label without asking for library access and ignores an empty selection: %s", async (result) => {
   await start();
   mockPicker.mockResolvedValueOnce(result);
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
@@ -646,22 +618,12 @@ it("retains an interrupted label even after navigating away", async () => {
 });
 
 it("reports which step of the label flow failed", async () => {
-  let advance!: StageCallback;
-  let fail!: (error: unknown) => void;
-  mockRun.mockImplementation(
-    (_id: unknown, _source: unknown, onStage: StageCallback) =>
-      new Promise<LabelFlowDisplay>((_resolve, reject) => {
-        advance = onStage;
-        fail = reject;
-      }),
-  );
+  const flow = deferFlow();
   await start();
   await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
   const failure = new Error("Vision text recognition failed");
-  await act(async () => {
-    advance("verify");
-    fail(failure);
-  });
+  await act(async () => mockRun.mock.calls[0][2]("verify"));
+  await flow.fail(failure);
   expect(reportError).toHaveBeenCalledWith(failure, "label.verify", { data: { step: "verify", source: "photo" } });
 });
 
@@ -722,7 +684,6 @@ it.each([true, false])("waits for automatic identification after a model change 
   mockScan = loaded ? { scanId, status: "unsupported_version" } : undefined;
   await start({ scanId: "local-cap-1" });
   expect(screen.getByRole("header", { name: "Waiting for identification" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Back to the scan" }));
   expect(mockBack).toHaveBeenCalledTimes(1);
@@ -886,36 +847,9 @@ it("shows a recoverable failure when a queued verification was moderated", async
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeOnTheScreen();
 });
 
-it("locks the shutter and ignores QR callbacks while a native photo is being taken", async () => {
-  let finish!: (result: { filePath: string }) => void;
-  mockPhoto.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await start();
-  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
-  expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
-  expect(mockQr.enabled).toBe(false);
-  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
-  await act(async () => mockQr.onCode("https://museum.example/work"));
-  expect(mockPhoto).toHaveBeenCalledTimes(1);
-  expect(playLightHaptic).toHaveBeenCalledTimes(1);
-  expect(mockRun).not.toHaveBeenCalled();
-  await act(async () => finish({ filePath: "/tmp/label.jpg" }));
-  expect(mockRun).toHaveBeenCalledTimes(1);
-  expect(await screen.findByLabelText("Title")).toBeOnTheScreen();
-});
-
 it("locks input until the picker is dismissed and releases it after cancellation or failure", async () => {
-  let dismiss!: (result: { canceled: true; assets: null }) => void;
-  mockPicker.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        dismiss = resolve;
-      }),
-  );
+  const { promise, resolve: dismiss } = Promise.withResolvers<{ canceled: true; assets: null }>();
+  mockPicker.mockReturnValueOnce(promise);
   await start();
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeDisabled();
@@ -947,15 +881,7 @@ it("confirms a title-only label and needs a title to continue", async () => {
 });
 
 it("restores the edited values from a persisted sharing draft", async () => {
-  mockScan = {
-    labelFlow: {
-      ...verified,
-      fields: {
-        ...verified.fields,
-        date: { ...verified.fields.date!, value: "1917" },
-      },
-    },
-  };
+  mockScan = { labelFlow: verified };
   const draft = setFieldValue(formStateFromFlow(verified), "date", "1917");
   mockLoadDraft.mockResolvedValue(draft);
   await start();

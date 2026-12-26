@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
 import { Gallery } from "@/constants/theme";
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SharedVisit, Suggestion } from "@/lib/social/types";
 import type { SocialSession } from "@/lib/social/use-social-session";
 
@@ -27,7 +28,6 @@ jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => u
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => ({
     ready: true,
-    available: true,
     busy: false,
     signInWithApple: mockSignIn,
   }),
@@ -47,7 +47,6 @@ jest.mock("@/lib/social/use-suggestions", () => ({
   useSuggestions: () => ({
     ...mockSuggestions,
     loading: false,
-    error: undefined,
     refresh: mockRefresh,
     dismiss: mockDismissSuggestion,
   }),
@@ -62,12 +61,7 @@ jest.mock("@/db/repos/settings", () => ({
   getSetting: jest.fn(async () => undefined),
   setSetting: jest.fn(async () => {}),
 }));
-jest.mock("expo-image", () => ({
-  Image: (props: object) => {
-    const { View } = jest.requireActual("react-native");
-    return <View accessibilityRole="image" {...props} />;
-  },
-}));
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 jest.mock("expo-network", () => ({
   useNetworkState: () => ({ isConnected: true, isInternetReachable: true }),
 }));
@@ -138,49 +132,26 @@ const pages = (patch: object = {}) => ({
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  mockSession = {
-    scope: "scope-a",
-    key: "account-a",
-    token: "private-token",
-    profileId: "viewer" as never,
-    status: "ready",
-    offline: false,
-    accountReady: true,
-    prefetch: { public: false, profile: false },
-    error: undefined,
-    refresh: mockRefresh,
-  };
+  mockSession = readySession({ token: "private-token", refresh: mockRefresh });
   mockPages.mockReturnValue(pages());
   mockQuery.mockReturnValue({ data: undefined, refresh: mockRefresh });
   mockSuggestions = { people: [] };
   process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
 });
 
-it("opens visits, authors, and people from Home", async () => {
+it("opens a visit’s artwork and author from Home", async () => {
   mockPages.mockReturnValue(pages({ items: [visit] }));
   await render(<HomeScreen />);
-  expect(screen.queryByText("Newest visit first")).toBeNull();
-  expect(screen.queryByText("1+ artworks")).toBeNull();
-  expect(screen.getByText(visit.reflection)).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "View visit" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "View Blue afternoon" }));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: "/artwork",
     params: { kind: "visit", postId: "post-a", itemId: "art-a" },
   });
-  expect(screen.getByLabelText("Sep 12, 2026")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "View Alex Chen’s profile" }));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: "/profile/[profileId]",
     params: { profileId: "alex" },
   });
-  await fireEvent.press(screen.getByRole("button", { name: "Find Friends" }));
-  expect(mockPush).toHaveBeenLastCalledWith("/people");
-  await fireEvent.press(screen.getByRole("button", { name: "Friends", selected: true }));
-  expect(mockPush).toHaveBeenLastCalledWith("/people");
-  await fireEvent.press(screen.getByRole("button", { name: "Leaderboards" }));
-  expect(mockPush).toHaveBeenLastCalledWith("/leaderboards");
-  expect(screen.queryByRole("button", { name: "Your profile and settings" })).toBeNull();
 });
 
 it("retains existing visits and shows only the pull spinner while refreshing", async () => {
@@ -289,7 +260,7 @@ it("keeps artwork proportions, credentials, and the unavailable-image fallback o
   expect(image.props.source.headers).toEqual({
     Authorization: "Bearer private-token",
   });
-  await fireEvent(image, "error");
+  await fireEvent(image, "error", { error: "Image data is nil" });
   expect(screen.getByRole("image", { name: "Blue afternoon: image unavailable" })).toBeOnTheScreen();
 });
 
@@ -371,12 +342,10 @@ it("shows a direct invitation for guest Friends and keeps public discovery one t
   await render(<PeopleScreen />);
   const search = screen.getByLabelText("Name or username");
   await fireEvent.press(screen.getByRole("button", { name: "Friends" }));
-  expect(screen.queryByText("EXAMPLE")).toBeNull();
   expect(screen.getByRole("header", { name: "Sign in to add friends." })).toBeOnTheScreen();
   expect(screen.getByLabelText("Name or username")).toBe(search);
   expect(search).toBeDisabled();
   expect(opacityOf(search)).toBeLessThan(1);
-  expect(screen.queryByText("An afternoon of art")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Continue with Apple" }));
   expect(mockSignIn).toHaveBeenCalledTimes(1);
   expect(mockPush).not.toHaveBeenCalled();
@@ -385,7 +354,6 @@ it("shows a direct invitation for guest Friends and keeps public discovery one t
   expect(screen.getByLabelText("Name or username")).toBe(search);
   expect(search).toBeEnabled();
   expect(opacityOf(search)).toBe(1);
-  expect(screen.queryByText("EXAMPLE")).toBeNull();
 });
 
 it("keeps the date and reflection without count metadata, including reflection-only visits", async () => {

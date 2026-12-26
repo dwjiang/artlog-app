@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 
 import type { SavedWork } from "@/db/schema";
 import type { WallFrame } from "@/shared/wall/frames";
@@ -10,7 +10,7 @@ import type { WallDraft } from "./wall-layout";
 const lastFrames = new Map<string, Map<string, WallFrame>>();
 
 export function useArtworkFrames(owner: string, items: WallDraft["items"] | undefined) {
-  const frames = useMemo(() => items && framesBySave(items), [items]);
+  const frames = items && framesBySave(items);
   useEffect(() => {
     if (frames) lastFrames.set(owner, frames);
   }, [frames, owner]);

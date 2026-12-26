@@ -13,10 +13,7 @@ import { FriendStack } from "./friend-stack";
 import { listStyles } from "./list-styles";
 import { WantToSeeButton } from "./want-to-see-button";
 
-/**
- * A show as a list row, with Want to see; a closed show recedes into gray. `museum` adds the museum's name to the status
- * line, for lists that mix museums.
- */
+/** `museum` adds its name to the status line, for lists that mix museums. */
 export function ExhibitionRow({
   exhibition,
   today,

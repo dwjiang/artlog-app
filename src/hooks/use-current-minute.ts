@@ -7,13 +7,20 @@ const currentMinute = () => Math.floor(Date.now() / MINUTE) * MINUTE;
 export function useCurrentMinute() {
   const [minute, setMinute] = useState(currentMinute);
   useEffect(() => {
-    const update = () => setMinute(currentMinute());
-    const timer = setInterval(update, MINUTE);
+    let timer: ReturnType<typeof setTimeout>;
+    const update = () => {
+      clearTimeout(timer);
+      setMinute(currentMinute());
+      // Align to minute boundaries so midnight is not delayed by mount time.
+      timer = setTimeout(update, MINUTE - (Date.now() % MINUTE));
+    };
+    update();
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") update();
+      else clearTimeout(timer);
     });
     return () => {
-      clearInterval(timer);
+      clearTimeout(timer);
       subscription.remove();
     };
   }, []);

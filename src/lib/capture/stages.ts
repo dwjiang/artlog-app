@@ -20,7 +20,7 @@ export type Warper = {
   /**
    * Warps the likeliest crop first: the painting boundary, or the whole frame when an unguided photo's boundary is
    * missing or small. Then the alternatives recognition may prefer, such as a painting shown on a phone.
-   * No candidates when a guided capture's boundary is not on the still.
+   * No candidates when a guided capture's still has no usable boundary.
    * Finds boundaries in preview coordinates and warps them from the upright photo; `turns` are clockwise
    * quarter turns from the preview, where `quad` was detected, to the upright photo.
    */
@@ -42,7 +42,6 @@ export type Triage = {
 
 export type Embedder = {
   embed(cropUri: string): Promise<Float32Array>;
-  modelVersion: string;
 };
 
 export type OrbExtractor = {
@@ -91,7 +90,7 @@ export type CaptureResult = (
   | { kind: "queued"; localId: string }
 ) & { timings: CaptureTimings };
 
-/** The local capture store: every capture is persisted before any network call. */
+/** The local capture store: every capture is persisted before it is sent to identify. */
 export type CaptureStore = {
   /** Moves the photo and crop into place and inserts the row; `identifying` claims it for the inline identify. */
   enqueue(payload: CapturePayload, status: "queued" | "identifying"): Promise<void>;

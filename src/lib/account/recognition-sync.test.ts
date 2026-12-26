@@ -11,7 +11,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { switchOwner } from "./owner-store";
 import { syncSavedRecognition } from "./recognition-sync";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 const mockUpload = jest.fn<Promise<unknown>, [unknown, { localId: string }]>();
 jest.mock("@/lib/convex-client", () => ({
   convex: { action: (fn: unknown, args: { localId: string }) => mockUpload(fn, args) },

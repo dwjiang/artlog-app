@@ -39,13 +39,6 @@ const narration = {
   narrationOpening: "This is Water Lilies, by Claude Monet.",
   thumbnailUrl: "https://museum.example/lilies.jpg",
 };
-const deferred = <T,>() => {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-};
 // The list as the player shows it, under the player's own toasts.
 const list = () => (
   <>
@@ -131,7 +124,7 @@ it.each([
   ["the journal identity changed", invalidateOwnerIdentity],
   ["listening stopped", () => (mockPlaying = undefined)],
 ])("drops a lookup that finishes after %s, and lets Add work again", async (_change, change) => {
-  const lookup = deferred<typeof narration>();
+  const lookup = Promise.withResolvers<typeof narration>();
   mockQuery.mockReturnValue(lookup.promise);
   await render(list());
   await fireEvent.press(addButtons()[0]);

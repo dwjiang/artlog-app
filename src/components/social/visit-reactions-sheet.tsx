@@ -70,11 +70,8 @@ import { PageFooter } from "./social-state";
 import { profileHref, TaggedText, tagHref, TextLink } from "./tagged-text";
 import type { ReactionSummary, ReactionVisit } from "./visit-reactions";
 
-type CommentPage = FunctionReturnType<typeof api.visitReactions.listComments>;
-type Comment = CommentPage["page"][number];
-const commentsPage = (value: CommentPage) => value;
+type Comment = FunctionReturnType<typeof api.visitReactions.listComments>["page"][number];
 const commentId = (value: Comment) => value.commentId;
-const likesPage = (value: FunctionReturnType<typeof api.visitReactions.listLikes>) => value;
 const profileId = (value: PublicProfile) => value.profileId;
 type CommentAction = { name: string; label: string; destructive?: boolean; run: () => void };
 // The composer runs one write at a time: posting locks the draft, deleting dims the comment it removes.
@@ -188,7 +185,7 @@ export function VisitReactionsSheet({
 }
 
 function Likes({ postId, session, onDismiss }: { postId: string; session: SocialSession; onDismiss: () => void }) {
-  const likes = useCursorPages(api.visitReactions.listLikes, { postId }, session.key, likesPage, profileId);
+  const likes = useCursorPages(api.visitReactions.listLikes, { postId }, session.key, profileId);
   return (
     <SheetList
       items={likes.items}
@@ -200,11 +197,7 @@ function Likes({ postId, session, onDismiss }: { postId: string; session: Social
         </View>
       )}
       empty={pageStatus(likes) === "done" ? <Empty title="No likes yet." /> : null}
-      footer={
-        pageStatus(likes) !== "done" ? (
-          <PageFooter {...likes} count={likes.items.length} noun="likes" skeleton="card" />
-        ) : null
-      }
+      footer={<PageFooter {...likes} count={likes.items.length} noun="likes" skeleton="card" />}
     />
   );
 }
@@ -229,13 +222,7 @@ function Comments({
   onLeave: (open: () => void) => void;
 }) {
   const router = useRouter();
-  const comments = useCursorPages(
-    api.visitReactions.listComments,
-    { postId: visit.postId },
-    session.key,
-    commentsPage,
-    commentId,
-  );
+  const comments = useCursorPages(api.visitReactions.listComments, { postId: visit.postId }, session.key, commentId);
   const deleteComment = useMutation(api.visitReactions.deleteComment);
   const setCommentLike = useMutation(api.visitReactions.setCommentLike);
   const canWrite = session.status === "ready";
@@ -267,18 +254,16 @@ function Comments({
     if (posted && !postedVisible && canLoadMore) loadMore();
   }, [posted, postedVisible, canLoadMore, loadMore]);
   // The live list usually delivers a new comment before its mutation returns, so the reveal waits for both.
-  const [reveals, setReveals] = useState(0);
   const [revealed, setRevealed] = useState<string>();
   if (postedVisible) {
     setPosted(undefined);
     setRevealed(posted);
-    setReveals((count) => count + 1);
   }
   useEffect(() => {
-    if (reveals === 0) return;
+    if (!revealed) return;
     list.current?.scrollToEnd({ animated: true });
     playSuccessHaptic();
-  }, [reveals]);
+  }, [revealed]);
   const remove = (item: Comment) =>
     Alert.alert("Delete comment?", "This removes your comment from this visit.", [
       { text: "Cancel", style: "cancel" },
@@ -311,8 +296,8 @@ function Comments({
   };
   const copy = async (item: Comment) => {
     try {
-      if (await setStringAsync(item.body)) showToast("Comment copied.");
-      else showErrorToast("Couldn’t copy the comment.");
+      await setStringAsync(item.body);
+      showToast("Comment copied.");
     } catch (cause) {
       reportError(cause, "social.comment.copy", { level: "warning" });
       showErrorToast("Couldn’t copy the comment.");
@@ -407,7 +392,6 @@ function Comments({
           >
             {revealed === item.commentId && (
               <Animated.View
-                key={reveals}
                 pointerEvents="none"
                 entering={REVEAL_HIGHLIGHT}
                 style={[StyleSheet.absoluteFill, styles.revealed]}
@@ -464,11 +448,7 @@ function Comments({
               accessibilityRole="button"
               accessibilityLabel={`${liked ? "Unlike" : "Like"} ${item.author.name}’s comment`}
               accessibilityValue={{ text: `${likeCount} ${likeCount === 1 ? "like" : "likes"}` }}
-              accessibilityState={{
-                selected: liked,
-                busy: target !== undefined,
-                disabled: target !== undefined || session.status === "loading",
-              }}
+              accessibilityState={{ selected: liked, busy: target !== undefined }}
               disabled={target !== undefined || session.status === "loading"}
               onPress={() => toggleLike(item)}
               style={styles.commentLike}
@@ -480,11 +460,7 @@ function Comments({
         );
       }}
       empty={pageStatus(comments) === "done" ? <Empty title="No comments yet." /> : null}
-      footer={
-        pageStatus(comments) !== "done" ? (
-          <PageFooter {...comments} count={comments.items.length} noun="comments" />
-        ) : null
-      }
+      footer={<PageFooter {...comments} count={comments.items.length} noun="comments" />}
       composer={
         <Composer
           ref={composer}
@@ -634,7 +610,6 @@ function Composer({
                       accessibilityRole="button"
                       accessibilityLabel="Cancel reply"
                       accessibilityValue={{ text: replyTo.name }}
-                      accessibilityState={{ disabled: posting }}
                       disabled={posting}
                       onPress={() => cancelReply()}
                       style={styles.replyTarget}
@@ -654,10 +629,7 @@ function Composer({
               <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel={posting ? "Posting comment" : "Post comment"}
-                accessibilityState={{
-                  disabled: !draft.trim() || write.kind !== "idle",
-                  busy: posting,
-                }}
+                accessibilityState={{ busy: posting }}
                 disabled={!draft.trim() || write.kind !== "idle"}
                 onPress={() => void send()}
                 style={styles.sendTarget}

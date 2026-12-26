@@ -198,7 +198,7 @@ function numericDate(value: string, asOfYear: number, order: NumericOrder): stri
     const dayFirst = Number(first) > 12 || (order === "day-first" && Number(second) <= 12);
     const [month, day] = dayFirst ? [second, first] : [first, second];
     let year = Number(yearText);
-    if (yearText!.length === 2) {
+    if (yearText.length === 2) {
       // Explicit short years resolve to the nearest century; a 50-year tie stays ambiguous.
       year += Math.floor(asOfYear / 100) * 100;
       if (year > asOfYear + 50) year -= 100;
@@ -251,10 +251,10 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
   for (const match of text.matchAll(monthFirst)) {
     addEnglishRange(
       match,
-      monthNumber(match[1]!),
+      monthNumber(match[1]),
       Number(match[2]),
       match[3] ? Number(match[3]) : undefined,
-      monthNumber(match[4] ?? match[1]!),
+      monthNumber(match[4] ?? match[1]),
       Number(match[5]),
       match[6] ? Number(match[6]) : undefined,
     );
@@ -267,10 +267,10 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
   for (const match of text.matchAll(dayFirst)) {
     addEnglishRange(
       match,
-      monthNumber(match[2]!),
+      monthNumber(match[2]),
       Number(match[1]),
       match[3] ? Number(match[3]) : undefined,
-      monthNumber(match[5]!),
+      monthNumber(match[5]),
       Number(match[4]),
       match[6] ? Number(match[6]) : undefined,
     );
@@ -282,7 +282,7 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
     "g",
   );
   for (const match of text.matchAll(sharedMonth)) {
-    const month = monthNumber(match[3]!);
+    const month = monthNumber(match[3]);
     const year = match[4] ? Number(match[4]) : undefined;
     addEnglishRange(match, month, Number(match[1]), year, month, Number(match[2]), year);
   }
@@ -310,8 +310,8 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
     "g",
   );
   for (const match of text.matchAll(numericRange)) {
-    const startDate = numericDate(match[1]!, asOfYear, order);
-    const endDate = numericDate(match[2]!, asOfYear, order);
+    const startDate = numericDate(match[1], asOfYear, order);
+    const endDate = numericDate(match[2], asOfYear, order);
     if (startDate && endDate && startDate <= endDate) add(match, { startDate, endDate });
   }
 
@@ -324,10 +324,10 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
     const [, startFirst, separator, startSecond, endFirst, endSecond, endYear] = match;
     const date = (first: string, second: string, year: number) =>
       numericDate(`${first}${separator}${second}${separator}${year}`, asOfYear, order);
-    const endDate = date(endFirst!, endSecond!, Number(endYear));
-    const sameYear = date(startFirst!, startSecond!, Number(endYear));
+    const endDate = date(endFirst, endSecond, Number(endYear));
+    const sameYear = date(startFirst, startSecond, Number(endYear));
     const startDate =
-      sameYear && endDate && sameYear > endDate ? date(startFirst!, startSecond!, Number(endYear) - 1) : sameYear;
+      sameYear && endDate && sameYear > endDate ? date(startFirst, startSecond, Number(endYear) - 1) : sameYear;
     if (startDate && endDate && startDate <= endDate) add(match, { startDate, endDate });
   }
 
@@ -335,8 +335,8 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
   if (ranges.length === 0) {
     const fullDate = `${dayPattern}${monthAfterDay}(${monthPattern}),?\\s+(?:de\\s+)?(\\d{4})(?!\\d)`;
     for (const match of text.matchAll(new RegExp(`\\b${fullDate}\\s+${fullDate}`, "g"))) {
-      const startDate = calendarDate(Number(match[3]), monthNumber(match[2]!), Number(match[1]));
-      const endDate = calendarDate(Number(match[6]), monthNumber(match[5]!), Number(match[4]));
+      const startDate = calendarDate(Number(match[3]), monthNumber(match[2]), Number(match[1]));
+      const endDate = calendarDate(Number(match[6]), monthNumber(match[5]), Number(match[4]));
       if (startDate && endDate && startDate <= endDate) add(match, { startDate, endDate });
     }
   }
@@ -346,7 +346,7 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
     "g",
   );
   for (const match of text.matchAll(endMonthFirst)) {
-    const endDate = calendarDate(Number(match[3]), monthNumber(match[1]!), Number(match[2]));
+    const endDate = calendarDate(Number(match[3]), monthNumber(match[1]), Number(match[2]));
     if (endDate) add(match, { startDate: null, endDate });
   }
   const endDayFirst = new RegExp(
@@ -354,12 +354,12 @@ function literalRanges(evidence: string, asOfYear: number, order: NumericOrder, 
     "g",
   );
   for (const match of text.matchAll(endDayFirst)) {
-    const endDate = calendarDate(Number(match[3]), monthNumber(match[2]!), Number(match[1]));
+    const endDate = calendarDate(Number(match[3]), monthNumber(match[2]), Number(match[1]));
     if (endDate) add(match, { startDate: null, endDate });
   }
   const endNumeric = new RegExp(`${wordBefore}${closingWords}\\s+${weekday}(${numericPattern})\\b(?![\\d/.])`, "g");
   for (const match of text.matchAll(endNumeric)) {
-    const endDate = numericDate(match[1]!, asOfYear, order);
+    const endDate = numericDate(match[1], asOfYear, order);
     if (endDate) add(match, { startDate: null, endDate });
   }
   const explicitRanges = ranges.filter((range) => range.startDate !== null);
@@ -430,7 +430,7 @@ function mayStateDate(clause: string): boolean {
 function withoutWeeklyClosings(text: string, title: string): string {
   return text.replaceAll(weeklyClosing, (words: string, at: number) => {
     const following = text.slice(at + words.length);
-    const clause = following.split(closureClauseEnd, 1)[0]!;
+    const clause = following.split(closureClauseEnd, 1)[0];
     if (!mayStateDate(clause)) return "";
     const elsewhere = [text.slice(0, at), following.slice(clause.length).replaceAll(closurePattern, "")]
       .join(" ")
@@ -451,15 +451,15 @@ function evidenceRanges(evidence: string, title: string, asOfYear: number, order
     return temporarilyClosed.test(withClosures) ? [] : literalRanges(text, asOfYear, order);
   }
   if (closures.length !== 1) return [];
-  const closure = closures[0]!;
+  const closure = closures[0];
   const publishedRanges = literalRanges(withClosures.replace(closure[0], ""), asOfYear, order);
-  if (publishedRanges.length !== 1 || publishedRanges[0]!.startDate === null) return [];
-  const published = publishedRanges[0]!;
+  if (publishedRanges.length !== 1 || publishedRanges[0].startDate === null) return [];
+  const published = publishedRanges[0];
   const startYear = Number(published.startDate!.slice(0, 4));
   const inferredYear = startYear === Number(published.endDate.slice(0, 4)) ? startYear : undefined;
-  const closureRanges = literalRanges(closure[1]!, asOfYear, order, inferredYear);
-  if (closureRanges.length !== 1 || closureRanges[0]!.startDate === null) return [];
-  const closed = closureRanges[0]!;
+  const closureRanges = literalRanges(closure[1], asOfYear, order, inferredYear);
+  if (closureRanges.length !== 1 || closureRanges[0].startDate === null) return [];
+  const closed = closureRanges[0];
   if (closed.startDate! < published.startDate! || closed.endDate > published.endDate) return [];
   const runs: DateRange[] = [];
   if (published.startDate! < closed.startDate!) {

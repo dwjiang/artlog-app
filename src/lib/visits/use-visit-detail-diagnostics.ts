@@ -13,8 +13,7 @@ export function useVisitDetailDiagnostics({ state, workCount, endReview }: Snaps
   const focused = useIsFocused();
   const snapshots = useRef(0);
   const previous = useRef<string | undefined>(undefined);
-  const count =
-    workCount === undefined ? null : Number.isFinite(workCount) ? Math.min(500, Math.max(0, Math.floor(workCount))) : 0;
+  const count = workCount === undefined ? null : Math.min(500, workCount);
   useEffect(() => {
     if (!focused) {
       snapshots.current = 0;

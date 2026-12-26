@@ -10,7 +10,6 @@ it.each([
 ])("limits %s by UTF-16 length without splitting an emoji", async (value, expected) => {
   const ref = createRef<FieldInputRef>();
   const onChangeText = jest.fn();
-  const onBlur = jest.fn();
   await render(
     <FieldInput
       ref={ref}
@@ -20,7 +19,6 @@ it.each([
       autoCapitalize="sentences"
       maxLength={5}
       onChangeText={onChangeText}
-      onBlur={onBlur}
     />,
   );
   expect(screen.getByLabelText("Note")).toHaveProp("maxLength", 5);
@@ -29,7 +27,6 @@ it.each([
   expect(ref.current?.getText()).toBe(expected);
   await fireEvent(screen.getByLabelText("Note"), "blur");
   expect(onChangeText).toHaveBeenLastCalledWith(expected);
-  expect(onBlur).toHaveBeenCalledTimes(1);
 });
 
 it("hands the field's text to a form that missed it when the field loses focus, and stays quiet otherwise", async () => {

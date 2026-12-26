@@ -2,10 +2,11 @@ import { selectPhotoLinks } from "@/db/repos/artwork-album";
 import { selectSavedWorkIds } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner, subscribeOwnerChange } from "@/lib/account/owner-store";
-import { tagFailure } from "@/lib/failure-step";
+import { rethrowTagged } from "@/lib/failure-step";
+import { createListeners } from "@/lib/listeners";
 import { randomWallStyle } from "@/shared/wall/defaults";
 
-import type { WallDraft } from "./wall-layout";
+import { copyWallDraft, type WallDraft } from "./wall-layout";
 import { sameWall, type WallState } from "./wall-repository";
 
 export const privateWallKey = (owner: string) => `wall:${owner}`;
@@ -48,15 +49,15 @@ export function createLocalWallRepository() {
   let state = empty();
   let generation = 0;
   let unsubscribe: (() => void) | undefined;
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   function update(patch: Partial<WallState<WallDraft>>) {
     state = { ...state, ...patch };
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   function clear() {
     generation++;
     state = empty();
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   function session() {
     const owner = captureOwner();
@@ -90,10 +91,9 @@ export function createLocalWallRepository() {
     const current = session();
     update({ pending: true });
     try {
-      await setSetting(privateWallKey(current.owner), JSON.stringify(layoutDraft)).catch((error: unknown) => {
-        tagFailure(error, { step: "save_local" });
-        throw error;
-      });
+      await setSetting(privateWallKey(current.owner), JSON.stringify(layoutDraft)).catch(
+        rethrowTagged({ step: "save_local" }),
+      );
       current.check();
       update({
         acknowledged: layoutDraft,
@@ -108,27 +108,11 @@ export function createLocalWallRepository() {
       unsubscribe ??= subscribeOwnerChange(clear);
     },
     getSnapshot: () => state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     refresh,
     setLayoutDraft: (draft: WallDraft) => {
       if (!state.acknowledged) throw new Error("Refresh your wall first");
-      update({
-        layoutDraft: {
-          color: draft.color,
-          pattern: draft.pattern,
-          items: draft.items.map((item) => ({
-            placementId: item.placementId,
-            saveLocalId: item.saveLocalId,
-            photoLocalId: item.photoLocalId,
-            layout: { ...item.layout },
-          })),
-        },
-      });
+      update({ layoutDraft: copyWallDraft(draft) });
     },
     publishLayout,
     discardDrafts: () => update({ layoutDraft: null }),

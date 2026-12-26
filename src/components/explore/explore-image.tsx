@@ -10,6 +10,7 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Motion, PaperShadow, Radius } from "@/constants/theme";
 import type { Exhibition } from "@/lib/explore/types";
 import { knownImageSize, rememberImageSize } from "@/lib/ui/image-sizes";
+import { containSize } from "@/lib/ui/photo-zoom";
 
 /** Link-preview images are made for 1.91:1 cards, so a show's picture takes that shape until its own is known. */
 export const LINK_PREVIEW_ASPECT = 1.91;
@@ -21,10 +22,7 @@ const REVEAL = FadeIn.duration(Motion.state)
   .easing(Easing.bezier(...Motion.easeOut))
   .reduceMotion(ReduceMotion.Never);
 
-/**
- * A show's artwork, or `subject`'s placeholder when none is listed or it fails to load; `seed`, the show's title or
- * museum's name, picks the placeholder's color. A `credit` sits in a pill in its lower corner.
- */
+/** `seed`, the show's title or museum's name, picks the placeholder's color. */
 export function ExploreImage({
   image,
   subject = "artwork",
@@ -72,7 +70,6 @@ export function ExploreImage({
 }
 
 type HeaderPhotoProps = { uri: string; label: string; width: number; fallbackAspect: number };
-type Size = { width: number; height: number };
 
 /**
  * A page's header picture, `width` wide. Its box opens in the picture's shape when this session has already loaded it,
@@ -92,7 +89,7 @@ function HeaderPhotoContent({ uri, label, width, fallbackAspect }: HeaderPhotoPr
   const box = { width, height: Math.min(width / boxAspect, HEADER_PHOTO_MAX_HEIGHT) };
   return (
     <View style={[styles.header, box]}>
-      <View style={[styles.headerClip, containedSize(box, pictureAspect)]}>
+      <View style={[styles.headerClip, containSize({ width: pictureAspect, height: 1 }, box)]}>
         {/* Sized to the box rather than the clip: expo-image loads its picture again whenever its view is resized. */}
         <LoadingImage
           uri={uri}
@@ -108,11 +105,6 @@ function HeaderPhotoContent({ uri, label, width, fallbackAspect }: HeaderPhotoPr
     </View>
   );
 }
-
-const containedSize = (box: Size, aspect: number): Size =>
-  aspect > box.width / box.height
-    ? { width: box.width, height: box.width / aspect }
-    : { width: box.height * aspect, height: box.height };
 
 const styles = StyleSheet.create({
   clip: { overflow: "hidden" },

@@ -19,7 +19,6 @@ import { VisitCard } from "./visit-card";
 import { VisitFeed } from "./visit-feed";
 import { VisitSeparator } from "./visit-separator";
 
-const feedPage = (result: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => result;
 const visitId = (visit: SharedVisit) => visit.postId;
 
 /** The posts whose notes use one tag, newest visit first, as the same cards as the Home feed. */
@@ -37,7 +36,6 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
     api.sharedVisits.listByTag,
     ready && !unavailable ? { tag } : "skip",
     session.key,
-    feedPage,
     visitId,
   );
   const pull = usePullToRefresh({
@@ -49,8 +47,8 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
     },
   });
   const postCount = summary.data?.postCount ?? 0;
-  const items = ready && !unavailable ? feed.items : [];
-  const opening = ready && !unavailable && loadingFirstPage(feed, items.length);
+  const { items } = feed;
+  const opening = loadingFirstPage(feed, items.length);
   return (
     <VisitFeed key={session.key} session={session}>
       <Stack.Screen options={{ title: `#${tag}` }} />
@@ -67,12 +65,7 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
         initialNumToRender={4}
         maxToRenderPerBatch={4}
         renderItem={({ item }) => (
-          <VisitCard
-            visit={item}
-            token={session.token}
-            viewerProfileId={session.profileId}
-            onBlock={session.status === "ready" ? blocking.block : undefined}
-          />
+          <VisitCard visit={item} onBlock={session.status === "ready" ? blocking.block : undefined} />
         )}
         refreshControl={pull.refreshControl}
         ListHeaderComponent={
@@ -92,10 +85,8 @@ function TagFeed({ tag, session }: { tag: string; session: SocialSession }) {
             <SocialState title={`No posts with #${tag} yet.`} icon="number" />
           ) : undefined
         }
-        ListFooterComponent={
-          ready && !unavailable ? <PageFooter {...feed} count={feed.items.length} skeleton="feed" /> : undefined
-        }
-        onEndReached={ready ? feed.loadMore : undefined}
+        ListFooterComponent={<PageFooter {...feed} count={items.length} skeleton="feed" />}
+        onEndReached={feed.loadMore}
         onEndReachedThreshold={0.4}
       />
     </VisitFeed>

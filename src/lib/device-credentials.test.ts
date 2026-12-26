@@ -18,13 +18,8 @@ beforeEach(() => jest.resetAllMocks());
 it("persists a 256-bit credential on this device before returning it for sign-in", async () => {
   getItem.mockResolvedValue(null);
   randomBytes.mockResolvedValue(new Uint8Array(32).fill(0xa1));
-  let finishWrite!: () => void;
-  setItem.mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finishWrite = resolve;
-      }),
-  );
+  const { promise, resolve: finishWrite } = Promise.withResolvers<void>();
+  setItem.mockReturnValue(promise);
   let returned = false;
   const pending = getDeviceAuthSecret().then((secret) => {
     returned = true;

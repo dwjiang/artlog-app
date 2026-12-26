@@ -7,9 +7,7 @@ import { reportError } from "@/lib/observability";
 import { albumPhotoTransfers } from "./artwork-album";
 import { listPhotoTransfers } from "./saved-works";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
 const mockFiles = new Set<string>();
@@ -108,6 +106,15 @@ it("downloads again every photo whose file is gone, looking for one batch at a t
 
   expect((await listPhotoTransfers(owner, crops.at(-1)!.localId))[0]!.localId).toBe("020");
   expect(albumPhotoTransfers(owner, "098").map((photo) => photo.localId)).toEqual(["099"]);
+});
+
+it("lists only the asked owner's photos for transfer", async () => {
+  transferredWorks(1);
+  mockFiles.clear();
+
+  expect(await listPhotoTransfers("account:other")).toEqual([]);
+  expect(albumPhotoTransfers("account:other")).toEqual([]);
+  expect([await listPhotoTransfers(owner), albumPhotoTransfers(owner)].map((rows) => rows.length)).toEqual([1, 1]);
 });
 
 it("finds a photo that arrived after the folders were read", () => {

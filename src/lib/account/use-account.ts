@@ -3,7 +3,7 @@ import { useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { setSetting } from "@/db/repos/settings";
 import { canAttest, signPayload } from "@/lib/attested-write";
@@ -60,23 +60,7 @@ export function useAccount() {
   // The server never answers offline; until it does, the journal's owner tells an account from a guest.
   const signedIn = account?.linked ?? owner.startsWith("account:");
   const { signIn, signOut: endSession } = useAuthActions();
-  // Offered until the iPhone answers no, so the sign-in sheet never opens on a false "unavailable" line.
-  const [available, setAvailable] = useState(true);
   const [state, setState] = useState<AccountState>({ status: "idle" });
-  useEffect(() => {
-    let active = true;
-    void AppleAuthentication.isAvailableAsync()
-      .then((value) => {
-        if (active) setAvailable(value);
-      })
-      .catch((cause: unknown) => {
-        if (active) setAvailable(false);
-        reportError(cause, "auth.apple_availability", { level: "warning" });
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function perform(name: AccountOperation, operation: () => Promise<void | false>) {
     if (operationInFlight || !ready) return;
@@ -186,7 +170,6 @@ export function useAccount() {
   return {
     account,
     signedIn,
-    available,
     googleAvailable: googleSignInAvailable,
     busy: state.status === "running",
     operation: state.status === "running" ? state.operation : undefined,

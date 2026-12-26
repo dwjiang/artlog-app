@@ -27,7 +27,6 @@ it("shows plausibility warnings and freezes everything when not editable", async
   );
   expect(screen.getByRole("alert")).toHaveTextContent("The date is outside the artist’s lifespan — please check");
   expect(screen.getByLabelText("Date").props.editable).toBe(false);
-  expect(screen.queryByRole("button", { name: "Edit Title" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "More details" }));
   for (const label of ["Title", "Artist", "Date", "Accession number", "Medium", "Credit line"]) {
     expect(screen.getByText(label)).toBeOnTheScreen();

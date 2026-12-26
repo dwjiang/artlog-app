@@ -2,7 +2,6 @@ import { ListIcon, ListRow } from "@/components/list-row";
 
 export const postCount = (count: number) => `${count} ${count === 1 ? "post" : "posts"}`;
 
-/** A tag in a grouped list, with its public post count. */
 export function TagRow({
   tag,
   count,
@@ -14,8 +13,7 @@ export function TagRow({
   onPress,
 }: {
   tag: string;
-  count?: number;
-  /** The typed part of the tag, highlighted in the title. */
+  count: number;
   query?: string;
   first?: boolean;
   last?: boolean;
@@ -23,7 +21,7 @@ export function TagRow({
   disabled?: boolean;
   onPress: () => void;
 }) {
-  const detail = count === undefined ? undefined : postCount(count);
+  const detail = postCount(count);
   return (
     <ListRow
       title={`#${tag}`}
@@ -31,7 +29,7 @@ export function TagRow({
       leading={<ListIcon name="number" />}
       detail={detail}
       accessory={chevron ? "chevron" : undefined}
-      accessibilityLabel={detail ? `#${tag}, ${detail}` : `#${tag}`}
+      accessibilityLabel={`#${tag}, ${detail}`}
       first={first}
       last={last}
       onPress={onPress}

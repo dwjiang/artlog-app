@@ -48,14 +48,6 @@ type SavedList<T> = {
   toggle: (item: T) => void;
 };
 
-// Collection sync publishes the account scope only after the guest claim completes.
-function useSavedIds(query: typeof api.wantToSee.mine | typeof api.wantToSee.museums) {
-  const deviceReady = useDeviceReady();
-  const scope = useServerScope();
-  return useSocialQuery(query, deviceReady && scope ? {} : "skip", "explore");
-}
-
-/** `ids` with `id` moved to the front when saved, or left out when removed. */
 const toggled = <T extends string>(ids: T[], id: T, saved: boolean) => {
   const others = ids.filter((other) => other !== id);
   return saved ? [id, ...others] : others;
@@ -64,7 +56,6 @@ const toggled = <T extends string>(ids: T[], id: T, saved: boolean) => {
 // Each item's newest tap, across every bookmark that shows the item.
 const newestTaps = new Map<string, symbol>();
 
-/** Records a tap on `id`; the returned check says whether no later tap on the item has replaced it. */
 function startTap(id: string) {
   const tap = Symbol(id);
   newestTaps.set(id, tap);
@@ -79,28 +70,27 @@ function updateFailed(cause: unknown, newest: () => boolean, retry: () => void) 
   });
 }
 
-/** Shows saved to Want to see, kept with the account or, before sign-in, this iPhone's install. */
-export function useWantToSee(): SavedList<Exhibition> {
-  const mine = useSavedIds(api.wantToSee.mine);
-  const set = useMutation(api.wantToSee.set).withOptimisticUpdate((store, { exhibitionId, saved }) => {
-    const current = store.getQuery(api.wantToSee.mine, {});
-    if (current) store.setQuery(api.wantToSee.mine, {}, toggled(current, exhibitionId, saved));
-  });
+/** One Want to see list, kept with the account or, before sign-in, this iPhone's install. */
+function useSavedList<T extends { id: string }>(
+  query: typeof api.wantToSee.mine | typeof api.wantToSee.museums,
+  save: (id: string, saved: boolean) => Promise<unknown>,
+  onSaved?: (item: T) => Promise<void>,
+): SavedList<T> {
+  const deviceReady = useDeviceReady();
+  // Collection sync publishes the account scope only after the guest claim completes.
+  const scope = useServerScope();
+  const mine = useSocialQuery(query, deviceReady && scope ? {} : "skip", "explore");
   const saved = useMemo(() => new Set<string>(mine.data), [mine.data]);
 
-  const apply = async (exhibition: Exhibition, on: boolean) => {
-    const newest = startTap(exhibition.id);
+  const apply = async (item: T, on: boolean) => {
+    const newest = startTap(item.id);
     try {
-      await set({ exhibitionId: exhibition.id as Id<"exhibitions">, saved: on });
+      await save(item.id, on);
     } catch (cause) {
-      updateFailed(cause, newest, () => void apply(exhibition, on));
+      updateFailed(cause, newest, () => void apply(item, on));
       return;
     }
-    if (on) {
-      await confirmSave(exhibition).catch((cause: unknown) =>
-        reportError(cause, "explore.want_to_see.confirm", { level: "warning" }),
-      );
-    }
+    if (on) await onSaved?.(item);
   };
 
   return {
@@ -108,43 +98,35 @@ export function useWantToSee(): SavedList<Exhibition> {
     ready: mine.data !== undefined,
     error: mine.error,
     retry: mine.refresh,
-    toggle: (exhibition) => {
+    toggle: (item) => {
       if (mine.data === undefined) return;
-      const on = !saved.has(exhibition.id);
+      const on = !saved.has(item.id);
       playToggleHaptic(on);
-      void apply(exhibition, on);
+      void apply(item, on);
     },
   };
 }
 
-/** Museums saved to Want to see, kept like saved shows; they have no reminders. */
+export function useWantToSee(): SavedList<Exhibition> {
+  const set = useMutation(api.wantToSee.set).withOptimisticUpdate((store, { exhibitionId, saved }) => {
+    const current = store.getQuery(api.wantToSee.mine, {});
+    if (current) store.setQuery(api.wantToSee.mine, {}, toggled(current, exhibitionId, saved));
+  });
+  return useSavedList<Exhibition>(
+    api.wantToSee.mine,
+    (id, saved) => set({ exhibitionId: id as Id<"exhibitions">, saved }),
+    (exhibition) =>
+      confirmSave(exhibition).catch((cause: unknown) =>
+        reportError(cause, "explore.want_to_see.confirm", { level: "warning" }),
+      ),
+  );
+}
+
+/** Museums have no reminders to confirm. */
 export function useWantToSeeMuseums(): SavedList<ExploreMuseum> {
-  const mine = useSavedIds(api.wantToSee.museums);
   const set = useMutation(api.wantToSee.setMuseum).withOptimisticUpdate((store, { museumId, saved }) => {
     const current = store.getQuery(api.wantToSee.museums, {});
     if (current) store.setQuery(api.wantToSee.museums, {}, toggled(current, museumId, saved));
   });
-  const saved = useMemo(() => new Set<string>(mine.data), [mine.data]);
-
-  const apply = async (museum: ExploreMuseum, on: boolean) => {
-    const newest = startTap(museum.id);
-    try {
-      await set({ museumId: museum.id as Id<"museums">, saved: on });
-    } catch (cause) {
-      updateFailed(cause, newest, () => void apply(museum, on));
-    }
-  };
-
-  return {
-    saved,
-    ready: mine.data !== undefined,
-    error: mine.error,
-    retry: mine.refresh,
-    toggle: (museum) => {
-      if (mine.data === undefined) return;
-      const on = !saved.has(museum.id);
-      playToggleHaptic(on);
-      void apply(museum, on);
-    },
-  };
+  return useSavedList(api.wantToSee.museums, (id, saved) => set({ museumId: id as Id<"museums">, saved }));
 }

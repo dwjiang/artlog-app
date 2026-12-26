@@ -18,48 +18,32 @@ function code(value: unknown): string | undefined {
   if (typeof value === "string" && (/^-?\d{1,6}$/.test(value) || bridgeCodes.has(value))) return value;
 }
 
-export function googleSignInCancelled(error: unknown): boolean {
-  try {
-    return code(object(error)?.code) === "-5";
-  } catch {
-    return false;
-  }
-}
-
 // AppAuth's fixed, unlocalized description for a browser sheet that never started, which GIDSignIn
 // forwards under its generic code -1.
 const browserNotStarted = "Unable to open Safari.";
 
 export function googleSignInMissingWindow(error: unknown): boolean {
-  try {
-    const value = object(error);
-    if (code(value?.code) === "NULL_PRESENTER") return true;
-    const descriptions = [object(value?.userInfo)?.NSLocalizedDescription, value?.message];
-    return (
-      code(value?.code) === "-1"
-      && descriptions.some((text) => typeof text === "string" && text.includes(browserNotStarted))
-    );
-  } catch {
-    return false;
-  }
+  const value = object(error);
+  if (code(value?.code) === "NULL_PRESENTER") return true;
+  const descriptions = [object(value?.userInfo)?.NSLocalizedDescription, value?.message];
+  return (
+    code(value?.code) === "-1"
+    && descriptions.some((text) => typeof text === "string" && text.includes(browserNotStarted))
+  );
 }
 
 export function googleSignInErrorData(error: unknown): Record<string, string> {
   const data: Record<string, string> = {};
-  try {
-    let current = object(error);
-    // React Native serializes NSError's underlying chain here. No messages, URLs,
-    // native stacks or arbitrary userInfo values cross this allowlist.
-    for (let depth = 0; current && depth < 3; depth++) {
-      const prefix = depth === 0 ? "native" : `underlying_${depth}`;
-      const errorCode = code(current.code);
-      data[`${prefix}_code`] = errorCode ?? "unknown";
-      data[`${prefix}_domain`] =
-        typeof current.domain === "string" && domains.has(current.domain) ? current.domain : "unknown";
-      current = object(object(current.userInfo)?.NSUnderlyingError);
-    }
-  } catch {
-    // Even unusual native error objects must not replace the sign-in failure.
+  let current = object(error);
+  // React Native serializes NSError's underlying chain here. No messages, URLs,
+  // native stacks or arbitrary userInfo values cross this allowlist.
+  for (let depth = 0; current && depth < 3; depth++) {
+    const prefix = depth === 0 ? "native" : `underlying_${depth}`;
+    const errorCode = code(current.code);
+    data[`${prefix}_code`] = errorCode ?? "unknown";
+    data[`${prefix}_domain`] =
+      typeof current.domain === "string" && domains.has(current.domain) ? current.domain : "unknown";
+    current = object(object(current.userInfo)?.NSUnderlyingError);
   }
   return data;
 }

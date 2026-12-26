@@ -1,4 +1,4 @@
-import { Image, type ImageSource } from "expo-image";
+import { Image } from "expo-image";
 import { type ColorValue, type StyleProp, type ViewStyle } from "react-native";
 
 import { MotionPressable } from "@/components/motion-pressable";
@@ -24,7 +24,7 @@ export function AudioIcon({
 }) {
   const image = (
     <Image
-      source={`sf:${name}` as ImageSource}
+      source={`sf:${name}`}
       style={{ width: size, height: size, color }}
       transition={morphs ? REPLACE : undefined}
       accessible={false}

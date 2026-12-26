@@ -2,14 +2,13 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import { Alert } from "react-native";
 
+import { captureRow } from "@/components/scan/__fixtures__/capture-row";
 import type { PendingScan } from "@/db/schema";
 
 import { RETRY_ROW } from "./queue-row";
 import { QUEUE_FOOTER, QueueSheet } from "./queue-sheet";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/result/use-scan", () => ({ useScan: () => undefined }));
 
 jest.mock("@/lib/capture/photo-draft", () => ({
@@ -36,17 +35,12 @@ jest.mock("expo-router", () => ({
     navigate: mockNavigate,
   }),
 }));
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/queue/queue", () => ({
   retryPendingScan: (localId: string) => mockRetry(localId),
 }));
 jest.mock("@/lib/queue/use-queue", () => ({
   useQueue: () => ({
-    pending: mockItems.filter((row) => row.status !== "failed").length,
     items: mockItems,
     loading: mockLoading,
     error: mockError,
@@ -57,34 +51,13 @@ jest.mock("@/lib/queue/use-queue", () => ({
 const renderSheet = () => renderRouter({ index: QueueSheet }, { initialUrl: "/" });
 
 const now = Date.now();
-function row(localId: string, status: PendingScan["status"], minutesAgo: number): PendingScan {
-  return {
-    owner: "device:test-installation",
-    localId,
-    photoPath: `photos/${localId}.jpg`,
-    cropPath: `crops/${localId}.jpg`,
-    cropCorners: null,
-    modelCropGeometry: null,
-    savedPhotoLocalId: null,
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    alternates: null,
-    modelVersion: "m",
-    venueId: null,
-    visitId: null,
-    visitLocalId: null,
+const row = (localId: string, status: PendingScan["status"], minutesAgo: number) =>
+  captureRow(localId, {
     capturedAt: now - minutesAgo * 60_000,
-    labelPhotoPath: null,
-    qrUrl: null,
     status,
-    attemptModelVersion: "m",
-    attempts: 0,
     lastError: status === "failed" ? "bad_features" : null,
-    scanId: null,
     createdAt: now,
-  };
-}
+  });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -114,12 +87,8 @@ it("discards only after confirmation and keeps the sheet usable after a failure"
 it("leaves a row idle when its discard fails after another row’s retry settled", async () => {
   const alert = jest.spyOn(Alert, "alert");
   mockItems = [row("draft", "identified", 2), row("bad", "failed", 1)];
-  let failDiscard!: (error: Error) => void;
-  mockDiscard.mockReturnValueOnce(
-    new Promise((_resolve, fail) => {
-      failDiscard = fail;
-    }),
-  );
+  const { promise, reject: failDiscard } = Promise.withResolvers<never>();
+  mockDiscard.mockReturnValueOnce(promise);
   await renderSheet();
   await fireEvent.press(screen.getAllByRole("button", { name: "Discard Scan" })[0]);
   const confirmation = alert.mock.calls[0][2]?.find((button) => button.style === "destructive");
@@ -162,7 +131,7 @@ it("says so once nothing is waiting", async () => {
   await renderSheet();
   expect(screen.getByText("Recent Scans")).toBeOnTheScreen();
   expect(screen.getByText("No recent scans.")).toBeOnTheScreen();
-  expect(screen.queryByText(QUEUE_FOOTER)).toBeNull();
+  expect(screen.queryByText(/Photos stay on this iPhone/)).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Scan artwork" }));
   expect(mockDismiss).toHaveBeenCalledTimes(1);
   expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
@@ -199,12 +168,8 @@ it("explains a failed query instead of showing an empty queue", async () => {
 
 it("blocks duplicate retries and preserves the photo when a retry fails", async () => {
   mockItems = [row("bad", "failed", 1)];
-  let reject!: (error: Error) => void;
-  mockRetry.mockReturnValueOnce(
-    new Promise((_resolve, fail) => {
-      reject = fail;
-    }),
-  );
+  const { promise, reject } = Promise.withResolvers<never>();
+  mockRetry.mockReturnValueOnce(promise);
   await renderSheet();
   await fireEvent.press(screen.getByRole("button", { name: RETRY_ROW }));
   const pending = screen.getByRole("button", { name: RETRY_ROW });

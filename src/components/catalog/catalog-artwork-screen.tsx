@@ -7,7 +7,7 @@ import { ArtworkStory } from "@/components/artwork/artwork-story";
 import { ListenActions } from "@/components/audio/listen-actions";
 import { ArtworkSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
-import { SocialState, StateScreen } from "@/components/social/social-state";
+import { SocialStateScreen } from "@/components/social/social-state";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { pageSizedImage } from "@/lib/catalog/catalog-image";
 import { catalogPageState } from "@/lib/catalog/catalog-page-state";
@@ -31,11 +31,11 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
   const page = catalogPageState(artwork, catalog);
 
   if (page === "offline") {
-    return <State title="You’re offline." detail="Connect to open this artwork." icon="wifi.slash" />;
+    return <SocialStateScreen title="You’re offline." detail="Connect to open this artwork." icon="wifi.slash" />;
   }
   if (page === "error") {
     return (
-      <State
+      <SocialStateScreen
         title="Couldn’t load this artwork."
         detail="Check your connection and try again."
         action="Try again"
@@ -45,7 +45,7 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
   }
   if (page === "unavailable") {
     return (
-      <State
+      <SocialStateScreen
         title="Artwork unavailable."
         detail="This artwork is no longer in the catalog."
         action="Go back"
@@ -74,9 +74,7 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
           title={work.title}
           accessibilityLabel={`${work.title} by ${work.artist}`}
           unavailableText="No public-domain image"
-          onError={(message) =>
-            reportError(new Error(message ?? "Catalog image unavailable"), "catalog.load_image", { level: "warning" })
-          }
+          onError={(message) => reportError(new Error(message), "catalog.load_image", { level: "warning" })}
         />
       </View>
       <ArtworkIdentity
@@ -101,14 +99,6 @@ export function CatalogArtworkScreen({ artworkId }: { artworkId: Id<"artworks"> 
         report={{ kind: "docent", artworkId }}
       />
     </SafeAreaScrollView>
-  );
-}
-
-function State(props: Parameters<typeof SocialState>[0]) {
-  return (
-    <StateScreen>
-      <SocialState {...props} />
-    </StateScreen>
   );
 }
 

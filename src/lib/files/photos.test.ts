@@ -167,6 +167,14 @@ it.each([
   expect(mockReleaseContext).toHaveBeenCalledTimes(1);
 });
 
+const persistScan = () =>
+  persistCapture({
+    photoUri: "file:///tmp/photo.jpg",
+    cropUri: "file:///tmp/model.jpg",
+    localId: "scan",
+    contentBounds,
+  });
+
 it.each([
   "You can’t save the file “preview.jpg” because the volume “Data” is out of space.",
   "Die Datei „preview.jpg“ kann nicht gesichert werden, da das Volume „Data“ voll ist.",
@@ -174,12 +182,7 @@ it.each([
 ])("keeps the scan and uses its model crop when the optional preview fails with: %s", async (systemText) => {
   const failure = previewWriteFailure(systemText);
   mockSave.mockRejectedValueOnce(failure);
-  const files = await persistCapture({
-    photoUri: "file:///tmp/photo.jpg",
-    cropUri: "file:///tmp/model.jpg",
-    localId: "scan",
-    contentBounds,
-  });
+  const files = await persistScan();
   expect(files).toEqual({ photoPath: "photos/scan.jpg", cropPath: "crops/scan.jpg" });
   expect(mockMove.mock.calls).toEqual([
     ["file:///tmp/photo.jpg", captureFileUri(files.photoPath)],
@@ -199,14 +202,7 @@ it("still rejects when a required move fails after the preview is skipped", asyn
   mockMove.mockImplementationOnce(() => {
     throw moveFailure;
   });
-  await expect(
-    persistCapture({
-      photoUri: "file:///tmp/photo.jpg",
-      cropUri: "file:///tmp/model.jpg",
-      localId: "scan",
-      contentBounds,
-    }),
-  ).rejects.toBe(moveFailure);
+  await expect(persistScan()).rejects.toBe(moveFailure);
   expect(mockMove).toHaveBeenCalledTimes(1);
 });
 
@@ -215,27 +211,13 @@ it("deletes the files already moved into Documents when a later move fails", asy
     if (from === "file:///tmp/preview.jpg") throw new Error("Preview move failed");
     mockExisting.add(to);
   });
-  await expect(
-    persistCapture({
-      photoUri: "file:///tmp/photo.jpg",
-      cropUri: "file:///tmp/model.jpg",
-      localId: "scan",
-      contentBounds,
-    }),
-  ).rejects.toThrow("Preview move failed");
+  await expect(persistScan()).rejects.toThrow("Preview move failed");
   expect(mockDelete.mock.calls).toEqual([["file:///documents/photos/scan.jpg"], ["file:///documents/crops/scan.jpg"]]);
 });
 
 it("releases decoded images and leaves capture files in place when preview encoding fails", async () => {
   mockSave.mockRejectedValueOnce(new Error("Encoding failed"));
-  await expect(
-    persistCapture({
-      photoUri: "file:///tmp/photo.jpg",
-      cropUri: "file:///tmp/model.jpg",
-      localId: "scan",
-      contentBounds,
-    }),
-  ).rejects.toThrow("Encoding failed");
+  await expect(persistScan()).rejects.toThrow("Encoding failed");
   expect(mockMove).not.toHaveBeenCalled();
   expect(mockReleaseImage).toHaveBeenCalledTimes(1);
   expect(mockReleaseContext).toHaveBeenCalledTimes(1);

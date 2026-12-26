@@ -31,7 +31,6 @@ export function measureCrop(cropUri: string, opencv: OpenCVFeatures = getOpenCVF
 export async function check(cropUri: string, opencv?: OpenCVFeatures): Promise<TriageResult> {
   const metrics = await measureCrop(cropUri, opencv);
   const result = decide(metrics);
-  // Thresholds are product tuning; the metrics behind each decision are what gets recorded.
   if (__DEV__) console.debug("Triage", { ...metrics, ...result });
   return result;
 }

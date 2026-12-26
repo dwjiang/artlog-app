@@ -52,61 +52,38 @@ it("records lifecycle and memory-pressure evidence around a failed native key ge
     state_after: "active",
     state_changes: 2,
     memory_warning: true,
-    lifecycle_observed: true,
-    memory_observed: true,
   });
   expect(removeLifecycle).toHaveBeenCalledTimes(1);
   expect(removeMemory).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(jest.mocked(addBreadcrumb).mock.calls)).not.toContain("private native description");
 });
 
-it.each(["attestKey", "generateAssertion"] as const)(
-  "records %s success without key, challenge, or proof values",
-  async (method) => {
+it.each([
+  ["attestKey", "attest_key", AppIntegrity.attestKeyAsync],
+  ["generateAssertion", "generate_assertion", AppIntegrity.generateAssertionAsync],
+] as const)(
+  "passes %s its key and challenge unchanged, recording neither them nor the proof",
+  async (method, operation, native) => {
     jest.replaceProperty(AppIntegrity, "isSupported", true);
-    jest.mocked(AppIntegrity.attestKeyAsync).mockResolvedValue("private-proof");
-    jest.mocked(AppIntegrity.generateAssertionAsync).mockResolvedValue("private-proof");
+    jest.mocked(native).mockResolvedValue("private-proof");
     await expect(getAppAttest()![method]("private-key", "private-challenge")).resolves.toBe("private-proof");
+    expect(native).toHaveBeenCalledWith("private-key", "private-challenge");
     expect(addBreadcrumb).toHaveBeenLastCalledWith(
       "auth.app_attest.success",
-      expect.objectContaining({
-        operation: method === "attestKey" ? "attest_key" : "generate_assertion",
-        state_changes: 0,
-        memory_warning: false,
-      }),
+      expect.objectContaining({ operation, state_changes: 0, memory_warning: false }),
     );
     expect(JSON.stringify(jest.mocked(addBreadcrumb).mock.calls)).not.toMatch(/private-(key|challenge|proof)/);
   },
 );
 
-it("does not interrupt native calls when diagnostics cannot observe or record", async () => {
-  jest.replaceProperty(AppIntegrity, "isSupported", true);
-  jest.mocked(AppState.addEventListener).mockImplementation(() => {
-    throw new Error("observer unavailable");
-  });
-  jest.mocked(addBreadcrumb).mockImplementation(() => {
-    throw new Error("telemetry unavailable");
-  });
-  jest.mocked(AppIntegrity.generateKeyAsync).mockResolvedValue("key");
-  await expect(getAppAttest()!.generateKey()).resolves.toBe("key");
-  const error = new Error("native failure");
-  jest.mocked(AppIntegrity.generateKeyAsync).mockRejectedValueOnce(error);
-  await expect(getAppAttest()!.generateKey()).rejects.toBe(error);
-});
-
-it("allowlists unknown lifecycle values and bounds elapsed duration", async () => {
+it("allowlists unknown lifecycle values", async () => {
   jest.replaceProperty(AppIntegrity, "isSupported", true);
   jest.replaceProperty(AppState, "currentState", "private-state" as never);
-  jest.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValueOnce(Number.POSITIVE_INFINITY);
   jest.mocked(AppIntegrity.generateKeyAsync).mockResolvedValue("key");
   await getAppAttest()!.generateKey();
   expect(addBreadcrumb).toHaveBeenLastCalledWith(
     "auth.app_attest.success",
-    expect.objectContaining({
-      state_before: "unknown",
-      state_after: "unknown",
-      elapsed_ms: null,
-    }),
+    expect.objectContaining({ state_before: "unknown", state_after: "unknown" }),
   );
 });
 
@@ -120,27 +97,19 @@ it.each([
     .mockReturnValueOnce(1000)
     .mockReturnValueOnce(1000 + elapsed);
   jest.mocked(AppIntegrity.generateKeyAsync).mockResolvedValue("key");
-  await getAppAttest()!.generateKey();
+  await expect(getAppAttest()!.generateKey()).resolves.toBe("key");
   expect(addBreadcrumb).toHaveBeenLastCalledWith(
     "auth.app_attest.success",
     expect.objectContaining({ elapsed_ms: expected }),
   );
 });
 
-it("bounds lifecycle counts and keeps the native failure when subscription cleanup throws", async () => {
+it("bounds lifecycle counts", async () => {
   jest.replaceProperty(AppIntegrity, "isSupported", true);
-  const removeMemory = jest.fn();
   let onChange: (() => void) | undefined;
   jest.mocked(AppState.addEventListener).mockImplementation((type, listener) => {
-    if (type === "change") {
-      onChange = listener as () => void;
-      return {
-        remove: () => {
-          throw new Error("teardown unavailable");
-        },
-      };
-    }
-    return { remove: removeMemory };
+    if (type === "change") onChange = listener as () => void;
+    return { remove: jest.fn() };
   });
   const error = new Error("native failure");
   jest.mocked(AppIntegrity.generateKeyAsync).mockImplementationOnce(async () => {
@@ -152,23 +121,4 @@ it("bounds lifecycle counts and keeps the native failure when subscription clean
     "auth.app_attest.failure",
     expect.objectContaining({ state_changes: 100 }),
   );
-  expect(removeMemory).toHaveBeenCalledTimes(1);
-});
-
-it("passes the original challenge strings to the native implementation", async () => {
-  jest.replaceProperty(AppIntegrity, "isSupported", true);
-  jest.mocked(AppIntegrity.generateKeyAsync).mockResolvedValue("key");
-  jest.mocked(AppIntegrity.attestKeyAsync).mockResolvedValue("attestation");
-  jest.mocked(AppIntegrity.generateAssertionAsync).mockResolvedValue("assertion");
-  try {
-    const attest = getAppAttest()!;
-    expect(attest.isSupported()).toBe(true);
-    expect(await attest.generateKey()).toBe("key");
-    expect(await attest.attestKey("key", "nonce")).toBe("attestation");
-    expect(await attest.generateAssertion("key", "nonce.{}")).toBe("assertion");
-    expect(AppIntegrity.attestKeyAsync).toHaveBeenCalledWith("key", "nonce");
-    expect(AppIntegrity.generateAssertionAsync).toHaveBeenCalledWith("key", "nonce.{}");
-  } finally {
-    jest.restoreAllMocks();
-  }
 });

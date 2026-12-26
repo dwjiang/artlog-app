@@ -52,6 +52,5 @@ export function NotificationsOfferSheet() {
 
 const styles = StyleSheet.create({
   container: { backgroundColor: Colors.light.background },
-  // The welcome's permission pages: 28 above the mark, 24 above Continue.
   content: { padding: Spacing.content, paddingTop: 28, gap: Spacing.four },
 });

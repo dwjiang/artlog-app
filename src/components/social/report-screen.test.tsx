@@ -4,7 +4,9 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import type { ComponentProps } from "react";
-import { Alert, Text, type AlertButton } from "react-native";
+import { Alert, Text } from "react-native";
+
+import { alertButton } from "@/components/alert-button.testing";
 
 import { ReportScreen } from "./report-screen";
 
@@ -47,8 +49,6 @@ const open = async (props: ComponentProps<typeof ReportScreen>) => {
 };
 const closed = () => view.getPathname() === "/";
 const send = () => fireEvent.press(screen.getByRole("button", { name: "Report" }));
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 it("sends the chosen reason and trimmed details for a comment, then closes", async () => {
   await open({ kind: "comment", id: "comment-1" });

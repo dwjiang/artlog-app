@@ -18,19 +18,7 @@ const COLORS = [
 ];
 const FALL = cubicBezier(0.35, 0.1, 0.7, 1);
 
-type Piece = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  round: boolean;
-  dx: number;
-  spin: number;
-  duration: number;
-  delay: number;
-};
-
-function pieces(count: number): Piece[] {
+function pieces(count: number) {
   const r = Math.random;
   return Array.from({ length: count }, (_, index) => {
     const round = r() < 0.3;
@@ -49,7 +37,6 @@ function pieces(count: number): Piece[] {
   });
 }
 
-/** A one-time burst of paper confetti over the whole screen, for finishing the welcome. */
 export function Confetti({ height }: { height: number }) {
   const [burst] = useState(() => pieces(70));
   return (

@@ -7,7 +7,6 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
 import { useMuseumPicks } from "@/lib/venue/use-museum-picks";
 
-/** Works worth finding at the museum on Home's Now card, as a row to swipe through. Hidden when there are none. */
 export function DontMiss({ venueId }: { venueId: string | undefined }) {
   const picks = useMuseumPicks(venueId);
   if (!venueId || picks.length === 0) return null;

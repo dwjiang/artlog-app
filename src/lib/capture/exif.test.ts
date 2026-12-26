@@ -18,24 +18,9 @@ it("reads flat iOS metadata and southern/western hemispheres", () => {
   });
 });
 
-it("reads nested Apple dictionaries and DMS coordinates", () => {
-  expect(
-    extractCaptureMeta({
-      "{GPS}": {
-        Latitude: [37, 30, 0],
-        LatitudeRef: "N",
-        Longitude: [122, 15, 0],
-        LongitudeRef: "W",
-      },
-      "{Exif}": {
-        DateTimeOriginal: "2026:09:08 12:34:56",
-        OffsetTimeOriginal: "-07:00",
-      },
-    }),
-  ).toEqual({
-    lat: 37.5,
-    lng: -122.25,
-    capturedAt: Date.parse("2026-09-08T12:34:56-07:00"),
+it("reads a negative UTC offset", () => {
+  expect(extractCaptureMeta({ DateTimeOriginal: "2026:09:08 12:34:56", OffsetTimeOriginal: "-04:00" })).toEqual({
+    capturedAt: Date.parse("2026-09-08T12:34:56-04:00"),
   });
 });
 

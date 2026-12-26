@@ -3,7 +3,6 @@ import type { PendingScan } from "@/db/schema";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 
-/** Where a capture still on this phone stands, which decides what its local result screen shows or opens. */
 export type LocalScanStage =
   | { kind: "label" }
   | { kind: "waiting"; status: "queued" | "identifying" }

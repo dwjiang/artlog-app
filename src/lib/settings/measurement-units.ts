@@ -1,10 +1,11 @@
 import { getLocales } from "expo-localization";
 
 import { getSetting, setSetting } from "@/db/repos/settings";
+import { createListeners } from "@/lib/listeners";
 
 export type MeasurementUnits = "metric" | "imperial";
 const KEY = "measurement-units";
-const listeners = new Set<(units: MeasurementUnits) => void>();
+const listeners = createListeners<[units: MeasurementUnits]>();
 
 /** The iPhone's Measurement System; the UK system gives road distances in miles. */
 export function deviceMeasurementUnits(): MeasurementUnits {
@@ -19,12 +20,7 @@ export async function getMeasurementUnits(): Promise<MeasurementUnits> {
 
 export async function setMeasurementUnits(units: MeasurementUnits): Promise<void> {
   await setSetting(KEY, units);
-  for (const listener of listeners) listener(units);
+  listeners.emit(units);
 }
 
-export function subscribeMeasurementUnits(listener: (units: MeasurementUnits) => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const subscribeMeasurementUnits = listeners.subscribe;

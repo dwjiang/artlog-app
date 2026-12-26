@@ -2,13 +2,13 @@ import { OfflineError, convexErrorCode, isBackendError, isNetworkError } from "@
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 
-import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
+import type { GuideSentence } from "../../../convex/lib/validators";
 import type { GuideStream } from "../../../modules/audio-seeking/src";
-import type { ArrivingGuide, ListeningFrom } from "./arriving-guide";
+import type { ArrivingGuide } from "./arriving-guide";
 import { reachedEnd, researchKey, trackKey, type ListeningTrack } from "./narration";
 import { playbackDiagnostics, reportWhenOnline } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
-import { DownloadTimeoutError, reportPreparationError } from "./narration-renderer";
+import { DownloadTimeoutError, reportPreparationError, type createNarrationRenderer } from "./narration-renderer";
 
 function preparationError(error: unknown) {
   if (error instanceof OfflineError) return "Couldn’t prepare narration while offline.";
@@ -70,7 +70,6 @@ export type ListeningState = {
   waiting: boolean;
   availableDuration: number;
   rate: number;
-  revision: number;
 };
 
 export function canSeekTo(state: Pick<ListeningState, "phase" | "duration" | "availableDuration">, position: number) {
@@ -87,22 +86,7 @@ const ranDry = (status: Playback) => status.timeControlStatus === "waitingToPlay
 
 type Progress = Record<string, { position: number; duration: number; text: string; script: string; renderId?: string }>;
 export type ListeningDependencies = {
-  render(
-    track: ListeningTrack,
-    onStage?: (stage: NarrationPreparationStage) => void,
-    from?: ListeningFrom,
-  ): Promise<{
-    uri: string;
-    /** What has come of a guide whose file is still downloading, and is played meanwhile. */
-    arriving?: ArrivingGuide;
-    sentences: GuideSentence[];
-    renderId: string;
-    duration?: number;
-    live?: boolean;
-    /** The research the guide was written from, which a work played before it had any learns here. */
-    facts?: FactChip[];
-    researchUpdatedAt?: number;
-  }>;
+  render: ReturnType<typeof createNarrationRenderer>["render"];
   cancel(): void;
   /** Readies the guide up next without paying for one; without a track, drops the last. */
   prepare?(track?: ListeningTrack): void;
@@ -122,7 +106,6 @@ export class ListeningController {
     availableDuration: 0,
     waiting: false,
     rate: 1,
-    revision: 0,
   };
   private listeners = new Set<() => void>();
   private player?: AudioHandle;
@@ -144,7 +127,7 @@ export class ListeningController {
     };
   };
   private update(patch: Partial<ListeningState>) {
-    const next = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    const next = { ...this.state, ...patch };
     // A guide waits for the listener only until it plays, including from the lock screen or headphones.
     if (next.playing) next.waiting = false;
     this.state = next;
@@ -207,7 +190,7 @@ export class ListeningController {
   private watchProgress(
     player: AudioHandle,
     onStatus: (status: Playback) => void,
-    { live, arriving }: { live?: boolean; arriving?: ArrivingGuide },
+    { live, arriving }: { live: boolean; arriving?: ArrivingGuide },
   ) {
     let position = player.currentStatus.currentTime;
     let received = arriving?.received;
@@ -296,7 +279,7 @@ export class ListeningController {
       const source = rendered.arriving ? "arriving" : local ? "file" : "live";
       const player = this.dependencies.create(rendered.uri, rendered.arriving?.open());
       this.player = player;
-      this.awaitingLength = rendered.live === true;
+      this.awaitingLength = rendered.live;
       player.setPlaybackRate(this.awaitingLength ? 1 : this.state.rate);
       const nowPlaying = {
         title: track.work.title,
@@ -335,7 +318,7 @@ export class ListeningController {
         current,
         preparationStage: "buffering",
         position,
-        duration: rendered.duration ?? (resume?.renderId === rendered.renderId ? resume?.duration : undefined) ?? 0,
+        duration: resume?.renderId === rendered.renderId ? resume.duration : 0,
         sentences: rendered.sentences,
         renderId: rendered.renderId,
       });
@@ -360,10 +343,9 @@ export class ListeningController {
         this.refreshAvailability(player);
         if (!starting) {
           starting = true;
-          const duration = status.duration || rendered.duration || 0;
-          this.update({ duration });
+          this.update({ duration: status.duration });
           void player
-            .seekTo(duration > 0 ? Math.min(position, duration) : position, 0, 0)
+            .seekTo(status.duration > 0 ? Math.min(position, status.duration) : position, 0, 0)
             .then(() => {
               if (generation !== this.generation) return;
               started = true;

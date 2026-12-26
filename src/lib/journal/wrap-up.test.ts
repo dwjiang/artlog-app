@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import { db } from "@/db/client";
 import { getSetting } from "@/db/repos/settings";
 import { discardVisit, patchVisit, upsertVisit } from "@/db/repos/visits";
@@ -7,22 +8,9 @@ import { settings, visits } from "@/db/schema";
 
 import { clearWrapUp, markWrapUp, usePendingWrapUp } from "./wrap-up";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
-const mockDatabaseListeners = new Set<(event: { tableName: string }) => void>();
-jest.mock("expo-sqlite", () => ({
-  addDatabaseChangeListener: (listener: (event: { tableName: string }) => void) => {
-    mockDatabaseListeners.add(listener);
-    return { remove: () => mockDatabaseListeners.delete(listener) };
-  },
-}));
+jest.mock("@/db/client");
 
-const changed = (tableName: string) =>
-  act(async () => {
-    for (const listener of mockDatabaseListeners) listener({ tableName });
-  });
+const changed = (tableName: string) => act(async () => announceChange(tableName));
 
 beforeEach(async () => {
   await db.delete(settings);

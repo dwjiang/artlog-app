@@ -1,6 +1,6 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
-import { isCountry, isRevision, isUuid, LIMITS, normalizeSearch } from "../journal/limits";
+import { isCountry, isRevision, isUuid, LIMITS, peopleSearch } from "../journal/limits";
 import { WALL_FRAMES } from "../wall/frames";
 import { avatarId, isAvatarId } from "./avatars";
 import { isAllowedIdentity } from "./offensive-text";
@@ -86,10 +86,6 @@ export const wallItemMediaContext = v.object({
   ...photoReference,
 });
 export const displayMediaContext = v.union(wallItemMediaContext, sharedVisitMediaContext);
-export const mediaContext = v.union(
-  v.object({ kind: v.literal("owner"), saveLocalId: v.string() }),
-  displayMediaContext,
-);
 const mediaMetadata = {
   credit: v.optional(v.string()),
   width: v.number(),
@@ -118,9 +114,7 @@ export const displayMedia = v.union(
   v.object({ ...derivativeMedia.fields, reference: displayMediaContext }),
   v.object({
     kind: v.literal("photo"),
-    credit: v.optional(v.string()),
-    width: v.number(),
-    height: v.number(),
+    ...mediaMetadata,
     reference: displayMediaContext,
     /** A shared visit photo with a feed-sized copy, served at `size=feed`. */
     feedSize: v.optional(v.literal(true)),
@@ -304,15 +298,8 @@ export function validateProfile(input: { username?: string; name: string; bio?: 
   return { name, bio };
 }
 export function validateSearch(query: string): string {
-  const normalized = normalizeSearch(query);
-  if (
-    query.length > LIMITS.searchMax
-    || !normalized
-    || normalized.length > LIMITS.searchMax
-    || normalized.split(" ").length > 16
-  ) {
-    throw new ConvexError({ code: "invalid_profile" });
-  }
+  const normalized = peopleSearch(query);
+  if (!normalized) throw new ConvexError({ code: "invalid_profile" });
   return normalized;
 }
 export function validateGeography(input: { city?: string; country?: string }): void {
@@ -362,14 +349,6 @@ export function validateMedia(input: Infer<typeof mediaSource>): void {
         || !["public_domain", "licensed"].includes(input.rights)))
     || (input.kind === "derivative"
       && (input.rights !== "contributor_consent" || Math.max(input.width, input.height) > 256))
-  ) {
-    throw new ConvexError({ code: "invalid_media" });
-  }
-}
-export function validateMediaContext(input: Infer<typeof mediaContext>): void {
-  if (
-    (input.kind === "owner" && !isUuid(input.saveLocalId))
-    || (input.kind === "sharedVisit" && !isUuid(input.postId))
   ) {
     throw new ConvexError({ code: "invalid_media" });
   }

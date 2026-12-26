@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import * as visits from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { anonymousOwner, switchOwner, useLocalOwner } from "@/lib/account/owner-store";
@@ -9,20 +10,11 @@ import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { useNoteEdited, VisitNotes } from "./visit-notes";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({
   useFocusEffect: (effect: () => void) => jest.requireActual("react").useEffect(effect, [effect]),
   useRouter: () => ({ push: mockPush }),
-}));
-const mockDatabaseListeners = new Set<(event: { tableName: string }) => void>();
-jest.mock("expo-sqlite", () => ({
-  addDatabaseChangeListener: (listener: (event: { tableName: string }) => void) => {
-    mockDatabaseListeners.add(listener);
-    return { remove: () => mockDatabaseListeners.delete(listener) };
-  },
 }));
 
 const localId = "00000000-0000-4000-8000-000000000001";
@@ -51,23 +43,19 @@ afterEach(() => {
   dismissToast();
 });
 
-async function notifyVisitChange() {
-  // The in-memory database needs the change event normally emitted by Expo SQLite.
-  await act(() => {
-    for (const listener of mockDatabaseListeners) {
-      listener({ tableName: "visits" });
-    }
-  });
-}
-
-it("opens notes for editing explicitly and keeps saved notes readable after returning", async () => {
+async function openNote() {
   const view = await render(<Notes />);
   await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  return { view, input: await screen.findByLabelText("Notes") };
+}
+
+const notifyVisitChange = () => act(() => announceChange("visits"));
+
+it("opens notes for editing explicitly and keeps saved notes readable after returning", async () => {
+  const { view, input } = await openNote();
   expect(input).toHaveTextContent("");
   expect(input).toHaveProp("autoFocus", true);
   expect(screen.getByRole("button", { name: "Save note" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: /Public|Private/ })).toBeNull();
   await fireEvent.changeText(input, "  Remember the light  ");
   await fireEvent(input, "blur");
   await waitFor(async () =>
@@ -103,9 +91,7 @@ it("keeps the empty notes card closed while notes can't be edited", async () => 
 });
 
 it("links the tags in saved notes to their pages", async () => {
-  const view = await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { view, input } = await openNote();
   await fireEvent.changeText(input, "Back for the #Monet room");
   await fireEvent(input, "blur");
   await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBe("Back for the #Monet room"));
@@ -116,9 +102,7 @@ it("links the tags in saved notes to their pages", async () => {
 });
 
 it("autosaves after a typing pause without trimming the text under the cursor", async () => {
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { input } = await openNote();
   jest.useFakeTimers();
   await fireEvent(input, "focus");
   await fireEvent.changeText(input, "The light");
@@ -136,9 +120,7 @@ it("pushes a pause-saved note to sync only when the field blurs", async () => {
   const requests = jest.fn();
   const unsubscribe = onCollectionChange(requests);
   try {
-    await render(<Notes />);
-    await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-    const input = await screen.findByLabelText("Notes");
+    const { input } = await openNote();
     jest.useFakeTimers();
     await fireEvent(input, "focus");
     await fireEvent.changeText(input, "The light");
@@ -160,17 +142,12 @@ it("pushes a pause-saved note to sync only when the field blurs", async () => {
 
 it("flushes the newest text when closing during an earlier save", async () => {
   const write = visits.patchVisit;
-  let finishWrite!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finishWrite = resolve;
-  });
+  const { promise: pending, resolve: finishWrite } = Promise.withResolvers<void>();
   jest.spyOn(visits, "patchVisit").mockImplementationOnce(async (...args) => {
     await pending;
     await write(...args);
   });
-  const view = await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { view, input } = await openNote();
   await fireEvent.changeText(input, "First draft");
   await fireEvent(input, "blur");
   await fireEvent.changeText(input, "Newest draft");
@@ -191,9 +168,8 @@ it("saves when the app goes into the background", async () => {
     changeState = callback;
     return { remove: jest.fn() };
   });
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  await fireEvent.changeText(await screen.findByLabelText("Notes"), "Before backgrounding");
+  const { input } = await openNote();
+  await fireEvent.changeText(input, "Before backgrounding");
   await act(() => changeState("background"));
   await waitFor(async () =>
     expect(await visits.getVisit(localId)).toMatchObject({
@@ -204,9 +180,7 @@ it("saves when the app goes into the background", async () => {
 
 it("removes a note when the field is cleared", async () => {
   await visits.upsertVisit({ ...draft, reflection: "Saved memory" });
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { input } = await openNote();
   await fireEvent.changeText(input, "  \n ");
   await fireEvent(input, "blur");
   await waitFor(async () => expect((await visits.getVisit(localId))?.reflection).toBeNull());
@@ -215,9 +189,7 @@ it("removes a note when the field is cleared", async () => {
 
 it("keeps a failed draft visible and retries without more typing", async () => {
   jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("Storage unavailable"));
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { input } = await openNote();
   await fireEvent.changeText(input, "Keep this draft");
   await fireEvent(input, "blur");
   expect(await screen.findByRole("alert")).toHaveTextContent("Your note could not be saved. Try again.");
@@ -229,9 +201,7 @@ it("keeps a failed draft visible and retries without more typing", async () => {
 
 it("clears a failed save once the text is back to the saved note", async () => {
   await visits.upsertVisit({ ...draft, reflection: "Saved memory" });
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Edit note" }));
-  const input = await screen.findByLabelText("Notes");
+  const { input } = await openNote();
   const save = jest.spyOn(visits, "patchVisit").mockRejectedValueOnce(new Error("Storage unavailable"));
   await fireEvent.changeText(input, "Second thoughts");
   await fireEvent(input, "blur");
@@ -246,9 +216,8 @@ it("clears a failed save once the text is back to the saved note", async () => {
 it("tells the person when the note could not be saved as it closed, and retries it from the toast", async () => {
   const toast = await renderHook(useToast);
   const save = jest.spyOn(visits, "patchVisit").mockRejectedValue(new Error("Storage unavailable"));
-  const view = await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  await fireEvent.changeText(await screen.findByLabelText("Notes"), "Parting thought");
+  const { view, input } = await openNote();
+  await fireEvent.changeText(input, "Parting thought");
   await view.unmount();
   await waitFor(() => expect(toast.result.current?.message).toBe("Couldn’t save your note."));
   save.mockRestore();
@@ -265,9 +234,7 @@ it("does not report a failed save that the closing save of the newest text recov
         fail = reject;
       }),
   );
-  const view = await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { view, input } = await openNote();
   await fireEvent.changeText(input, "First draft");
   await fireEvent(input, "blur");
   await fireEvent.changeText(input, "Newest draft");
@@ -279,9 +246,8 @@ it("does not report a failed save that the closing save of the newest text recov
 
 it("saves the previous owner’s draft only to their journal when switching accounts", async () => {
   await visits.upsertVisit({ ...draft, reflection: "Other owner note" }, "account:other");
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  await fireEvent.changeText(await screen.findByLabelText("Notes"), "Original owner draft");
+  const { input } = await openNote();
+  await fireEvent.changeText(input, "Original owner draft");
   await act(() => switchOwner("account:other", "scope-other"));
   expect(await screen.findByText("Other owner note")).toBeOnTheScreen();
   await waitFor(async () =>
@@ -291,9 +257,7 @@ it("saves the previous owner’s draft only to their journal when switching acco
 });
 
 it("accepts synced notes until the open field is edited and keeps an unsaved local draft during a refresh", async () => {
-  await render(<Notes />);
-  await fireEvent.press(await screen.findByRole("button", { name: /Add a note|Edit note/ }));
-  const input = await screen.findByLabelText("Notes");
+  const { input } = await openNote();
   await fireEvent(input, "focus");
   await visits.patchVisit(localId, { reflection: "From another device" });
   await notifyVisitChange();

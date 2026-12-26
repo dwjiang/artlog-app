@@ -14,13 +14,13 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { pageStatus } from "@/lib/social/cursor-pages";
-import { matchesPerson, peopleSearch } from "@/lib/social/presentation";
+import { matchesPerson } from "@/lib/social/presentation";
 import type { BrowsedProfile, PublicProfile } from "@/lib/social/types";
 import { useFriends } from "@/lib/social/use-friends";
 import { useCursorPages, useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
 import { useSuggestions } from "@/lib/social/use-suggestions";
-import { LIMITS } from "@/shared/journal/limits";
+import { LIMITS, peopleSearch } from "@/shared/journal/limits";
 
 import { api } from "../../../convex/_generated/api";
 import { FriendsInvitation } from "./friends-invitation";
@@ -31,7 +31,6 @@ import { PageFooter, SocialGate, SocialState } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { SuggestionList } from "./suggested-people";
 
-const searchPage = (result: { page: BrowsedProfile[]; cursor: string | null; isDone: boolean }) => result;
 const profileId = (profile: PublicProfile) => profile.profileId;
 
 /** Friends filters the loaded friend list locally; only Explore with text searches every profile. */
@@ -52,28 +51,9 @@ export function PeopleScreen() {
   const debounced = useDebouncedValue(text, 300, "");
   const query = peopleSearch(debounced);
   const searching = mode === "explore-search" && text === debounced && !!query && !session.offline;
-  const results = useCursorPages(
-    api.profiles.search,
-    searching ? { query: query! } : "skip",
-    session.key,
-    searchPage,
-    profileId,
-  );
+  const results = useCursorPages(api.profiles.search, searching ? { query } : "skip", session.key, profileId);
   // Stays subscribed through a search and the Friends filter, so returning to Explore keeps the pages already loaded.
-  const discovery = useCursorPages(
-    api.profiles.discover,
-    !session.offline ? {} : "skip",
-    session.key,
-    searchPage,
-    profileId,
-  );
-  const emptyFriends =
-    mode === "friends"
-    && session.status === "ready"
-    && !friends.loading
-    && !friends.error
-    && friends.data?.length === 0
-    && !text.trim();
+  const discovery = useCursorPages(api.profiles.discover, !session.offline ? {} : "skip", session.key, profileId);
   const searchable = filter === "all" || session.status === "ready";
   const explore = () => {
     setText("");
@@ -82,7 +62,6 @@ export function PeopleScreen() {
   const people = searching ? results : discovery;
   const suggestions = useSuggestions(session);
   const exploring = mode === "explore-browse";
-  // People already listed under Requests or Suggested are not repeated among the newest profiles.
   const listedAbove = new Set([
     ...(requests.data ?? []).map(profileId),
     ...suggestions.people.map((person) => person.profile.profileId),
@@ -173,7 +152,6 @@ export function PeopleScreen() {
                 label="Name or username"
                 value={text}
                 onChange={setText}
-                onClear={() => setText("")}
                 showLabel={false}
                 editable={searchable}
                 // The field keeps its place across filters, dimmed where Friends can't be searched yet.
@@ -243,20 +221,20 @@ export function PeopleScreen() {
               </View>
             ) : friends.error ? (
               <SocialState title="Couldn’t load your friends." action="Try again" onAction={friends.refresh} />
-            ) : emptyFriends ? (
-              <SocialInvitation
-                title={"No friends added yet."}
-                detail="Search by name or username to add your first friend."
-              >
-                <GalleryButton label="Find friends" variant="filled" fullWidth onPress={explore} />
-              </SocialInvitation>
             ) : text.trim() ? (
               <SearchEmptyState
                 title="No friends found."
                 detail="Try another name or username."
                 onClear={() => setText("")}
               />
-            ) : undefined
+            ) : (
+              <SocialInvitation
+                title={"No friends added yet."}
+                detail="Search by name or username to add your first friend."
+              >
+                <GalleryButton label="Find friends" variant="filled" fullWidth onPress={explore} />
+              </SocialInvitation>
+            )
           ) : session.offline ? (
             <SocialState title="You’re offline." detail="Connect to find friends." icon="wifi.slash" />
           ) : mode === "explore-browse" ? (

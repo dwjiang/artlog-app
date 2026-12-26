@@ -19,8 +19,6 @@ export type ConfirmDetailsFormProps = {
   /** Where a label reading came from, and a page that backs it up; typed details have none. */
   source?: { label: string; page?: { label: string; url: string } };
   warnings?: LabelWarning[];
-  /** Remounts the fields when the reading behind them changes. */
-  formKey?: string | number;
   confirming: boolean;
   disabled?: boolean;
   confirmDisabled?: boolean;
@@ -37,7 +35,6 @@ export function ConfirmDetailsForm({
   form,
   source,
   warnings = [],
-  formKey,
   confirming,
   disabled = false,
   confirmDisabled = false,
@@ -67,13 +64,7 @@ export function ConfirmDetailsForm({
         </ThemedText>
         {source?.page && <SourceChip {...source.page} />}
         {matches}
-        <VerifiedFieldsForm
-          key={formKey}
-          state={form}
-          warnings={warnings}
-          editable={!confirming && !disabled}
-          onChange={onChange}
-        />
+        <VerifiedFieldsForm state={form} warnings={warnings} editable={!confirming && !disabled} onChange={onChange} />
         <GalleryButton
           label={CONFIRM_BUTTON}
           variant="filled"

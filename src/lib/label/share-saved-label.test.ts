@@ -11,14 +11,12 @@ import { switchOwner } from "@/lib/account/owner-store";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { contributeLabel } from "./contribute";
-import { formStateFromFlow } from "./fields";
+import { formStateFromValues } from "./fields";
 import { flushPendingShares, shareSavedLabel, startPendingShareFlusher } from "./share-saved-label";
 
 const mockNetworkState = jest.fn();
 const mockNetworkListener = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("./contribute", () => ({
   contributeLabel: jest.fn(),
   contributionErrorMessage: (error: Error) => error.message,
@@ -33,17 +31,7 @@ const otherOwner = "account:other";
 const scanId = "scan-1" as Id<"scans">;
 const descriptors = new Uint8Array([1, 2, 3]).buffer;
 const keypoints = new Uint8Array([4, 5]).buffer;
-const state = formStateFromFlow({
-  stage: "verified",
-  moderation: "clear",
-  evidence: ["ocr"],
-  warnings: [],
-  updatedAt: 1,
-  fields: {
-    title: { value: "Water Lilies", evidence: "ocr", locked: false },
-    artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-  },
-});
+const state = formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" });
 const capture = {
   localId: "capture",
   owner,
@@ -169,12 +157,8 @@ it.each([
 });
 
 it("reuses an in-flight attempt for the same scan instead of contributing twice", async () => {
-  let finish!: (value: typeof outcome) => void;
-  jest.mocked(contributeLabel).mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<typeof outcome>();
+  jest.mocked(contributeLabel).mockReturnValue(promise);
   const first = shareSavedLabel(input, "saved-1");
   const second = shareSavedLabel(input, "saved-1");
   await Promise.resolve();
@@ -333,16 +317,11 @@ it("flushes the new owner's queue when the owner changes during a flush", async 
   await shareSavedLabel({ ...input, scanId: otherScanId, capture: { ...capture, owner: otherOwner } }, "saved-1");
   await enqueuePendingScan({ ...pendingScan, scanId: otherScanId }, otherOwner);
   saveCapture(otherOwner);
-  let reached!: () => void;
-  const contributing = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  let finish!: (value: typeof outcome) => void;
+  const { promise: contributing, resolve: reached } = Promise.withResolvers<void>();
+  const { promise, resolve: finish } = Promise.withResolvers<typeof outcome>();
   jest.mocked(contributeLabel).mockImplementationOnce(() => {
     reached();
-    return new Promise((resolve) => {
-      finish = resolve;
-    });
+    return promise;
   });
   jest.mocked(contributeLabel).mockResolvedValue(outcome);
   const first = flushPendingShares();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { AvatarId } from "@/shared/social/avatars";
 
@@ -21,17 +21,17 @@ export function useProfilePictureDraft() {
   const [picture, setPicture] = useState<ProfilePicture>();
   const draft = useRef<string>(undefined);
   useEffect(() => () => removeProfilePhotoDraft(draft.current), []);
-  const choose = useCallback((next: ProfilePicture) => {
+  const choose = (next: ProfilePicture) => {
     const uri = next.kind === "photo" ? next.uri : undefined;
     if (draft.current !== uri) removeProfilePhotoDraft(draft.current);
     draft.current = uri;
     setPicture(next);
-  }, []);
+  };
   /** For a store that keeps its own copy of the photo, so the draft is no longer this screen's to delete. */
-  const commit = useCallback(() => {
+  const commit = () => {
     draft.current = undefined;
     setPicture(undefined);
-  }, []);
+  };
   return { picture, choose, commit };
 }
 

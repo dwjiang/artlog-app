@@ -17,12 +17,14 @@ import { useKeyboardOffsetProps } from "@/components/safe-area-scroll";
 import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ProfileForm } from "@/components/social/profile-form";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, NavigationTheme, PanelLayout, Spacing, TransparentHeader, Typography } from "@/constants/theme";
+import { Gallery, PanelLayout, Spacing, TransparentHeader, Typography } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import type { ArtworkPhoto } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useReportError } from "@/hooks/use-report-error";
+import { useStackScreenOptions } from "@/hooks/use-stack-screen-options";
 import { useOwnerGeneration } from "@/lib/account/owner-store";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { photoSourceExists, photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
@@ -113,7 +115,7 @@ export function VisitShareLayout() {
   return <ShareProvider key={`${owner}:${visitId}`} visit={visit} loading={loading} />;
 }
 function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boolean }) {
-  const reduced = useReducedMotion();
+  const screenOptions = useStackScreenOptions();
   const { audience } = useLocalSearchParams<{ audience?: string }>();
   const sharing = useVisitSharing(
     visit.localId,
@@ -137,14 +139,7 @@ function ShareProvider({ visit, loading }: { visit: VisitSummary; loading: boole
   };
   return (
     <ShareContext value={{ sharing, visit, edit, edited }}>
-      <Stack
-        screenOptions={{
-          ...NavigationTheme,
-          ...TransparentHeader,
-          animation: reduced ? "fade" : "default",
-          animationMatchesGesture: true,
-        }}
-      >
+      <Stack screenOptions={{ ...screenOptions, ...TransparentHeader }}>
         <Stack.Screen name="index" options={{ title: "Share Visit" }} />
         <Stack.Screen name="photos" options={{ title: "Choose Photos" }} />
         <Stack.Screen name="companions" options={{ title: "Went With" }} />
@@ -219,7 +214,7 @@ async function publishVisit(
 ) {
   if (!notes) return false;
   const reviewed = notes.text().trim();
-  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds)) === "published";
+  return (await notes.save()) && (await controller.publish(reviewed, cropSaveLocalIds));
 }
 export function VisitShareScreen() {
   const { sharing, visit, edit, edited } = useShareFlow();
@@ -257,9 +252,7 @@ export function VisitShareScreen() {
     }
     return bySave;
   }, [photos.data, visit.owner, visit.localId, worksById]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.share-photos.load");
-  }, [photos.error]);
+  useReportError(photos.error, "visit.share-photos.load");
   const { controller, draft, acknowledged } = sharing;
   const session = useSocialSession();
   const wall = useSocialQuery(

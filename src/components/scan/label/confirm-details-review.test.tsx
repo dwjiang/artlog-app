@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Alert } from "react-native";
 
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
 import type { PendingScan } from "@/db/schema";
 import { getLocalOwner, switchOwner } from "@/lib/account/owner-store";
 import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
@@ -22,17 +23,10 @@ const mockDismissTo = jest.fn();
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isInternetReachable: !mockOffline }) }));
 const mockPush = jest.fn();
 const mockBack = jest.fn();
-// Like Expo Router's removal prevention: a blocked back goes to the screen's callback, whose `repeat` goes back.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
-const back = () => (mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: mockBack }) : mockBack());
+const back = () => mockRemove(mockBack);
 jest.mock("expo-router", () => ({
   useRouter: () => ({ dismissTo: mockDismissTo, push: mockPush }),
-  usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-    mockGuard = { prevented, onPrevented };
-    return () => {
-      mockGuard.prevented = false;
-    };
-  },
+  usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
 }));
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: (...args: unknown[]) => mockMutation(...args) } }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
@@ -43,7 +37,7 @@ jest.mock("convex/react", () => ({
     return { matches: mockMatches };
   },
 }));
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn(), addBreadcrumb: jest.fn() }));
 jest.mock("@/lib/result/save", () => ({ saveResult: jest.fn(), saveErrorMessage: () => "Couldn’t save. Try again." }));
 jest.mock("@/lib/label/share-saved-label", () => ({ shareSavedLabel: jest.fn() }));
@@ -124,12 +118,8 @@ it("saves manual details privately while offline", async () => {
 });
 
 it("releases a pending confirmation when signal drops and ignores its late reply after a local save", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   const view = await render(review());
   await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
   expect(screen.getByRole("button", { name: "Confirm details" })).toBeDisabled();
@@ -155,12 +145,8 @@ it("offers local saving when the server stalls even though network reachability 
 });
 
 it("does not navigate after the person has left a confirming form", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   const view = await render(review());
   await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
   await view.unmount();
@@ -170,12 +156,8 @@ it("does not navigate after the person has left a confirming form", async () => 
 });
 
 it("gives the form back when the account's sync changes before the confirmation finishes", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   await render(review());
   await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
   await act(() => switchOwner(getLocalOwner(), "scope-2"));
@@ -275,12 +257,8 @@ it("goes back without asking while the details are as the screen showed them", a
 });
 
 it("lets a confirmation of typed details return to the result without asking", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   const view = await render(review());
   const edited = setFieldValue(form, "artist", "Claude Monet");
   await view.rerender(review("manual", edited));
@@ -300,16 +278,4 @@ it("lets a private save of typed details return to the camera without asking", a
   await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
   expect(mockGuard.prevented).toBe(false);
   expect(alert).not.toHaveBeenCalled();
-});
-
-it("counts edits from a new reading once it replaces the details", async () => {
-  const reread = setFieldValue(form, "title", "Water Lilies");
-  const reading = (state: typeof form, key: number) => (
-    <ConfirmDetailsReview scanId={scanId} sourceKind="label" form={state} formKey={key} onChange={jest.fn()} />
-  );
-  const view = await render(reading(form, 1));
-  await view.rerender(reading(reread, 2));
-  expect(mockGuard.prevented).toBe(false);
-  await view.rerender(reading(setFieldValue(reread, "date", "1906"), 2));
-  expect(mockGuard.prevented).toBe(true);
 });

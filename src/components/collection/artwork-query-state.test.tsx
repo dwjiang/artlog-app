@@ -32,7 +32,6 @@ jest.mock("@/lib/account/owner-store", () => ({
   captureOwner: jest.fn(),
 }));
 jest.mock("@/db/repos/saved-works", () => ({
-  selectSavedWork: jest.fn(),
   listSavedWorks: jest.fn(),
   editSavedWork: jest.fn(),
 }));
@@ -85,6 +84,24 @@ it.each([
     expect(screen.getByLabelText(`Opening ${item.toLowerCase()}…`)).toBeOnTheScreen();
   },
 );
+
+it("keeps the saved artwork's header actions in place, disabled, while it loads", async () => {
+  await render(<SavedWorkScreen savedId="artwork" />);
+  expect(screen.getByRole("button", { name: "Share artwork" })).toBeDisabled();
+});
+
+it.each([
+  ["saved artwork", () => <SavedWorkScreen savedId="artwork" />],
+  ["identify artwork", () => <IdentifyArtworkScreen />],
+] as const)("%s does not show another account's copy of the artwork", async (_name, content) => {
+  mockQuery = {
+    data: [{ localId: "artwork", owner: "account:previous", deletedAt: null, title: "Water Lilies", artist: "Monet" }],
+    updatedAt: new Date(),
+  };
+  mockOwner = "account:current";
+  await render(content());
+  expect(screen.getByText("Artwork unavailable.")).toBeOnTheScreen();
+});
 
 it("does not show a photo from a stale account or a different artwork", async () => {
   mockQuery = {

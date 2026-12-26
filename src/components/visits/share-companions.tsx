@@ -35,7 +35,6 @@ export function usePickedCompanions(
   return ids.flatMap((id) => known.get(id) ?? []);
 }
 
-/** The Share Visit row that opens the picker; it lists who is picked. */
 export function ShareCompanionsRow({
   people,
   disabled,
@@ -111,7 +110,6 @@ export function CompanionPicker({
               variant="grouped"
               showLabel={false}
               onChange={setSearch}
-              onClear={() => setSearch("")}
             />
             {full && <Text style={{ color: Gallery.muted }}>{`You can add up to ${LIMITS.companions} people.`}</Text>}
           </View>

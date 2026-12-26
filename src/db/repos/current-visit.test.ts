@@ -8,9 +8,7 @@ import { activateVisit, deactivateVisit, visitSettingKeys } from "./current-visi
 import { getSetting, setSetting } from "./settings";
 import { discardVisit, getVisit, patchVisit, upsertVisit } from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const owner = "account:me";
 const startedAt = Date.parse("2024-02-29T12:00Z");

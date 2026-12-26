@@ -1,14 +1,16 @@
 import { useSyncExternalStore } from "react";
 
+import { createListeners } from "@/lib/listeners";
+
 export type ProfileSetupOffer = { name?: string };
 
 // Keep the sign-in provider’s suggested name until profile setup opens; Apple shares it only once.
 let offer: ProfileSetupOffer | undefined;
-const listeners = new Set<() => void>();
+const listeners = createListeners();
 
 function publish(next: ProfileSetupOffer | undefined) {
   offer = next;
-  for (const listener of listeners) listener();
+  listeners.emit();
 }
 
 export function offerProfileSetup(next: ProfileSetupOffer): void {
@@ -30,19 +32,8 @@ export function takeProfileSetupOfferFor(account: {
   return account.linked && !account.hasProfile ? taken : undefined;
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 export function useProfileSetupOffer(): ProfileSetupOffer | undefined {
-  return useSyncExternalStore(
-    subscribe,
-    () => offer,
-    () => offer,
-  );
+  return useSyncExternalStore(listeners.subscribe, () => offer);
 }
 
 export function profileSetupRoute(offer: ProfileSetupOffer, visitId?: string, audience?: "friends") {
