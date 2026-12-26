@@ -13,6 +13,17 @@ export class PoliteResponseTooLargeError extends Error {
   }
 }
 
+type FailureDiagnostics = { transportStage: "headers" | "body"; timedOut: boolean };
+// Keep telemetry off the thrown value, including frozen errors and errors with private getters.
+const failures = new WeakMap<object, FailureDiagnostics>();
+const isObject = (value: unknown): value is object =>
+  (typeof value === "object" && value !== null) || typeof value === "function";
+
+export function politeFailureDiagnostics(error: unknown): FailureDiagnostics | undefined {
+  const diagnostics = isObject(error) ? failures.get(error) : undefined;
+  return diagnostics && { ...diagnostics };
+}
+
 const ROBOT = "artlog-bot";
 const HOST_GAP_MS = 1000;
 const TIMEOUT_MS = 15_000;
@@ -102,16 +113,23 @@ export function politeClient({
       await sleep(retryAfter);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let timedOut = false;
+    let transportStage: "headers" | "body" = "headers";
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, TIMEOUT_MS);
     try {
       const response = await fetchImpl(url.href, {
         redirect: "manual",
         headers: { "User-Agent": userAgent, Accept: accept },
         signal: controller.signal,
       });
+      transportStage = "body";
       const body = await readBody(response, maxBytes, keepBytes);
       return { status: response.status, headers: response.headers, body };
     } catch (error) {
+      if (isObject(error)) failures.set(error, { transportStage, timedOut });
       // Ends the download of a body left unread. A timeout has already done so, and a second abort makes Convex's runtime
       // stop the whole action.
       if (!controller.signal.aborted) controller.abort();
