@@ -1,6 +1,5 @@
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
-import { Paths } from "expo-file-system";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 
@@ -20,6 +19,7 @@ import {
   SyncUnavailableError,
 } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
+import { sqliteOpenFailureStorage } from "@/lib/sqlite-open-failure-storage";
 import { createStuckRetryTracker } from "@/lib/stuck-retry-tracker";
 import { useDeviceReady } from "@/lib/use-device-ready";
 import { applyVenueMetadata, openVenueDb } from "@/lib/venue/venue-db";
@@ -60,25 +60,6 @@ const RETRY_BASE_MS = 30_000;
 // after every one.
 const RATE_LIMIT_WAIT_MS = 10_000;
 const RETRY_MAX_MS = 15 * 60_000;
-
-function sqliteOpenFailureStorage(error: unknown): string | undefined {
-  for (let depth = 0; depth < 5 && error instanceof Error; depth++, error = error.cause) {
-    if (
-      "code" in error
-      && error.code === "ERR_INTERNAL_SQLITE_ERROR"
-      && /\bError code 14: unable to open database file\b/i.test(error.message)
-    ) {
-      try {
-        const bytes = Paths.availableDiskSpace;
-        if (!Number.isFinite(bytes) || bytes < 0) return "unavailable";
-        if (bytes < 10 * 1024 ** 2) return "under-10-mib";
-        return bytes < 100 * 1024 ** 2 ? "10-to-99-mib" : "100-mib-or-more";
-      } catch {
-        return "unavailable";
-      }
-    }
-  }
-}
 
 // A rejected batch fails the same way on every retry: report each new failure, then a few repeats, not every retry.
 function reportQueueFailure(queue: Queue, error: unknown): void {

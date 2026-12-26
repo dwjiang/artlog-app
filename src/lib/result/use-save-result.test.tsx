@@ -1,5 +1,6 @@
+import * as Sentry from "@sentry/react-native";
 import { act, renderHook, waitFor } from "@testing-library/react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert, Platform, type AlertButton } from "react-native";
 
 import type { CaptureCompletion } from "@/lib/capture/completion";
 import { CONTRIBUTION_MESSAGES } from "@/lib/label/contribute";
@@ -24,6 +25,16 @@ jest.mock("./save", () => ({
   saveErrorMessage: () => "Couldn’t save. Try again.",
 }));
 jest.mock("@/lib/label/share-saved-label", () => ({ shareSavedLabel: jest.fn() }));
+const mockAvailableDiskSpace = jest.fn();
+jest.mock("expo-file-system", () => ({
+  ...jest.requireActual("expo-file-system"),
+  Paths: {
+    document: jest.requireActual("expo-file-system").Paths.document,
+    get availableDiskSpace() {
+      return mockAvailableDiskSpace();
+    },
+  },
+}));
 const mockDismissTo = jest.fn();
 const mockNavigate = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ dismissTo: mockDismissTo, navigate: mockNavigate }) }));
@@ -233,4 +244,144 @@ describe("a save that would start a visit while another is open", () => {
     expect(reportError).not.toHaveBeenCalled();
     expect(hook.result.current).toMatchObject({ saving: false, savedId: undefined, error: undefined });
   });
+});
+
+it.each([
+  [0, "under-10-mib"],
+  [10 * 1024 ** 2, "10-to-99-mib"],
+  [100 * 1024 ** 2, "100-mib-or-more"],
+  [NaN, "unavailable"],
+  [-1, "unavailable"],
+  [Infinity, "unavailable"],
+  [new Error("private probe failure"), "unavailable"],
+])("reports only a coarse storage bucket for a SQLite open failure (%s)", async (capacity, bucket) => {
+  mockAvailableDiskSpace.mockImplementation(() => {
+    if (capacity instanceof Error) throw capacity;
+    return capacity;
+  });
+  const cause = Object.assign(new Error("Error code 14: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+  });
+  const error = new Error("save failed", { cause });
+  jest
+    .mocked(saveResult)
+    .mockReset()
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce({ ...saved, contribution: undefined });
+  const hook = await renderHook(useSaveResult);
+  const input = { capture, draft: { title: "Private title", artist: "", date: "", medium: "", institution: "" } };
+  await act(() => hook.result.current.save(input));
+  expect(reportError).toHaveBeenCalledTimes(1);
+  expect(reportError).toHaveBeenCalledWith(error, "result.save", { data: { freeStorage: bucket } });
+  expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
+  expect(hook.result.current).toMatchObject({ saving: false, savedId: undefined, error: "Couldn’t save. Try again." });
+  expect(saveResult).toHaveBeenCalledTimes(1);
+  await act(() => hook.result.current.save(input));
+  expect(saveResult).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.savedId).toBe("saved-1");
+  expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
+});
+
+it.each(["android", "throws"])("preserves save failure reporting when platform is %s", async (platform) => {
+  const descriptor = Object.getOwnPropertyDescriptor(Platform, "OS")!;
+  const error = Object.assign(new Error("Error code 14: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+  });
+  jest.mocked(saveResult).mockReset().mockRejectedValueOnce(error);
+  const hook = await renderHook(useSaveResult);
+  const report = jest.mocked(reportError).getMockImplementation();
+  Object.defineProperty(Platform, "OS", {
+    configurable: true,
+    get: () => {
+      if (platform === "throws") throw new Error("private platform failure");
+      return platform;
+    },
+  });
+  // Restore before reporting so the renderer and reporter retain their normal platform.
+  jest.mocked(reportError).mockImplementationOnce((...args) => {
+    Object.defineProperty(Platform, "OS", descriptor);
+    return report?.(...args);
+  });
+  try {
+    await act(() =>
+      hook.result.current.save({
+        capture,
+        draft: { title: "Private title", artist: "", date: "", medium: "", institution: "" },
+      }),
+    );
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(error, "result.save");
+    expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
+    expect(hook.result.current).toMatchObject({ saving: false, error: "Couldn’t save. Try again." });
+    expect(saveResult).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.defineProperty(Platform, "OS", descriptor);
+  }
+});
+
+it.each([
+  ["ERR_OTHER", "Error code 14: unable to open database file"],
+  ["ERR_INTERNAL_SQLITE_ERROR", "Error code 140: unable to open database file"],
+  ["ERR_INTERNAL_SQLITE_ERROR", "database is locked"],
+])("does not probe storage for unrelated save failures (%s, %s)", async (code, message) => {
+  const error = Object.assign(new Error(message), { code });
+  jest.mocked(saveResult).mockReset().mockRejectedValueOnce(error);
+  const hook = await renderHook(useSaveResult);
+  await act(() =>
+    hook.result.current.save({
+      capture,
+      draft: { title: "Private title", artist: "", date: "", medium: "", institution: "" },
+    }),
+  );
+  expect(reportError).toHaveBeenCalledWith(error, "result.save");
+  expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
+});
+
+it("passes only the coarse storage diagnostic through the real save error reporter", async () => {
+  mockAvailableDiskSpace.mockReturnValue(123456789);
+  const error = Object.assign(new Error("Error code 14: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+    photo: "private-photo",
+    path: "private-database-path",
+  });
+  jest.mocked(reportError).mockImplementationOnce(jest.requireActual("@/lib/observability").reportError);
+  jest.mocked(saveResult).mockReset().mockRejectedValueOnce(error);
+  const hook = await renderHook(useSaveResult);
+  await act(() =>
+    hook.result.current.save({
+      capture,
+      draft: { title: "private-title", artist: "", date: "", medium: "", institution: "" },
+    }),
+  );
+  expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+  const [reported, options] = jest.mocked(Sentry.captureException).mock.calls[0];
+  expect(options).toEqual({
+    level: "error",
+    tags: { operation: "result.save", error_code: "ERR_INTERNAL_SQLITE_ERROR" },
+    contexts: { operation: { freeStorage: "100-mib-or-more" } },
+  });
+  expect(reported).not.toHaveProperty("photo");
+  expect(reported).not.toHaveProperty("path");
+  expect(JSON.stringify(options)).not.toMatch(/123456789|private-/);
+});
+
+it("preserves the original save failure when diagnostic inspection throws", async () => {
+  const error = Object.defineProperty(new Error("save failed"), "code", {
+    get: () => {
+      throw new Error("private inspection failure");
+    },
+  });
+  jest.mocked(saveResult).mockReset().mockRejectedValueOnce(error);
+  const hook = await renderHook(useSaveResult);
+  await act(() =>
+    hook.result.current.save({
+      capture,
+      draft: { title: "Private title", artist: "", date: "", medium: "", institution: "" },
+    }),
+  );
+  expect(reportError).toHaveBeenCalledTimes(1);
+  expect(reportError).toHaveBeenCalledWith(error, "result.save");
+  expect(mockAvailableDiskSpace).not.toHaveBeenCalled();
+  expect(hook.result.current).toMatchObject({ saving: false, error: "Couldn’t save. Try again." });
+  expect(saveResult).toHaveBeenCalledTimes(1);
 });

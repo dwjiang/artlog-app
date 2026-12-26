@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 
 import { isArtworkInVisit } from "@/db/repos/artwork-album";
 import type { CaptureCompletion } from "@/lib/capture/completion";
@@ -8,6 +9,7 @@ import { useMakeVisit } from "@/lib/journal/visitless-saves";
 import { contributionErrorMessage, contributionMessage, type ContributeInput } from "@/lib/label/contribute";
 import { shareSavedLabel, type ContributionAttempt } from "@/lib/label/share-saved-label";
 import { reportError, addBreadcrumb } from "@/lib/observability";
+import { sqliteOpenFailureStorage } from "@/lib/sqlite-open-failure-storage";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
@@ -103,7 +105,9 @@ export function useSaveResult() {
     try {
       saved = await withEndVisitPrompt((withoutVisit) => saveResult({ ...input, capture }, { withoutVisit }));
     } catch (cause) {
-      reportError(cause, "result.save");
+      const freeStorage = saveFailureStorage(cause);
+      if (freeStorage) reportError(cause, "result.save", { data: { freeStorage } });
+      else reportError(cause, "result.save");
       console.warn("Could not save the work", cause);
       moveTo({ status: "editing", error: saveErrorMessage(cause) });
       return;
@@ -128,4 +132,12 @@ export function useSaveResult() {
     error: state.status === "editing" ? state.error : undefined,
     save,
   };
+}
+
+function saveFailureStorage(error: unknown): string | undefined {
+  try {
+    if (Platform.OS === "ios") return sqliteOpenFailureStorage(error);
+  } catch {
+    // A diagnostic must not interfere with reporting the original save failure.
+  }
 }

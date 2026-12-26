@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { AppState, type AppStateStatus } from "react-native";
+import { AppState, Platform, type AppStateStatus } from "react-native";
 
 import { SyncUnavailableError } from "@/lib/network-error";
 
@@ -222,6 +222,25 @@ it.each([
     expect(mockPhotos).toHaveBeenCalledTimes(2);
   },
 );
+
+it("probes storage for matching album SQLite failures on non-iOS platforms", async () => {
+  jest.replaceProperty(Platform, "OS", "android");
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  mockAvailableDiskSpace.mockReturnValue(0);
+  const failure = Object.assign(new Error("Error code 14: unable to open database file"), {
+    code: "ERR_INTERNAL_SQLITE_ERROR",
+  });
+  mockAlbums.mockRejectedValueOnce(failure);
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+  expect(mockAvailableDiskSpace).toHaveBeenCalledTimes(1);
+  expect(mockReportError).toHaveBeenCalledWith(failure, "sync.photos", {
+    data: { stage: "albums", failures: 1, freeStorage: "under-10-mib" },
+    alwaysReport: ["album_full"],
+  });
+  expect(mockPhotos).toHaveBeenCalledTimes(1);
+});
 
 it("does not probe storage for album failures with another error code", async () => {
   const failure = Object.assign(new Error("Error code 14: unable to open database file"), { code: "OTHER" });
