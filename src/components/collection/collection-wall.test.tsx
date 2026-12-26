@@ -196,7 +196,7 @@ beforeEach(() => {
   mockCollectionError = undefined;
   mockFocused = true;
   mockToken = "token";
-  mockProfileId = null;
+  mockProfileId = published.profileId;
   switchOwner("account:a", "scope-a");
   mockTransport.getMine.mockResolvedValue(published);
   mockTransport.setLayout.mockImplementation(async (input: Parameters<WallTransport["setLayout"]>[0]) => ({
@@ -824,6 +824,7 @@ it("does not call the wall empty when its first read fails, and hangs the artwor
 });
 
 it("treats a missing profile on refresh as a state rather than an error", async () => {
+  mockProfileId = null;
   mockTransport.getMine.mockRejectedValue(new ConvexError({ code: "profile_required" }));
   const { result } = await renderHook(() => useCollectionWall([]));
   await waitFor(() => expect(result.current.profileRequired).toBe(true));
@@ -992,6 +993,7 @@ it("does not reload the wall when only the auth token rotates", async () => {
 });
 
 it("shows a blank wall to an account without a profile until it has art to hang", async () => {
+  mockProfileId = null;
   mockTransport.getMine.mockRejectedValue(new ConvexError({ code: "profile_required" }));
   await render(<CollectionWall works={[]} onEditingChange={jest.fn()} />);
   await fireEvent.press(await screen.findByRole("button", { name: "Scan Artwork" }));
@@ -1000,6 +1002,7 @@ it("shows a blank wall to an account without a profile until it has art to hang"
 });
 
 it("asks an account without a profile to create one before choosing artworks", async () => {
+  mockProfileId = null;
   mockTransport.getMine.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
   const view = await render(<CollectionWall works={libraryWorks} />);
   await fireEvent.press(await screen.findByRole("button", { name: "Choose Artworks" }));
@@ -1012,6 +1015,7 @@ it("asks an account without a profile to create one before choosing artworks", a
 });
 
 async function openWallWithoutProfile() {
+  mockProfileId = null;
   mockTransport.getMine.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
   const view = await render(<CollectionWall works={[]} />);
   await screen.findByRole("button", { name: "Scan Artwork" });
