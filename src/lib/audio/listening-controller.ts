@@ -214,11 +214,12 @@ export class ListeningController {
       const status = player.currentStatus;
       onStatus(status);
       if (this.player !== player || !(live || arriving)) return;
+      // Sound moves the player about a second between checks, while iOS can inch a silent one forward by less.
       // Audio that has run dry is still on its way while bytes arrive.
-      const moved = status.currentTime !== position || arriving?.received !== received;
+      const moved = Math.abs(status.currentTime - position) > 0.5 || arriving?.received !== received;
+      position = status.currentTime;
+      received = arriving?.received;
       if (status.timeControlStatus === "paused" || status.didJustFinish || moved) {
-        position = status.currentTime;
-        received = arriving?.received;
         progressedAt = now;
       } else if (now - progressedAt >= 15_000) {
         this.update({ position: status.currentTime, duration: status.duration || this.state.duration });

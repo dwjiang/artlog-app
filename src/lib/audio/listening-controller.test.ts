@@ -1229,6 +1229,17 @@ describe("a guide that is still downloading", () => {
     controller.dispose();
   });
 
+  it("offers Retry after 15 seconds of silence although iOS inches the player forward", async () => {
+    const { controller, player } = await runDry(arrivingAudio().guide, sounding);
+    for (let second = 0; second < 15; second++) {
+      expect(controller.snapshot().phase).toBe("ready");
+      player.currentStatus = { ...player.currentStatus, currentTime: player.currentStatus.currentTime + 0.2 };
+      await jest.advanceTimersByTimeAsync(1000);
+    }
+    expect(controller.snapshot().phase).toBe("error");
+    controller.dispose();
+  });
+
   it("offers Pause in the silence, since the sound goes on by itself", async () => {
     const { controller, player } = await runDry(arrivingAudio().guide);
     expect(controller.snapshot().playing).toBe(true);
