@@ -19,23 +19,26 @@ import {
   isUsableObject,
   readableBy,
   usableObject,
-  venueByKey,
 } from "./lib/demoAccounts";
 import { requireDemoBot } from "./lib/demoBot";
 import { requireDemoPhoto } from "./lib/demoPhotos";
 import { applyDemoWall, demoWallContext, demoWallPlan, demoWallStatus, readDemoWall } from "./lib/demoWalls";
-import { acceptedRelationships } from "./lib/friendships";
+import { acceptedRelationships, otherSide } from "./lib/friendships";
 import { upsertJournalVisit } from "./lib/journal";
 import { resolveMentions } from "./lib/mentions";
 import { flaggedUserTexts } from "./lib/moderation";
+import { venueByKey } from "./lib/museumDiscovery";
 import { PICKS_PER_MUSEUM } from "./lib/museumPicks";
 import { readObjectDetails } from "./lib/objectDetails";
 import { withErrorReporting } from "./lib/observability";
+import { findProfileByUsername } from "./lib/ownership";
 import { loadCurrentPlacement } from "./lib/placements";
+import { findPublication } from "./lib/publicationAccess";
 import { limitKey, type RateLimitName } from "./lib/rateLimits";
-import { publicationItems, publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
+import { sha256Hex } from "./lib/sha256";
+import { publicationRecordTitles, readHeadroom } from "./lib/sharedPublications";
 import { selectCompanions } from "./lib/visitCompanions";
-import { insertVisitComment, insertVisitLike } from "./lib/visitReactions";
+import { findVisitLike, insertVisitComment, insertVisitLike } from "./lib/visitReactions";
 import schema from "./schema";
 
 // The demo bot's API. artlog-bot's docs/artlog-integration.md owns the contract; these validators are its types.
@@ -139,17 +142,14 @@ export const getContext = query({
     if (!(since >= Date.now() - CONTEXT_WINDOW_MS)) throw invalidActivity("since");
     const people: Doc<"profiles">[] = [];
     for (const username of APPROVED_DEMO_USERNAMES) {
-      const profile = await ctx.db
-        .query("profiles")
-        .withIndex("by_username", (q) => q.eq("username", username))
-        .unique();
+      const profile = await findProfileByUsername(ctx, username);
       if (profile && (await demoPerson(ctx, profile._id))) people.push(profile);
     }
     const usernames = new Map(people.map((profile) => [profile._id, profile.username]));
     const characters = [];
     for (const profile of people) {
       const friends = (await acceptedRelationships(ctx, profile._id)).flatMap(
-        (edge) => usernames.get(edge.firstProfileId === profile._id ? edge.secondProfileId : edge.firstProfileId) ?? [],
+        (edge) => usernames.get(otherSide(edge, profile._id)) ?? [],
       );
       characters.push({
         username: profile.username,
@@ -347,7 +347,6 @@ export const preparePost = internalMutation({
     const duplicate = await readReceipt(ctx, post);
     if (duplicate) return { receipt: duplicate, titles: [] };
     const request = await readPostRequest(ctx, post, Date.now() + PUBLISH_ACTION_MS);
-    if (request.receipt) return { receipt: request.receipt, titles: [] };
     await admitDemoActivity(ctx, "post", request.profile.accountId);
     return { titles: request.artworks.map((artwork) => artwork.title) };
   },
@@ -359,7 +358,6 @@ export const insertPost = internalMutation({
     const duplicate = await readReceipt(ctx, post);
     if (duplicate) return duplicate;
     const request = await readPostRequest(ctx, post);
-    if (request.receipt) return request.receipt;
     await requireWeeklyRoom(ctx, "post");
     const { profile, venue, reflection, artworks } = request;
     const owner = { kind: "account" as const, accountId: profile.accountId };
@@ -431,16 +429,8 @@ export const insertPost = internalMutation({
 async function readPostRequest(ctx: QueryCtx, post: PostActivity, claimPhotosBy = Date.now()) {
   if (!isUuid(post.submissionId)) throw invalidActivity("submissionId");
   const profile = await approvedProfile(ctx, post.author);
-  const existing = await ctx.db
-    .query("sharedVisits")
-    .withIndex("by_postId", (q) => q.eq("postId", post.submissionId))
-    .unique();
-  if (existing) {
-    if (!(await isSamePost(ctx, existing, profile._id, post))) {
-      throw new ConvexError({ code: "conflict", submissionId: post.submissionId });
-    }
-    return { receipt: { status: "unchanged" as const, postId: existing.postId } };
-  }
+  const existing = await findPublication(ctx, post.submissionId);
+  if (existing) throw new ConvexError({ code: "conflict", submissionId: post.submissionId });
   const now = Date.now();
   if (
     !Number.isSafeInteger(post.startedAt)
@@ -490,45 +480,6 @@ async function readPostRequest(ctx: QueryCtx, post: PostActivity, claimPhotosBy 
   return { profile, venue, reflection, artworks, companionSelections };
 }
 
-// Photo IDs are left out: a retry after the upload lease ran out sends the same post with new uploads.
-async function isSamePost(ctx: QueryCtx, existing: Doc<"sharedVisits">, authorId: Id<"profiles">, post: PostActivity) {
-  const visit = await ctx.db.get("visits", existing.visitId);
-  const venue = visit && (await ctx.db.get("museums", visit.venueId));
-  const artworks = [];
-  for (const item of await publicationItems(ctx, existing._id)) {
-    const save = await ctx.db.get("collections", item.saveId);
-    const object = save?.objectId ? await ctx.db.get("objects", save.objectId) : null;
-    artworks.push({ objectKey: object?.key });
-  }
-  const stored = {
-    authorId: existing.profileId,
-    venueKey: venue?.key,
-    startedAt: visit?.startedAt,
-    endedAt: visit?.endedAt,
-    audience: existing.audience,
-    reflection: existing.reflection,
-    artworks,
-    companions: (
-      await Promise.all(
-        (existing.companionSelections ?? []).map((selection) => ctx.db.get("profiles", selection.profileId)),
-      )
-    )
-      .map((person) => person?.username)
-      .sort((a, b) => (a ?? "").localeCompare(b ?? "")),
-  };
-  const submitted = {
-    authorId,
-    venueKey: post.venueKey,
-    startedAt: post.startedAt,
-    endedAt: post.endedAt,
-    audience: post.audience,
-    reflection: post.reflection.trim(),
-    artworks: post.artworks.map((artwork) => ({ objectKey: artwork.objectKey })),
-    companions: [...post.companions].sort(),
-  };
-  return JSON.stringify(stored) === JSON.stringify(submitted);
-}
-
 export const prepareComment = internalMutation({
   args: commentActivity.fields,
   returns: prepared,
@@ -536,7 +487,6 @@ export const prepareComment = internalMutation({
     const duplicate = await readReceipt(ctx, comment);
     if (duplicate) return { receipt: duplicate, titles: [] };
     const request = await readCommentRequest(ctx, comment);
-    if (request.receipt) return { receipt: request.receipt, titles: [] };
     await admitDemoActivity(ctx, "comment", request.profile.accountId);
     return { titles: await publicationRecordTitles(ctx, request.publication._id) };
   },
@@ -548,7 +498,6 @@ export const insertComment = internalMutation({
     const duplicate = await readReceipt(ctx, comment);
     if (duplicate) return duplicate;
     const request = await readCommentRequest(ctx, comment);
-    if (request.receipt) return request.receipt;
     await requireWeeklyRoom(ctx, "comment");
     const { profile, publication, body } = request;
     const commentId = await insertVisitComment(ctx, {
@@ -572,12 +521,7 @@ async function readCommentRequest(ctx: QueryCtx, comment: CommentActivity) {
     .query("visitComments")
     .withIndex("by_requestId", (q) => q.eq("requestId", comment.submissionId))
     .first();
-  if (existing) {
-    if (existing.profileId !== profile._id || existing.publicationId !== publication._id || existing.body !== body) {
-      throw new ConvexError({ code: "conflict", submissionId: comment.submissionId });
-    }
-    return { receipt: { status: "unchanged" as const, postId: publication.postId, commentId: existing._id } };
-  }
+  if (existing) throw new ConvexError({ code: "conflict", submissionId: comment.submissionId });
   await requireDemoMentions(ctx, [body]);
   return { profile, publication, body };
 }
@@ -589,11 +533,9 @@ export const like = internalMutation({
     const duplicate = await readReceipt(ctx, activity);
     if (duplicate) return duplicate;
     const { profile, publication } = await demoPost(ctx, activity.author, activity.postId);
-    const existing = await ctx.db
-      .query("visitLikes")
-      .withIndex("by_publication_profile", (q) => q.eq("publicationId", publication._id).eq("profileId", profile._id))
-      .unique();
-    if (existing) return { status: "unchanged" as const, postId: publication.postId };
+    if (await findVisitLike(ctx, publication._id, profile._id)) {
+      return { status: "unchanged" as const, postId: publication.postId };
+    }
     await admitDemoActivity(ctx, "like", profile.accountId);
     await insertVisitLike(ctx, publication._id, profile._id);
     await storeReceipt(ctx, activity, { postId: publication.postId });
@@ -623,10 +565,7 @@ async function demoPost(ctx: QueryCtx, username: string, postId: string) {
 // Mention notices go to everyone named, so naming anyone but a demo account would reach a real person.
 async function requireDemoMentions(ctx: QueryCtx, texts: string[]) {
   for (const username of new Set(texts.flatMap(extractMentions))) {
-    const profile = await ctx.db
-      .query("profiles")
-      .withIndex("by_username", (q) => q.eq("username", username))
-      .unique();
+    const profile = await findProfileByUsername(ctx, username);
     if (!profile || !isApprovedDemo(username) || !(await demoPerson(ctx, profile._id))) {
       throw new ConvexError({ code: "invalid_mention", username });
     }
@@ -654,6 +593,7 @@ type Activity = PostActivity | CommentActivity | Infer<typeof likeActivity>;
 function requestKey(activity: Activity) {
   return activity.kind === "like" ? JSON.stringify(["like", activity.author, activity.postId]) : activity.submissionId;
 }
+// Photo IDs are left out: a retry after the upload lease ran out sends the same post with new uploads.
 function requestPayload(activity: Activity) {
   if (activity.kind === "like") return JSON.stringify([activity.kind, activity.author, activity.postId]);
   if (activity.kind === "comment") {
@@ -681,10 +621,7 @@ function requestPayload(activity: Activity) {
       : null,
   ]);
 }
-async function fingerprint(activity: Activity) {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(requestPayload(activity)));
-  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+const fingerprint = (activity: Activity) => sha256Hex(requestPayload(activity));
 async function readReceipt(ctx: QueryCtx, activity: Activity): Promise<Receipt | null> {
   await approvedProfile(ctx, activity.author);
   const row = await ctx.db

@@ -2,12 +2,12 @@ import type { GuideSection, GuideSentence } from "../../convex/lib/validators";
 import {
   citeQuotedFacts,
   GUIDE_SECTIONS,
-  guideBodyProblems,
   guideWordFloor,
   normalizePassage,
   parseGuideLines,
   THIN_RESEARCH_FACTS,
   unsupportedLines,
+  validateGuideBody,
   type GuideFact,
   type GuideLine,
 } from "./guide";
@@ -571,6 +571,6 @@ export function checkedDraft(
     if (section === "look" && !requiresLook(facts)) continue;
     if (!sections.has(section)) return null;
   }
-  if (guideBodyProblems(cleared, new Set(facts.map(({ id }) => id))).length > 0) return null;
+  if (!validateGuideBody(cleared, new Set(facts.map(({ id }) => id)))) return null;
   return { body: cleared, cost: guideDraftCost(cleared, facts, sentences.length - cleared.length) };
 }

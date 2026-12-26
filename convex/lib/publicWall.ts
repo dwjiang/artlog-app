@@ -1,13 +1,19 @@
 import { ConvexError } from "convex/values";
 
 import { LIMITS } from "../../shared/journal/limits";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { cropMedia, selectedPhotoMedia } from "./albumMedia";
 import { resolveDisplayAsset } from "./displayMedia";
 import { matchesRecord, projectWallArtwork } from "./projections";
 import { requirePublicWallItem } from "./publicationAccess";
 
+export function findWall(ctx: QueryCtx, profileId: Id<"profiles">) {
+  return ctx.db
+    .query("walls")
+    .withIndex("by_profileId", (q) => q.eq("profileId", profileId))
+    .unique();
+}
 export async function activeWallItems(ctx: QueryCtx, wall: Doc<"walls"> | null) {
   return wall
     ? ctx.db

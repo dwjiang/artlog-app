@@ -147,11 +147,11 @@ export async function verifyAccession(
 export type WikidataPair = { paintingId: string; artist: WikidataEntity };
 
 export async function findWikidataPainting(title: string, artist: string): Promise<WikidataPair | null> {
-  const hits = await searchEntities(title);
-  if (hits.length === 0) return null;
-  const entities = await getEntities(hits.map((hit) => hit.id));
-  const paintings = hits.flatMap((hit) => {
-    const entity = entities[hit.id];
+  const ids = await searchEntities(title);
+  if (ids.length === 0) return null;
+  const entities = await getEntities(ids);
+  const paintings = ids.flatMap((id) => {
+    const entity = entities[id];
     return entity && isPainting(entity) && titleMatches(title, entityLabel(entity) ?? "") ? [entity] : [];
   });
   const creatorIds = paintings.flatMap(creators);
@@ -170,11 +170,11 @@ export async function findWikidataPainting(title: string, artist: string): Promi
 }
 
 export async function findArtist(name: string): Promise<WikidataEntity | null> {
-  const hits = await searchEntities(name, 5);
-  if (hits.length === 0) return null;
-  const entities = await getEntities(hits.map((hit) => hit.id));
-  for (const hit of hits) {
-    const entity = entities[hit.id];
+  const ids = await searchEntities(name, 5);
+  if (ids.length === 0) return null;
+  const entities = await getEntities(ids);
+  for (const id of ids) {
+    const entity = entities[id];
     if (entity && isArtist(entity) && personMatches(name, entityLabel(entity) ?? "")) {
       return entity;
     }

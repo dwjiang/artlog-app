@@ -5,10 +5,6 @@ import { TabTitles } from "@/constants/tabs";
 import { NavigationTheme, ScrollTitleHeader } from "@/constants/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 
-export const unstable_settings = {
-  anchor: "explore",
-};
-
 export default function ExploreLayout() {
   const reduced = useReducedMotion();
   return (

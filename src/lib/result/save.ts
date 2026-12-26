@@ -25,10 +25,10 @@ import { shareSavedLabel, type ContributionAttempt } from "@/lib/label/share-sav
 import { reportError } from "@/lib/observability";
 import { linkVisitForSave, openVisitLocalId } from "@/lib/venue/use-venue";
 import { venueNameById } from "@/lib/venue/venue-db";
+import type { SnapshotFields } from "@/shared/journal/contracts";
 
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import type { SnapshotFields } from "../../../convex/lib/validators";
 import { buildSnapshot, type SnapshotDraft } from "./snapshot";
 import type { ResultViewState } from "./state";
 

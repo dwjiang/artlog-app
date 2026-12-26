@@ -29,17 +29,10 @@ Configuring production or publishing to it requires an explicit request.
 
 ## Client types
 
-After deploying a contract change to Artlog development, export the deployed
-function spec and hand it to artlog-bot, which filters it to the two contract
-modules, generates `convex/artlog/api.ts` with `convex-helpers ts-api-spec`, and
-commits the result:
-
-```sh
-# In artlog-app:
-npx convex function-spec > .context/function-spec.json
-# In artlog-bot:
-npm run artlog:api -- <artlog-app checkout>/.context/function-spec.json
-```
+After changing a contract validator, refresh `convex/demoActivityContract.json` with
+`UPDATE_DEMO_CONTRACT=1 npx vitest run convex/demoActivityContract.test.ts` and commit it.
+In artlog-bot, `npm run sync:artlog -- --proposed <artlog-app checkout>` generates the client
+from that file, and `npm run sync:artlog` from Artlog production.
 
 Contract changes are breaking: deploy Artlog, regenerate the Bot client and
 update its callers, then deploy the Bot.

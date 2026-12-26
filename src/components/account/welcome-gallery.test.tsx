@@ -10,9 +10,8 @@ jest.mock("../../../assets/audio/story-mona-lisa.m4a", () => 103);
 jest.mock("../../../assets/audio/story-sunflowers.m4a", () => 104);
 jest.mock("../../../assets/audio/story-great-wave.m4a", () => 105);
 
-jest.mock("react-native-worklets", () => jest.requireActual("react-native-worklets/lib/module/mock"));
 jest.mock("react-native-reanimated", () => ({
-  ...jest.requireMock("react-native-reanimated/mock"),
+  ...jest.requireActual("react-native-reanimated/mock"),
   cubicBezier: () => "ease-out",
 }));
 jest.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => false }));

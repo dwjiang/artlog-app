@@ -38,8 +38,8 @@ uv run pytest -q                                 # tiny-model contract tests
 uv run python export_coreml.py --out out/        # out/CRadioV3B.mlpackage, fakequant_state.pt, model-manifest.json
 ```
 
-`model-manifest.json` records the model version, input/output names, the weight-file and
-package hashes and the tool versions. A faithful re-export reproduces
+`model-manifest.json` records the model version, input/output names, the weight-file hash
+and the tool versions. A faithful re-export reproduces
 `weightsSha256 = 426326043e6f6b58d8f8c27ae975335d34f3d6dfa2d2e58731384963cf5a216f`, the tracked
 weight file byte for byte with torch 2.7.0 / coremltools 9.0. The
 `fakequant_state.pt` next to it is the PyTorch checkpoint with the phone's dequantized weights;

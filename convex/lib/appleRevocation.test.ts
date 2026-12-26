@@ -1,5 +1,5 @@
 import { exportPKCS8, generateKeyPair, jwtVerify, SignJWT } from "jose";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { revokeAppleAuthorization } from "./appleRevocation";
 
@@ -16,10 +16,6 @@ beforeEach(async () => {
   vi.stubEnv("APPLE_PRIVATE_KEY", await exportPKCS8(keys.privateKey));
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
-});
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
 });
 
 async function tokenResponse(sub: string) {

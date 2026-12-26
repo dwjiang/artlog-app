@@ -39,10 +39,6 @@ def to_gray(img: Image.Image) -> np.ndarray:
 
 
 def extract_orb(gray: np.ndarray, nfeatures: int = ORB_MAX_KEYPOINTS) -> OrbFeatures:
-    if gray.ndim != 2 or gray.dtype != np.uint8:
-        raise ValueError("extract_orb expects a 2-D uint8 grayscale image")
-    if gray.shape[0] != gray.shape[1]:
-        raise ValueError("extract_orb expects the letterboxed square input")
     if not 1 <= nfeatures <= MAX_KEYPOINTS:
         raise ValueError(f"nfeatures must be within 1..{MAX_KEYPOINTS}")
     orb = cv2.ORB_create(nfeatures=nfeatures)
@@ -69,15 +65,6 @@ def to_fixture(features: OrbFeatures, input_size: int) -> dict:
         "descriptorsBase64": base64.b64encode(features.descriptors).decode("ascii"),
         "keypointsBase64": base64.b64encode(features.keypoints).decode("ascii"),
     }
-
-
-def from_fixture(fixture: dict) -> OrbFeatures:
-    descriptors = base64.b64decode(fixture["descriptorsBase64"])
-    keypoints = base64.b64decode(fixture["keypointsBase64"])
-    count = int(fixture["count"])
-    if len(descriptors) != count * DESCRIPTOR_BYTES or len(keypoints) != count * KEYPOINT_BYTES:
-        raise ValueError("fixture byte lengths do not match count")
-    return OrbFeatures(descriptors, keypoints, count)
 
 
 def main(argv: list[str]) -> int:

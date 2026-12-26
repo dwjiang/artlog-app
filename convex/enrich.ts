@@ -5,7 +5,7 @@ import { internalQuery, type QueryCtx } from "./_generated/server";
 import { claimable as researchClaimable, researchRun, startResearchRun } from "./docent";
 import { internalMutation } from "./functions";
 import { readArtworkContent } from "./lib/artworkContent";
-import { currentPlacement } from "./lib/placements";
+import { loadCurrentPlacement } from "./lib/placements";
 import { isLiveObject } from "./lib/recognitionEligibility";
 import schema from "./schema";
 
@@ -29,13 +29,7 @@ async function claimable(ctx: QueryCtx, artwork: Doc<"artworks">, now: number): 
 async function onView(ctx: QueryCtx, artworkId: Id<"artworks">, now: number): Promise<boolean> {
   for await (const object of ctx.db.query("objects").withIndex("by_artworkId", (q) => q.eq("artworkId", artworkId))) {
     if (!isLiveObject(object)) continue;
-    let current: Doc<"placements"> | null = null;
-    for await (const placement of ctx.db
-      .query("placements")
-      .withIndex("by_objectId", (q) => q.eq("objectId", object._id))) {
-      current = currentPlacement(current ? [current, placement] : [placement], now);
-    }
-    if (current?.onView) return true;
+    if ((await loadCurrentPlacement(ctx, object._id, now))?.onView) return true;
   }
   return false;
 }

@@ -10,7 +10,7 @@ const MAX_REDIRECTS = 3;
 
 export type VenueSites = Pick<Doc<"museums">, "website" | "collectionSiteUrl">;
 
-function bareHost(url: URL): string {
+export function bareHost(url: URL): string {
   return url.hostname
     .toLowerCase()
     .replace(/\.$/, "")

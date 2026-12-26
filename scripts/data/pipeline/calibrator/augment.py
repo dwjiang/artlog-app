@@ -18,21 +18,7 @@ def augment(image: Image.Image, *, seed: int) -> dict[str, Image.Image]:
     left = int(rng.integers(0, max(1, width - crop_width + 1)))
     top = int(rng.integers(0, max(1, height - crop_height + 1)))
     crop = np.asarray(rgb.crop((left, top, left + crop_width, top + crop_height)))
-    corners = np.float32([[0, 0], [crop_width, 0], [crop_width, crop_height], [0, crop_height]])
-    points = np.column_stack((corners - [crop_width / 2, crop_height / 2], np.zeros(4)))
-    pitch, yaw = np.deg2rad(rng.uniform(-15, 15, 2))
-    rx = np.array(
-        [[1, 0, 0], [0, np.cos(pitch), -np.sin(pitch)], [0, np.sin(pitch), np.cos(pitch)]]
-    )
-    ry = np.array([[np.cos(yaw), 0, np.sin(yaw)], [0, 1, 0], [-np.sin(yaw), 0, np.cos(yaw)]])
-    rotated = points @ (ry @ rx).T
-    focal = 2 * max(crop_width, crop_height)
-    projected = rotated[:, :2] * focal / (focal + rotated[:, 2:])
-    projected += [crop_width / 2, crop_height / 2]
-    transform = cv2.getPerspectiveTransform(corners, projected.astype(np.float32))
-    warped = cv2.warpPerspective(
-        crop, transform, (crop_width, crop_height), borderMode=cv2.BORDER_REPLICATE
-    )
+    warped = _perspective(crop, rng, 15)
 
     mask = Image.new("L", rgb.size)
     cx, cy = rng.uniform(0.2, 0.8, 2) * [width, height]

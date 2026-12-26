@@ -10,11 +10,12 @@ import { requireAttestedWrite } from "./devices";
 import { internalMutation, mutation } from "./functions";
 import { revokeAppleAuthorization } from "./lib/appleRevocation";
 import { findDeviceForUser, requireAuthUserId, requireDevice } from "./lib/auth";
-import { deleteUnreferencedAlbumPhoto, deleteUnreferencedCollectionPhotos } from "./lib/collectionPhotos";
-import { deleteAuthAccountBatch, retireDevice } from "./lib/deviceRetirement";
+import { deleteAuthAccountBatch, retireDevice, startPurge } from "./lib/deviceRetirement";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import {
   deviceScope,
+  findClaim,
+  findProfile,
   isClaimComplete,
   isUsableProfile,
   ownerForDevice,
@@ -23,7 +24,7 @@ import {
 } from "./lib/ownership";
 import { deleteSavedRecognition } from "./lib/savedRecognition";
 import { clearAttributionBatch, purgeSaveMediaBatch, purgeSocialBatch } from "./lib/socialCleanup";
-import { accountProvider, devicePurgePhase, type PurgeProgress } from "./lib/validators";
+import { accountProvider, type PurgeProgress } from "./lib/validators";
 
 export const MAX_DEVICES = 20;
 const PURGE_BATCH = 50;
@@ -76,14 +77,7 @@ export const linkAccount = mutation({
         email: proof.email,
       }));
     if (existing && proof.email) await ctx.db.patch("accounts", existing._id, { email: proof.email });
-    const trustWeight = Math.max(...members.map((member) => member.trustWeight));
-    for (const member of members) {
-      await ctx.db.patch("devices", member._id, { trustWeight });
-    }
-    const claim = await ctx.db
-      .query("journalClaims")
-      .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-      .unique();
+    const claim = await findClaim(ctx, device._id);
     if (claim && claim.phase !== "complete" && claim.accountId !== accountId) {
       throw new ConvexError({ code: "claim_required" });
     }
@@ -111,10 +105,7 @@ export const unlink = mutation({
   handler: async (ctx) => {
     const device = await requireDevice(ctx);
     await requireClaimComplete(ctx, device._id);
-    const claim = await ctx.db
-      .query("journalClaims")
-      .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-      .unique();
+    const claim = await findClaim(ctx, device._id);
     if (claim) await ctx.db.delete("journalClaims", claim._id);
     await ctx.db.patch("devices", device._id, {
       accountId: undefined,
@@ -158,10 +149,7 @@ export const deleteAccount = mutation({
       )
       .unique();
     if (authAccount) await ctx.db.delete("authAccounts", authAccount._id);
-    const profile = await ctx.db
-      .query("profiles")
-      .withIndex("by_accountId", (q) => q.eq("accountId", account._id))
-      .unique();
+    const profile = await findProfile(ctx, account._id);
     if (profile) {
       await ctx.db.patch("profiles", profile._id, { active: false, publishedWallCount: 0 });
     }
@@ -195,26 +183,20 @@ export const purgeJournal = internalMutation({
   returns: v.null(),
   handler: async (ctx, { accountId }) => {
     if (await ctx.db.get("accounts", accountId)) return null;
-    return startPurge(ctx, { kind: "account", accountId, phase: "social" });
+    await startPurge(ctx, { kind: "account", accountId, phase: "social" });
+    return null;
   },
 });
 
+// Scheduled jobs outlive a deploy. This finishes deletions queued before `retireDevice` started the purge itself.
 export const purgeRetiredDevice = internalMutation({
-  args: {
-    deviceId: v.id("devices"),
-    userId: v.optional(v.id("users")),
-    phase: devicePurgePhase,
-    cursor: v.optional(v.string()),
-  },
+  args: { deviceId: v.id("devices"), userId: v.optional(v.id("users")), phase: v.literal("sessions") },
   returns: v.null(),
-  handler: (ctx, args) => startPurge(ctx, { kind: "device", ...args }),
+  handler: async (ctx, args) => {
+    await startPurge(ctx, { kind: "device", ...args });
+    return null;
+  },
 });
-
-async function startPurge(ctx: MutationCtx, progress: PurgeProgress): Promise<null> {
-  const jobId = await ctx.db.insert("purgeJobs", { progress, updatedAt: Date.now() });
-  await ctx.scheduler.runAfter(0, internal.accounts.advancePurge, { jobId });
-  return null;
-}
 
 export const advancePurge = internalMutation({
   args: { jobId: v.id("purgeJobs") },
@@ -233,7 +215,6 @@ export const advancePurge = internalMutation({
   },
 });
 
-// Runs one batch and returns where the purge continues, or null once nothing is left.
 async function purgeBatch(ctx: MutationCtx, progress: PurgeProgress): Promise<PurgeProgress | null> {
   if (progress.kind === "account") {
     const { accountId } = progress;
@@ -333,7 +314,6 @@ async function purgeJournalBatch(ctx: MutationCtx, owner: JournalOwner): Promise
     if (await purgeSaveMediaBatch(ctx, save._id)) return true;
     await deleteSavedRecognition(ctx, save._id);
     await ctx.db.delete("collections", save._id);
-    await deleteUnreferencedCollectionPhotos(ctx, save);
   }
   if (saves.length === PURGE_BATCH) return true;
   // A journal claim moves only live album rows, so deleted ones stay with the device that made them.
@@ -341,10 +321,7 @@ async function purgeJournalBatch(ctx: MutationCtx, owner: JournalOwner): Promise
     .query("artworkPhotos")
     .withIndex("by_owner_localId", (q) => q.eq("owner", owner))
     .take(PURGE_BATCH);
-  for (const photo of photos) {
-    await ctx.db.delete("artworkPhotos", photo._id);
-    await deleteUnreferencedAlbumPhoto(ctx, photo);
-  }
+  for (const photo of photos) await ctx.db.delete("artworkPhotos", photo._id);
   const encounters = await ctx.db
     .query("artworkEncounters")
     .withIndex("by_owner_changeVersion", (q) => q.eq("owner", owner))
@@ -414,12 +391,7 @@ export const me = query({
     if (!device) return UNREGISTERED;
     if (device.banned) throw new ConvexError({ code: "device_banned" });
     const account = device.accountId ? await ctx.db.get("accounts", device.accountId) : null;
-    const profile = account
-      ? await ctx.db
-          .query("profiles")
-          .withIndex("by_accountId", (q) => q.eq("accountId", account._id))
-          .unique()
-      : null;
+    const profile = account ? await findProfile(ctx, account._id) : null;
     return {
       linked: !!account,
       deviceCount: account

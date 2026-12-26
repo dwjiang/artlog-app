@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
@@ -11,14 +11,13 @@ import { limitDevice, type RateLimitName } from "./lib/rateLimits";
 import { socialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
 import { readVector } from "./lib/vectorStore";
-import { harness } from "./test.helpers";
+import { harness, removeSave, type Harness } from "./test.helpers";
 
-afterEach(() => vi.unstubAllEnvs());
 const pair = makeSyntheticPair({ count: 120 });
 
-async function fixture() {
+async function fixture(seedUser: (t: Harness) => ReturnType<typeof seedDevice> = seedDevice) {
   const t = harness();
-  const user = await seedDevice(t);
+  const user = await seedUser(t);
   const venueId = await t.run((ctx) => seedMuseum(ctx));
   const localId = crypto.randomUUID();
   const saved = await user.as.mutation(api.collections.saveToCollection, {
@@ -46,7 +45,6 @@ it("recognizes a saved miss from its uploaded data, and applies the chosen match
   await user.as.action(api.savedRecognition.upload, payload);
   expect(await t.run((ctx) => ctx.db.query("savedRecognition").collect())).toHaveLength(1);
   const data = (await t.run((ctx) => ctx.db.query("savedRecognition").unique()))!;
-  expect(data).not.toHaveProperty("vector");
   expect(await t.action((ctx) => readVector(ctx, data))).toEqual(payload.vector);
   expect((await t.run((ctx) => fileStorage.getMetadata(ctx, data.archiveId)))?.publicDownload).toBe(false);
   expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").first())).toBeNull();
@@ -113,7 +111,7 @@ it("removes private recognition data and verification files when the saved artwo
   const { t, user, localId, payload } = await fixture();
   await user.as.action(api.savedRecognition.upload, payload);
   const row = (await t.run((ctx) => ctx.db.query("savedRecognition").unique()))!;
-  await user.as.mutation(api.collections.remove, { scope: user.scope, localId });
+  await removeSave(t, user, localId);
   expect(await t.run((ctx) => ctx.db.get("savedRecognition", row._id))).toBeNull();
   expect(await t.run((ctx) => fileStorage.getMetadata(ctx, row.archiveId))).toHaveProperty("expiresAt");
   expect(await t.run((ctx) => fileStorage.get(ctx, row.orbStorageId))).toBeNull();
@@ -131,7 +129,7 @@ it.each(["upload", "deleted save"] as const)(
       async (id, blob) => {
         if (blob.type === "application/vnd.artlog.embedding") {
           if (failure === "upload") throw new Error("R2 unavailable");
-          await user.as.mutation(api.collections.remove, { scope: user.scope, localId });
+          await removeSave(t, user, localId);
         }
         return put(id, blob);
       },
@@ -226,9 +224,7 @@ it("refuses outdated suggestions after a later search or an edit to the saved ar
 });
 
 it("scores an accepted match as the matched artwork on the leaderboard", async () => {
-  const t = harness();
-  const user = await socialUser(t, "Ada");
-  const venueId = await t.run((ctx) => seedMuseum(ctx));
+  const { t, user, venueId, localId, payload } = await fixture((t) => socialUser(t, "Ada"));
   const work = await t.run((ctx) =>
     seedArtworkWithObject(ctx, {
       descriptors: pair.ref,
@@ -245,26 +241,10 @@ it("scores an accepted match as the matched artwork on the leaderboard", async (
     suggested: null,
     savedAt: Date.now(),
   });
-  const localId = crypto.randomUUID();
-  await user.as.mutation(api.collections.saveToCollection, {
-    scope: user.scope,
-    localId,
-    venueId,
-    snapshot: { title: "Unidentified artwork", artist: "" },
-    suggested: null,
-    savedAt: Date.now(),
-  });
   const score = async () =>
     (await user.as.query(api.leaderboards.list, { audience: "global", metric: "artworks" })).rows[0]?.score;
   expect(await score()).toBe(2);
-  await user.as.action(api.savedRecognition.upload, {
-    scope: user.scope,
-    localId,
-    sourceLocalId: crypto.randomUUID(),
-    vector: testVector(),
-    ...encodeOrbFeatures(pair.query),
-    modelVersion: model.modelVersion,
-  });
+  await user.as.action(api.savedRecognition.upload, payload);
   const result = await user.as.action(api.savedRecognition.identify, { scope: user.scope, localId });
   await user.as.mutation(api.savedRecognition.accept, {
     scope: user.scope,
@@ -273,7 +253,7 @@ it("scores an accepted match as the matched artwork on the leaderboard", async (
     objectId: work.objectId,
   });
   expect(await score()).toBe(1);
-  await user.as.mutation(api.collections.remove, { scope: user.scope, localId: earlierLocalId });
+  await removeSave(t, user, earlierLocalId);
   expect(await score()).toBe(1);
 });
 

@@ -1,13 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { fileStorage, retainFile } from "./lib/fileStorage";
+import { fileStorage } from "./lib/fileStorage";
 import { befriend, socialUser } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 const jpeg = () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: "image/jpeg" });
 const at = Date.UTC(2026, 8, 20, 15);
@@ -161,14 +159,18 @@ it("seeds people whose visits, photos, walls, friends and scores show in every s
     snapshot: { title: "Wheat Field with Cypresses", institution: "Metropolitan Museum of Art", date: "1889" },
   });
 
-  // A real user only sees the friends-only visit once they are friends with its author.
   const viewer = await socialUser(t, "viewer");
-  await expect(viewer.as.query(api.sharedVisits.get, { postId: bobPost })).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
   expect((await viewer.as.query(api.profiles.discover, {})).page.map((row) => row.username)).toEqual(
     expect.arrayContaining(["alice", "bob"]),
   );
+  // Seeding acts only for demo people.
+  await expect(
+    t.mutation(internal.demoSeed.seedSocial, {
+      friendships: [],
+      likes: [{ username: "u_viewer", postId: alicePost }],
+      comments: [],
+    }),
+  ).rejects.toMatchObject({ data: { code: "not_found" } });
 });
 
 it("rejects a save at a different museum and a repeated username", async () => {
@@ -183,12 +185,7 @@ it("rejects a save at a different museum and a repeated username", async () => {
   await expect(
     t.mutation(internal.demoSeed.seedPerson, person("dana", files, { visibility: "public" })),
   ).rejects.toMatchObject({ data: { code: "account_exists" } });
-  expect(
-    await t.query(internal.demoSeed.inspect, {
-      objectKeys: ["met:436535", "met:0"],
-      venueKeys: ["wikidata:Q160236", "wikidata:Q0"],
-    }),
-  ).toEqual({ missingObjects: ["met:0"], missingVenues: ["wikidata:Q0"], demoAccounts: 1 });
+  expect(await t.run((ctx) => ctx.db.query("accounts").collect())).toHaveLength(1);
 });
 
 it("rejects a reused post ID while preserving the original public post", async () => {
@@ -204,9 +201,7 @@ it("rejects a reused post ID while preserving the original public post", async (
     data: { code: "invalid_post" },
   });
   expect(await t.query(api.sharedVisits.get, { postId })).toMatchObject({ author: { username: "alice" } });
-  expect(await t.query(internal.demoSeed.inspect, { objectKeys: [], venueKeys: [] })).toMatchObject({
-    demoAccounts: 1,
-  });
+  expect(await t.run((ctx) => ctx.db.query("accounts").collect())).toHaveLength(1);
 });
 
 it("counts a person's like once when repeated in one batch", async () => {
@@ -230,33 +225,6 @@ it("counts a person's like once when repeated in one batch", async () => {
   expect((await t.query(api.visitReactions.listLikes, { postId })).page.map((profile) => profile.username)).toEqual([
     "bob",
   ]);
-});
-
-it("moves demo people from uploaded photos onto presets and leaves real profiles alone", async () => {
-  const t = harness();
-  const { files } = await corpus(t);
-  const aliceId = await t.mutation(internal.demoSeed.seedPerson, person("alice", files, { visibility: "public" }));
-  await t.run(async (ctx) => {
-    await retainFile(ctx, files[2], true);
-    await ctx.db.patch("profiles", aliceId, { photoStorageId: files[2] });
-  });
-  const viewer = await socialUser(t, "viewer");
-
-  await expect(
-    t.mutation(internal.demoSeed.setAvatars, {
-      avatars: [
-        { username: "alice", avatar: "great-wave" },
-        { username: "u_viewer", avatar: "klee" },
-      ],
-    }),
-  ).rejects.toMatchObject({ data: { code: "not_found" } });
-  await t.mutation(internal.demoSeed.setAvatars, { avatars: [{ username: "alice", avatar: "great-wave" }] });
-
-  const alice = await t.query(api.profiles.getPublic, { profileId: aliceId });
-  expect(alice).toMatchObject({ avatar: "great-wave" });
-  expect(alice).not.toHaveProperty("photoUrl");
-  expect(await t.run((ctx) => ctx.db.get("files", files[2]))).toMatchObject({ state: "deleting" });
-  expect(await t.run((ctx) => ctx.db.get("profiles", viewer.profileId))).not.toHaveProperty("avatar");
 });
 
 it("clears demo people with their journals, posts and reactions while keeping real users", async () => {

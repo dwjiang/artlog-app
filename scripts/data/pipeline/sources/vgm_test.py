@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from . import vgm
 
 
@@ -24,13 +24,8 @@ def client(pages, total):
         }
         return httpx.Response(200, json=body)
 
-    return PoliteClient(
-        user_agent="test",
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(404) if r.url.path == "/robots.txt" else handler(r)
-        ),
-        per_host_rps=1000,
-        sleep=lambda _: None,
+    return mock_client(
+        lambda r: httpx.Response(404) if r.url.path == "/robots.txt" else handler(r), robots=True
     )
 
 

@@ -6,13 +6,8 @@ import { onCollectionChange } from "@/lib/account/sync-events";
 import { parseSeenVisits, seenVisitsKey } from "@/lib/journal/visit-seen";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import {
-  acknowledgeAlbum,
-  addArtworkPhoto,
-  linkArtworkVisit,
-  pendingAlbum,
-  selectArtworkEncounters,
-} from "./artwork-album";
+import { acknowledgeAlbum, linkArtworkVisit, pendingAlbum, selectArtworkEncounters } from "./artwork-album";
+import { addArtworkPhoto } from "./artwork-album.testing";
 import * as repo from "./visits";
 
 jest.mock("@/db/client", () => ({

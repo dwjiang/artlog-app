@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { dockedPlayerHeight } from "@/components/audio/docked-player";
 import { MINI_PLAYER_HEIGHT } from "@/components/audio/mini-player";
 import { BottomTabInset, Spacing } from "@/constants/theme";
 import { useHasListeningTrack } from "@/lib/audio/use-listening";
@@ -27,10 +28,14 @@ export function ToastLayer({ children, offset }: { children?: ReactNode; offset?
 function RoutedToastLayer({ children }: { children?: ReactNode }) {
   const [root] = useSegments();
   const verticalBar = useVerticalBarEdgeIOS();
-  const player = useHasListeningTrack() ? MINI_PLAYER_HEIGHT + Spacing.two : 0;
+  const { bottom } = useSafeAreaInsets();
+  const listening = useHasListeningTrack();
+  const player = listening ? MINI_PLAYER_HEIGHT + Spacing.two : 0;
   const bottomTabBar = root === "(tabs)" && verticalBar === null;
+  // A pushed screen, and so its own bottom bar, ends above the player docked under it.
+  const screenBottom = listening && root !== "(tabs)" ? dockedPlayerHeight(bottom) : 0;
   return (
-    <PositionedToastLayer offset={(bottomTabBar ? BottomTabInset : 0) + player} lifted>
+    <PositionedToastLayer offset={(bottomTabBar ? BottomTabInset : 0) + player} screenBottom={screenBottom}>
       {children}
     </PositionedToastLayer>
   );
@@ -39,11 +44,12 @@ function RoutedToastLayer({ children }: { children?: ReactNode }) {
 function PositionedToastLayer({
   children,
   offset,
-  lifted = false,
+  screenBottom,
 }: {
   children?: ReactNode;
   offset: number;
-  lifted?: boolean;
+  /** Where the focused screen's bottom edge sits, when its bar lifts the toasts. */
+  screenBottom?: number;
 }) {
   const toast = useToast();
   const { bottom, left, right } = useSafeAreaInsets();
@@ -61,9 +67,10 @@ function PositionedToastLayer({
     };
   }, [toast?.id]);
   const resting = bottom + offset + Spacing.content;
-  const position = lifted
-    ? toastLayerBottom(resting, lift, measured?.id === toast?.id ? measured?.height : undefined)
-    : resting;
+  const position =
+    screenBottom === undefined
+      ? resting
+      : toastLayerBottom(resting, lift, measured?.id === toast?.id ? measured?.height : undefined, screenBottom);
   return (
     <View
       ref={layer}
@@ -105,12 +112,17 @@ function PositionedToastLayer({
  * The layer's offset from the screen bottom: in the room under a raised bar once the measured layer fits there, and
  * undefined until it is measured; otherwise above the bar, which already pads for the home indicator.
  */
-export function toastLayerBottom(resting: number, lift: ToastLift | undefined, layerHeight: number | undefined) {
+export function toastLayerBottom(
+  resting: number,
+  lift: ToastLift | undefined,
+  layerHeight: number | undefined,
+  screenBottom = 0,
+) {
   if (!lift) return resting;
-  const lifted = lift.height + Spacing.two;
+  const lifted = screenBottom + lift.height + Spacing.two;
   if (!lift.room) return lifted;
   if (layerHeight === undefined) return undefined;
-  return resting + layerHeight + Spacing.two <= lift.room ? resting : lifted;
+  return resting + layerHeight + Spacing.two <= screenBottom + lift.room ? resting : lifted;
 }
 
 const styles = StyleSheet.create({

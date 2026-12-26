@@ -13,7 +13,8 @@ import {
 } from "react-native";
 
 import { Gallery } from "@/constants/theme";
-import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
+import { editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { editSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { upsertVisit } from "@/db/repos/visits";

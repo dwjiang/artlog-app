@@ -3,7 +3,7 @@ import { ConvexError } from "convex/values";
 import { Dimensions, Image } from "react-native";
 
 import { Gallery } from "@/constants/theme";
-import { addArtworkPhoto } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner, getLocalOwner, switchOwner } from "@/lib/account/owner-store";

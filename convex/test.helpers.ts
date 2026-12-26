@@ -2,16 +2,24 @@
 import { register as registerMigrations } from "@convex-dev/migrations/test";
 import { register } from "@convex-dev/rate-limiter/test";
 import { convexTest, type TestConvex } from "convex-test";
+import type {
+  FunctionArgs,
+  FunctionReference,
+  FunctionReturnType,
+  FunctionType,
+  FunctionVisibility,
+} from "convex/server";
 import { v } from "convex/values";
 import { vi } from "vitest";
 
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction } from "./_generated/server";
+import { internalAction, internalQuery } from "./_generated/server";
 import { databaseTriggers } from "./lib/databaseTriggers";
 import schema from "./schema";
 
-const modules = import.meta.glob("./**/*.*s");
+// The glob leaves out the file that calls it.
+const modules = { ...import.meta.glob("./**/*.*s"), "./test.helpers.ts": async () => ({ vectorPage }) };
 
 export type Harness = TestConvex<typeof schema>;
 
@@ -41,6 +49,16 @@ export function harness(
   return t;
 }
 
+/** Pages through the stored vectors for the search that stands in for Pinecone. */
+export const vectorPage = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ rows: v.array(schema.doc("vectors")), cursor: v.union(v.string(), v.null()) }),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("vectors").withIndex("by_creation_time").paginate({ cursor, numItems: 100 });
+    return { rows: page.page, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
 // Convex Auth encodes the subject as `${userId}|${sessionId}`; getAuthUserId splits on the bar.
 export async function signIn(t: Harness): Promise<SignedIn> {
   const userId = await t.run((ctx) => ctx.db.insert("users", { isAnonymous: true }));
@@ -51,6 +69,38 @@ export async function signIn(t: Harness): Promise<SignedIn> {
     }),
   );
   return { userId, as: t.withIdentity({ subject: `${userId}|${sessionId}` }) };
+}
+
+/** Deletes a save as the app does, by syncing its stored row back with a tombstone. */
+export async function removeSave(t: Harness, user: Pick<SignedIn, "as"> & { scope: string }, localId: string) {
+  const saves = await t.run((ctx) => ctx.db.query("collections").collect());
+  const { visitLocalId, venueId, savedAt, snapshot } = saves.find((save) => save.localId === localId)!;
+  await user.as.mutation(api.sync.syncJournal, {
+    scope: user.scope,
+    since: 0,
+    visits: [],
+    saves: [{ localId, visitLocalId, venueId, savedAt, snapshot, deletedAt: Date.now() }],
+  });
+}
+
+/** A registered function's raw handler, which Convex leaves out of its published types. */
+export const handlerOf = <Ctx, Ref extends FunctionReference<FunctionType, FunctionVisibility>>(fn: unknown) =>
+  (fn as { _handler: (ctx: Ctx, args: FunctionArgs<Ref>) => Promise<FunctionReturnType<Ref>> })._handler;
+
+/** Points error reports at a fetch mock that returns 200, and hands back that mock. */
+export function stubSentry() {
+  vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+  const sentry = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", sentry);
+  return sentry;
+}
+
+/** Turns text moderation on and answers every check with `flagged`; returns the fetch mock that receives them. */
+export function stubModeration(flagged = false) {
+  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+  const moderation = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged }] }));
+  vi.stubGlobal("fetch", moderation);
+  return moderation;
 }
 
 // Runs the promotion pass a runner-up resolution queues for its work and venue. Needs fake timers.

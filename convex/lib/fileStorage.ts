@@ -5,6 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { env, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { withErrorReporting } from "./observability";
 import { r2 } from "./r2";
+import { sha256Hex } from "./sha256";
 
 type Reader = Pick<QueryCtx, "db"> | Pick<ActionCtx, "runQuery">;
 type Writer = MutationCtx | Pick<ActionCtx, "runMutation">;
@@ -13,9 +14,7 @@ type PublicFileSource = { artworkId: Id<"artworks">; render: string } | { venueI
 export const FILE_LEASE_MS = 24 * 60 * 60 * 1000;
 
 export async function fileHash(blob: Blob): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  return sha256Hex(await blob.arrayBuffer());
 }
 
 export async function reserveFile(ctx: MutationCtx, contentType: string, size: number, uploadOwner?: Id<"devices">) {

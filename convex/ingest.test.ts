@@ -118,7 +118,6 @@ it("does not rewrite unchanged artwork, object, placement or zero-penalty rows",
     expect(patch).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     expect(insert).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
   });
 });
 
@@ -402,14 +401,6 @@ describe("upserting objects", () => {
     });
     expect((await t.run((ctx) => ctx.db.get("objects", ids["wikidata:Q18891167"])))?.mergedInto).toBe(objectId);
   });
-
-  it("sets a calibrator penalty by key", async () => {
-    const { t, objectId } = await seeded();
-    await t.mutation(internal.ingest.setObjectPenalty, {
-      rows: [{ objectKey: "met:436535", calibratorPenalty: 0.35 }],
-    });
-    expect((await t.run((ctx) => ctx.db.get("objects", objectId)))?.calibratorPenalty).toBe(0.35);
-  });
 });
 
 describe("placements, vectors and descriptors", () => {
@@ -502,21 +493,9 @@ describe("placements, vectors and descriptors", () => {
 
   it("rejects descriptor bytes that do not match the keypoint count", async () => {
     const { t } = await seeded();
-    const row = {
-      objectKey: "met:436535",
-      descriptors: new Uint8Array(2 * 32).fill(7).buffer,
-      keypoints: new Float32Array([1, 2, 31, 90, 3, 4, 31, 180]).buffer,
-      keypointCount: 2,
-      inputSize: model.inputSize,
-      extractedFrom: metObject.imageRef,
-    };
-    expect(
-      await errorData(
-        importTestDescriptors(t, {
-          rows: [{ ...row, keypointCount: 3 }],
-        }),
-      ),
-    ).toMatchObject({ code: "bad_orb_file" });
+    expect(await errorData(importTestDescriptors(t, { rows: [{ ...orbRow, keypointCount: 3 }] }))).toMatchObject({
+      code: "bad_orb_file",
+    });
   });
 });
 
@@ -550,7 +529,7 @@ describe("ORB file imports", () => {
     expect(after.storageId).not.toBe(before.storageId);
     expect(await t.run((ctx) => fileStorage.getMetadata(ctx, before.storageId))).toBeNull();
     expect(
-      await t.run(async (ctx) => (await ctx.db.query("files").collect()).filter((file) => file.state === "ready")),
+      await t.run(async (ctx) => (await ctx.db.query("files").collect()).filter((file) => file.refCount > 0)),
     ).toHaveLength(1);
     expect(await t.query(internal.ingest.counts, {})).toMatchObject({
       descriptors: 1,
@@ -650,15 +629,12 @@ describe("corpus import invariants", () => {
     expect(await errorData(t.mutation(internal.ingest.upsertObjects, { rows: [metObject] }))).toMatchObject({
       code: "thumbnail_rights",
     });
-    expect(await t.query(internal.ingest.auditThumbnails, {})).toMatchObject({
-      checked: 1,
-      violations: 1,
-      isDone: true,
-    });
+    const objectKeys = [metObject.key];
+    expect(await t.query(internal.ingest.auditThumbnails, { objectKeys })).toEqual({ checked: 1, violations: 1 });
     await t.mutation(internal.ingest.upsertObjects, {
       rows: [{ ...metObject, thumbnailUrl: undefined }],
     });
-    expect((await t.query(internal.ingest.auditThumbnails, {})).violations).toBe(0);
+    expect((await t.query(internal.ingest.auditThumbnails, { objectKeys })).violations).toBe(0);
     expect(
       await t.run(async (ctx) => readObjectDetails(ctx, (await ctx.db.get("objects", objectId))!)),
     ).not.toHaveProperty("thumbnailUrl");

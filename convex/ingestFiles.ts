@@ -107,7 +107,6 @@ export const markReady = internalMutation({
   args: ids,
   returns: v.null(),
   handler: async (ctx, { ids }) => {
-    checkBatch(ids);
     for (const id of ids) {
       const file = await ctx.db.get("files", id);
       checkPending(file);

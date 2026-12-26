@@ -237,7 +237,7 @@ export function RoomArt({ room, stage, children }: { room: Room; stage: Stage; c
   const { circle, accents } = room;
   const frame = castFrame(room, stage);
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
+    <View accessibilityElementsHidden style={StyleSheet.absoluteFill}>
       <Enter
         motion="grow"
         delay={40}

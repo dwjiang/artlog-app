@@ -1,19 +1,15 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { fileStorage, retainFile } from "./lib/fileStorage";
-import { narrationProvenance, renderedNarration } from "./lib/narrationCache";
+import { narrationEntry, narrationProvenance, renderedNarration } from "./lib/narrationCache";
 import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { seedArtworkWithObject, seedContribution, seedMuseum, seedPublishedContribution } from "./lib/testFactories";
+import { publishContribution } from "./lib/tentativeEntries";
+import { seedArtworkWithObject, seedContribution, seedMuseum } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 
 const relativeUrl = (url: string) => new URL(url).pathname + new URL(url).search;
 
@@ -171,7 +167,9 @@ it.each([
   });
   const uri =
     kind === "finished"
-      ? (await t.run(async (ctx) => renderedNarration(ctx, (await ctx.db.get("artworks", artworkId))!)))!.uri
+      ? (await t.run(async (ctx) =>
+          renderedNarration(ctx, await narrationEntry(ctx, artworkId), (await ctx.db.get("artworks", artworkId))!),
+        ))!.uri
       : (await t.query(internal.narration.listing, { artworkId, render }))!.segments[0].uri;
   const path = relativeUrl(uri);
   expect((await t.fetch(path)).status).toBe(302);
@@ -246,7 +244,7 @@ it.each(["opt-out", "takedown", "ban", "delete-account"] as const)(
         cropStorageId: storageId,
       });
       await retainFile(ctx, storageId, true);
-      const objectId = await seedPublishedContribution(ctx, (await ctx.db.get("contributions", contributionId))!);
+      const objectId = await publishContribution(ctx, (await ctx.db.get("contributions", contributionId))!);
       return { venueId, objectId, storageId };
     });
     const path = `/file?id=${storageId}`;

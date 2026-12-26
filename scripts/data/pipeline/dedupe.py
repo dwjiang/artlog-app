@@ -139,153 +139,14 @@ def admit_thumbnails(
             objects[key]["thumbnailUrl"] = thumbnail
 
 
-def merge_display_metadata(artworks: list[dict], objects: list[dict], mapping: dict[str, str]):
-    works = {row["key"]: dict(row) for row in artworks}
-    merged = {row["key"]: dict(row) for row in objects}
-    linked_works = defaultdict(set)
-    for key, target in mapping.items():
-        artwork, other = merged[key]["artworkKey"], merged[target]["artworkKey"]
-        if artwork != other:
-            linked_works[artwork].add(other)
-            linked_works[other].add(artwork)
-        if key != target:
-            merged[key]["mergedIntoKey"] = target
-
-    # An artwork can span several object groups; rights must reach every connected artwork.
-    visited = set()
-    for key in linked_works:
-        if key in visited:
-            continue
-        component, pending = set(), [key]
-        while pending:
-            current = pending.pop()
-            if current in component:
-                continue
-            component.add(current)
-            pending.extend(linked_works[current] - component)
-        visited.update(component)
-        rights = merge_rights(works[key]["rightsStatus"] for key in component)
-        for key in component:
-            works[key]["rightsStatus"] = rights
-
-    admit_thumbnails(merged, mapping, {key: row["rightsStatus"] for key, row in works.items()})
-    return list(works.values()), sorted(
-        merged.values(), key=lambda row: ("mergedIntoKey" in row, priority(row["key"]))
-    )
-
-
-def run(features: Path, metadata: Path, out: Path) -> dict:
-    started = time.monotonic()
-    if out.resolve() in {features.resolve(), metadata.resolve()}:
-        raise ValueError("Merged output must be separate from its inputs")
-    metadata_stats = json.loads((metadata / "stats.json").read_text())
-    artworks = read_jsonl(metadata / "artworks.jsonl")
-    objects = read_jsonl(metadata / "objects.jsonl")
-    placements = read_jsonl(metadata / "placements.jsonl")
-    for name, rows in (("artworks", artworks), ("objects", objects), ("placements", placements)):
-        if len(rows) != metadata_stats[name]:
-            raise ValueError(f"Metadata {name} count disagrees with stats.json")
-    works = {row["key"]: row for row in artworks}
-    by_key = {row["key"]: row for row in objects}
-    if len(works) != len(artworks) or len(by_key) != len(objects):
-        raise ValueError("Duplicate metadata keys")
-    if any("aliasOf" in row for row in objects):
-        raise ValueError("Feed rows describe imported objects; dedupe them with --base")
-    data = Features(features)
-    if data.manifest.get("downloadInputsSha256") != task_fingerprint(
-        iter_tasks(metadata / "objects.jsonl")
-    ):
-        raise ValueError("Feature download inputs do not match metadata; rebuild the features")
-    if set(data.vectors) - by_key.keys():
-        raise ValueError("Feature keys missing from metadata")
-    artists = {row["key"]: works[row["artworkKey"]]["artist"] for row in objects}
-    mapping, merges = find_merges(objects, data.vectors, artists)
-    artworks, merged_objects = merge_display_metadata(artworks, objects, mapping)
-    merged_placements = {}
-    # Prefer the survivor's placement when two source records describe the same placement.
-    for row in sorted(
-        placements,
-        key=lambda p: (mapping[p["objectKey"]] != p["objectKey"], priority(p["objectKey"])),
-    ):
-        target = mapping[row["objectKey"]]
-        key = target, row["venueKey"], row["source"]
-        merged_placements.setdefault(key, {**row, "objectKey": target})
-    vector_index = [
-        {"objectKey": mapping[key], "viewKey": key, "source": by_key[key]["source"]}
-        for key in sorted(data.vectors, key=priority)
-    ]
-    descriptor_keys = {}
-    for row in vector_index:
-        descriptor_keys.setdefault(row["objectKey"], row["viewKey"])
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "stats.json").unlink(missing_ok=True)
-    # Copy only files named by the captured manifest; the producer may be writing another shard.
-    for name in data.files:
-        if name != "manifest.json":
-            temporary = out / (name + ".tmp")
-            shutil.copyfile(features / name, temporary)
-            temporary.replace(out / name)
-    write_json(out / "manifest.json", data.manifest)
-    for name, rows in (
-        ("artworks", artworks),
-        ("objects", merged_objects),
-        ("placements", [merged_placements[k] for k in sorted(merged_placements)]),
-        ("merges", merges),
-        ("vector-index", vector_index),
-        (
-            "descriptor-index",
-            [
-                {"objectKey": key, "viewKey": value}
-                for key, value in sorted(descriptor_keys.items())
-            ],
-        ),
-    ):
-        write_jsonl(out / f"{name}.jsonl", rows)
-    planned_images = sum(bool(row.get("imageRef")) for row in objects)
-    shard_size = data.manifest.get("shardSize")
-    expected_shards = math.ceil(planned_images / shard_size) if shard_size else None
-    complete_features = (
-        data.manifest.get("limit") is None
-        and expected_shards is not None
-        and set(data.manifest["shards"]) == {str(i) for i in range(expected_shards)}
-    )
-    stats = {
-        "expectedShards": expected_shards,
-        "completeFeatures": complete_features,
-        "artworks": len(artworks),
-        "objects": len(objects),
-        "placements": len(merged_placements),
-        "vectors": len(vector_index),
-        "descriptors": len(descriptor_keys),
-        "merges": len(merges),
-        "objectsWithoutFeatures": len(by_key.keys() - data.vectors.keys()),
-        "seconds": round(time.monotonic() - started, 2),
-    }
-    files = data.files + [
-        f"{name}.jsonl"
-        for name in (
-            "artworks",
-            "objects",
-            "placements",
-            "merges",
-            "vector-index",
-            "descriptor-index",
-        )
-    ]
-    stats["files"] = {name: file_hash(out / name) for name in sorted(files)}
-    write_json(out / "stats.json", stats)
-    log.info("Dedupe: %s", {k: v for k, v in stats.items() if k != "files"})
-    return stats
-
-
-def run_delta(
-    bases: list[Path],
+def run(
     features: Path,
     metadata: Path,
     out: Path,
+    bases: Sequence[Path] = (),
     owner_corrections: Sequence[dict] = (),
 ) -> dict:
-    """Dedupes objects an imported package lacks against it and packages only those additions.
+    """Dedupes a corpus, or with `bases` the objects those imported packages lack, packaging only the additions.
 
     Imported rows are never rewritten: a new object that duplicates an imported one becomes its alias, and its
     placement and views attach to the imported survivor. `external-references.jsonl` lists the imported rows the
@@ -345,6 +206,8 @@ def run_delta(
         raise ValueError("Duplicate metadata keys")
     if by_key.keys() & base_objects.keys():
         raise ValueError("Additions repeat imported objects; build metadata with --exclude-objects")
+    if not bases and any("aliasOf" in row for row in objects):
+        raise ValueError("Feed rows describe imported objects; dedupe them with --base")
     data = Features(features)
     if data.manifest.get("downloadInputsSha256") != task_fingerprint(
         iter_tasks(metadata / "objects.jsonl")
@@ -368,7 +231,8 @@ def run_delta(
         fresh=set(by_key),
     )
 
-    # Rights reach every artwork an alias links; imported artworks keep theirs, so additions can only lose rights.
+    # An artwork can span several object groups; rights must reach every connected artwork. Imported artworks keep
+    # theirs, so additions can only lose rights.
     linked = defaultdict(set)
     for key, row in by_key.items():
         target = mapping[key]
@@ -412,6 +276,7 @@ def run_delta(
     )
 
     merged_placements = {}
+    # Prefer the survivor's placement when two source records describe the same placement.
     for row in sorted(
         placements,
         key=lambda p: (mapping[p["objectKey"]] != p["objectKey"], priority(p["objectKey"])),
@@ -436,37 +301,35 @@ def run_delta(
         for row in (*objects, *owner_corrections)
         if row["artworkKey"] in base_works
     }
-    external = [{"table": "objects", "key": key} for key in sorted(referenced_objects)] + [
-        {"table": "artworks", "key": key, "rightsStatus": base_works[key]["rightsStatus"]}
-        for key in sorted(referenced_works)
-    ]
+    package = {
+        "artworks": new_works,
+        "objects": merged_objects,
+        "placements": [merged_placements[k] for k in sorted(merged_placements)],
+        "merges": [row for row in merges if row["from"] in by_key],
+        "vector-index": vector_index,
+        "descriptor-index": [
+            {"objectKey": key, "viewKey": value} for key, value in sorted(descriptor_keys.items())
+        ],
+    }
+    if bases:
+        package["external-references"] = [
+            {"table": "objects", "key": key} for key in sorted(referenced_objects)
+        ] + [
+            {"table": "artworks", "key": key, "rightsStatus": base_works[key]["rightsStatus"]}
+            for key in sorted(referenced_works)
+        ]
 
     out.mkdir(parents=True, exist_ok=True)
     (out / "stats.json").unlink(missing_ok=True)
+    # Copy only files named by the captured manifest; the producer may be writing another shard.
     for name in data.files:
         if name != "manifest.json":
             temporary = out / (name + ".tmp")
             shutil.copyfile(features / name, temporary)
             temporary.replace(out / name)
     write_json(out / "manifest.json", data.manifest)
-    names = ("artworks", "objects", "placements", "merges", "vector-index", "descriptor-index")
-    for name, rows in zip(
-        names,
-        (
-            new_works,
-            merged_objects,
-            [merged_placements[k] for k in sorted(merged_placements)],
-            [row for row in merges if row["from"] in by_key],
-            vector_index,
-            [
-                {"objectKey": key, "viewKey": value}
-                for key, value in sorted(descriptor_keys.items())
-            ],
-        ),
-        strict=True,
-    ):
+    for name, rows in package.items():
         write_jsonl(out / f"{name}.jsonl", rows)
-    write_jsonl(out / "external-references.jsonl", external)
     planned_images = sum(bool(row.get("imageRef")) for row in objects)
     shard_size = data.manifest.get("shardSize")
     expected_shards = math.ceil(planned_images / shard_size) if shard_size else None
@@ -480,9 +343,12 @@ def run_delta(
         "placements": len(merged_placements),
         "vectors": len(vector_index),
         "descriptors": len(descriptor_keys),
-        "merges": sum(row["from"] in by_key for row in merges),
+        "merges": len(package["merges"]),
         "objectsWithoutFeatures": len(by_key.keys() - data.vectors.keys()),
-        "delta": {
+        "seconds": round(time.monotonic() - started, 2),
+    }
+    if bases:
+        stats["delta"] = {
             "baseStatsSha256": [file_hash(base / "stats.json") for base in bases],
             "aliasesOfImported": sum(mapping[key] in base_objects for key in by_key),
             "viewsOfImported": sum(row["objectKey"] in base_objects for row in vector_index),
@@ -490,13 +356,11 @@ def run_delta(
             "ownerCorrections": len(owner_corrections),
             "externalObjects": len(referenced_objects),
             "externalArtworks": len(referenced_works),
-        },
-        "seconds": round(time.monotonic() - started, 2),
-    }
-    files = data.files + [f"{name}.jsonl" for name in (*names, "external-references")]
+        }
+    files = data.files + [f"{name}.jsonl" for name in package]
     stats["files"] = {name: file_hash(out / name) for name in sorted(files)}
     write_json(out / "stats.json", stats)
-    log.info("Delta dedupe: %s", {k: v for k, v in stats.items() if k != "files"})
+    log.info("Dedupe: %s", {k: v for k, v in stats.items() if k != "files"})
     return stats
 
 
@@ -520,16 +384,12 @@ def main():
     if args.owner_corrections and not args.base:
         parser.error("--owner-corrections applies to imported packages; pass --base")
     setup_logging(get_settings())
-    result = (
-        run_delta(
-            args.base,
-            args.features,
-            args.metadata,
-            args.out,
-            read_jsonl(args.owner_corrections) if args.owner_corrections else [],
-        )
-        if args.base
-        else run(args.features, args.metadata, args.out)
+    result = run(
+        args.features,
+        args.metadata,
+        args.out,
+        args.base or (),
+        read_jsonl(args.owner_corrections) if args.owner_corrections else (),
     )
     print(json.dumps({k: v for k, v in result.items() if k != "files"}))
 

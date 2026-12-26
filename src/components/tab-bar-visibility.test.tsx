@@ -11,6 +11,8 @@ function MockScreen({ name }: { name: keyof typeof mockScreens }) {
   return null;
 }
 
+jest.mock("expo-router", () => ({ useNavigation: () => ({ addListener: () => () => {} }) }));
+jest.mock("expo-router/react-navigation", () => ({ useRoute: jest.fn(), getFocusedRouteNameFromRoute: jest.fn() }));
 jest.mock("expo-router/native-tabs", () => {
   const { Text, View } = jest.requireActual("react-native");
   return {

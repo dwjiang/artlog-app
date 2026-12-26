@@ -5,9 +5,9 @@ import { leaderboardMetric, leaderboardVisibility, rankScores } from "../shared/
 import type { Doc } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import { acceptedRelationships, blockedEitherWay } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, otherSide } from "./lib/friendships";
 import { effectiveLeaderboardVisibility } from "./lib/leaderboard";
-import { activeOrNull, activeProfile, optionalProfile, requireProfile } from "./lib/ownership";
+import { activeOrNull, activeProfile, findProfile, optionalProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
 
 export const preference = query({
@@ -57,23 +57,14 @@ export const list = query({
         .query("leaderboardScores")
         .withIndex("by_metric_visibility_score", (q) => q.eq("metric", args.metric).eq("visibility", "global"))
         .order("desc")) {
-        const person = await activeOrNull(
-          ctx,
-          await ctx.db
-            .query("profiles")
-            .withIndex("by_accountId", (q) => q.eq("accountId", score.accountId))
-            .unique(),
-        );
+        const person = await activeOrNull(ctx, await findProfile(ctx, score.accountId));
         // The row's mirrored visibility only finds candidates; the profile decides whether they show.
         if (!person || effectiveLeaderboardVisibility(person) !== "global" || blocked.has(person._id)) continue;
         candidates.push({ person, score: score.score });
         if (candidates.length === 100) break;
       }
     } else if (viewer) {
-      for (const id of [
-        viewer._id,
-        ...edges.map((edge) => (edge.firstProfileId === viewer._id ? edge.secondProfileId : edge.firstProfileId)),
-      ]) {
+      for (const id of [viewer._id, ...edges.map((edge) => otherSide(edge, viewer._id))]) {
         const person = await activeProfile(ctx, id);
         if (!person) continue;
         const score = await ctx.db

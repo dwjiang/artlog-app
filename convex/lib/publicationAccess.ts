@@ -4,7 +4,7 @@ import { sameOwner } from "../../shared/journal/contracts";
 import { LIMITS } from "../../shared/journal/limits";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { deleteUnreferencedAlbumPhoto, deleteUnreferencedCollectionPhotos } from "./collectionPhotos";
+import { liveAlbumPhotos, liveEncounters } from "./albumMedia";
 import { revokeSaveMedia } from "./displayMedia";
 import { relationshipSnapshot } from "./friendships";
 import { activeProfile, nextChangeVersion, requireMembership } from "./ownership";
@@ -23,14 +23,8 @@ export async function invalidateWallSave(ctx: MutationCtx, saveId: Id<"collectio
 export async function invalidateDeletedSave(ctx: MutationCtx, save: Doc<"collections">): Promise<void> {
   await deleteSavedRecognition(ctx, save._id);
   await invalidateWallSave(ctx, save._id);
-  const photos = await ctx.db
-    .query("artworkPhotos")
-    .withIndex("by_save_deletedAt", (q) => q.eq("saveId", save._id).eq("deletedAt", undefined))
-    .take(101);
-  const encounters = await ctx.db
-    .query("artworkEncounters")
-    .withIndex("by_save_deletedAt", (q) => q.eq("saveId", save._id).eq("deletedAt", undefined))
-    .take(101);
+  const photos = await liveAlbumPhotos(ctx, save._id);
+  const encounters = await liveEncounters(ctx, save._id);
   const tombstone = async () => ({
     deletedAt: save.deletedAt ?? Date.now(),
     updatedAt: Date.now(),
@@ -38,7 +32,6 @@ export async function invalidateDeletedSave(ctx: MutationCtx, save: Doc<"collect
   });
   for (const photo of photos) await ctx.db.patch("artworkPhotos", photo._id, await tombstone());
   for (const encounter of encounters) await ctx.db.patch("artworkEncounters", encounter._id, await tombstone());
-  for (const photo of photos) await deleteUnreferencedAlbumPhoto(ctx, photo);
   const selections = await ctx.db
     .query("sharedVisitItems")
     .withIndex("by_saveId", (q) => q.eq("saveId", save._id))
@@ -49,9 +42,9 @@ export async function invalidateDeletedSave(ctx: MutationCtx, save: Doc<"collect
     if (publication) await advancePublicationRevision(ctx, publication);
   }
   await revokeSaveMedia(ctx, save._id);
-  await deleteUnreferencedCollectionPhotos(ctx, save);
 }
-export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
+/** The wall item with its profile and save, or null when it is not public. */
+export async function publicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
   const item = await ctx.db.get("wallItems", itemId);
   const profile = item ? await activeProfile(ctx, item.profileId) : null;
   const save = item ? await ctx.db.get("collections", item.saveId) : null;
@@ -67,9 +60,21 @@ export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems"
     || save.deletedAt !== undefined
     || !sameOwner(save.owner, { kind: "account", accountId: profile.accountId })
   ) {
-    throw new ConvexError({ code: "not_found" });
+    return null;
   }
   return { item, profile, save };
+}
+export async function requirePublicWallItem(ctx: ReadCtx, itemId: Id<"wallItems">) {
+  const access = await publicWallItem(ctx, itemId);
+  if (!access) throw new ConvexError({ code: "not_found" });
+  return access;
+}
+/** The post as stored, before any access check. */
+export function findPublication(ctx: ReadCtx, postId: string) {
+  return ctx.db
+    .query("sharedVisits")
+    .withIndex("by_postId", (q) => q.eq("postId", postId))
+    .unique();
 }
 export async function readablePublication(ctx: ReadCtx, publication: Doc<"sharedVisits">, viewerId?: Id<"profiles">) {
   if (publication.status !== "active" || publication.removal) return null;
@@ -94,12 +99,13 @@ export async function readablePublication(ctx: ReadCtx, publication: Doc<"shared
   }
   return { publication, profile, visit };
 }
+/** The post as this viewer may read it, or null when it is missing or hidden from them. */
+export async function findSharedVisit(ctx: ReadCtx, postId: string, viewerId?: Id<"profiles">) {
+  const publication = await findPublication(ctx, postId);
+  return publication && readablePublication(ctx, publication, viewerId);
+}
 export async function requireSharedVisit(ctx: ReadCtx, postId: string, viewerId?: Id<"profiles">) {
-  const publication = await ctx.db
-    .query("sharedVisits")
-    .withIndex("by_postId", (q) => q.eq("postId", postId))
-    .unique();
-  const access = publication && (await readablePublication(ctx, publication, viewerId));
+  const access = await findSharedVisit(ctx, postId, viewerId);
   if (!access) throw new ConvexError({ code: "not_found" });
   return access;
 }

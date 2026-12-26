@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 
 import { api } from "./_generated/api";
-import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { harness } from "./test.helpers";
+import { setVisitVisibility, socialUser, socialVisit, uploadAlbumPhoto } from "./lib/socialTestFixtures";
+import { harness, removeSave } from "./test.helpers";
 
 async function fixture() {
   const t = harness();
@@ -23,16 +23,7 @@ async function fixture() {
     photos,
     encounters: [],
   });
-  for (const photo of photos) {
-    await owner.as.fetch(
-      `/collection-photo?scope=${encodeURIComponent(owner.scope)}&localId=${savedLocalId}&photoId=${photo.localId}&kind=photo`,
-      {
-        method: "POST",
-        body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
-        headers: { "Content-Type": "image/jpeg" },
-      },
-    );
-  }
+  for (const photo of photos) await uploadAlbumPhoto(owner, photo);
   const args = { scope: owner.scope, savedLocalId };
   const items = [photos[0], photos[0], photos[1]].map((photo, layer) => ({
     placementId: crypto.randomUUID(),
@@ -40,21 +31,20 @@ async function fixture() {
     photoLocalId: photo.localId,
     layout: { x: 0, y: layer * 0.4, width: 0.3, layer, frame: "gilt" as const },
   }));
-  return { t, owner, outsider, visit, photos, args, items };
+  const hang = () =>
+    owner.as.mutation(api.walls.setLayout, { scope: owner.scope, revision: 0, color: "#45524B", items });
+  const publish = (...selected: typeof photos) =>
+    owner.as.action(api.sharedVisits.publish, {
+      ...visit.selection,
+      photoSelections: [{ saveLocalId: savedLocalId, photoLocalIds: selected.map((photo) => photo.localId) }],
+    });
+  return { t, owner, outsider, visit, photos, args, hang, publish };
 }
 
 it("stops counting unpublished visits and removed wall placements", async () => {
-  const { t, owner, visit, photos, args, items } = await fixture();
-  const wall = await owner.as.mutation(api.walls.setLayout, {
-    scope: owner.scope,
-    revision: 0,
-    color: "#45524B",
-    items,
-  });
-  await owner.as.action(api.sharedVisits.publish, {
-    ...visit.selection,
-    photoSelections: [{ saveLocalId: args.savedLocalId, photoLocalIds: [photos[0].localId] }],
-  });
+  const { t, owner, visit, photos, args, hang, publish } = await fixture();
+  const wall = await hang();
+  await publish(photos[0]);
   await owner.as.mutation(api.walls.setLayout, {
     scope: owner.scope,
     revision: wall.revision,
@@ -97,17 +87,9 @@ it("reports any explicitly published photo that the shared-media endpoint can se
 it.each(["inactive-profile", "removed-profile", "removed-post", "removed-placement"] as const)(
   "does not count inaccessible publications after %s",
   async (removed) => {
-    const { t, owner, visit, photos, args, items } = await fixture();
-    const wall = await owner.as.mutation(api.walls.setLayout, {
-      scope: owner.scope,
-      revision: 0,
-      color: "#45524B",
-      items,
-    });
-    const post = await owner.as.action(api.sharedVisits.publish, {
-      ...visit.selection,
-      photoSelections: [{ saveLocalId: args.savedLocalId, photoLocalIds: [photos[0].localId] }],
-    });
+    const { t, owner, photos, args, hang, publish } = await fixture();
+    const wall = await hang();
+    const post = await publish(photos[0]);
     await t.run(async (ctx) => {
       const reportId = await ctx.db.insert("reports", {
         target: { kind: "profile", profileId: owner.profileId },
@@ -148,22 +130,9 @@ it.each(["inactive-profile", "removed-profile", "removed-post", "removed-placeme
 );
 
 it("omits deleted photos and stops counting a visit after its encounter is unlinked", async () => {
-  const { owner, visit, photos, args, items } = await fixture();
-  await owner.as.mutation(api.walls.setLayout, {
-    scope: owner.scope,
-    revision: 0,
-    color: "#45524B",
-    items,
-  });
-  await owner.as.action(api.sharedVisits.publish, {
-    ...visit.selection,
-    photoSelections: [
-      {
-        saveLocalId: args.savedLocalId,
-        photoLocalIds: [photos[0].localId, photos[1].localId],
-      },
-    ],
-  });
+  const { t, owner, visit, photos, args, hang, publish } = await fixture();
+  await hang();
+  await publish(photos[0], photos[1]);
   await owner.as.mutation(api.artworkAlbums.sync, {
     scope: owner.scope,
     since: 0,
@@ -187,10 +156,7 @@ it("omits deleted photos and stops counting a visit after its encounter is unlin
     ],
   });
   expect((await owner.as.query(api.photoVisibility.forArtwork, args)).map((row) => row.sharedVisits)).toEqual([0, 0]);
-  await owner.as.mutation(api.collections.remove, {
-    scope: owner.scope,
-    localId: args.savedLocalId,
-  });
+  await removeSave(t, owner, args.savedLocalId);
   expect(await owner.as.query(api.photoVisibility.forArtwork, args)).toEqual([]);
 });
 

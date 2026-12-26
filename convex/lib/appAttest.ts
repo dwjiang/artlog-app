@@ -9,7 +9,6 @@ export type Assertion = {
 
 export type AuthenticatorData = {
   rpIdHash: Uint8Array;
-  flags: number;
   counter: number;
 };
 
@@ -21,7 +20,7 @@ export type AssertionCheck = {
   previousCounter: number;
 };
 
-export type AssertionResult = { ok: boolean; counter: number; reason?: string };
+export type AssertionResult = { ok: true; counter: number } | { ok: false; reason: string };
 
 const textEncoder = new TextEncoder();
 
@@ -47,12 +46,6 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-function asBytes(value: unknown): Uint8Array | null {
-  if (value instanceof Uint8Array) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  return null;
-}
-
 export function decodeAssertion(base64: string): Assertion {
   let decoded: unknown;
   try {
@@ -61,9 +54,9 @@ export function decodeAssertion(base64: string): Assertion {
     throw new Error("assertion is not valid CBOR");
   }
   const map = decoded as Record<string, unknown> | null;
-  const signature = asBytes(map?.signature);
-  const authenticatorData = asBytes(map?.authenticatorData);
-  if (!signature || !authenticatorData) {
+  const signature = map?.signature;
+  const authenticatorData = map?.authenticatorData;
+  if (!(signature instanceof Uint8Array) || !(authenticatorData instanceof Uint8Array)) {
     throw new Error("assertion is missing signature or authenticatorData");
   }
   return { signature, authenticatorData };
@@ -74,7 +67,6 @@ export function parseAuthenticatorData(authData: Uint8Array): AuthenticatorData 
   const view = new DataView(authData.buffer, authData.byteOffset, authData.byteLength);
   return {
     rpIdHash: authData.slice(0, 32),
-    flags: authData[32],
     counter: view.getUint32(33),
   };
 }
@@ -124,62 +116,30 @@ export async function importAttestPublicKey(spkiBase64: string): Promise<CryptoK
   );
 }
 
-export function appIdHash(appId: string): Promise<Uint8Array> {
-  return sha256(appId);
-}
-
 // Apple: nonce = SHA-256(authenticatorData ‖ SHA-256(clientData)); the ECDSA-SHA256 signature is over nonce.
 export async function verifyAssertion(check: AssertionCheck): Promise<AssertionResult> {
   let assertion: Assertion;
-  try {
-    assertion = decodeAssertion(check.assertionBase64);
-  } catch (error) {
-    return {
-      ok: false,
-      counter: check.previousCounter,
-      reason: (error as Error).message,
-    };
-  }
   let authData: AuthenticatorData;
   try {
+    assertion = decodeAssertion(check.assertionBase64);
     authData = parseAuthenticatorData(assertion.authenticatorData);
   } catch (error) {
-    return {
-      ok: false,
-      counter: check.previousCounter,
-      reason: (error as Error).message,
-    };
+    return { ok: false, reason: (error as Error).message };
   }
-  if (!bytesEqual(authData.rpIdHash, check.expectedRpIdHash)) {
-    return { ok: false, counter: authData.counter, reason: "rp_id_mismatch" };
-  }
-  if (authData.counter <= check.previousCounter) {
-    return {
-      ok: false,
-      counter: authData.counter,
-      reason: "counter_not_increasing",
-    };
-  }
+  if (!bytesEqual(authData.rpIdHash, check.expectedRpIdHash)) return { ok: false, reason: "rp_id_mismatch" };
+  if (authData.counter <= check.previousCounter) return { ok: false, reason: "counter_not_increasing" };
   let rawSignature: Uint8Array;
   try {
     rawSignature = derToRaw(assertion.signature);
   } catch (error) {
-    return {
-      ok: false,
-      counter: authData.counter,
-      reason: (error as Error).message,
-    };
+    return { ok: false, reason: (error as Error).message };
   }
   const nonce = await sha256(concat(assertion.authenticatorData, await sha256(check.clientData)));
   let key: CryptoKey;
   try {
     key = await importAttestPublicKey(check.publicKeySpkiBase64);
   } catch {
-    return {
-      ok: false,
-      counter: authData.counter,
-      reason: "invalid_public_key",
-    };
+    return { ok: false, reason: "invalid_public_key" };
   }
   const valid = await crypto.subtle.verify(
     { name: "ECDSA", hash: "SHA-256" },
@@ -187,7 +147,5 @@ export async function verifyAssertion(check: AssertionCheck): Promise<AssertionR
     rawSignature as BufferSource,
     nonce as BufferSource,
   );
-  return valid
-    ? { ok: true, counter: authData.counter }
-    : { ok: false, counter: authData.counter, reason: "invalid_signature" };
+  return valid ? { ok: true, counter: authData.counter } : { ok: false, reason: "invalid_signature" };
 }

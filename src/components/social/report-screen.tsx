@@ -54,7 +54,7 @@ export function ReportScreen({ kind, id, renderId }: { kind?: string; id?: strin
   if (!target) {
     return (
       <FormSheet title="Report" busy={false}>
-        <Text style={visitStyles.fine}>This can’t be reported.</Text>
+        <Text style={visitStyles.caption}>This can’t be reported.</Text>
       </FormSheet>
     );
   }

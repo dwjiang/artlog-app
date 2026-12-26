@@ -117,6 +117,31 @@ export const listMultiViewAgreement = internalQuery({
   handler: readAgreementPage,
 });
 
+// The distinct devices, in order, whose recent resolutions agree with `row` on its work and venue.
+async function agreeingDevices(
+  ctx: MutationCtx,
+  row: Doc<"feedback">,
+  agreementIds: Id<"feedback">[],
+): Promise<Set<Id<"devices">>> {
+  const devices = new Set<Id<"devices">>();
+  const since = Date.now() - MULTI_VIEW_WINDOW_MS;
+  for (const id of agreementIds) {
+    const partner = await ctx.db.get("feedback", id);
+    const device = partner && (await ctx.db.get("devices", partner.deviceId));
+    if (
+      device
+      && !device.banned
+      && partner.resolution.kind === "runner_up"
+      && partner.resolution.objectId === row.resolution.objectId
+      && partner.venueId === row.venueId
+      && partner._creationTime >= since
+    ) {
+      devices.add(partner.deviceId);
+    }
+  }
+  return devices;
+}
+
 type ViewStep = { kind: "done" } | { kind: "page"; cursor: string | null } | { kind: "stale" };
 const checkedVector = v.object({ recordId: v.string(), similarity: v.number() });
 
@@ -160,22 +185,7 @@ async function applyMultiView(
   const embedding = await getEmbedding(ctx, row.embeddingId);
   if (!embedding) return close("embedding_missing");
   if (archiveId !== embedding.archiveId || agreementIds.length !== 2) return stale;
-  const devices = new Set<Id<"devices">>();
-  for (const id of agreementIds) {
-    const partner = await ctx.db.get("feedback", id);
-    if (
-      !partner
-      || partner.resolution.kind !== "runner_up"
-      || partner.resolution.objectId !== object._id
-      || partner.venueId !== row.venueId
-      || partner._creationTime < since
-    ) {
-      return stale;
-    }
-    const partnerDevice = await ctx.db.get("devices", partner.deviceId);
-    if (!partnerDevice || partnerDevice.banned) return stale;
-    devices.add(partner.deviceId);
-  }
+  const devices = await agreeingDevices(ctx, row, agreementIds);
   if (devices.size !== 2) return stale;
   const page = await ctx.db
     .query("vectors")
@@ -540,22 +550,7 @@ export const replaceWitnesses = internalMutation({
     const row = await ctx.db.get("feedback", feedbackId);
     if (!row) return null;
     const device = await ctx.db.get("devices", row.deviceId);
-    const witnesses = new Set<Id<"devices">>();
-    for (const id of agreementIds.slice(0, 2)) {
-      const partner = await ctx.db.get("feedback", id);
-      const source = partner ? await ctx.db.get("devices", partner.deviceId) : null;
-      if (
-        partner
-        && source
-        && !source.banned
-        && partner.resolution.kind === "runner_up"
-        && partner.resolution.objectId === row.resolution.objectId
-        && partner.venueId === row.venueId
-        && partner._creationTime >= Date.now() - MULTI_VIEW_WINDOW_MS
-      ) {
-        witnesses.add(partner.deviceId);
-      }
-    }
+    const witnesses = await agreeingDevices(ctx, row, agreementIds);
     // Only a promoted view carries an agreement; anything else is reset rather than given one.
     const promoted = row.multiViewVectorId !== undefined || row.multiViewDuplicateVectorId !== undefined;
     if (promoted && device && !device.banned && witnesses.size === 2) {

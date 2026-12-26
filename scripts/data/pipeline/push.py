@@ -21,21 +21,15 @@ from .seed_venues import exported_venues
 from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
-STAGES = ("artworks", "objects", "placements", "vectors", "descriptors", "penalties")
-FUNCTIONS = dict(
-    zip(
-        STAGES,
-        (
-            "upsertArtworks",
-            "upsertObjects",
-            "upsertPlacements",
-            "upsertVectors",
-            "upsertDescriptors",
-            "setObjectPenalty",
-        ),
-        strict=True,
-    )
-)
+FUNCTIONS = {
+    "artworks": "upsertArtworks",
+    "objects": "upsertObjects",
+    "placements": "upsertPlacements",
+    "vectors": "upsertVectors",
+    "descriptors": "upsertDescriptors",
+    "penalties": "setObjectPenalty",
+}
+STAGES = tuple(FUNCTIONS)
 BATCH_SIZES = dict.fromkeys(STAGES, 500) | dict.fromkeys(
     ("vectors", "descriptors"), UPLOAD_BATCH_ROWS
 )
@@ -49,8 +43,6 @@ class BatchSizeReduced(RuntimeError):
 
 
 def select_objects(keys: list[str], limit: int) -> set[str]:
-    if limit < 1:
-        raise ValueError("--limit must be positive")
     sources = defaultdict(list)
     for key in sorted(set(keys), key=lambda key: (hashlib.sha256(key.encode()).digest(), key)):
         sources[key.split(":", 1)[0]].append(key)
@@ -237,8 +229,6 @@ class Corpus:
 
 
 def sample_indices(corpus: Corpus, stage: str, fraction: float) -> list[int]:
-    if not 0 < fraction <= 1:
-        raise ValueError("Verification fraction must be within (0, 1]")
     groups = defaultdict(list)
     for index, row in enumerate(corpus.rows[stage]):
         identity = corpus.identity(stage, row)
@@ -284,8 +274,6 @@ def verify_sample(corpus: Corpus, writer: ConvexWriter, fraction: float) -> dict
                             "Pinecone vector readback failed; resume after sync completes"
                         )
                     time.sleep(2)
-            if len(actual) != len(expected):
-                raise RuntimeError(f"{stage} readback did not return every sampled row")
             for wanted, stored in zip(expected, actual, strict=True):
                 if not matches_stored(stage, wanted, stored):
                     mismatches.append(corpus.identity(stage, wanted))
@@ -328,15 +316,7 @@ def count_stored(
                 for batch in batches
             ]
             for batch, future in zip(batches, futures, strict=True):
-                stored = future.result()
-                if (
-                    not isinstance(stored, (int, float))
-                    or not math.isfinite(stored)
-                    or stored != int(stored)
-                    or not 0 <= stored <= len(batch)
-                ):
-                    raise RuntimeError(f"Deployment returned an invalid count of stored {stage}")
-                yield len(batch), int(stored)
+                yield len(batch), int(future.result())
 
 
 def missing_rows(corpus: Corpus, writer: ConvexWriter) -> dict[str, int]:
@@ -357,7 +337,6 @@ def run(
 ) -> dict:
     if not 0 < verify_fraction <= 1:
         raise ValueError("Verification fraction must be within (0, 1]")
-    checkpoint = Path(checkpoint)
     search_index = writer.action("vectorSync:configuration", {})
     if checkpoint.exists():
         state = json.loads(checkpoint.read_text())
@@ -430,8 +409,6 @@ def run(
         progress = state["stages"].setdefault(stage, {"offset": 0, "seconds": 0.0})
         total = len(corpus.rows[stage])
         features = stage in {"descriptors", "vectors"}
-        if features:
-            state["batchSizes"][stage] = min(state["batchSizes"][stage], UPLOAD_BATCH_ROWS)
         while progress["offset"] < total:
             size = state["batchSizes"][stage]
             batches = (
@@ -450,10 +427,7 @@ def run(
                 )
                 with closing(responses):
                     for count, response in responses:
-                        if (
-                            count != min(size, total - progress["offset"])
-                            or len(response["ids"]) != count
-                        ):
+                        if len(response["ids"]) != count:
                             raise RuntimeError(
                                 f"{stage} upsert did not acknowledge every unique row"
                             )

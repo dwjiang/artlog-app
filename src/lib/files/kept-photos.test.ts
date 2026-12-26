@@ -261,13 +261,11 @@ it("recovers an interrupted file replacement on the next pass", async () => {
   expect(mockSizes.get(original)).toEqual({ width: 1920, height: 2560 });
 });
 
-it("reports an original held back from Photos so a later pass retries it, without decoding it when its header is readable", async () => {
+it("tries an original that Photos refused again on a later pass, without decoding it when its header is readable", async () => {
   mockCreateAsset.mockRejectedValue(new Error("Photos unavailable"));
   mockHeaderSizes.set(original, { width: 6048, height: 8064 });
 
-  await expect(keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }])).resolves.toEqual(
-    new Set(["photos/scan.jpeg"]),
-  );
+  await keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
   await keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
 
   expect(mockCreateAsset).toHaveBeenCalledTimes(2);
@@ -293,7 +291,7 @@ it("still shrinks a photo that an earlier pass only got as far as adding to Phot
 it("settles a photo whose header is within the kept size without decoding it", async () => {
   mockHeaderSizes.set(original, { width: 2560, height: 1920 });
 
-  await expect(keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }])).resolves.toEqual(new Set());
+  await keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
 
   expect(mockDecode).not.toHaveBeenCalled();
   expect(mockSettings.get("kept-photo:photos/scan.jpeg")).toBe("1000:123");
@@ -304,14 +302,14 @@ it("forgets receipts for removed photos but keeps those still on the phone or mi
   mockSettings.set("kept-photo:photos/scan.jpeg", "1000:123");
   mockSettings.set("kept-photo:photos/swapping.jpeg", "exported");
   mockSettings.set("kept-photo:photos/removed.jpeg", "exported");
-  mockSettings.set("existing-photo-originals", "[]");
+  mockSettings.set("collectionView", "visits");
 
   await keepStoredPhotos([]);
 
   expect([...mockSettings.keys()]).toEqual([
     "kept-photo:photos/scan.jpeg",
     "kept-photo:photos/swapping.jpeg",
-    "existing-photo-originals",
+    "collectionView",
   ]);
 });
 
@@ -331,7 +329,7 @@ function settledPhotos(count: number) {
 it("checks only a few files of a collection an earlier pass settled", async () => {
   const photos = settledPhotos(200);
 
-  await expect(keepStoredPhotos(photos)).resolves.toEqual(new Set());
+  await keepStoredPhotos(photos);
 
   expect(photos.filter(({ uri }) => mockChecked.has(uri))).toHaveLength(3);
   expect(mockSettings.size).toBe(200);
@@ -405,7 +403,7 @@ it("checks every photo in full and keeps their receipts when a folder cannot be 
   for (const { path } of photos) mockSettings.set(`kept-photo:${path}`, "9000:99");
   mockFolderFailure = true;
 
-  await expect(keepStoredPhotos(photos)).resolves.toEqual(new Set());
+  await keepStoredPhotos(photos);
 
   expect(photos.every(({ uri }) => mockSizes.get(uri)?.height === 2560)).toBe(true);
   expect(mockSettings.size).toBe(20);

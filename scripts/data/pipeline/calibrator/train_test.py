@@ -6,6 +6,7 @@ from scipy.special import expit
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
+from ..model import sha256_of
 from .features import FEATURE_NAMES, featurize
 from .features_test import signals
 from .report import write_report
@@ -17,6 +18,7 @@ from .train import (
     eligible,
     evaluate,
     fit_coefficients,
+    main,
     train,
 )
 
@@ -95,10 +97,11 @@ def test_training_holds_out_whole_objects_and_emits_the_typescript_contract(tmp_
 def test_threshold_selection_counts_ties_and_only_eligible_top_one_predictions():
     probabilities = np.array([0.99, 0.95, 0.95, 0.2])
     truth = np.array([1, 1, 0, 0])
-    assert choose_confident(probabilities, truth, np.ones(4, dtype=bool)) == 0.99
-    assert choose_confident(probabilities, truth, np.zeros(4, dtype=bool)) is None
-    assert choose_soft(probabilities, truth, target=0.9) is None
-    assert choose_soft(probabilities, truth, target=0.5) == 0.95
+    no_rivals = np.full(4, -np.inf)
+    assert choose_confident(probabilities, truth, np.ones(4, dtype=bool), no_rivals) == 0.99
+    assert choose_confident(probabilities, truth, np.zeros(4, dtype=bool), no_rivals) is None
+    assert choose_soft(probabilities, truth, answerable=4, target=0.9) is None
+    assert choose_soft(probabilities, truth, answerable=4, target=0.5) == 0.95
 
 
 def test_high_scoring_ineligible_winner_is_soft_and_never_replaced_by_an_eligible_runner_up():
@@ -154,7 +157,7 @@ def test_withheld_artwork_queries_count_against_precision_but_not_recall():
     assert result.metrics["outcomes"]["confident"]["incorrect"] == 0
 
 
-def test_bad_separation_writes_diagnostics_but_removes_stale_v2_artifact(tmp_path):
+def test_bad_separation_writes_diagnostics_but_removes_the_stale_artifact(tmp_path):
     rows = separable_rows()
     constant = signals()
     for row in rows:
@@ -179,13 +182,6 @@ def test_failed_retrieval_counts_against_recall_even_with_separable_candidates()
     assert result.errors
     assert result.metrics["top1Accuracy"] < 0.9
     assert any("recall" in error for error in result.errors)
-
-
-def test_rejects_feature_drift_before_fitting():
-    rows = separable_rows()
-    rows[0]["features"][0] = -42
-    with pytest.raises(ValueError, match="features"):
-        train(rows)
 
 
 MIN_SIMILARITY = RULES["lowTexture"]["minSimilarity"]
@@ -220,9 +216,6 @@ def test_tied_probabilities_choose_the_more_similar_candidate():
 
 
 def test_report_keeps_manifest_provenance_without_the_sampled_object_list(tmp_path):
-    from ..model import sha256_of
-    from .train import main
-
     features = tmp_path / "features.jsonl"
     features.write_text("".join(json.dumps(row) + "\n" for row in separable_rows()))
     manifest = {
@@ -239,9 +232,7 @@ def test_report_keeps_manifest_provenance_without_the_sampled_object_list(tmp_pa
     assert json.loads(features.with_suffix(".manifest.json").read_text()) == manifest
 
 
-def test_stop_exit_removes_stale_artifacts_and_metrics(tmp_path):
-    from .train import main
-
+def test_feature_drift_stops_and_removes_stale_artifacts_and_metrics(tmp_path):
     features = tmp_path / "features.jsonl"
     rows = separable_rows()
     rows[0]["features"][0] = -42
@@ -256,9 +247,6 @@ def test_stop_exit_removes_stale_artifacts_and_metrics(tmp_path):
 
 
 def test_training_rejects_a_feature_manifest_from_another_model_before_emitting_weights(tmp_path):
-    from ..model import sha256_of
-    from .train import main
-
     features = tmp_path / "features.jsonl"
     features.write_text("".join(json.dumps(row) + "\n" for row in separable_rows()))
     features.with_suffix(".manifest.json").write_text(

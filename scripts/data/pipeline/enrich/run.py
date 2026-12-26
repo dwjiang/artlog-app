@@ -310,7 +310,6 @@ def main() -> int:
                 {
                     **asdict(summary),
                     "usage": provider.usage.report(),
-                    "schemaFallbacks": provider.schema_fallbacks,
                     "parseFailures": provider.parse_failures,
                     "modelResponses": provider.model_responses,
                 }

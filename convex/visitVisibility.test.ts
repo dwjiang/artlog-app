@@ -12,12 +12,15 @@ it("keeps a Private publication for its owner alone and shares it again when the
   const friend = await socialUser(t);
   await befriend(owner, friend);
   const draft = await socialVisit(t, owner, 1);
-  const published = await owner.as.action(api.sharedVisits.publish, draft.selection);
+  const reflection = "Visit memory";
+  await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection }));
+  const published = await owner.as.action(api.sharedVisits.publish, { ...draft.selection, reflection });
   const postId = published.postId!;
   const visible = await t.query(api.sharedVisits.get, { postId });
+  expect(visible.reflection).toBe(reflection);
   const [{ itemId }] = visible.artworks.page;
   const hidden = await setVisitVisibility(t, owner, draft.visit._id, "private");
-  expect(hidden).toMatchObject({ status: "active", audience: "private", revision: published.revision });
+  expect(hidden).toMatchObject({ status: "active", audience: "private", revision: published.revision, reflection });
   for (const viewer of [t, friend.as]) {
     await expect(viewer.query(api.sharedVisits.get, { postId })).rejects.toMatchObject(notFound);
     await expect(viewer.query(api.sharedVisits.getArtwork, { postId, itemId })).rejects.toMatchObject(notFound);
@@ -26,10 +29,12 @@ it("keeps a Private publication for its owner alone and shares it again when the
   expect((await friend.as.query(api.sharedVisits.listFeed, {})).page).toEqual([]);
   expect((await t.query(api.sharedVisits.listPublic, {})).page).toEqual([]);
   expect(await owner.as.query(api.sharedVisits.listShared, {})).toEqual([]);
-  expect((await owner.as.query(api.sharedVisits.listByProfile, { profileId: owner.profileId })).page).toHaveLength(1);
+  const own = await owner.as.query(api.sharedVisits.listByProfile, { profileId: owner.profileId });
+  expect(own.page).toMatchObject([{ reflection }]);
+  await expect(owner.as.query(api.sharedVisits.get, { postId })).resolves.toMatchObject({ reflection });
   await expect(owner.as.query(api.sharedVisits.getArtwork, { postId, itemId })).resolves.toMatchObject({ itemId });
   await setVisitVisibility(t, owner, draft.visit._id, "public");
-  await expect(t.query(api.sharedVisits.get, { postId })).resolves.toMatchObject({ audience: "public" });
+  await expect(t.query(api.sharedVisits.get, { postId })).resolves.toMatchObject({ audience: "public", reflection });
   expect(await owner.as.query(api.sharedVisits.listShared, {})).toEqual([draft.visit.localId]);
 });
 

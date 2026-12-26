@@ -58,7 +58,6 @@ const mockImport = jest.fn();
 const mockClearMessage = jest.fn();
 const mockPush = jest.fn();
 const mockObserve = jest.fn();
-const mockResolveVenue = jest.fn();
 const mockSetParams = jest.fn();
 let mockParams: { visitId?: string } = {};
 let mockTabsListener: ((event: { data: { state: { index: number; routes: { name: string }[] } } }) => void) | undefined;
@@ -113,9 +112,6 @@ jest.mock("react-native-reanimated", () => {
   };
 });
 
-jest.mock("./capture-context-button", () => ({
-  CaptureContextButton: () => null,
-}));
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   useRouter: () => ({ push: mockPush }),
@@ -197,12 +193,10 @@ jest.mock("@/lib/capture/use-capture", () => ({
   },
 }));
 jest.mock("@/lib/venue/use-venue", () => ({
-  resolveVenueForScan: () => mockResolveVenue(),
   useVenue: () => mockVenueView,
 }));
 jest.mock("@/lib/queue/use-queue", () => ({
   useQueue: () => ({
-    pending: mockPending,
     items: Array.from({ length: mockPending }, () => ({ status: "queued" })),
   }),
 }));
@@ -301,11 +295,6 @@ beforeEach(() => {
   mockRequest.mockResolvedValue(true);
   mockImport.mockResolvedValue(undefined);
   mockObserve.mockReturnValue(undefined);
-  mockResolveVenue.mockResolvedValue({
-    venueId: "museum-1",
-    visitId: "visit-1",
-    visitLocalId: "local-visit",
-  });
   mockCapture.mockImplementation(async (takePhoto: () => Promise<unknown>) => takePhoto());
   mockCaptureAutomatically.mockImplementation(async (_attempt: unknown, takePhoto: () => Promise<unknown>) =>
     takePhoto(),

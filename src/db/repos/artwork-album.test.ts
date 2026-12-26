@@ -11,7 +11,6 @@ import {
   publishablePhotoSelections,
   publishableWallItems,
   saveArtworkSession,
-  addArtworkPhoto,
   editArtworkPhoto,
   linkArtworkVisit,
   linkArtworkVisits,
@@ -23,7 +22,7 @@ import {
   selectVisitArtworkPhotos,
   unlinkArtworkVisit,
 } from "./artwork-album";
-import { createJournalRepository } from "./journal";
+import { addArtworkPhoto } from "./artwork-album.testing";
 import { listMissingAlbumPhotos } from "./missing-pictures";
 import {
   insertSavedWork,
@@ -32,13 +31,10 @@ import {
   selectSavedWork,
   updatePhotoTransfer,
 } from "./saved-works";
-import { discardVisit, upsertVisit } from "./visits";
+import { discardVisit, getVisit, upsertVisit } from "./visits";
 
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/venue/venue-db", () => ({
-  venueMetadataForIds: async () => [],
 }));
 const mockFiles = new Set<string>();
 jest.mock("expo-file-system", () => ({
@@ -135,16 +131,6 @@ it("lists all photos in the order they were taken, even when an older one is add
   ).toEqual(["library.jpg", "scan.jpg"]);
 });
 
-it("lists the same artwork on both visits without cloning it", async () => {
-  const journal = createJournalRepository(owner);
-  expect((await journal.savedWorks("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).page.map((row) => row.localId)).toEqual([
-    "work",
-  ]);
-  expect((await journal.savedWorks("ab7f8f54-0af5-4ac0-8839-bc5fc00e3342")).page.map((row) => row.localId)).toEqual([
-    "work",
-  ]);
-});
-
 it("rejects foreign artwork and visit identifiers", async () => {
   await insertSavedWork({ localId: "foreign", title: "Private", artist: "", savedAt: 1 }, "account:other");
   expect(() => linkArtworkVisit("foreign", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).toThrow("Artwork is unavailable");
@@ -156,7 +142,7 @@ it("unlinking preserves photographs and the visit record", async () => {
   unlinkArtworkVisit("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342");
   expect(selectArtworkEncounters().all()).toHaveLength(1);
   expect(selectArtworkPhotos("work").all()).toHaveLength(3);
-  expect(await createJournalRepository(owner).detail("ab7f8f54-0af5-4ac0-8839-bc5fc00e3342")).toMatchObject({
+  expect(await getVisit("ab7f8f54-0af5-4ac0-8839-bc5fc00e3342")).toMatchObject({
     localId: "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342",
   });
   linkArtworkVisit("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342");
@@ -174,7 +160,7 @@ it("deleting the artwork tombstones its album and retains visits", async () => {
   const album = db.select().from(artworkPhotos).where(eq(artworkPhotos.savedLocalId, "work")).all();
   expect(album.length).toBeGreaterThan(0);
   expect(album.every((row) => row.deletedAt === 20 && row.syncedAt === null)).toBe(true);
-  expect(await createJournalRepository(owner).detail("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).toMatchObject({
+  expect(await getVisit("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).toMatchObject({
     localId: "ab7f8f54-0af5-4ac0-8839-bc5fc00e3341",
   });
 });

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { drizzle } from "drizzle-orm/expo-sqlite";
@@ -54,28 +52,9 @@ it("migration diagnostics release their read cursor before upgrading past migrat
       journal: { ...migrations.journal, entries: migrations.journal.entries.slice(0, 8) },
     });
     expect(appliedMigrationCount(database)).toBe(8);
-    await migrateDatabase(database, "installation");
+    await migrateDatabase(database);
     expect(appliedMigrationCount(database)).toBe(bundledMigrationCount);
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'notes'").all()).toEqual([]);
-  } finally {
-    close();
-  }
-});
-
-it("legacy owner lookup releases its read cursor before rebuilding tables", async () => {
-  const { database, sqlite, close } = openDatabase();
-  try {
-    sqlite.exec(readFileSync(join(__dirname, "test-fixtures/unowned-local-store.sql"), "utf8"));
-    sqlite.exec("CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)");
-    sqlite.exec("INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('', 1789163450901)");
-    sqlite
-      .prepare("INSERT INTO settings (key, value) VALUES ('collectionSync', ?)")
-      .run(JSON.stringify({ accountId: "account" }));
-    await migrateDatabase(database, "installation");
-    expect(appliedMigrationCount(database)).toBe(bundledMigrationCount);
-    expect(sqlite.prepare("SELECT value FROM settings WHERE key = 'activeJournalOwner'").get()).toEqual({
-      value: "account:account",
-    });
   } finally {
     close();
   }
