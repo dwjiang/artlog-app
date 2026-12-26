@@ -34,11 +34,26 @@ export const MAX_MUSEUM_CHARS = 40_000;
 
 const CHROME = /<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi;
 
+// Parsing a region takes many times its size in memory, so the rest of an extreme one is left out: the fullest of ten
+// real museum pages had 340,000 characters and 4,700 tags, closing tags included.
+const MAX_REGION_CHARS = 1_000_000;
+const MAX_REGION_TAGS = 40_000;
+
 export function contentRegion(html: string): string {
-  const region =
+  const main =
     /<main\b[^>]*>([\s\S]*)<\/main>/i.exec(html)?.[1] ?? /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
-  return region.replace(CHROME, " ");
+  const region = main.replace(CHROME, " ").slice(0, MAX_REGION_CHARS);
+  let end = -1;
+  for (let tags = 0; tags <= MAX_REGION_TAGS; tags++) {
+    end = region.indexOf("<", end + 1);
+    if (end < 0) return region;
+  }
+  return region.slice(0, end);
 }
+
+/** The first `maxChars` as a string of its own; a plain slice would keep the whole text it was cut from in memory. */
+const firstChars = (text: string, maxChars: number) =>
+  text.length <= maxChars ? text : new TextDecoder().decode(new TextEncoder().encode(text.slice(0, maxChars)));
 
 /**
  * A listing's readable text, led by the document title so a page that names its museum only there still can.
@@ -47,7 +62,7 @@ export function contentRegion(html: string): string {
 export function listingText(html: string): string {
   const title = documentTitle(html);
   const body = visibleText(contentRegion(html)).trim();
-  return (title ? `${title}\n${body}` : body).slice(0, MAX_PAGE_CHARS);
+  return firstChars(title ? `${title}\n${body}` : body, MAX_PAGE_CHARS);
 }
 
 // The h1's section includes date-only subheadings; other headings and articles start a different scope.
@@ -75,10 +90,10 @@ export function showPage(html: string, maxChars = MAX_PAGE_CHARS): Pick<Captured
   const title = documentTitle(html);
   const body = visibleText(serialize(region)).trim();
   return {
-    text: (title ? `${title}\n${body}` : body).slice(0, maxChars),
+    text: firstChars(title ? `${title}\n${body}` : body, maxChars),
     singleShow: {
       heading: heading ? visibleText(serialize(heading)).trim() : "",
-      text: parts.join(" ").replaceAll(/\s+/g, " ").trim().slice(0, maxChars),
+      text: firstChars(parts.join(" ").replaceAll(/\s+/g, " ").trim(), maxChars),
     },
   };
 }

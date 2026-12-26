@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { politeClient } from "../../shared/exhibitions/polite-client";
-import { png } from "./showImageFixtures";
+import { jpeg, png } from "./showImageFixtures";
 import { findShowImages, previewImage, type MuseumShows } from "./showImages";
 
 type Reply = { status?: number; type?: string; body?: string | Uint8Array; location?: string } | "network error";
@@ -248,6 +248,25 @@ describe("show pictures", () => {
       const { images } = lookUp({ ...ownPages, ...site }, { due: [TIDES] });
       expect(await images).toEqual(["none"]);
     }
+  });
+
+  it("accepts a large picture within the size limit by its header", async () => {
+    const body = new Uint8Array(4 * 1024 * 1024);
+    body.set(png(1200, 630));
+    const { images } = lookUp({ ...ownPages, [TIDES_IMAGE]: { type: "image/png", body } }, { due: [TIDES] });
+
+    expect(await images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+  });
+
+  it("reads the whole picture when metadata pushes its size past the header", async () => {
+    const lookUpPicture = (body: Uint8Array) =>
+      lookUp({ ...ownPages, [TIDES_IMAGE]: { type: "image/jpeg", body } }, { due: [TIDES] });
+
+    expect(await lookUpPicture(jpeg(1200, 630, 17)).images).toEqual([{ imageUrl: TIDES_IMAGE }]);
+    expect(await lookUpPicture(jpeg(120, 120, 17)).images).toEqual(["none"]);
+    const unreadable = lookUpPicture(new Uint8Array(1024 * 1024).fill(1));
+    expect(await unreadable.images).toEqual(["none"]);
+    expect(unreadable.requests.filter((url) => url === TIDES_IMAGE)).toHaveLength(2);
   });
 
   it("rejects pictures that are small, oversized, vector, missing or not images", async () => {
