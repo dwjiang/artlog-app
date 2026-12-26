@@ -209,7 +209,8 @@ export class ListeningController {
       // AVPlayer can stop sending events while an HLS playlist returns 404. Read native state
       // so a lock-screen pause or background playback with delayed JS events is not a failure.
       const status = player.currentStatus;
-      silent = ranDry(status);
+      // After a skip past what has come, or Pause and Play in the silence, iOS calls the silent player playing.
+      silent = ranDry(status) || (status.playing && status.currentTime === position);
       onStatus(status);
       if (this.player !== player || !(live || arriving)) return;
       // Audio that has run dry is still on its way while bytes arrive.

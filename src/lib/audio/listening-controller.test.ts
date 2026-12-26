@@ -1127,6 +1127,7 @@ describe("a guide that is still downloading", () => {
     };
   };
   const dry = { playing: false, timeControlStatus: "waitingToPlayAtSpecifiedRate" };
+  const sounding = { playing: true, timeControlStatus: "playing" };
   beforeEach(() => jest.useFakeTimers());
 
   it("plays what has come, asking for it from where the listener left off at the chosen speed", async () => {
@@ -1172,7 +1173,7 @@ describe("a guide that is still downloading", () => {
     controller.dispose();
   });
 
-  async function runDry(rendered: Awaited<ReturnType<ListeningDependencies["render"]>>) {
+  async function runDry(rendered: Awaited<ReturnType<ListeningDependencies["render"]>>, silence = dry) {
     const session = setup();
     session.deps.render.mockResolvedValue(rendered);
     await session.controller.play(track("a"));
@@ -1180,17 +1181,18 @@ describe("a guide that is still downloading", () => {
     player.emit();
     await Promise.resolve();
     player.emit({ currentTime: 9, playing: true });
-    player.currentStatus = { ...player.currentStatus, ...dry };
+    player.currentStatus = { ...player.currentStatus, ...silence };
     await jest.advanceTimersByTimeAsync(1000);
     player.play.mockClear();
     return { ...session, player };
   }
 
   it.each([
-    ["nothing has come since", dry],
-    ["sound came back before the app looked", { playing: true, timeControlStatus: "playing" }],
-  ])("waits for the listener after a phone slept in the silence: %s", async (_case, onWaking) => {
-    const { controller, deps, player } = await runDry(arrivingAudio().guide);
+    ["nothing has come since", dry, dry],
+    ["sound came back before the app looked", dry, sounding],
+    ["iOS called the player playing all along", sounding, sounding],
+  ])("waits for the listener after a phone slept in the silence: %s", async (_case, silence, onWaking) => {
+    const { controller, deps, player } = await runDry(arrivingAudio().guide, silence);
     await jest.advanceTimersByTimeAsync(5000);
     jest.setSystemTime(Date.now() + 10 * 60_000); // Asleep, the clock moves on while no timer runs.
     player.currentStatus = { ...player.currentStatus, ...onWaking };
