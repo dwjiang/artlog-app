@@ -1,11 +1,25 @@
 import { ConvexError, type Infer } from "convex/values";
 
 import type { displayMediaContext, displayMedia } from "../../shared/social/contracts";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx, MutationCtx } from "../_generated/server";
 import { advancePublicationRevision } from "./publicationUpdates";
 import { deactivateWallItem } from "./wallItems";
 
+/** A save's live photos. An album holds 100; reading one more lets a merge see that it would not fit. */
+export function liveAlbumPhotos(ctx: QueryCtx, saveId: Id<"collections">) {
+  return ctx.db
+    .query("artworkPhotos")
+    .withIndex("by_save_deletedAt", (q) => q.eq("saveId", saveId).eq("deletedAt", undefined))
+    .take(101);
+}
+/** A save's live visit links, read one past the 100 it may have like `liveAlbumPhotos`. */
+export function liveEncounters(ctx: QueryCtx, saveId: Id<"collections">) {
+  return ctx.db
+    .query("artworkEncounters")
+    .withIndex("by_save_deletedAt", (q) => q.eq("saveId", saveId).eq("deletedAt", undefined))
+    .take(101);
+}
 export async function ownedAlbumPhoto(ctx: QueryCtx, save: Doc<"collections">, localId: string) {
   const photo = await ctx.db
     .query("artworkPhotos")

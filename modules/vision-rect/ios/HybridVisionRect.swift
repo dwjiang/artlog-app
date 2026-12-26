@@ -54,8 +54,7 @@ final class HybridVisionRect: HybridVisionRectSpec {
           x: Double(crop.output.contentBounds.minX), y: Double(crop.output.contentBounds.minY),
           width: Double(crop.output.contentBounds.width), height: Double(crop.output.contentBounds.height)
         ),
-        usedQuad: crop.usedQuad.map { RectPoint(x: $0.x, y: $0.y) },
-        meanColor: [Double(crop.output.meanColor.r), Double(crop.output.meanColor.g), Double(crop.output.meanColor.b)]
+        usedQuad: crop.usedQuad.map { RectPoint(x: $0.x, y: $0.y) }
       )
     }
   }
@@ -64,14 +63,7 @@ final class HybridVisionRect: HybridVisionRectSpec {
     return Promise.parallel(stillQueue) {
       let recognized = try TextRecognizer.recognize(fileURL: URL(fileURLWithPath: photoPath))
       return TextRecognition(
-        width: Double(recognized.width),
-        height: Double(recognized.height),
-        lines: recognized.lines.map { line in
-          TextLine(
-            text: line.text, confidence: Double(line.confidence),
-            x: Double(line.bounds.minX), y: Double(line.bounds.minY), width: Double(line.bounds.width), height: Double(line.bounds.height)
-          )
-        }
+        lines: recognized.lines.map { TextLine(text: $0.text, confidence: Double($0.confidence)) }
       )
     }
   }

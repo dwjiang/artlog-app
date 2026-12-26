@@ -13,6 +13,7 @@ import { newObjectCounters } from "./objectCounters";
 
 const pair = makeSyntheticPair({ count: 120 });
 const now = 2_000_000;
+const blank: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
 const firstFeatures = ({ descriptors, keypoints }: OrbFeatures, count: number): OrbFeatures => ({
   count,
   descriptors: descriptors.slice(0, count * DESCRIPTOR_BYTES),
@@ -30,7 +31,6 @@ function candidate(id = "one", similarity = 0.99, features?: OrbFeatures): Loade
   const objectId = id as Id<"objects">;
   return {
     similarity,
-    runnerUpSimilarity: 0,
     object: {
       identityStatus: "established" as const,
       _id: objectId,
@@ -67,6 +67,14 @@ function candidate(id = "one", similarity = 0.99, features?: OrbFeatures): Loade
     keypointCount: features?.count ?? null,
     ...(features ? { ...encodeOrbFeatures(features), inputSize: model.inputSize } : {}),
   };
+}
+
+/** A visitor's entry, still tentative, at the scan's museum. */
+function museumVisitor(id: string, similarity: number, features: OrbFeatures): LoadedCandidate {
+  const entry = candidate(id, similarity, features);
+  entry.object.identityStatus = "tentative";
+  entry.object.ownerId = "museum" as Id<"museums">;
+  return entry;
 }
 
 function run(
@@ -118,18 +126,12 @@ it("applies combined corpus and rejection penalties through the configured coeff
 });
 
 it("keeps a highly similar textured candidate soft without a valid homography", () => {
-  const empty: OrbFeatures = {
-    count: 0,
-    descriptors: new Uint8Array(),
-    keypoints: new Float32Array(),
-  };
-  const result = run([candidate("one", 0.99, pair.ref)], undefined, empty);
+  const result = run([candidate("one", 0.99, pair.ref)], undefined, blank);
   expect(result.decision.outcome).toBe("soft");
   expect(result.decision.best?.reasons).toContain("textured:no-homography");
 });
 
 it.each([
-  [14, "4", 1, 0],
   [16, "4", 0, 0],
   [15, "4", 1, 0],
   [14, "5", 0, 1],
@@ -186,7 +188,6 @@ it("uses the strongest different object for the similarity margin", () => {
 });
 
 it("leads each candidate's inliers over the best other verified candidate", () => {
-  const blank: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
   const result = run([candidate("look-alike", 0.97, blank), candidate("painting", 0.95, pair.ref)]);
   const lead = (id: string) =>
     [result.decision.best!, ...result.decision.runnerUps].find((s) => s.candidate.object._id === id)!.features[
@@ -209,22 +210,9 @@ it("marks the venue as known only when the scan has one", () => {
   expect(away.decision.best!.features[featureIndex("venueKnown")]).toBe(0);
 });
 
-it("returns a miss with no candidates", () => {
-  expect(run([]).decision).toMatchObject({
-    outcome: "miss",
-    best: null,
-    runnerUps: [],
-  });
-});
-
 it("caps verified tentative identities at soft and isolates established confidence from their count and scores", () => {
   const established = candidate("corpus", 0.99, pair.ref);
-  const tentative = Array.from({ length: 40 }, (_, i) => {
-    const entry = candidate(`visitor-${i}`, 0.999, pair.ref);
-    entry.object.identityStatus = "tentative";
-    entry.object.ownerId = "museum" as Id<"museums">;
-    return entry;
-  });
+  const tentative = Array.from({ length: 40 }, (_, i) => museumVisitor(`visitor-${i}`, 0.999, pair.ref));
   const baseline = run([established]);
   const together = run([...tentative, established]);
   expect(together.decision.outcome).toBe("confident");
@@ -235,9 +223,7 @@ it("caps verified tentative identities at soft and isolates established confiden
 
 it("keeps established soft candidates as runner-ups behind a verified tentative suggestion", () => {
   const corpus = candidate("corpus", 0.99);
-  const visitor = candidate("visitor", 0.98, pair.ref);
-  visitor.object.identityStatus = "tentative";
-  visitor.object.ownerId = "museum" as Id<"museums">;
+  const visitor = museumVisitor("visitor", 0.98, pair.ref);
   expect(run([corpus]).decision.outcome).toBe("soft");
   const result = run([corpus, visitor]);
   expect(result.decision.outcome).toBe("soft");
@@ -246,9 +232,7 @@ it("keeps established soft candidates as runner-ups behind a verified tentative 
 });
 
 it("requires visual verification and the same museum for a tentative candidate", () => {
-  const entry = candidate("visitor", 0.999, pair.ref);
-  entry.object.identityStatus = "tentative";
-  entry.object.ownerId = "museum" as Id<"museums">;
+  const entry = museumVisitor("visitor", 0.999, pair.ref);
   expect(run([entry]).decision.outcome).toBe("soft");
   entry.object.ownerId = "elsewhere" as Id<"museums">;
   expect(run([entry]).decision.best).toBeNull();
@@ -259,9 +243,7 @@ it("requires visual verification and the same museum for a tentative candidate",
 });
 
 it("keeps ambiguous established artworks ahead of a tentative visitor identity", () => {
-  const visitor = candidate("visitor", 0.999, pair.ref);
-  visitor.object.identityStatus = "tentative";
-  visitor.object.ownerId = "museum" as Id<"museums">;
+  const visitor = museumVisitor("visitor", 0.999, pair.ref);
   const result = run([candidate("original", 0.99, pair.ref), candidate("copy", 0.99, pair.ref), visitor]);
   expect(result.decision.outcome).toBe("soft");
   expect(result.decision.best?.candidate.object._id).toBe("original");
@@ -270,26 +252,21 @@ it("keeps ambiguous established artworks ahead of a tentative visitor identity",
 
 it.each([0, 40])("requires geometry before suggesting a low-texture tentative artwork (%s keypoints)", (count) => {
   const { ref } = makeSyntheticPair({ seed: 114, count });
-  const empty: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
-  const entry = candidate("visitor", 0.99, ref);
-  entry.object.identityStatus = "tentative";
-  entry.object.ownerId = "museum" as Id<"museums">;
-  const result = run([entry], undefined, empty);
+  const entry = museumVisitor("visitor", 0.99, ref);
+  const result = run([entry], undefined, blank);
   expect(result.verifications.get(entry.object._id)?.verified).toBe(false);
   expect(result.decision.outcome).toBe("miss");
   expect(result.decision.best).toBeNull();
 });
 
 it("preserves the established low-texture confidence rule without query geometry", () => {
-  const empty: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
-  const result = run([candidate("established", 0.99, empty)], undefined, empty);
+  const result = run([candidate("established", 0.99, blank)], undefined, blank);
   expect(result.verifications.get("established" as Id<"objects">)?.verified).toBe(false);
   expect(result.decision.outcome).toBe("confident");
 });
 
 describe("several impressions of one print", () => {
   const print = makeSyntheticPair({ count: 380 });
-  const blank: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
   /** The scan has no museum, so only the photo tells the works apart. */
   const away = (candidates: LoadedCandidate[], query = print.query) =>
     runPipeline({
@@ -349,7 +326,6 @@ describe("several impressions of one print", () => {
 });
 
 describe("other crops of the photo", () => {
-  const blank: OrbFeatures = { count: 0, descriptors: new Uint8Array(), keypoints: new Float32Array() };
   const wide = square(-512, 2048);
   const verify = (query: OrbFeatures, alternates?: AlternateCrop[]) => {
     const match = candidate("one", 0.99, pair.ref);

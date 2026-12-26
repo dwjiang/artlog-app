@@ -1,16 +1,12 @@
-/// <reference types="vite/client" />
-import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api } from "./_generated/api";
-import schema from "./schema";
-
-const modules = import.meta.glob("./**/*.*s");
+import { harness } from "./test.helpers";
 
 describe("health.ping", () => {
   it("reports the backend time and the shared model version", async () => {
-    const t = convexTest(schema, modules);
+    const t = harness();
     const before = Date.now();
 
     const health = await t.query(api.health.ping, {});

@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx } from "./_generated/server";
-import { backgroundClient, eachConcurrently } from "./exhibitionRefresh";
+import { backgroundClient, eachConcurrently, listingSource } from "./exhibitionRefresh";
 import { PICTURE_WAIT_MS } from "./exhibitions";
 import { internalMutation } from "./functions";
 import { isEnabled } from "./lib/flags";
@@ -69,10 +69,7 @@ export const loadMuseum = internalQuery({
       .collect();
     const due = current.filter((show) => show.imageCheckedAt === undefined);
     if (due.length === 0) return null;
-    const source = await ctx.db
-      .query("exhibitionSources")
-      .withIndex("by_museumId", (q) => q.eq("museumId", museumId))
-      .unique();
+    const source = await listingSource(ctx, museumId);
     return {
       website: museum.website,
       listingUrls: source?.urls.map(({ url }) => url) ?? [],

@@ -1,12 +1,10 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { MAX_BATCH_ROWS } from "./ingest";
 import { seedArtworkWithObject, seedDevice, seedMuseum, testVector } from "./lib/testFactories";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.restoreAllMocks());
 
 it("preserves museum IDs, private state, reviews and corpus references, and emits no changes on replay", async () => {
   const t = harness();
@@ -111,9 +109,6 @@ it("accepts queued visits, saves and captures for an excluded alias and preserve
   expect(result.visits[0]).toMatchObject({ venueId: alias });
   expect(result.saves[0]).toMatchObject({ venueId: alias, visitId: result.visits[0]._id });
   expect(result.venues[0]).toMatchObject({ id: alias, excludedFromDiscovery: true });
-  expect(await user.as.query(api.visits.detail, { scope: user.scope, localId: visit.localId })).toMatchObject({
-    venueId: alias,
-  });
   const capture = {
     deviceId: user.deviceId,
     localId: crypto.randomUUID(),

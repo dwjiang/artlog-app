@@ -1,16 +1,13 @@
 import { ConvexError, v } from "convex/values";
 
-import { pageArgs, pagination, validateSave } from "../shared/journal/contracts";
+import { journalSnapshot, validateSave } from "../shared/journal/contracts";
 import { internal } from "./_generated/api";
-import { query } from "./_generated/server";
 import { feedbackChanged } from "./feedbackReplay";
 import { mutation } from "./functions";
-import { deleteSave, upsertJournalSave } from "./lib/journal";
+import { upsertJournalSave } from "./lib/journal";
 import { requireJournalOwner, findOwnedSave } from "./lib/ownership";
 import { limitDevice } from "./lib/rateLimits";
 import { eligibleObject } from "./lib/recognitionEligibility";
-import { snapshotFields } from "./lib/validators";
-import schema from "./schema";
 
 const suggestion = v.object({ title: v.string(), artist: v.string() });
 
@@ -26,7 +23,7 @@ export const saveToCollection = mutation({
     artworkId: v.optional(v.id("artworks")),
     venueId: v.optional(v.id("museums")),
     gallery: v.optional(v.string()),
-    snapshot: snapshotFields,
+    snapshot: journalSnapshot,
     suggested: v.union(suggestion, v.null()),
     savedAt: v.number(),
     venueName: v.optional(v.string()),
@@ -98,67 +95,22 @@ export const saveToCollection = mutation({
         : null;
     // A linked scan was named from its label, so saving it confirms nothing about recognition.
     if (kept && scan && !scan.linked && (await eligibleObject(ctx, kept, scan.venueId))) {
-      const event = await ctx.db
-        .query("feedbackEvents")
-        .withIndex("by_save", (q) => q.eq("saveId", collectionId))
-        .unique();
-      if (!event) {
-        await ctx.db.insert("feedbackEvents", {
-          kind: "confirmation",
-          deviceId: device._id,
-          scanId: scan._id,
-          objectId: kept._id,
-          saveId: collectionId,
-        });
-        await ctx.db.patch("objects", kept._id, {
-          confirmCount: kept.confirmCount + 1,
-        });
-        await feedbackChanged(ctx, kept._id, false);
-      }
+      await ctx.db.insert("feedbackEvents", {
+        kind: "confirmation",
+        deviceId: device._id,
+        scanId: scan._id,
+        objectId: kept._id,
+        saveId: collectionId,
+      });
+      await ctx.db.patch("objects", kept._id, {
+        confirmCount: kept.confirmCount + 1,
+      });
+      await feedbackChanged(ctx, kept._id, false);
     }
     // Its photo can still teach recognition what the work its verified label named looks like.
     if (kept && scan?.linked?.source === "label" && scan.linked.objectId === kept._id) {
       await ctx.scheduler.runAfter(0, internal.linkedViews.learn, { scanId: scan._id });
     }
-    return {
-      collectionId,
-      updatedAt,
-      updatedBy,
-      deletedAt: existing?.deletedAt,
-    };
-  },
-});
-
-export const listMine = query({
-  args: { scope: v.string(), ...pageArgs },
-  returns: v.object({
-    page: v.array(schema.doc("collections")),
-    cursor: v.union(v.string(), v.null()),
-    isDone: v.boolean(),
-  }),
-  handler: async (ctx, args) => {
-    const { owner } = await requireJournalOwner(ctx, args.scope);
-    const result = await ctx.db
-      .query("collections")
-      .withIndex("by_owner_savedAt", (q) => q.eq("owner", owner).eq("deletedAt", undefined))
-      .order("desc")
-      .paginate(pagination(args));
-    return {
-      page: result.page,
-      cursor: result.isDone ? null : result.continueCursor,
-      isDone: result.isDone,
-    };
-  },
-});
-
-export const remove = mutation({
-  args: { scope: v.string(), localId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { scope, localId }) => {
-    const { device, owner } = await requireJournalOwner(ctx, scope);
-    const row = await findOwnedSave(ctx, owner, localId);
-    if (!row) throw new ConvexError({ code: "not_found" });
-    await deleteSave(ctx, owner, device._id, row);
-    return null;
+    return { collectionId, updatedAt, updatedBy };
   },
 });

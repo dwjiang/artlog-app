@@ -238,7 +238,7 @@ export async function venueIdAt(origin: Coordinate): Promise<Id<"museums"> | und
   return resolution.kind === "auto" ? resolution.venue.id : undefined;
 }
 
-export type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
+type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
 const metadataListeners = new Set<(more: boolean) => void>();
 /** `more` says that further pages of the same table refresh are on their way. */
 export function onVenueMetadataChange(listener: (more: boolean) => void): () => void {

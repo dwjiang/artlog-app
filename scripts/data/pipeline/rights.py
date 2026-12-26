@@ -19,7 +19,7 @@ def from_copyright_notice(notice: str | None) -> RightsStatus:
         re.IGNORECASE,
     ):
         return "unknown"
-    if re.search(r"©|\(c\)|\bcopyright\s+\S+|all rights reserved", notice, re.IGNORECASE):
+    if re.search(r"\bcopyright\s+\S+", notice, re.IGNORECASE):
         return "in_copyright"
     return "unknown"
 

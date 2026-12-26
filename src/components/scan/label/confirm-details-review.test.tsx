@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { Alert } from "react-native";
 
 import type { PendingScan } from "@/db/schema";
+import { getLocalOwner, switchOwner } from "@/lib/account/owner-store";
 import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
 import { reportError } from "@/lib/observability";
 import { getMatchPreview } from "@/lib/result/match-preview";
@@ -166,6 +167,21 @@ it("does not navigate after the person has left a confirming form", async () => 
   await act(() => finish());
   expect(mockDismissTo).not.toHaveBeenCalled();
   expect(reportError).not.toHaveBeenCalled();
+});
+
+it("gives the form back when the account's sync changes before the confirmation finishes", async () => {
+  let finish!: () => void;
+  mockMutation.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await render(review());
+  await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
+  await act(() => switchOwner(getLocalOwner(), "scope-2"));
+  await act(() => finish());
+  expect(mockDismissTo).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Confirm details" })).toBeEnabled();
 });
 
 it("offers the catalogue work the details name and links it as the scan's match", async () => {

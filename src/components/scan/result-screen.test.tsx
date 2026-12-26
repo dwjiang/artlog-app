@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
-import * as SQLite from "expo-sqlite";
 import type { ReactNode } from "react";
 import { Alert, AppState, Dimensions } from "react-native";
 
@@ -70,7 +69,6 @@ const mockNetwork = { isInternetReachable: true };
 let client: ConvexReactClient;
 const results = new Map<string, unknown>();
 const listeners = new Set<() => void>();
-const databaseListeners = new Set<Parameters<typeof SQLite.addDatabaseChangeListener>[0]>();
 
 jest.mock("@/db/client", () => ({
   db: jest.requireActual("@/db/test-db").createTestDatabase(),
@@ -195,15 +193,6 @@ beforeEach(async () => {
   await clearLabelDraft(SCAN_ID);
   AppState.currentState = "active";
   jest.spyOn(AppState, "addEventListener").mockImplementation(() => ({ remove() {} }));
-  databaseListeners.clear();
-  jest.spyOn(SQLite, "addDatabaseChangeListener").mockImplementation((listener) => {
-    databaseListeners.add(listener);
-    return {
-      remove: () => {
-        databaseListeners.delete(listener);
-      },
-    };
-  });
   mockAuth.isAuthenticated = true;
   mockSign.mockResolvedValue({
     nonce: "nonce-1",

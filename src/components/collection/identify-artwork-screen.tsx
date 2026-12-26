@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useNavigation, type NativeStackNavigationProp } from "expo-router";
-import { StackActions, type ParamListBase } from "expo-router/react-navigation";
+import { CommonActions, StackActions, type ParamListBase } from "expo-router/react-navigation";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 
@@ -104,21 +104,24 @@ function Editor({ work }: { work: SavedWork }) {
       // The person may have moved on or covered this page meanwhile. Swap the duplicate's topmost page by its key,
       // because `router.replace` would swap whatever screen is in front.
       const { key, index, routes } = navigation.getState();
-      const page = routes
+      const combined = { savedId: target.localId };
+      const opened = routes
         .slice(0, index + 1)
-        .findLast(
-          ({ name, params }) =>
-            (name === "identify-artwork" || name === "saved/[savedId]")
-            && (params as { savedId?: string } | undefined)?.savedId === work.localId,
-        );
+        .filter(({ params }) => (params as { savedId?: string } | undefined)?.savedId === work.localId);
+      const pages = opened.filter(({ name }) => name === "identify-artwork" || name === "saved/[savedId]");
+      const page = pages.pop();
       if (page) {
-        leave(() =>
-          navigation.dispatch({
-            ...StackActions.replace("saved/[savedId]", { savedId: target.localId }),
-            source: page.key,
-            target: key,
-          }),
-        );
+        leave(() => {
+          navigation.dispatch({ ...StackActions.replace("saved/[savedId]", combined), source: page.key, target: key });
+          // Back would reach the pages below it, which can only say that the duplicate is unavailable.
+          for (const below of pages) {
+            navigation.dispatch({ ...StackActions.pop(), source: below.key, target: key });
+          }
+        });
+      }
+      // Its photos moved to the combined artwork, so those still being added go there too.
+      for (const { key: source } of opened.filter(({ name }) => name === "add-photos")) {
+        navigation.dispatch({ ...CommonActions.setParams(combined), source, target: key });
       }
     } else if (outcome.kind === "failed") {
       setError("Could not merge these artworks. Check your connection. Albums over 100 photos need editing first.");
@@ -191,6 +194,8 @@ function Editor({ work }: { work: SavedWork }) {
                 <GalleryButton
                   key={target.localId}
                   label={`${target.title} · ${target.artist}`}
+                  contentAlignment="leading"
+                  fullWidth
                   maskInReplay
                   busy={mergingInto === target.localId}
                   busyLabel="Combining artworks…"

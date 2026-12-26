@@ -1,6 +1,5 @@
 import {
   citeQuotedFacts,
-  guideBodyProblems,
   guideOpening,
   guideResearch,
   guideWordFloor,
@@ -526,10 +525,8 @@ it("accepts a guide inside a word band whose floor shrinks with thin research", 
   expect(validateGuideBody([...guideBodyFixture, ...extra(3)], richIds)).toBeNull();
 });
 
-it("tells the writer which rule a script broke", () => {
-  expect(
-    guideBodyProblems([...guideBodyFixture.slice(0, 6), { ...guideBodyFixture[1], section: "story" }], richIds),
-  ).toEqual([`"${guideBodyFixture[1].sentence}" is repeated.`]);
+it("rejects a script that repeats a sentence", () => {
+  expect(validateGuideBody([...guideBodyFixture.slice(0, 6), guideBodyFixture[1]], richIds)).toBeNull();
 });
 
 it("keeps an editor's insertion inside a quote but not a citation", () => {

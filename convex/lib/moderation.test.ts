@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { completion } from "./labelFixtures";
 import { blocklistFlags, checkText, flaggedUserTexts } from "./moderation";
+import { chatJson, type ChatJsonRequest } from "./tokenFactory";
 
 const fetchMock = vi.fn<typeof fetch>();
+const ask = async <T>(request: ChatJsonRequest<T>) => (await chatJson(request)).value;
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
@@ -11,20 +13,11 @@ beforeEach(() => {
   vi.stubEnv("MODERATION_MODEL", "deepseek/deepseek-v4.1-flash-1214");
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe("text moderation", () => {
   it("asks the moderation model with the fields as data and returns its verdict", async () => {
     fetchMock.mockResolvedValueOnce(completion({ flagged: true }));
-    await expect(checkText(["Title", null, "Gift of Someone"])).resolves.toEqual({
-      flagged: true,
-      method: "model",
-      calls: 1,
-    });
+    await expect(checkText(ask, ["Title", null, "Gift of Someone"])).resolves.toBe("flagged");
     expect(fetchMock.mock.calls[0][0]).toBe("https://ai-gateway.vercel.sh/v1/chat/completions");
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.model).toBe("deepseek/deepseek-v4.1-flash-1214");
@@ -34,38 +27,21 @@ describe("text moderation", () => {
     expect(body.response_format.json_schema.name).toBe("moderation");
   });
 
-  it("falls back to the blocklist when the model fails, keeping the spent call count", async () => {
+  it("falls back to the blocklist when the model fails", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(async () => new Response("down", { status: 500 }));
-    const pending = checkText(["Water Lilies", "Claude Monet"]);
+    const pending = checkText(ask, ["Water Lilies", "Claude Monet"]);
     await vi.advanceTimersByTimeAsync(1000);
-    await expect(pending).resolves.toEqual({
-      flagged: false,
-      method: "blocklist",
-      calls: 2,
-    });
-    const flagged = checkText(["Call me at 415-555-0123"]);
+    await expect(pending).resolves.toBe("clear");
+    const flagged = checkText(ask, ["Call me at 415-555-0123"]);
     await vi.advanceTimersByTimeAsync(1000);
-    await expect(flagged).resolves.toEqual({
-      flagged: true,
-      method: "blocklist",
-      calls: 2,
-    });
-    vi.useRealTimers();
+    await expect(flagged).resolves.toBe("flagged");
   });
 
   it("uses the blocklist alone when no model is configured and skips empty input", async () => {
     vi.stubEnv("MODERATION_MODEL", "");
-    await expect(checkText(["donor@example.org"])).resolves.toEqual({
-      flagged: true,
-      method: "blocklist",
-      calls: 0,
-    });
-    await expect(checkText([" ", null, undefined])).resolves.toEqual({
-      flagged: false,
-      method: "blocklist",
-      calls: 0,
-    });
+    await expect(checkText(ask, ["donor@example.org"])).resolves.toBe("flagged");
+    await expect(checkText(ask, [" ", null, undefined])).resolves.toBe("clear");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

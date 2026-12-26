@@ -1,6 +1,6 @@
 // @vitest-environment node
 import sharp from "sharp";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { DEMO_BOT_ISSUER } from "./lib/demoBot";
@@ -10,7 +10,6 @@ import { harness } from "./test.helpers";
 const BOT = { issuer: DEMO_BOT_ISSUER, subject: "artlog-bot" };
 
 beforeEach(() => vi.stubEnv("FLAG_DEMO_ACTIVITY", "on"));
-afterEach(() => vi.unstubAllEnvs());
 
 const bytes = (buffer: Buffer) => new Uint8Array(buffer).buffer;
 const image = (width: number, height: number) =>

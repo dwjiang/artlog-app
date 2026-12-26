@@ -259,6 +259,19 @@ describe("the location prompt", () => {
   });
 });
 
+it.each(["choose", undefined])(
+  "scrolls its buttons clear of the keyboard when no museum is nearby, in mode %s",
+  async (mode) => {
+    mockParams = { mode };
+    const view = await render(<VenuePickerSheet />);
+    mockView = { ...mockView, status: "none", options: [] };
+    await view.rerender(<VenuePickerSheet />);
+    let page = screen.getByRole("button", { name: "Continue without a museum" });
+    while (page.parent && page.type !== "RCTScrollView") page = page.parent;
+    expect(page).toHaveProp("automaticallyAdjustKeyboardInsets", true);
+  },
+);
+
 describe("choosing a museum", () => {
   it("uses saved imperial units and updates when the preference changes", async () => {
     await setMeasurementUnits("imperial");

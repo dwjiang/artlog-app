@@ -1,7 +1,6 @@
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 
-import type { JournalRepository } from "@/db/repos/journal";
 import type * as saves from "@/db/repos/saved-works";
 import type * as visits from "@/db/repos/visits";
 import { visitInput } from "@/lib/journal/visit-payload";
@@ -21,8 +20,8 @@ export type SyncContext = {
   owner: string;
 };
 export type SyncDependencies = Pick<typeof saves, "listUnsynced" | "markSynced" | "upsertFromRemote">
-  & Pick<typeof visits, "listUnsyncedVisits" | "markVisitsSynced" | "upsertVisitsFromRemote">
-  & Pick<JournalRepository, "applyVenues"> & {
+  & Pick<typeof visits, "listUnsyncedVisits" | "markVisitsSynced" | "upsertVisitsFromRemote"> & {
+    applyVenues: (venues: SyncResult["venues"]) => Promise<void>;
     getCheckpoint: () => Promise<string | undefined>;
     setCheckpoint: (value: string) => Promise<void>;
     sync: (args: SyncArgs) => Promise<SyncResult>;

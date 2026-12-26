@@ -1,4 +1,5 @@
-import { addArtworkPhoto, editArtworkPhoto } from "@/db/repos/artwork-album";
+import { editArtworkPhoto } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork, softDeleteSavedWork } from "@/db/repos/saved-works";
 import { switchOwner } from "@/lib/account/owner-store";
 import { DEFAULT_WALL_COLOR, STARTER_WALLS } from "@/shared/wall/defaults";

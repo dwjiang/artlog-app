@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import type { ReactNode } from "react";
 import { Alert } from "react-native";
 
 import { SettingsDetailScreen } from "./settings-detail-screen";
@@ -48,10 +47,8 @@ jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => ({
     account: mockAccount,
     signedIn: mockSignedIn ?? !!mockAccount?.linked,
-    available: true,
     busy: mockBusy,
     operation: mockOperation,
-    ready: !mockDeviceFailed,
     deviceFailed: mockDeviceFailed,
     signOut: mockSignOut,
     signInWithApple: mockSignIn,
@@ -60,18 +57,11 @@ jest.mock("@/lib/account/use-account", () => ({
 }));
 jest.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true }),
-  useMutation: () => jest.fn(),
-  useQuery: (fn: unknown, args: unknown) => {
-    if (args === "skip") return undefined;
-    const name = jest.requireActual("convex/server").getFunctionName(fn);
-    if (name === "health:ping") return { modelVersion: "test" };
-    return undefined;
-  },
+  useQuery: () => undefined,
 }));
 jest.mock("expo-router", () => ({
   router: { push: (...args: unknown[]) => mockPush(...args) },
   Stack: { Screen: () => null },
-  Link: ({ children }: { children: ReactNode }) => children,
 }));
 
 async function confirmDestructive() {

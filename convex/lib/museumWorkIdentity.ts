@@ -1,5 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { sha256Hex } from "./sha256";
 
 export function normalizeAccession(value: string): string {
   return value.normalize("NFKC").trim().toLowerCase().replaceAll(/\s+/g, " ");
@@ -20,13 +21,10 @@ export async function museumIdentityKeys(input: { accession?: string; pageUrl?: 
     identities.push(`names:${input.names}`);
   }
   return Promise.all(
-    identities.map(async (identity) => {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
-      return {
-        key: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-        specific: !identity.startsWith("names:"),
-      };
-    }),
+    identities.map(async (identity) => ({
+      key: await sha256Hex(identity),
+      specific: !identity.startsWith("names:"),
+    })),
   );
 }
 

@@ -42,10 +42,8 @@ class Providers:
         self.http = http
         self.settings = settings
         self.usage = Usage()
-        self.schema_fallbacks = 0
         self.parse_failures = 0
         self.model_responses = 0
-        self.fact_sheet_json_object = False
 
     def check_budget(self, *, cached: bool = False):
         for kind, needed in [("tokenFactory", 1 if cached else 2), ("tavily", 0 if cached else 1)]:
@@ -140,105 +138,65 @@ class Providers:
         max_tokens: int,
         previous_attempt_problems: str | None = None,
     ):
-        while True:
-            fallback = stage == "factSheet" and self.fact_sheet_json_object
-            request_schema = (
+        body = {
+            "model": MODEL,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "reasoning_effort": "none",
+            # As in Convex, leave provider selection open for Token Pass.
+            "providerOptions": {"gateway": {"zeroDataRetention": True}},
+            "messages": [
+                {"role": "system", "content": system},
                 {
-                    "type": "object",
-                    "properties": {"facts": schema},
-                    "required": ["facts"],
-                    "additionalProperties": False,
-                }
-                if fallback
-                else schema
-            )
-            prompt = (
-                system + ' Wrap the array in a JSON object under the key "facts".'
-                if fallback
-                else system
-            )
-            body = {
-                "model": MODEL,
-                "temperature": 0,
-                "max_tokens": max_tokens,
-                "reasoning_effort": "none",
-                # As in Convex, leave provider selection open for Token Pass.
-                "providerOptions": {"gateway": {"zeroDataRetention": True}},
-                "messages": [
-                    {"role": "system", "content": prompt},
-                    {
-                        "role": "user",
-                        # The grammar carries the schema; json_object mode has none, so its prompt does.
-                        "content": json.dumps(
-                            {
-                                "input": inputs,
-                                **({"schema": request_schema} if fallback else {}),
-                                **(
-                                    {"previousAttemptProblems": previous_attempt_problems}
-                                    if previous_attempt_problems
-                                    else {}
-                                ),
-                            }
-                        ),
-                    },
-                ],
-                "response_format": (
-                    {"type": "json_object"}
-                    if fallback
-                    else {
-                        "type": "json_schema",
-                        "json_schema": {"name": stage, "schema": schema, "strict": True},
-                    }
-                ),
-            }
-            self._reserve("tokenFactory")
-            self.usage.token_factory_calls += 1
-            response = self.http.post(
-                "https://ai-gateway.vercel.sh/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.settings.ai_gateway_api_key}"},
-                json=body,
-            )
-            if (
-                stage == "factSheet"
-                and not fallback
-                and response.status_code in (400, 422)
-                and "json_schema" in response.text.lower()
-            ):
-                self.fact_sheet_json_object = True
-                self.schema_fallbacks += 1
-                log.warning(
-                    "Model rejected json_schema. Using json_object with strict local validation."
-                )
-                continue
-            response.raise_for_status()
-            data = response.json()
-            usage = data.get("usage", {})
-            prompt_tokens = int(usage.get("prompt_tokens", 0))
-            completion_tokens = int(usage.get("completion_tokens", 0))
-            self.usage.prompt_tokens += prompt_tokens
-            self.usage.completion_tokens += completion_tokens
-            details = usage.get("prompt_tokens_details") or {}
-            cached = int(details.get("cached_tokens") or 0)
-            self.usage.estimated_model_usd += (
-                (prompt_tokens - cached) * INPUT_USD
-                + cached * CACHED_INPUT_USD
-                + completion_tokens * OUTPUT_USD
-            ) / 1e6
-            self.model_responses += 1
-            try:
-                choice = data["choices"][0]
-                if choice.get("finish_reason") == "length":
-                    raise TruncatedResponse("Model response ran out of tokens")
-                if choice.get("finish_reason") != "stop":
-                    raise ValueError("Incomplete model response")
-                value = json.loads(choice["message"]["content"])
-                if fallback:
-                    if not isinstance(value, dict) or set(value) != {"facts"}:
-                        raise ValueError("Expected the facts wrapper in json_object mode")
-                    value = value["facts"]
-                return value
-            except (KeyError, IndexError, TypeError, ValueError) as error:
-                self.parse_failures += 1
-                if isinstance(error, TruncatedResponse):
-                    raise
-                raise ValueError("Invalid or truncated model JSON") from error
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "input": inputs,
+                            **(
+                                {"previousAttemptProblems": previous_attempt_problems}
+                                if previous_attempt_problems
+                                else {}
+                            ),
+                        }
+                    ),
+                },
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": stage, "schema": schema, "strict": True},
+            },
+        }
+        self._reserve("tokenFactory")
+        self.usage.token_factory_calls += 1
+        response = self.http.post(
+            "https://ai-gateway.vercel.sh/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.settings.ai_gateway_api_key}"},
+            json=body,
+        )
+        response.raise_for_status()
+        data = response.json()
+        usage = data.get("usage", {})
+        prompt_tokens = int(usage.get("prompt_tokens", 0))
+        completion_tokens = int(usage.get("completion_tokens", 0))
+        self.usage.prompt_tokens += prompt_tokens
+        self.usage.completion_tokens += completion_tokens
+        details = usage.get("prompt_tokens_details") or {}
+        cached = int(details.get("cached_tokens") or 0)
+        self.usage.estimated_model_usd += (
+            (prompt_tokens - cached) * INPUT_USD
+            + cached * CACHED_INPUT_USD
+            + completion_tokens * OUTPUT_USD
+        ) / 1e6
+        self.model_responses += 1
+        try:
+            choice = data["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise TruncatedResponse("Model response ran out of tokens")
+            if choice.get("finish_reason") != "stop":
+                raise ValueError("Incomplete model response")
+            return json.loads(choice["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            self.parse_failures += 1
+            if isinstance(error, TruncatedResponse):
+                raise
+            raise ValueError("Invalid or truncated model JSON") from error

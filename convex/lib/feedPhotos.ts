@@ -20,7 +20,6 @@ export function needsFeedPhoto(photo: Photo): photo is Photo & { storageId: Id<"
   return !!photo.storageId && photo.deletedAt === undefined && !photo.feedStorageId && !fits;
 }
 
-/** Queues a feed copy for an album photo whose original is stored. */
 export async function queueFeedPhoto(ctx: MutationCtx, photo: Photo): Promise<void> {
   if (!needsFeedPhoto(photo)) return;
   const queued = await ctx.db

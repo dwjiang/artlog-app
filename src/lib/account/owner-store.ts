@@ -36,10 +36,6 @@ export function getLocalOwner(): string {
   if (!activeOwner) throw new Error("Journal owner is not initialized");
   return activeOwner;
 }
-export function getServerScope(): string {
-  if (!serverScope) throw new Error("Journal sync is not ready");
-  return serverScope;
-}
 export function switchOwner(owner: string, scope?: string): void {
   if (owner === activeOwner && scope === serverScope) return;
   const changedOwner = activeOwner !== owner;

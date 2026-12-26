@@ -48,20 +48,19 @@ import { isModelConfigured, reserveChat, type ChatJsonRequest } from "./lib/toke
 import {
   factChip,
   factSheetEntry,
+  guideAudio,
   guideSentence,
   toFactChip,
   type FactSheetEntry,
   type GuideSentence,
 } from "./lib/validators";
 
-const audio = v.object({
-  uri: v.string(),
-  sentences: v.array(guideSentence),
-  renderId: v.string(),
-  live: v.boolean(),
-});
 // The facts the guide was written from, for a listener who pressed play before the work had research.
-const rendered = v.object({ ...audio.fields, facts: v.array(factChip), researchUpdatedAt: v.optional(v.number()) });
+const rendered = v.object({
+  ...guideAudio.fields,
+  facts: v.array(factChip),
+  researchUpdatedAt: v.optional(v.number()),
+});
 const segment = v.object({ storageId: v.id("files"), duration: v.number() });
 const LEASE_MS = 180_000;
 const RESEARCH_WAIT_MS = 120_000;
@@ -80,18 +79,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // Research normally starts when a work's page opens or it is scanned: "missing" lets a play start it when that
 // never ran, and "writing" waits for a run already in flight.
 export type NarrationResearch = "ready" | "writing" | "missing" | "unavailable";
-export function narrationResearch(
-  artwork: Doc<"artworks">,
-  content: Doc<"artworkContent"> | null,
-  now = Date.now(),
-): NarrationResearch {
-  const run = researchRun(artwork, now);
+export function narrationResearch(artwork: Doc<"artworks">, content: Doc<"artworkContent"> | null): NarrationResearch {
+  const run = researchRun(artwork);
   if (run.state === "closed") return "unavailable";
   if (content?.factSheet?.length) return narratable(guideResearch(content.factSheet)) ? "ready" : "unavailable";
   if (run.state === "claimed") return "writing";
   // A play would pay for the same failed research again; the story's "Try again" can. Written prose is never
   // researched again, so a play could not start a run for it.
-  return !content?.docent?.en?.length && researchWanted(run, now) ? "missing" : "unavailable";
+  return !content?.docent?.en?.length && researchWanted(run) ? "missing" : "unavailable";
 }
 
 export const researchState = internalQuery({
@@ -104,11 +99,11 @@ export const researchState = internalQuery({
 });
 
 // The writer is not fully deterministic, so one failed render may be luck; a second for the same research is not.
-export function scriptFailed(entry: Doc<"narrationAudio">, artwork: Doc<"artworks">, now = Date.now()): boolean {
+export function scriptFailed(entry: Doc<"narrationAudio">, artwork: Doc<"artworks">): boolean {
   return (
     (entry.scriptFailures ?? 0) >= 2
     && entry.scriptFailedAt !== undefined
-    && now - entry.scriptFailedAt < SCRIPT_FAILURE_MS
+    && Date.now() - entry.scriptFailedAt < SCRIPT_FAILURE_MS
     && scriptCurrent(entry, artwork)
   );
 }
@@ -157,10 +152,12 @@ async function narrated(ctx: QueryCtx, artworkId: Id<"artworks">) {
   const artwork = await ctx.db.get("artworks", artworkId);
   const content = artwork && (await readArtworkContent(ctx, artwork));
   if (!artwork || narrationResearch(artwork, content) !== "ready") return null;
+  const entry = await narrationEntry(ctx, artworkId);
   return {
     artwork,
+    entry,
     research: { facts: guideResearch(content?.factSheet ?? []), researchUpdatedAt: artwork.factSheetUpdatedAt },
-    audio: await renderedNarration(ctx, artwork),
+    audio: await renderedNarration(ctx, entry, artwork),
   };
 }
 
@@ -180,7 +177,7 @@ export const finished = query({
 
 const claimResult = v.object({
   owned: v.boolean(),
-  audio: v.union(audio, v.null()),
+  audio: v.union(guideAudio, v.null()),
   facts: v.array(factSheetEntry),
   opening: v.string(),
   researchUpdatedAt: v.optional(v.number()),
@@ -194,10 +191,9 @@ export const claim = internalMutation({
     const device = await requireDevice(ctx);
     const guide = await narrated(ctx, args.artworkId);
     if (!guide) throw new ConvexError({ code: "narration_unavailable" });
-    const { artwork, audio } = guide;
+    const { artwork, entry, audio } = guide;
     const research = { ...guide.research, opening: guideOpening(artwork) };
     if (audio) return { ...research, owned: false, audio };
-    const entry = await narrationEntry(ctx, artwork._id);
     if (entry && scriptFailed(entry, artwork)) throw new ConvexError({ code: "narration_unavailable" });
     if (entry?.claimedAt !== undefined && narrationCurrent(entry, artwork) && Date.now() - entry.claimedAt < LEASE_MS) {
       return { ...research, owned: false, audio: liveNarration(entry, artwork) };
@@ -379,12 +375,12 @@ export const dropSegments = internalMutation({
 // What the claim's owner can hand its listener; null once the claim is released, replaced or stale.
 export const progress = internalQuery({
   args: { artworkId: v.id("artworks"), claim: v.string() },
-  returns: v.union(v.object({ audio: v.union(audio, v.null()) }), v.null()),
+  returns: v.union(v.object({ audio: v.union(guideAudio, v.null()) }), v.null()),
   handler: async (ctx, { artworkId, claim }) => {
     const entry = await narrationEntry(ctx, artworkId);
     const artwork = await ctx.db.get("artworks", artworkId);
     if (entry?.claim !== claim || !artwork || !narrationCurrent(entry, artwork)) return null;
-    return { audio: (await renderedNarration(ctx, artwork)) ?? liveNarration(entry, artwork) };
+    return { audio: (await renderedNarration(ctx, entry, artwork)) ?? liveNarration(entry, artwork) };
   },
 });
 
@@ -607,12 +603,7 @@ async function renderResearched(ctx: ActionCtx, artworkId: Id<"artworks">): Prom
   } catch (error) {
     await reportBackendError(error, "narration.render", { artworkId });
     // Drafts that all failed validation twice will fail the same way for this research; anything else may not.
-    const scriptFailed = badOutput(error);
-    await ctx.runMutation(internal.narration.finish, {
-      artworkId,
-      claim: claimId,
-      ...(scriptFailed ? { scriptFailed } : {}),
-    });
+    await ctx.runMutation(internal.narration.finish, { artworkId, claim: claimId, scriptFailed: badOutput(error) });
     if (error instanceof ConvexError) throw error;
     throw new ConvexError({ code: "narration_provider_failed" });
   }

@@ -12,7 +12,7 @@ import type { MutationCtx } from "../_generated/server";
 import { ownedAlbumPhoto } from "./albumMedia";
 import { contributionSource, resolveDisplayAsset } from "./displayMedia";
 import { requireOwnedSave } from "./ownership";
-import { activeWallItems, publicWallProjection } from "./publicWall";
+import { activeWallItems, findWall, publicWallProjection } from "./publicWall";
 import { readHeadroom, SAVE_READ_RESERVE } from "./sharedPublications";
 import { advanceWallRevision, refreshPublishedWallCount } from "./wallItems";
 
@@ -37,10 +37,7 @@ export type FrameChoice = { save: Doc<"collections">; expectedFrame: WallFrame; 
 /** Returns the effective changes, including choices for artworks that are not on the wall. */
 export async function reframeWallItems(ctx: MutationCtx, profileId: Id<"profiles">, choices: FrameChoice[]) {
   if (choices.length === 0) return [];
-  const wall = await ctx.db
-    .query("walls")
-    .withIndex("by_profileId", (q) => q.eq("profileId", profileId))
-    .unique();
+  const wall = await findWall(ctx, profileId);
   const items = await activeWallItems(ctx, wall);
   const current = framesBySave(items);
   const changes = choices.filter(({ save, expectedFrame, frame }) => {
@@ -96,10 +93,7 @@ export async function setWallLayout(
       return { ...item, save };
     }),
   );
-  const wall = await ctx.db
-    .query("walls")
-    .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
-    .unique();
+  const wall = await findWall(ctx, profile._id);
   const previous = await activeWallItems(ctx, wall);
   const placements = await Promise.all(
     selected.map(async (item) => ({

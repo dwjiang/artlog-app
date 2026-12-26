@@ -47,7 +47,6 @@ enum EmbedError: Error, CustomStringConvertible {
 struct WarmUpResult {
   let loadMs: Double
   let predictMs: Double
-  let alreadyLoaded: Bool
 }
 
 /// Loads the compiled model once and turns upright `inputSize`×`inputSize` crop files into
@@ -82,7 +81,7 @@ final class Embedder {
     let loadMs = alreadyLoaded ? 0 : Date().timeIntervalSince(loadStarted) * 1000
     let predictStarted = Date()
     _ = try predict(model, buffer: try PixelBuffers.black(size: manifest.inputSize))
-    return WarmUpResult(loadMs: loadMs, predictMs: Date().timeIntervalSince(predictStarted) * 1000, alreadyLoaded: alreadyLoaded)
+    return WarmUpResult(loadMs: loadMs, predictMs: Date().timeIntervalSince(predictStarted) * 1000)
   }
 
   func embed(fileURL: URL) throws -> [Float] {

@@ -27,21 +27,20 @@ async function restoreVercelBody(req: IncomingMessage) {
 }
 
 const SITE = "https://backend.convex.site";
-const noNarration: Pick<DemoSessions, "watchNarration" | "narrationFile"> = {
+const idle: DemoSessions = {
+  codeRequired: false,
+  start: async () => session,
+  stop: async () => {},
+  upload: async () => {},
+  walk: async () => {},
   watchNarration: async () => () => {},
   narrationFile: async () => Buffer.alloc(0),
 };
 
-async function serve(
-  t: TestContext,
-  sessions: Omit<DemoSessions, keyof typeof noNarration> & Partial<DemoSessions>,
-  vercelBody = false,
-) {
-  const api = createDemoApi({ ...noNarration, ...sessions }, SITE);
+async function serve(t: TestContext, sessions: Partial<DemoSessions>, vercelBody = false) {
+  const api = createDemoApi({ ...idle, ...sessions }, SITE);
   let finish!: () => void;
-  const handled = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  const handled = new Promise<void>((resolve) => (finish = resolve));
   const server = createServer(async (req, res) => {
     if (vercelBody) await restoreVercelBody(req);
     void api(req, res, () => res.end()).finally(finish);
@@ -65,14 +64,10 @@ for (const vercelBody of [false, true]) {
     const { port } = await serve(
       t,
       {
-        codeRequired: true,
         start: async ({ code }) => {
           receivedCode = code;
           return session;
         },
-        stop: async () => {},
-        upload: async () => {},
-        walk: async () => {},
       },
       vercelBody,
     );
@@ -93,14 +88,10 @@ for (const vercelBody of [false, true]) {
     const { port } = await serve(
       t,
       {
-        codeRequired: false,
-        start: async () => session,
-        stop: async () => {},
         upload: async (id, bytes) => {
           receivedId = id;
           receivedPhoto = bytes;
         },
-        walk: async () => {},
       },
       vercelBody,
     );
@@ -120,13 +111,9 @@ for (const vercelBody of [false, true]) {
     const { port } = await serve(
       t,
       {
-        codeRequired: false,
-        start: async () => session,
-        stop: async () => {},
         upload: async () => {
           uploaded = true;
         },
-        walk: async () => {},
       },
       vercelBody,
     );
@@ -146,10 +133,6 @@ for (const vercelBody of [false, true]) {
     const { port } = await serve(
       t,
       {
-        codeRequired: false,
-        start: async () => session,
-        stop: async () => {},
-        upload: async () => {},
         walk: async (id, painting) => {
           if (!Number.isInteger(painting)) throw new DemoError(400, "unknown_painting", "Pick one of the paintings.");
           walks.push([id, painting]);
@@ -174,16 +157,11 @@ for (const vercelBody of [false, true]) {
 
 await test("deletes a phone that finishes starting after the browser disconnects", { timeout: 3000 }, async (t) => {
   let markStarting!: () => void;
-  const starting = new Promise<void>((resolve) => {
-    markStarting = resolve;
-  });
+  const starting = new Promise<void>((resolve) => (markStarting = resolve));
   let release!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const blocked = new Promise<void>((resolve) => (release = resolve));
   const stopped: string[] = [];
   const { server, port, handled } = await serve(t, {
-    codeRequired: false,
     start: async () => {
       markStarting();
       await blocked;
@@ -192,8 +170,6 @@ await test("deletes a phone that finishes starting after the browser disconnects
     stop: async (id) => {
       stopped.push(id);
     },
-    upload: async () => {},
-    walk: async () => {},
   });
   const closed = new Promise<void>((resolve) => {
     server.once("connection", (socket) => socket.once("close", () => resolve()));
@@ -215,13 +191,9 @@ await test("deletes a phone that finishes starting after the browser disconnects
 await test("keeps a phone running after delivering its session to the browser", async (t) => {
   const stopped: string[] = [];
   const { port, handled } = await serve(t, {
-    codeRequired: false,
-    start: async () => session,
     stop: async (id) => {
       stopped.push(id);
     },
-    upload: async () => {},
-    walk: async () => {},
   });
   const response = await fetch(`http://127.0.0.1:${port}/demo/api/sessions`, {
     method: "POST",
@@ -238,14 +210,10 @@ await test("keeps a phone running after delivering its session to the browser", 
 await test("leaves requests outside the API to the next handler", async (t) => {
   let started = false;
   const { port } = await serve(t, {
-    codeRequired: false,
     start: async () => {
       started = true;
       return session;
     },
-    stop: async () => {},
-    upload: async () => {},
-    walk: async () => {},
   });
   const response = await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST", body: "{}" });
 
@@ -256,15 +224,8 @@ await test("leaves requests outside the API to the next handler", async (t) => {
 
 await test("streams the phone's narration with a quick retry, until the page leaves", { timeout: 3000 }, async (t) => {
   let stopped!: () => void;
-  const stoppedWatching = new Promise<void>((resolve) => {
-    stopped = resolve;
-  });
+  const stoppedWatching = new Promise<void>((resolve) => (stopped = resolve));
   const { port } = await serve(t, {
-    codeRequired: false,
-    start: async () => session,
-    stop: async () => {},
-    upload: async () => {},
-    walk: async () => {},
     watchNarration: async (id, onChange) => {
       assert.equal(id, session.id);
       setTimeout(() => {

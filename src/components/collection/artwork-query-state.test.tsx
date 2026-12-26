@@ -40,7 +40,6 @@ jest.mock("@/db/repos/artwork-album", () => ({
   selectArtworkPhotos: jest.fn(),
   editArtworkPhoto: jest.fn(),
 }));
-jest.mock("@/db/repos/visits", () => ({ listVisits: jest.fn() }));
 jest.mock("@/lib/wall/use-collection-wall", () => ({
   useCollectionWall: jest.fn(),
 }));

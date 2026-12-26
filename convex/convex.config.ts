@@ -25,7 +25,6 @@ const app = defineApp({
     FLAG_DEMO_ACTIVITY: optional,
     FLAG_EXHIBITION_REFRESH: optional,
     FLAG_LABEL_FLOW: optional,
-    FLAG_RIGHT_NOW: optional,
     GOOGLE_WEB_CLIENT_ID: optional,
     LABEL_MODEL: optional,
     MODERATION_BLOCKLIST: optional,

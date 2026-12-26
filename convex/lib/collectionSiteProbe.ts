@@ -1,9 +1,6 @@
 import { readBody, userAgent } from "./politeFetch";
 
-export type CollectionSite = {
-  collectionSiteUrl: string;
-  platform: "emuseum" | "iiif" | "collectionspace" | "generic";
-};
+export type CollectionSite = { collectionSiteUrl: string };
 
 const PATHS = ["/", "/collection", "/collections", "/art/collection", "/objects", "/sitemap.xml"];
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -59,19 +56,12 @@ function detectCollection(body: string, page: URL): CollectionSite | null {
       ? new URL(target.pathname.replace(/\/[^/]+\/?$/, "/"), target).href
       : page.origin
     : page.href;
-  if (/\bcollectionspace\b/i.test(body)) {
-    return { collectionSiteUrl, platform: "collectionspace" };
-  }
-  if (links.some((link) => /\/iiif\//i.test(link.pathname))) {
-    return { collectionSiteUrl, platform: "iiif" };
-  }
-  if (/\bemuseum\b/i.test(body) || links.some((link) => /\/objects\//i.test(link.pathname))) {
-    return { collectionSiteUrl, platform: "emuseum" };
-  }
-  if (new Set(links.filter((link) => collectionPath.test(link.pathname)).map((link) => link.pathname)).size >= 20) {
-    return { collectionSiteUrl, platform: "generic" };
-  }
-  return null;
+  const paths = links.map((link) => link.pathname);
+  const found =
+    /\b(?:collectionspace|emuseum)\b/i.test(body)
+    || paths.some((path) => /\/(?:iiif|objects)\//i.test(path))
+    || new Set(paths.filter((path) => collectionPath.test(path))).size >= 20;
+  return found ? { collectionSiteUrl } : null;
 }
 
 export async function probeCollectionSite(website: string): Promise<CollectionSite | null | "retry"> {

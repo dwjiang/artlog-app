@@ -44,7 +44,7 @@ export function VisitVisibilityPicker({
           label: VISIT_VISIBILITY[choice].label,
         }))}
       />
-      {note && <Text style={visitStyles.fine}>{note}</Text>}
+      {note && <Text style={visitStyles.caption}>{note}</Text>}
     </View>
   );
 }

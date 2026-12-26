@@ -1,8 +1,8 @@
+import type { FunctionArgs } from "convex/server";
 import { describe, expect, it } from "vitest";
 
 import type { VisitVisibility } from "../shared/journal/contracts";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
 import { harness, type Harness } from "./test.helpers";
 
@@ -41,20 +41,10 @@ const inbox = async (user: SocialUser) =>
     .map((item) => [item.kind, item.actor.name]);
 const comment = (user: SocialUser, postId: string, body: string) =>
   user.as.action(api.visitReactions.addComment, { postId, body, requestId: crypto.randomUUID() });
-const suggested = async (user: SocialUser, query: string, place: Parameters<typeof suggestArgs>[1]) =>
-  (await user.as.query(api.mentions.suggest, suggestArgs(query, place))).map(
+const suggested = async (user: SocialUser, query: string, place: FunctionArgs<typeof api.mentions.suggest>["place"]) =>
+  (await user.as.query(api.mentions.suggest, { query, place })).map(
     (row) => `${row.profile.name}${row.role ? ` (${row.role})` : ""}`,
   );
-function suggestArgs(
-  query: string,
-  place:
-    | { kind: "comment"; postId: string }
-    | { kind: "visit"; audience: VisitVisibility; companionIds: Id<"profiles">[] }
-    | { kind: "profile" },
-) {
-  return { query, place };
-}
-
 describe("mentions", () => {
   it("links and notifies the people a post's notes name only while they can read it", async () => {
     const t = harness();

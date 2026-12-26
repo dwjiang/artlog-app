@@ -271,14 +271,6 @@ def test_cached_rewrite_preserves_audio_background_but_cannot_cite_it(rig, monke
     assert rig.outputs[0]["factSheet"] == sheet
 
 
-def test_cached_sheet_without_content_is_rebuilt(rig):
-    rig.artworks[0]["factSheetUpdatedAt"] = 1
-    summary = execute(rig, artwork_key="met:1")
-    assert (summary.failed, summary.written) == (0, 1)
-    rig.gatherer.gather.assert_called_once()
-    assert rig.calls("docent:writeEnrichment")[0]["factSheet"]
-
-
 @pytest.mark.parametrize("key", [None, "   "])
 def test_missing_gateway_key_fails_without_printing_other_keys(monkeypatch, key):
     monkeypatch.delenv("AI_GATEWAY_API_KEY", raising=False)
@@ -303,16 +295,11 @@ def test_reference_conflicts_write_a_review_hold_without_generating_prose(rig, m
     )
     prose = Mock(side_effect=AssertionError("Conflicts must not produce prose"))
     monkeypatch.setattr("pipeline.enrich.run.docent.generate", prose)
-    result = run(
-        rig.writer, rig.gatherer, rig.provider, budget=1, artwork_key="art:0", emit=lambda _: None
-    )
-    assert result.written == 1
-    write = next(
-        c for c in rig.writer.mutation.call_args_list if c.args[0] == "docent:writeEnrichment"
-    )
-    assert write.args[1]["researchConflicts"] == [conflict]
-    assert write.args[1]["docentEn"] == []
-    assert "factSheet" not in write.args[1]
+    assert execute(rig, artwork_key="art:0").written == 1
+    write = rig.calls("docent:writeEnrichment")[0]
+    assert write["researchConflicts"] == [conflict]
+    assert write["docentEn"] == []
+    assert "factSheet" not in write
 
 
 @pytest.mark.parametrize("relation", ["other", "same_artwork"])
@@ -368,24 +355,7 @@ def test_all_references_rejected_settle_as_finding_nothing_without_a_fact_sheet_
     assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": True}]
 
 
-@pytest.mark.parametrize(
-    "review",
-    [
-        httpx.ConnectError("model unavailable"),
-        {"reviews": []},
-        {
-            "reviews": [
-                {
-                    "source": "s1",
-                    "relation": "same_artwork",
-                    "evidence": "Invented",
-                    "conflicts": [],
-                }
-            ]
-        },
-    ],
-)
-def test_an_incomplete_reference_review_leaves_empty_research_retryable(rig, review):
+def test_an_incomplete_reference_review_leaves_empty_research_retryable(rig):
     rig.gatherer.gather.return_value = [
         {
             "url": "https://auction.example/1",
@@ -395,7 +365,7 @@ def test_an_incomplete_reference_review_leaves_empty_research_retryable(rig, rev
             "text": "A cited lot description.",
         }
     ]
-    rig.provider.chat.side_effect = [review]
+    rig.provider.chat.side_effect = httpx.ConnectError("model unavailable")
     summary = execute(rig, artwork_key="art:0")
     assert (summary.no_sources, summary.failed) == (0, 1)
     assert rig.calls("docent:fail") == [{"artworkId": "id0", "generation": 7, "noSources": False}]

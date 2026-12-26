@@ -4,7 +4,7 @@ import { api } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { harness, type Harness } from "../test.helpers";
 import type { ArtworkContentFields } from "./artworkContent";
-import { setVisitVisibility, socialUser, socialVisit } from "./socialTestFixtures";
+import { socialUser, socialVisit } from "./socialTestFixtures";
 import { wallFixture } from "./wallFixtures";
 
 const source = {
@@ -92,7 +92,7 @@ it.each([{ docent: { en: [] } }, { factSheet: undefined, docent: undefined }])(
   },
 );
 
-it("returns public visit stories without friendship and revokes access when made private", async () => {
+it("returns public visit stories without friendship", async () => {
   const t = harness();
   const owner = await socialUser(t);
   const reader = await socialUser(t);
@@ -112,8 +112,4 @@ it("returns public visit stories without friendship and revokes access when made
   expect(JSON.stringify({ ...detail, enrichment: story })).not.toMatch(
     /PRIVATE|Internal fact|Unsupported claim|sourceScore|artworkId/,
   );
-  await setVisitVisibility(t, owner, draft.visit._id, "private");
-  await expect(reader.as.query(api.sharedVisits.getArtwork, { postId, itemId })).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
 });

@@ -2,7 +2,6 @@ const lookup = "https://itunes.apple.com/lookup?bundleId=app.artlog.ios&country=
 
 export type AppStoreRelease = { version: string; releasedAt: number };
 
-/** The version the public App Store currently offers, and when Apple released it. */
 export async function appStoreRelease(): Promise<AppStoreRelease> {
   const response = await fetch(lookup, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`App Store lookup answered ${response.status}`);

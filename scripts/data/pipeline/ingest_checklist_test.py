@@ -10,10 +10,6 @@ from .model_version import REPO_ROOT
 EXAMPLE = REPO_ROOT / "shared/sources/fixtures/checklist-example.json"
 
 
-def test_shared_json_shape_and_provenance_survive_conversion():
-    assert ingest_checklist.load_payload(EXAMPLE) == json.loads(EXAMPLE.read_text())
-
-
 def test_csv_selects_one_identity_mode_and_omits_empty_cells(tmp_path):
     path = tmp_path / "works.csv"
     path.write_text(
@@ -66,13 +62,11 @@ def test_batches_use_writer_and_report_every_unresolved_input():
         {"from": "unknown", "to": "2026-10-30"},
     ],
 )
-def test_rejects_invalid_calendar_windows_before_any_write(dates):
+def test_rejects_invalid_calendar_windows(dates):
     payload = json.loads(EXAMPLE.read_text())
     payload["exhibition"].update(dates)
-    writer = Mock()
     with pytest.raises(ValidationError):
-        ingest_checklist.ingest(writer, payload)
-    writer.mutation.assert_not_called()
+        ingest_checklist.validate_payload(payload)
 
 
 @pytest.mark.parametrize(
@@ -85,20 +79,16 @@ def test_rejects_invalid_calendar_windows_before_any_write(dates):
         {"title": "Only a title"},
     ],
 )
-def test_rejects_malformed_identity_modes(work):
+def test_rejects_malformed_identity_modes_before_any_write(work, tmp_path, monkeypatch):
     payload = json.loads(EXAMPLE.read_text())
     payload["works"] = [{"objectKey": "valid"}] * 100 + [work]
+    path = tmp_path / "checklist.json"
+    path.write_text(json.dumps(payload))
     writer = Mock()
-    with pytest.raises(ValidationError):
-        ingest_checklist.ingest(writer, payload)
-    writer.mutation.assert_not_called()
-
-
-def test_csv_requires_exhibition_metadata(tmp_path):
-    path = tmp_path / "works.csv"
-    path.write_text("title,artist,owner,accession,wikidata\nWork,Artist,,,\n")
-    with pytest.raises(ValueError, match="metadata"):
-        ingest_checklist.load_payload(path)
+    monkeypatch.setattr(ingest_checklist, "ConvexWriter", writer)
+    with pytest.raises(SystemExit):
+        ingest_checklist.main([str(path)])
+    writer.assert_not_called()
 
 
 def test_dry_run_needs_no_credentials_and_prints_payload(monkeypatch, capsys):

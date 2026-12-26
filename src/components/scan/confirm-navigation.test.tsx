@@ -2,16 +2,20 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
+import { useState } from "react";
 import { Alert, Pressable, Text, type AlertButton } from "react-native";
 
 import type { PendingScan } from "@/db/schema";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
-import { formStateFromValues } from "@/lib/label/fields";
+import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
 import { useConfirmDetails } from "@/lib/result/use-confirm-details";
 import { useSaveResult } from "@/lib/result/use-save-result";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import { ConfirmDetailsReview } from "./label/confirm-details-review";
 
+jest.mock("convex/react", () => ({ useQueries: () => ({}) }));
+jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: async () => null } }));
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isInternetReachable: true }) }));
 jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
@@ -30,6 +34,19 @@ function ConfirmRoute() {
     <Pressable accessibilityRole="button" onPress={() => void confirm(formStateFromValues({ title: "Pond" }))}>
       <Text>Confirm details</Text>
     </Pressable>
+  );
+}
+
+function ReviewRoute() {
+  const { scanId } = useLocalSearchParams<{ scanId: Id<"scans"> }>();
+  const [form, setForm] = useState(() => formStateFromValues({ title: "Pond" }));
+  return (
+    <ConfirmDetailsReview
+      scanId={scanId}
+      sourceKind="manual"
+      form={form}
+      onChange={(name, value) => setForm((current) => setFieldValue(current, name, value))}
+    />
   );
 }
 
@@ -106,3 +123,16 @@ it.each(["/label/scan-1", "/enter-details/scan-1"] as const)(
     expect(stack().map((route) => route.key)).toEqual([stack()[0].key, artwork]);
   },
 );
+
+it("closes edited details once they are confirmed, without asking to discard them", async () => {
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  const view = await renderRouter(
+    { _layout: () => <Stack />, "result/[scanId]": ResultRoute, "enter-details/[scanId]": ReviewRoute },
+    { initialUrl: "/result/scan-1" },
+  );
+  await act(() => router.push("/enter-details/scan-1"));
+  await fireEvent.changeText(screen.getByLabelText("Title"), "Water Lily Pond");
+  await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
+  await waitFor(() => expect(view.getPathname()).toBe("/result/scan-1"));
+  expect(alert).not.toHaveBeenCalled();
+});

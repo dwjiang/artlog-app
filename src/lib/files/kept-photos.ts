@@ -20,9 +20,7 @@ const EXPORTED = "exported";
 const RECHECKED_PER_PASS = 3;
 const MAX_BLOCK_MS = 8;
 
-export type KeptPhoto = Pick<ArtworkPhoto, "kind"> & { path: string };
-/** Kept: settled at the kept size. Held: still at full size for a later pass. Missing: the file is gone. */
-type KeepOutcome = "kept" | "held" | "missing";
+type KeptPhoto = Pick<ArtworkPhoto, "kind"> & { path: string };
 
 /** Writes a smaller JPEG when the photo is over the kept size and `release` lets the original go. */
 async function shrink(uri: string, release: () => Promise<boolean>): Promise<string | undefined> {
@@ -77,7 +75,7 @@ async function addToPhotos(uri: string, receipt: string): Promise<boolean> {
   }
 }
 
-async function keepPhoto({ path, kind }: KeptPhoto): Promise<KeepOutcome> {
+async function keepPhoto({ path, kind }: KeptPhoto): Promise<void> {
   const uri = captureFileUri(path);
   const backup = originalFile(uri);
   let temporary: File | undefined;
@@ -87,31 +85,30 @@ async function keepPhoto({ path, kind }: KeptPhoto): Promise<KeepOutcome> {
       if (file.exists) backup.delete();
       else await new File(backup.uri).move(file);
     }
-    if (!file.exists) return "missing";
+    if (!file.exists) return;
     const receipt = `${RECEIPT}${path}`;
     const signature = () => `${file.size}:${file.modificationTime}`;
-    if ((await getSetting(receipt)) === signature()) return "kept";
+    if ((await getSetting(receipt)) === signature()) return;
     let released = true;
     const shrunk = await shrink(uri, async () => {
       released = kind === "label" || !(await getSaveToPhotos()) || (await addToPhotos(uri, receipt));
       return released;
     });
-    if (!released) return "held";
+    if (!released) return;
     if (!shrunk) {
       await setSetting(receipt, signature());
-      return "kept";
+      return;
     }
     temporary = new File(shrunk);
     // The person may have deleted the photo while it was resizing.
     const target = new File(uri);
-    if (!target.exists) return "missing";
+    if (!target.exists) return;
     // File.move(overwrite) removes its destination first. Keep a recoverable original across that gap.
     await target.copy(backup);
     await temporary.move(target, { overwrite: true });
     temporary = undefined;
     backup.delete();
     await setSetting(receipt, signature());
-    return "kept";
   } catch (error) {
     if (new File(uri).exists || backup.exists) reportError(error, "photos.keep");
     if (backup.exists && !new File(uri).exists) {
@@ -121,7 +118,6 @@ async function keepPhoto({ path, kind }: KeptPhoto): Promise<KeepOutcome> {
         reportError(cause, "photos.restore_original");
       }
     }
-    return new File(uri).exists || backup.exists ? "held" : "missing";
   } finally {
     if (temporary) {
       try {
@@ -153,9 +149,8 @@ function yieldWhenBusy(): () => Promise<void> {
  * Keeps every photo on this phone and drops the receipts of photos that are gone. Runs at each launch and foreground, so
  * a photo is skipped when its receipt and folder show it settled: present, with no replacement left halfway. Neither
  * shows a file changed outside the app, so each pass also checks a few settled photos in full.
- * Resolves with the paths a later pass must revisit: originals still held at full size.
  */
-export function keepStoredPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
+export function keepStoredPhotos(photos: KeptPhoto[]): Promise<void> {
   return enqueuePhotoWork(async () => {
     const receipts = new Map((await listSettings(RECEIPT)).map(({ key, value }) => [key.slice(RECEIPT.length), value]));
     const stored = readStoredFiles();
@@ -164,10 +159,9 @@ export function keepStoredPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
     const recheckFrom = Math.floor(Math.random() * photos.length);
     const recheck = (index: number) => (index - recheckFrom + photos.length) % photos.length < RECHECKED_PER_PASS;
     const breathe = yieldWhenBusy();
-    const held = new Set<string>();
     for (const [index, photo] of photos.entries()) {
       if (settled(photo.path) && !recheck(index)) continue;
-      if ((await keepPhoto(photo)) === "held") held.add(photo.path);
+      await keepPhoto(photo);
       await breathe();
     }
     for (const path of receipts.keys()) {
@@ -176,6 +170,5 @@ export function keepStoredPhotos(photos: KeptPhoto[]): Promise<Set<string>> {
       if (!new File(uri).exists && !originalFile(uri).exists) await removeSetting(`${RECEIPT}${path}`);
       await breathe();
     }
-    return held;
   });
 }

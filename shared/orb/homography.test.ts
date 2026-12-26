@@ -134,7 +134,6 @@ describe("ransacHomography", () => {
 
     expect(Array.from(first.H!)).toEqual(Array.from(second.H!));
     expect(Array.from(first.inlierMask)).toEqual(Array.from(second.inlierMask));
-    expect(first.iterations).toBe(second.iterations);
   });
 
   it("returns a null homography for fewer than four matches without throwing", () => {
@@ -142,12 +141,7 @@ describe("ransacHomography", () => {
 
     const result = ransacHomography(matches.slice(0, 3), query, ref);
 
-    expect(result).toEqual({
-      H: null,
-      inlierMask: new Uint8Array(3),
-      inlierCount: 0,
-      iterations: 0,
-    });
+    expect(result).toEqual({ H: null, inlierMask: new Uint8Array(3), inlierCount: 0 });
   });
 
   it("finds only a handful of inliers among unrelated matches", () => {

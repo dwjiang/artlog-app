@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { api } from "./_generated/api";
-import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { seedPublication, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { harness } from "./test.helpers";
 
 const notFound = { data: { code: "not_found" } };
@@ -56,19 +56,7 @@ it("does not reveal private history through public profile pagination cursors", 
       const localId = crypto.randomUUID();
       const { _id: _visitId, _creationTime: _created, ...visit } = draft.visit;
       const visitId = await ctx.db.insert("visits", { ...visit, localId });
-      await ctx.db.insert("sharedVisits", {
-        profileId: author.profileId,
-        postId: crypto.randomUUID(),
-        visitId,
-        visitLocalId: localId,
-        visitedOn: draft.visit.visitedOn,
-        audience: "public",
-        status: "private",
-        reflection: "",
-        publishedAt: 1,
-        updatedAt: 1,
-        publicationRevision: 1,
-      });
+      await seedPublication(ctx, { profileId: author.profileId, visitId, visitLocalId: localId, status: "private" });
     }
   });
   expect(

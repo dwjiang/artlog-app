@@ -128,7 +128,7 @@ function MatchPictures({ candidate, photoUri }: { candidate: ResultCandidate; ph
 
 function PictureLabel({ text }: { text: string }) {
   return (
-    <View style={styles.label} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <View style={styles.label} accessibilityElementsHidden>
       <ThemedText style={styles.labelText}>{text}</ThemedText>
     </View>
   );
