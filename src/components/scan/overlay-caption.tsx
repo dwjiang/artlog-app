@@ -5,7 +5,6 @@ import { ThemedText } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
 import { useAnnouncement } from "@/lib/ui/announce";
 
-/** A caption legible over any scene: bold white text on a scrim capsule. It is announced unless `quiet`. */
 export function OverlayCaption({
   children,
   hint,

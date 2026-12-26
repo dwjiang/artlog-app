@@ -7,9 +7,7 @@ import { removePhotoFile } from "@/lib/account/photo-transfer";
 import { discardCapture } from "./discard-capture";
 import { readPhotoDraft, writePhotoDraft } from "./photo-draft";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/photo-transfer", () => ({
   removePhotoFile: jest.fn(),
 }));

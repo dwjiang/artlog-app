@@ -229,7 +229,6 @@ function Transport({ view, onView, audio }: TransportProps & { audio: ReturnType
   );
 }
 
-/** The current part of the guide as a native pop-up button that jumps to the start of another part. */
 function SectionMenu({
   timeline,
   current,

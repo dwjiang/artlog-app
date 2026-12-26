@@ -110,12 +110,7 @@ export function createFlusher(deps: FlushDependencies): Flusher {
     }
     let visitId = row.visitId ?? undefined;
     step = "resolve_visit";
-    if (row.visitLocalId) {
-      if (!row.venueId) {
-        throw new Error("The capture visit is missing its venue");
-      }
-      visitId = await deps.resolveVisitId(row.visitLocalId);
-    }
+    if (row.visitLocalId) visitId = await deps.resolveVisitId(row.visitLocalId);
     if (!isCurrent()) return;
     step = "mark_identifying";
     if (!(await deps.markIdentifying(row.localId))) return;

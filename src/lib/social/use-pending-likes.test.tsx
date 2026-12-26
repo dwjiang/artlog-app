@@ -12,16 +12,8 @@ jest.mock("@/lib/ui/haptics");
 beforeEach(() => jest.clearAllMocks());
 afterEach(() => dismissToast());
 
-const deferred = () => {
-  const call: { resolve?: () => void } = {};
-  const promise = new Promise<void>((resolve) => {
-    call.resolve = resolve;
-  });
-  return { call, promise };
-};
-
 it("shows each item's requested like until its write settles and sends one write per item at a time", async () => {
-  const first = deferred();
+  const first = Promise.withResolvers<void>();
   const write = jest.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
   const { result } = await renderHook(() => usePendingLikes(write));
   await act(() => {
@@ -35,7 +27,7 @@ it("shows each item's requested like until its write settles and sends one write
   ]);
   expect(result.current.target("a")).toBe(true);
   expect(playToggleHaptic).toHaveBeenCalledTimes(2);
-  await act(() => first.call.resolve!());
+  await act(() => first.resolve());
   expect(result.current.target("a")).toBeUndefined();
   expect(result.current.target("b")).toBeUndefined();
 });

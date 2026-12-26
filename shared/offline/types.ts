@@ -3,8 +3,8 @@ import type { DocentSentence, FactChip } from "../../convex/lib/validators";
 import type { ScanDisplay } from "../../convex/scans";
 
 /**
- * One downloadable reference. Packages carry only what recognition and the result card read, so
- * review and enrichment state on the objects and artworks tables never leaves the server.
+ * One downloadable reference. Packages carry only what recognition and the result card in installed builds
+ * read, so review and enrichment state on the objects and artworks tables never leaves the server.
  */
 export type MuseumEntry = {
   vectors: number[][];
@@ -18,18 +18,10 @@ export type MuseumEntry = {
     placement: Pick<Doc<"placements">, "venueId" | "gallery" | "onView"> | null;
     institution?: string;
     similarity: number;
-    cropScores?: (number | null)[];
     keypointCount: number;
     inputSize?: number;
     descriptors: ArrayBuffer;
     keypoints: ArrayBuffer;
-  };
-};
-/** What ranking reads. */
-export type RankedEntry = {
-  vectors: number[][];
-  candidate: Pick<MuseumEntry["candidate"], "similarity" | "cropScores"> & {
-    object: Pick<MuseumEntry["candidate"]["object"], "_id">;
   };
 };
 export type OfflineResult = Pick<

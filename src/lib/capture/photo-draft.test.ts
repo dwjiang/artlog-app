@@ -11,9 +11,7 @@ import {
   type DraftPhoto,
 } from "./photo-draft";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const owner = "device:test-installation";
 const full: DraftPhoto = { localId: "full", path: "full.jpg", kind: "full", capturedAt: 1 };

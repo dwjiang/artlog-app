@@ -8,9 +8,7 @@ import { resolveScanVisit } from "@/lib/venue/visit-sync";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { createFlusher, type FlushDependencies } from "./flush";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFlushJournal = jest.fn();
 jest.mock("@/lib/account/collection-sync", () => ({
   flushJournal: () => mockFlushJournal(),
@@ -46,7 +44,7 @@ function dependencies(modelVersion = "v1") {
     resolveVisitId: resolveScanVisit,
     recordResult: (localId, response) => pending.markIdentified(localId, response.scanId),
     isOnline: async (): Promise<boolean> => true,
-    runLabelFlow: async () => {},
+    runLabelFlow: jest.fn(async (): Promise<void> => {}),
     reembed: jest.fn(async () => ({
       vector: [2],
       descriptors: new ArrayBuffer(4),
@@ -88,14 +86,8 @@ it("does not upload a queued capture discarded while an earlier capture is ident
   await pending.enqueuePendingScan(capture("first"));
   await pending.enqueuePendingScan({ ...capture("discarded"), capturedAt: 2 });
   const deps = dependencies();
-  let finish!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  let identifyStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    identifyStarted = resolve;
-  });
+  const { promise: waiting, resolve: finish } = Promise.withResolvers<void>();
+  const { promise: started, resolve: identifyStarted } = Promise.withResolvers<void>();
   deps.identify.mockImplementationOnce(async ({ localId }) => {
     identifyStarted();
     await waiting;
@@ -125,18 +117,9 @@ it("does not read a queued label discarded while an earlier label is being read"
       qrUrl: `https://museum.example/${localId}`,
     });
   }
-  let finish!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  let labelStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    labelStarted = resolve;
-  });
-  const deps = {
-    ...dependencies(),
-    runLabelFlow: jest.fn(async () => {}),
-  };
+  const { promise: waiting, resolve: finish } = Promise.withResolvers<void>();
+  const { promise: started, resolve: labelStarted } = Promise.withResolvers<void>();
+  const deps = dependencies();
   deps.runLabelFlow.mockImplementationOnce(async () => {
     labelStarted();
     await waiting;
@@ -194,7 +177,6 @@ it("drains a healthy offline batch through the device quota without spending cap
       status: "identified",
       attempts: 0,
     });
-    await pending.deletePendingScan(String(i));
   }
 });
 
@@ -280,7 +262,6 @@ it("retains the captured visit across an offline restart and a subsequent visit 
     visitLocalId: "9d3fe99c-67ec-59c6-b837-043ec16326fd",
     attempts: 0,
   });
-  await pending.deletePendingScan("visit-capture");
 });
 
 it("retries an interrupted label after restart without repeating identification", async () => {
@@ -290,12 +271,8 @@ it("retries an interrupted label after restart without repeating identification"
     scanId: "scan-retry" as Id<"scans">,
     labelPhotoPath: "labels/retry.jpg",
   });
-  const first = {
-    ...dependencies(),
-    runLabelFlow: jest.fn(async () => {
-      throw new Error("Network request failed");
-    }),
-  };
+  const first = dependencies();
+  first.runLabelFlow.mockRejectedValue(new Error("Network request failed"));
   const flusher = createFlusher(first);
   await flusher.start();
   flusher.stop();
@@ -304,10 +281,7 @@ it("retries an interrupted label after restart without repeating identification"
     labelPhotoPath: "labels/retry.jpg",
     attempts: 0,
   });
-  const reconnected = {
-    ...dependencies(),
-    runLabelFlow: jest.fn(async () => {}),
-  };
+  const reconnected = dependencies();
   const restarted = createFlusher(reconnected);
   await restarted.start();
   restarted.stop();
@@ -318,12 +292,11 @@ it("retries an interrupted label after restart without repeating identification"
     labelPhotoPath: null,
     lastError: null,
   });
-  await pending.deletePendingScan("label-retry");
 });
 
 it("processes a label attached while its scan is being identified", async () => {
   await pending.enqueuePendingScan(capture("label-during-identify"));
-  const deps = { ...dependencies(), runLabelFlow: jest.fn(async () => {}) };
+  const deps = dependencies();
   deps.identify.mockImplementation(async () => {
     await pending.setQrUrl("label-during-identify", "https://museum.example/late");
     return {
@@ -341,7 +314,6 @@ it("processes a label attached while its scan is being identified", async () => 
     labelPhotoPath: undefined,
     qrUrl: "https://museum.example/late",
   });
-  await pending.deletePendingScan("label-during-identify");
 });
 
 it("identifies new paintings while a label quota is paused and resumes labels at their own deadline", async () => {
@@ -352,10 +324,7 @@ it("identifies new paintings while a label quota is paused and resumes labels at
     scanId: "scan-quota" as Id<"scans">,
     qrUrl: "https://museum.example/label",
   });
-  const deps = {
-    ...dependencies(),
-    runLabelFlow: jest.fn(async (): Promise<void> => {}),
-  };
+  const deps = dependencies();
   deps.runLabelFlow.mockRejectedValueOnce(new ConvexError({ code: "rate_limited", retryAfter: 3_600_000 }));
   const flusher = createFlusher(deps);
   try {
@@ -386,8 +355,6 @@ it("identifies new paintings while a label quota is paused and resumes labels at
     expect(jest.getTimerCount()).toBe(0);
   } finally {
     flusher.stop();
-    await pending.deletePendingScan(localId);
-    await pending.deletePendingScan("new-painting");
   }
 });
 
@@ -399,10 +366,7 @@ it("processes an identified scan’s label while the identification quota is pau
     scanId: "scan-ready" as Id<"scans">,
     labelPhotoPath: "labels/ready.jpg",
   });
-  const deps = {
-    ...dependencies(),
-    runLabelFlow: jest.fn(async (): Promise<void> => {}),
-  };
+  const deps = dependencies();
   deps.identify.mockRejectedValueOnce(new ConvexError({ code: "rate_limited", retryAfter: 12_000 }));
   const flusher = createFlusher(deps);
   try {
@@ -427,7 +391,5 @@ it("processes an identified scan’s label while the identification quota is pau
     expect(jest.getTimerCount()).toBe(0);
   } finally {
     flusher.stop();
-    await pending.deletePendingScan("identify-quota");
-    await pending.deletePendingScan("ready-label");
   }
 });

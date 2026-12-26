@@ -11,7 +11,6 @@ jest.mock("@/db/use-live-query", () => ({
 }));
 jest.mock("@/db/repos/artwork-album", () => ({
   selectArtworkEncounters: () => "encounters",
-  selectAllArtworkPhotos: () => "photos",
 }));
 jest.mock("@/db/repos/saved-works", () => ({
   listSavedWorks: () => "works",
@@ -27,12 +26,12 @@ jest.mock("@/lib/journal/use-venue-metadata", () => ({
 }));
 
 beforeEach(() => {
-  for (const key of ["encounters", "photos", "works", "deleted", "visits"]) {
+  for (const key of ["encounters", "works", "deleted", "visits"]) {
     mockReads[key] = { data: [], updatedAt: new Date() };
   }
 });
 
-it.each(["encounters", "photos", "deleted"])("keeps collection counts pending until %s finish loading", async (key) => {
+it.each(["encounters", "deleted"])("keeps collection counts pending until %s finish loading", async (key) => {
   mockReads[key].updatedAt = undefined;
   const view = await renderHook(useCollectionData);
   expect(view.result.current.loading).toBe(true);
@@ -41,32 +40,12 @@ it.each(["encounters", "photos", "deleted"])("keeps collection counts pending un
   expect(view.result.current.loading).toBe(false);
 });
 
-it.each(["encounters", "photos", "deleted"])("ends loading and surfaces a failed %s read", async (key) => {
+it.each(["encounters", "deleted"])("ends loading and surfaces a failed %s read", async (key) => {
   const error = new Error("Local read failed");
   mockReads[key] = { data: [], error };
   const view = await renderHook(useCollectionData);
   expect(view.result.current.loading).toBe(false);
   expect(view.result.current.error).toBe(error);
-});
-
-it("counts each artwork's own photos and visits", async () => {
-  const [owner, other] = ["account:a", "account:b"];
-  mockReads.works.data = ["busy", "bare"].map((localId) => ({ owner, localId, deletedAt: null }));
-  mockReads.photos.data = [
-    { owner, savedLocalId: "busy" },
-    { owner, savedLocalId: "gone" },
-    { owner: other, savedLocalId: "busy" },
-    { owner, savedLocalId: "busy" },
-  ];
-  mockReads.encounters.data = [
-    { owner, savedLocalId: "busy", visitLocalId: "visit", deletedAt: null },
-    { owner: other, savedLocalId: "bare", visitLocalId: "visit", deletedAt: null },
-  ];
-  const { result } = await renderHook(useCollectionData);
-  expect(result.current.works).toEqual([
-    expect.objectContaining({ localId: "busy", photoCount: 2, visitCount: 1 }),
-    expect.objectContaining({ localId: "bare", photoCount: 0, visitCount: 0 }),
-  ]);
 });
 
 it("does work in step with the size of the collection", async () => {
@@ -78,7 +57,6 @@ it("does work in step with the size of the collection", async () => {
         (_, index) => new Proxy({ owner: "account:a", deletedAt: null, ...row(index) }, { get: reads }),
       );
     mockReads.works.data = rows((index) => ({ localId: `save-${index}` }));
-    mockReads.photos.data = rows((index) => ({ savedLocalId: `save-${index}` }));
     mockReads.encounters.data = rows((index) => ({ savedLocalId: `save-${index}`, visitLocalId: `visit-${index}` }));
     mockReads.visits.data = rows((index) => ({
       localId: `visit-${index}`,

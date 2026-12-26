@@ -1,10 +1,10 @@
 import { act, render, waitFor } from "@testing-library/react-native";
 import type { NetworkState } from "expo-network";
 import * as Notifications from "expo-notifications";
-import { AppState, type AppStateStatus } from "react-native";
 
 import { db } from "@/db/client";
 import { settings } from "@/db/schema";
+import { changeAppState, mockAppState } from "@/lib/app-state.testing";
 
 import { setNotificationPreference } from "./preferences";
 import { PushRegistration } from "./push-registration";
@@ -15,7 +15,7 @@ let mockReady = true;
 const online = { isConnected: true, isInternetReachable: true };
 let mockNetwork: Partial<NetworkState> = online;
 const mockNetworkListeners = new Set<(state: Partial<NetworkState>) => void>();
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => mockReady }));
 jest.mock("convex/react", () => ({ useMutation: () => mockRegister }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
@@ -28,8 +28,6 @@ jest.mock("expo-network", () => ({
 }));
 
 const permission = (status: number) => ({ status: "", granted: status === 2, ios: { status } }) as never;
-const appStateListeners = new Set<(state: AppStateStatus) => void>();
-const changeAppState = (state: AppStateStatus) => act(() => appStateListeners.forEach((listener) => listener(state)));
 const changeNetwork = (state: Partial<NetworkState>) =>
   act(() => {
     mockNetwork = state;
@@ -41,11 +39,7 @@ beforeEach(async () => {
   mockReady = true;
   mockNetwork = online;
   mockNetworkListeners.clear();
-  appStateListeners.clear();
-  jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
-    appStateListeners.add(listener);
-    return { remove: () => appStateListeners.delete(listener) };
-  });
+  mockAppState();
   await db.delete(settings);
 });
 
@@ -85,11 +79,17 @@ it("asks for no token until notifications are allowed and the device is register
   await waitFor(() => expect(Notifications.getPermissionsAsync).toHaveBeenCalled());
 
   mockReady = false;
-  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
   await view.rerender(<PushRegistration />);
+  jest.mocked(Notifications.getPermissionsAsync).mockClear().mockResolvedValue(permission(2));
+  await changeAppState("active");
+  await waitFor(() => expect(Notifications.getPermissionsAsync).toHaveBeenCalled());
 
   expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
   expect(mockRegister).not.toHaveBeenCalled();
+
+  mockReady = true;
+  await view.rerender(<PushRegistration />);
+  await waitFor(() => expect(mockRegister).toHaveBeenCalledTimes(1));
 });
 
 it("reports which step of registration failed", async () => {

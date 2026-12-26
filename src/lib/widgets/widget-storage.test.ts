@@ -24,6 +24,17 @@ let mockOwner = "one";
 const mockConstants = { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "40" } } };
 const mockHash = (value: string) => createHash("sha256").update(value).digest("hex");
 const mockStore = (uri: string, text: string) => mockDisk.set(uri, { text, modified: ++mockClock });
+const mockImage = {
+  width: 3,
+  height: 2,
+  release() {},
+  saveAsync: async () => {
+    await mockSaving();
+    mockStore("cache/copy.jpg", "a smaller copy");
+    mockCopied();
+    return { uri: "cache/copy.jpg" };
+  },
+};
 
 jest.mock("@/lib/account/owner-store", () => ({ getLocalOwner: () => mockOwner }));
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
@@ -38,7 +49,7 @@ jest.mock("expo-asset", () => ({ Asset: { fromModule: () => ({ downloadAsync: ()
 jest.mock("@/lib/files/local-image", () => ({
   loadLocalImage: async (uri: string) => {
     mockDecoded(uri);
-    return { width: 3, height: 2, release() {} };
+    return mockImage;
   },
 }));
 jest.mock("expo-image-manipulator", () => ({
@@ -52,15 +63,7 @@ jest.mock("expo-image-manipulator", () => ({
         return this;
       },
       release() {},
-      renderAsync: async () => ({
-        release() {},
-        saveAsync: async () => {
-          await mockSaving();
-          mockStore("cache/copy.jpg", "a smaller copy");
-          mockCopied();
-          return { uri: "cache/copy.jpg" };
-        },
-      }),
+      renderAsync: async () => mockImage,
     }),
   },
 }));
@@ -164,14 +167,6 @@ function launch() {
 }
 
 const tick = () => new Promise(setImmediate);
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { open, opened };
-}
-
 beforeEach(() => {
   jest.replaceProperty(globalThis as typeof globalThis & { __DEV__: boolean }, "__DEV__", false);
   mockDisk.clear();
@@ -339,21 +334,21 @@ it("leaves no copies of a choice that was taken back before it was published", a
 
 it("shows every picture after two updates copied the same photo and the app closed between them", async () => {
   const lilies = artwork("lilies", "lilies.jpg");
-  const [first, second] = [gate(), gate()];
-  mockSaving.mockReturnValueOnce(first.opened).mockReturnValueOnce(second.opened);
+  const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  mockSaving.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   const app = launch();
   void app.publish([lilies]);
   while (mockSaving.mock.calls.length === 0) await tick();
   void app.publish([{ ...lilies, title: "Water Lilies" }]);
   while (mockSaving.mock.calls.length < 2) await tick();
-  first.open();
+  first.resolve();
   while (copies().length === 0) await tick();
   const works = [{ ...lilies, title: "Nymphéas" }];
   await app.publish(works);
 
   // The second copy has deleted the first and never arrives.
   mockMoving.mockReturnValueOnce(new Promise(() => {}));
-  second.open();
+  second.resolve();
   while (copies().length > 0) await tick();
   await launch().publish(works);
   expect(copies()).toEqual(shown().map(({ uri }) => uri));

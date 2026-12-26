@@ -26,8 +26,6 @@ export function CardHeader({
   loading?: boolean;
 }) {
   const [viewing, setViewing] = useState(false);
-  const [failedUri, setFailedUri] = useState<string>();
-  const viewable = !!cropUri && failedUri !== cropUri;
   return (
     <>
       <ArtworkFrame
@@ -43,13 +41,12 @@ export function CardHeader({
           </PhotoButton>
         )}
         onError={(message) => {
-          setFailedUri(cropUri);
-          reportError(new Error(message ?? "Painting preview unavailable"), "result.load_preview", {
+          reportError(new Error(message), "result.load_preview", {
             level: "warning",
           });
         }}
       />
-      {viewable && (
+      {cropUri && (
         <PhotoViewer
           visible={viewing}
           uri={cropUri}

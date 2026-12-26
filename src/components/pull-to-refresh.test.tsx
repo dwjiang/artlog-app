@@ -7,13 +7,8 @@ const control = (result: { current: ReturnType<typeof usePullToRefresh> }) =>
   result.current.refreshControl?.props as RefreshControlProps;
 
 it("keeps the spinner turning until the refresh it started settles", async () => {
-  let finish!: () => void;
-  const onRefresh = jest.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  const onRefresh = jest.fn(() => promise);
   const { result } = await renderHook(() => usePullToRefresh({ onRefresh }));
   await act(() => control(result).onRefresh?.());
   expect(onRefresh).toHaveBeenCalledTimes(1);

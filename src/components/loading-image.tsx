@@ -65,7 +65,7 @@ function ImageContent(props: Props) {
           }}
           onDisplay={onDisplay}
           onError={(event) => {
-            reportImageLoadError(uri, event?.error);
+            reportImageLoadError(uri, event.error);
             setState("failed");
             onError?.(event);
           }}

@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import { useEffect, useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ActionStack } from "@/components/action-stack";
@@ -16,8 +16,8 @@ import { Gallery, GroupedPanel, PanelLayout } from "@/constants/theme";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureFileUri } from "@/lib/files/photos";
-import { reportError } from "@/lib/observability";
 import { knownImageSize, rememberImageSize } from "@/lib/ui/image-sizes";
 import { useFramedPhotos } from "@/lib/wall/framed-crop";
 import type { WallFrame } from "@/shared/wall/frames";
@@ -46,9 +46,7 @@ export function ArtworkAlbum({
   children?: ReactNode;
 }) {
   const photos = useLiveQuery(selectArtworkPhotos(work.localId, work.owner), [work.localId, work.owner]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "collection.album.load");
-  }, [photos.error]);
+  useReportError(photos.error, "collection.album.load");
   const [scope, setScope] = useState<"all" | "visit">(visitId ? "visit" : "all");
   const [requestedPhoto, setRequestedPhoto] = useState(photoId);
   const [page, setPage] = useState(0);

@@ -4,9 +4,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { shownVenueSearch, useVenueSearch } from "./use-venue-search";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/venue-asset", () => ({ bundledVenueAsset: 1 }));
 jest.mock("./venue-db", () => ({
   ...jest.requireActual("./venue-db"),

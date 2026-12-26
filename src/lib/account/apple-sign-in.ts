@@ -1,9 +1,9 @@
 import * as AppleAuthentication from "expo-apple-authentication";
-import { AppState } from "react-native";
 
+import { appStateLabel } from "@/lib/app-state";
 import { addBreadcrumb } from "@/lib/observability";
 
-import { diagnosticAppState, signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
+import { signInPresentationSnapshot } from "../../../modules/sign-in-diagnostics/src";
 import { presentWhenActive } from "./sign-in-presentation";
 
 const failureCodes = new Set([
@@ -17,12 +17,8 @@ const failureCodes = new Set([
 ]);
 
 function errorCode(error: unknown): unknown {
-  try {
-    return error && typeof error === "object" && "code" in error ? error.code : undefined;
-  } catch {
-    // Do not inspect raw messages or native userInfo, which may contain account data.
-    return undefined;
-  }
+  // Do not inspect raw messages or native userInfo, which may contain account data.
+  return error && typeof error === "object" && "code" in error ? error.code : undefined;
 }
 
 export async function appleSignIn(
@@ -30,32 +26,14 @@ export async function appleSignIn(
   options?: AppleAuthentication.AppleAuthenticationSignInOptions,
 ): Promise<AppleAuthentication.AppleAuthenticationCredential> {
   const started = Date.now();
-  const data: Record<string, string | number | boolean | null> = { diagnostic_version: 2, purpose };
-  const state = () => {
-    try {
-      return diagnosticAppState(AppState.currentState);
-    } catch {
-      return "unknown";
-    }
-  };
+  const data: Record<string, string | number | boolean> = { diagnostic_version: 2, purpose };
   const snapshot = async (phase: "before" | "after") => {
-    try {
-      for (const [key, value] of Object.entries(await signInPresentationSnapshot())) data[`${phase}_${key}`] = value;
-    } catch {
-      data[`${phase}_snapshot`] = "failed";
-    }
-    data[`${phase}_state`] = state();
+    for (const [key, value] of Object.entries(await signInPresentationSnapshot())) data[`${phase}_${key}`] = value;
+    data[`${phase}_state`] = appStateLabel();
   };
   const record = (phase: "start" | "success" | "failure") => {
-    try {
-      const elapsed = Date.now() - started;
-      addBreadcrumb(`auth.apple_native.${phase}`, {
-        ...data,
-        elapsed_ms: Number.isFinite(elapsed) ? Math.min(600_000, Math.max(0, elapsed)) : null,
-      });
-    } catch {
-      // Diagnostic failures must never change the authentication result.
-    }
+    const elapsed_ms = Math.min(600_000, Math.max(0, Date.now() - started));
+    addBreadcrumb(`auth.apple_native.${phase}`, { ...data, elapsed_ms });
   };
   return presentWhenActive(
     async () => {

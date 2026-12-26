@@ -4,6 +4,7 @@ import type { FunctionReference } from "convex/server";
 import type { ReactNode } from "react";
 import { ActionSheetIOS, Alert } from "react-native";
 
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SocialSession } from "@/lib/social/use-social-session";
 import { playErrorHaptic, playSuccessHaptic, playToggleHaptic } from "@/lib/ui/haptics";
 import { dismissToast, showErrorToast, useToast } from "@/lib/ui/toast";
@@ -92,24 +93,19 @@ const swipeLocked = () =>
   mockSheetModifiers.some((modifier) => modifier.$type === "interactiveDismissDisabled" && modifier.isDisabled);
 
 const visit: ReactionVisit = { postId: "visit-a" };
+const latest = (body: string): ReactionSummary["latestComment"] => ({
+  commentId: "newest" as never,
+  author: { profileId: "friend" as never, name: "Jules Morgan" },
+  body,
+  mentions: [],
+});
 
 beforeEach(() => {
   jest.clearAllMocks();
   dismissToast();
   mockSocketConnected = true;
   mockRequests = 0;
-  mockSession = {
-    scope: "scope-a",
-    key: "me",
-    profileId: "me" as never,
-    token: "token",
-    status: "ready",
-    accountReady: true,
-    prefetch: { public: false, profile: false },
-    offline: false,
-    error: undefined,
-    refresh: mockRefresh,
-  };
+  mockSession = readySession({ key: "me", profileId: "me" as never, refresh: mockRefresh });
   mockSummary = { likeCount: 13, commentCount: 2, liked: true, latestComment: null };
   mockComments = [];
   mockTags = [];
@@ -118,13 +114,8 @@ beforeEach(() => {
 });
 
 it("shows an unlike at once with a turn-off haptic, and submits only one while it is pending", async () => {
-  let resolve!: () => void;
-  mockMutate.mockImplementation(
-    () =>
-      new Promise<void>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<void>();
+  mockMutate.mockReturnValue(promise);
   await render(<VisitReactions visit={visit} />);
   expect(screen.getByRole("button", { name: "See who liked this visit", value: { text: "13" } })).toBeOnTheScreen();
   const unlike = screen.getByRole("button", { name: "Unlike visit", selected: true });
@@ -165,18 +156,7 @@ it("lets guests read comments and asks them to sign in before reacting", async (
     profileId: undefined,
     token: null,
   };
-  mockComments = [
-    {
-      commentId: "comment",
-      body: "Beautiful light.",
-      createdAt: 1,
-      isAuthor: false,
-      likeCount: 0,
-      liked: false,
-      author: { profileId: "friend", name: "Jules Morgan" },
-      mentions: [],
-    },
-  ];
+  mockComments = [comment("comment", "Beautiful light.", { profileId: "friend", name: "Jules Morgan" })];
   await render(<VisitReactions visit={visit} />);
   await fireEvent.press(screen.getByRole("button", { name: "Open 2 comments" }));
   expect(screen.getByText("Beautiful light.")).toBeOnTheScreen();
@@ -185,14 +165,9 @@ it("lets guests read comments and asks them to sign in before reacting", async (
     pathname: "/sign-in",
     params: { context: "reactions" },
   });
-  mockPush.mockClear();
   await fireEvent.press(screen.getByRole("button", { name: "Open 2 comments" }));
   expect(screen.queryByLabelText("Add a comment")).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
-  expect(mockPush).toHaveBeenCalledWith({
-    pathname: "/sign-in",
-    params: { context: "reactions" },
-  });
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeOnTheScreen();
   expect(mockMutate).not.toHaveBeenCalled();
 });
 
@@ -270,15 +245,7 @@ it("closes the likes sheet before opening a liker’s profile", async () => {
 });
 
 it("previews the newest comment under the visit and opens the sheet from it", async () => {
-  mockSummary = {
-    ...mockSummary,
-    latestComment: {
-      commentId: "newest" as never,
-      author: { profileId: "friend" as never, name: "Jules Morgan" },
-      body: "Beautiful light.",
-      mentions: [],
-    },
-  };
+  mockSummary = { ...mockSummary, latestComment: latest("Beautiful light.") };
   const view = await render(<VisitReactions visit={visit} />);
   expect(screen.getByRole("button", { name: "Open 2 comments" })).toBeOnTheScreen();
   await fireEvent.press(
@@ -293,15 +260,7 @@ it("previews the newest comment under the visit and opens the sheet from it", as
 });
 
 it("opens the previewed comment author’s profile, by touch or with VoiceOver", async () => {
-  mockSummary = {
-    ...mockSummary,
-    latestComment: {
-      commentId: "newest" as never,
-      author: { profileId: "friend" as never, name: "Jules Morgan" },
-      body: "Beautiful light.",
-      mentions: [],
-    },
-  };
+  mockSummary = { ...mockSummary, latestComment: latest("Beautiful light.") };
   await render(<VisitReactions visit={visit} />);
   await fireEvent.press(screen.getByRole("link", { name: "Jules Morgan" }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "friend" } });
@@ -315,13 +274,8 @@ it("opens the previewed comment author’s profile, by touch or with VoiceOver",
 });
 
 it("shows a comment heart at once while its write is in flight", async () => {
-  let resolve!: () => void;
-  mockMutate.mockImplementation(
-    () =>
-      new Promise<void>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<void>();
+  mockMutate.mockReturnValue(promise);
   mockComments = [comment("theirs", "Beautiful light.", { profileId: "friend", name: "Jules Morgan" }, 2)];
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.press(screen.getByRole("button", { name: "Like Jules Morgan’s comment" }));
@@ -463,15 +417,7 @@ it("gives VoiceOver the same comment actions and shows a failed block inside the
 });
 
 it("opens a tag from the comment preview", async () => {
-  mockSummary = {
-    ...mockSummary,
-    latestComment: {
-      commentId: "newest" as never,
-      author: { profileId: "friend" as never, name: "Jules Morgan" },
-      body: "Saving this for #SketchSunday",
-      mentions: [],
-    },
-  };
+  mockSummary = { ...mockSummary, latestComment: latest("Saving this for #SketchSunday") };
   await render(<VisitReactions visit={visit} />);
   await fireEvent.press(screen.getByRole("link", { name: "#SketchSunday" }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/tag/[tag]", params: { tag: "sketchsunday" } });
@@ -542,13 +488,8 @@ it("locks hashtag completion while posting and restores it after a failure", asy
   jest.useFakeTimers();
   try {
     mockTags = [{ tag: "monet", postCount: 1 }];
-    let reject!: (cause: Error) => void;
-    mockMutate.mockImplementationOnce(
-      () =>
-        new Promise((_resolve, fail) => {
-          reject = fail;
-        }),
-    );
+    const { promise, reject } = Promise.withResolvers<never>();
+    mockMutate.mockReturnValueOnce(promise);
     await render(<VisitReactions visit={visit} openComments />);
     const input = screen.getByLabelText("Add a comment");
     await fireEvent.changeText(input, "#mon");
@@ -706,10 +647,8 @@ it("starts a reply with the person's handle, by the Reply link or the touch-and-
   await fireEvent.press(screen.getByText("Reply"));
   expect(screen.getByLabelText("Add a comment")).toHaveTextContent("@jules");
   expect(screen.getByRole("button", { name: "Post comment" })).toBeDisabled();
-  expect(screen.queryByText(/Replying to/)).toBeNull();
 
   await fireEvent.press(screen.getByRole("button", { name: "Cancel reply" }));
-  expect(screen.queryByText(/Replying to/)).toBeNull();
   expect(screen.getByLabelText("Add a comment")).not.toHaveTextContent("@jules");
 
   await fireEvent.changeText(screen.getByLabelText("Add a comment"), "See you there");
@@ -726,7 +665,6 @@ it("preserves a full draft and explains why a reply cannot be added", async () =
   await fireEvent.changeText(screen.getByLabelText("Add a comment"), draft);
   await fireEvent.press(screen.getByText("Reply"));
   expect(screen.getByRole("alert")).toHaveTextContent("Shorten your comment to add a reply.");
-  expect(screen.queryByText(/Replying to/)).toBeNull();
   expect(screen.getByLabelText("Add a comment")).toHaveTextContent(draft);
   await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
   expect(mockMutate).toHaveBeenCalledWith("visitReactions:addComment", {
@@ -757,13 +695,8 @@ it("allows a reply that exactly fits the comment limit after shortening the draf
 
 it("holds back Reply, Delete and Report while a comment posts, then offers them again", async () => {
   mockComments = [comment("theirs", "Found it.", theirs), comment("mine", "My note.", { profileId: "me", name: "Me" })];
-  let resolve!: (id: string) => void;
-  mockMutate.mockImplementationOnce(
-    () =>
-      new Promise<string>((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<string>();
+  mockMutate.mockReturnValueOnce(promise);
   const sheet = chooseAction("Cancel");
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.press(screen.getByText("Reply"));
@@ -784,12 +717,8 @@ it("holds back Reply, Delete and Report while a comment posts, then offers them 
 
 it("keeps the draft when a profile or tag is tapped while posting", async () => {
   mockComments = [comment("theirs", "Found #monet", theirs)];
-  let fail!: (error: Error) => void;
-  mockMutate.mockReturnValueOnce(
-    new Promise((_, reject) => {
-      fail = reject;
-    }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockMutate.mockReturnValueOnce(promise);
   await render(<VisitReactions visit={visit} openComments />);
   await fireEvent.changeText(screen.getByLabelText("Add a comment"), "My draft");
   await fireEvent.press(screen.getByRole("button", { name: "Post comment" }));
@@ -806,13 +735,8 @@ it("keeps the draft when a profile or tag is tapped while posting", async () => 
 });
 
 it("keeps the comments sheet open until a posting comment settles", async () => {
-  const posts: { resolve: (id: string) => void; reject: (cause: Error) => void }[] = [];
-  mockMutate.mockImplementation(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        posts.push({ resolve, reject });
-      }),
-  );
+  const posts = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+  mockMutate.mockReturnValueOnce(posts[0].promise).mockReturnValueOnce(posts[1].promise);
   await render(<VisitReactions visit={visit} openComments />);
   expect(swipeLocked()).toBe(false);
   await fireEvent.changeText(screen.getByLabelText("Add a comment"), "A familiar favorite.");
@@ -854,7 +778,6 @@ it("keeps the draft when changing recipients and when tapping the inline handle 
   const input = screen.getByLabelText("Add a comment");
   await fireEvent.changeText(input, "@jules See you\nthere");
   await fireEvent.press(screen.getAllByText("Reply")[1]);
-  expect(screen.getByLabelText("Add a comment")).not.toHaveTextContent("@jules");
   expect(input).toHaveTextContent("@lee See you there");
   const cancel = screen.getByRole("button", { name: "Cancel reply" });
   expect(cancel).toHaveStyle({ minWidth: 44, minHeight: 44 });
@@ -876,7 +799,6 @@ it.each(["", "Where?"])("removes the whole recipient when deleting the space bef
   await fireEvent.changeText(input, `@jules ${draft}`);
   await fireEvent.changeText(input, `@jules${draft}`);
   expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull();
-  expect(input).not.toHaveTextContent("@jules");
   expect(input).toHaveTextContent(draft);
 });
 

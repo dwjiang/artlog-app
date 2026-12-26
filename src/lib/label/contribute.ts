@@ -26,7 +26,7 @@ export type ContributeInput = {
   state: LabelFormState;
 };
 
-export async function uploadCrop(uploadUrl: string, uri: string): Promise<void> {
+async function uploadCrop(uploadUrl: string, uri: string): Promise<void> {
   const response = await new File(uri).upload(uploadUrl, {
     httpMethod: "PUT",
     uploadType: UploadType.BINARY_CONTENT,

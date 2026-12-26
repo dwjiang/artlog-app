@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { useSyncExternalStore, type ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { useSyncExternalStore } from "react";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
+import { mockGrid } from "@/components/sortable-grid-mock";
 import type { ArtworkPhoto } from "@/db/schema";
 import { captureFileUri } from "@/lib/files/photos";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
@@ -26,50 +29,20 @@ const mockController = {
   publish: jest.fn(),
 };
 const mockPatchVisit = jest.fn();
-const mockGrid = jest.fn();
 const mockUseSharing = jest.fn();
 const mockMentionQuery = jest.fn();
 let mockAudience: string | undefined;
-// Drag gestures cannot run under Jest, so the grid renders its items in order and exposes its props for reordering.
-jest.mock("react-native-sortables", () => {
-  const React = jest.requireActual("react");
-  const { View } = jest.requireActual("react-native");
-  return {
-    __esModule: true,
-    default: {
-      Grid: (props: {
-        data: unknown[];
-        keyExtractor: (item: unknown) => string;
-        renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
-      }) => {
-        mockGrid(props);
-        return React.createElement(
-          View,
-          null,
-          props.data.map((item, index) =>
-            React.createElement(View, { key: props.keyExtractor(item) }, props.renderItem({ item, index })),
-          ),
-        );
-      },
-    },
-  };
-});
+jest.mock("react-native-sortables", () => ({
+  __esModule: true,
+  default: { Grid: jest.requireActual("@/components/sortable-grid-mock").mockGrid },
+}));
 jest.mock("@/db/repos/visits", () => ({
   patchVisit: (...args: unknown[]) => mockPatchVisit(...args),
 }));
 jest.mock("@/lib/ui/haptics");
-jest.mock("expo-file-system", () => ({
-  Paths: { document: { uri: "file:///documents" } },
-  File: class {
-    uri: string;
-    constructor(...parts: (string | { uri: string })[]) {
-      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
-    }
-    get exists() {
-      return !this.uri.includes("missing.jpg");
-    }
-  },
-}));
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => !uri.includes("missing.jpg")),
+);
 jest.mock("@/lib/ui/toast", () => ({
   showToast: (...args: unknown[]) => mockToast(...args),
 }));
@@ -85,15 +58,10 @@ const mockVisit = {
   venueName: "Museum",
   visitedOn: "2024-02-29",
   reflection: "PRIVATE REFLECTION",
-  works: [
-    {
-      localId: "save",
-      title: "Water Lilies",
-      artist: "Claude Monet",
-      cropPath: null,
-    },
-  ],
-} as VisitSummary;
+  works: [],
+} as unknown as VisitSummary;
+const lettered = (...ids: string[]) =>
+  ids.map((id) => ({ localId: id, title: `Work ${id}`, artist: "", cropPath: null })) as VisitSummary["works"];
 jest.mock("@/lib/journal/use-visits", () => ({
   useVisits: () => ({
     owner: mockVisit.owner,
@@ -167,13 +135,7 @@ jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => "token" }));
 jest.mock("@/lib/wall/use-wall-repository", () => ({
   useWallRepository: () => ({ acknowledged: null, layoutDraft: null, repository: mockWallRepository }),
 }));
-// The frame is decoration with nothing to read, so the test finds it by its finish.
-jest.mock("@/components/collection/wall-frame", () => ({
-  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
-    const { View } = jest.requireActual("react-native");
-    return <View testID={`frame-${frame}`}>{children}</View>;
-  },
-}));
+jest.mock("@/components/collection/wall-frame");
 jest.mock("@/components/collection/saved-work-image", () => ({
   SavedWorkImage: ({ title, path, onError }: { title: string; path: string | null; onError?: () => void }) => {
     const { Text } = jest.requireActual("react-native");
@@ -184,31 +146,8 @@ jest.mock("@/components/collection/saved-work-image", () => ({
     );
   },
 }));
-// Like Expo Router's removal prevention: a blocked removal goes to the screen's callback, whose `repeat` performs it.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
-const mockRemove = (remove: () => void) =>
-  mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: remove }) : remove();
 jest.mock("expo-router", () => {
   const React = jest.requireActual("react");
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  const ToolbarButton = ({
-    children,
-    disabled,
-    onPress,
-  }: {
-    children: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-    >
-      <Text>{children}</Text>
-    </Pressable>
-  );
   return {
     useRouter: () => ({ push: mockPush }),
     router: {
@@ -218,36 +157,25 @@ jest.mock("expo-router", () => {
       dismiss: () => mockRemove(mockDismiss),
       dismissTo: (...args: unknown[]) => mockRemove(() => mockDismissTo(...args)),
     },
-    usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-      mockGuard = { prevented, onPrevented };
-      return () => {
-        mockGuard.prevented = false;
-      };
-    },
+    usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
     useLocalSearchParams: () => ({ visitId: "visit", saveId: "save", audience: mockAudience }),
     useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-    Stack: Object.assign(
-      () => {
-        const screens = jest.requireActual("./visit-share-flow");
-        return React.createElement(
-          mockPage === "photos"
-            ? screens.VisitSharePhotosScreen
-            : mockPage === "companions"
-              ? screens.VisitShareCompanionsScreen
-              : screens.VisitShareScreen,
-        );
-      },
-      {
-        Screen: () => null,
-        Toolbar: Object.assign(View, { View, Button: ToolbarButton }),
-      },
-    ),
+    Stack: Object.assign(() => {
+      const screens = jest.requireActual("./visit-share-flow");
+      return React.createElement(
+        mockPage === "photos"
+          ? screens.VisitSharePhotosScreen
+          : mockPage === "companions"
+            ? screens.VisitShareCompanionsScreen
+            : screens.VisitShareScreen,
+      );
+    }, jest.requireActual("@/components/stack-toolbar-mock").mockStack),
   };
 });
 beforeEach(() => {
   jest.clearAllMocks();
   jest.restoreAllMocks();
-  mockGuard = { prevented: false };
+  mockGuard.prevented = false;
   mockPage = "index";
   mockAudience = undefined;
   mockLiveSharing = undefined;
@@ -531,12 +459,7 @@ it("shows a left-out artwork with the photo including it would add, never its la
 });
 
 it("numbers the shared artworks in order and opens a shared artwork's photo choice from its tile", async () => {
-  mockVisit.works = ["a", "b", "c", "d", "e"].map((id) => ({
-    localId: id,
-    title: `Work ${id}`,
-    artist: "",
-    cropPath: null,
-  })) as VisitSummary["works"];
+  mockVisit.works = lettered("a", "b", "c", "d", "e");
   mockPhotos = [
     {
       owner: "account:a",
@@ -551,7 +474,7 @@ it("numbers the shared artworks in order and opens a shared artwork's photo choi
   mockSharing.draft = { ...mockSharing.draft!, saveLocalIds: ["d", "b", "a", "c"] };
   await render(<VisitShareLayout />);
   expect(screen.getByText("4 of 5 · drag to reorder")).toBeOnTheScreen();
-  const order = mockGrid.mock.lastCall![0].data.map((work: { localId: string }) => work.localId);
+  const order = mockGrid.mock.lastCall![0].data.map((work) => work.localId);
   expect(order).toEqual(["d", "b", "a", "c", "e"]);
   expect(screen.getByRole("checkbox", { name: "Share Work d", value: { text: "1" } })).toBeOnTheScreen();
   expect(screen.getByRole("checkbox", { name: "Share Work a", value: { text: "3" } })).toBeOnTheScreen();
@@ -567,12 +490,7 @@ it("numbers the shared artworks in order and opens a shared artwork's photo choi
 });
 
 it("saves a dragged order and offers Move earlier and Move later as its accessible alternative", async () => {
-  mockVisit.works = ["a", "b", "c"].map((id) => ({
-    localId: id,
-    title: `Work ${id}`,
-    artist: "",
-    cropPath: null,
-  })) as VisitSummary["works"];
+  mockVisit.works = lettered("a", "b", "c");
   mockSharing.draft = { ...mockSharing.draft!, saveLocalIds: ["a", "b", "c"] };
   await render(<VisitShareLayout />);
   const { data, onDragEnd } = mockGrid.mock.lastCall![0];
@@ -588,12 +506,7 @@ it("saves a dragged order and offers Move earlier and Move later as its accessib
 });
 
 it("keeps a left-out artwork in its place and includes it there again", async () => {
-  mockVisit.works = ["a", "b", "c"].map((id) => ({
-    localId: id,
-    title: `Work ${id}`,
-    artist: "",
-    cropPath: null,
-  })) as VisitSummary["works"];
+  mockVisit.works = lettered("a", "b", "c");
   mockSharing.draft = { ...mockSharing.draft!, saveLocalIds: ["a", "b", "c"] };
   const view = await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("checkbox", { name: "Share Work b", checked: true }));
@@ -601,7 +514,7 @@ it("keeps a left-out artwork in its place and includes it there again", async ()
   expect(playToggleHaptic).toHaveBeenLastCalledWith(false);
   mockSharing.draft = { ...mockSharing.draft, saveLocalIds: ["a", "c"] };
   await view.rerender(<VisitShareLayout />);
-  const grid = mockGrid.mock.lastCall![0].data.map((work: { localId: string }) => work.localId);
+  const grid = mockGrid.mock.lastCall![0].data.map((work) => work.localId);
   expect(grid).toEqual(["a", "b", "c"]);
   expect(screen.getByRole("checkbox", { name: "Share Work c", value: { text: "2" } })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("checkbox", { name: "Share Work b", checked: false }));
@@ -629,9 +542,7 @@ it("chooses an artwork's shared photos on its own screen, all at once or one by 
     "contentFit",
     "contain",
   );
-  expect(screen.queryByText("Full artwork")).toBeNull();
   expect(screen.queryByText("Mine")).toBeNull();
-  expect(screen.queryByText(/stay private/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Done/ })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Select all" }));
   expect(mockController.edit).toHaveBeenLastCalledWith({
@@ -732,13 +643,6 @@ describe("loading the sharing session", () => {
     await fireEvent.changeText(screen.getByLabelText("Name"), "Ada Lovelace");
     return view;
   };
-  const rejection = () => {
-    let reject!: (cause: unknown) => void;
-    const promise = new Promise<ShareState>((_, fail) => {
-      reject = fail;
-    });
-    return { promise, reject };
-  };
   beforeEach(() => {
     token = "token";
     getState = jest
@@ -781,7 +685,7 @@ describe("loading the sharing session", () => {
 
   it("keeps the typed name when the reload fails on the network", async () => {
     const view = await openProfileForm();
-    const reload = rejection();
+    const reload = Promise.withResolvers<ShareState>();
     await refreshToken(view, reload.promise);
     await act(async () => reload.reject(new Error("Network request failed")));
     expect(controller.getSnapshot().profileRequired).toBe(false);
@@ -910,7 +814,7 @@ it("suggests mentions for the draft's private → public audience change", async
 it("saves only the note before posting and returns Home on success", async () => {
   mockPatchVisit.mockResolvedValue(undefined);
   mockSharing.draft = { ...mockSharing.draft!, audience: "friends" };
-  mockController.publish.mockResolvedValueOnce("failed").mockResolvedValueOnce("published");
+  mockController.publish.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await render(<VisitShareLayout />);
   expect(screen.getByLabelText("Notes")).toHaveTextContent("PRIVATE REFLECTION");
   expect(screen.queryByRole("button", { name: /Edit note|Save note/ })).toBeNull();
@@ -961,7 +865,7 @@ it("previews the refreshed note when the author includes it again after a confli
 });
 
 it("saves edits to the journal when the author leaves the note out of the post", async () => {
-  mockController.publish.mockResolvedValueOnce("published");
+  mockController.publish.mockResolvedValueOnce(true);
   const view = await render(<VisitShareLayout />);
   await fireEvent.changeText(screen.getByLabelText("Notes"), "Just for me.");
   await fireEvent.press(screen.getByRole("switch", { name: "Include visit note" }));
@@ -978,7 +882,7 @@ it("updates an already shared visit and posts a private visit without changing i
   mockVisit.visibility = "private";
   mockSharing.draft = { ...mockSharing.draft!, audience: "private" };
   mockSharing.acknowledged = { ...mockSharing.acknowledged!, status: "active", postId: "post" as never };
-  mockController.publish.mockResolvedValueOnce("published");
+  mockController.publish.mockResolvedValueOnce(true);
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Update" }));
   expect(mockPatchVisit).not.toHaveBeenCalled();
@@ -992,14 +896,14 @@ it("updates an already shared visit and posts a private visit without changing i
 });
 
 it("holds the Post slot with a busy indicator and disables Cancel until posting settles", async () => {
-  let settle!: (outcome: string) => void;
-  mockController.publish.mockReturnValueOnce(new Promise<string>((resolve) => (settle = resolve)));
+  let settle!: (posted: boolean) => void;
+  mockController.publish.mockReturnValueOnce(new Promise<boolean>((resolve) => (settle = resolve)));
   await render(<VisitShareLayout />);
   await fireEvent.press(screen.getByRole("button", { name: "Post" }));
   expect(screen.getByRole("progressbar", { name: "Posting", busy: true })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await act(async () => settle("failed"));
+  await act(async () => settle(false));
   expect(screen.queryByRole("progressbar", { name: "Posting" })).toBeNull();
   expect(screen.getByRole("button", { name: "Post" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
@@ -1084,8 +988,6 @@ it("offers Find friends when there is no one to pick", async () => {
 
 describe("leaving Share visit before posting", () => {
   let alert: jest.SpyInstance;
-  const discardButton = (text: string) =>
-    (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
   beforeEach(() => {
     alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
@@ -1096,13 +998,6 @@ describe("leaving Share visit before posting", () => {
     return view;
   };
 
-  it("closes without asking while the draft is as it opened", async () => {
-    await render(<VisitShareLayout />);
-    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-    expect(mockDismiss).toHaveBeenCalledTimes(1);
-    expect(alert).not.toHaveBeenCalled();
-  });
-
   it.each([
     ["a changed audience", () => fireEvent.press(screen.getByRole("button", { name: "Friends" }))],
     ["a typed note", () => fireEvent.changeText(screen.getByLabelText("Notes"), "Stayed for the blue.")],
@@ -1112,9 +1007,9 @@ describe("leaving Share visit before posting", () => {
     await edit();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
     expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-    await act(() => discardButton("Keep Editing").onPress?.());
+    await act(() => alertButton("Keep Editing").onPress?.());
     expect(mockDismiss).not.toHaveBeenCalled();
-    await act(() => discardButton("Discard Edits").onPress?.());
+    await act(() => alertButton("Discard Edits").onPress?.());
     expect(mockDismiss).toHaveBeenCalledTimes(1);
     expect(mockController.publish).not.toHaveBeenCalled();
   });

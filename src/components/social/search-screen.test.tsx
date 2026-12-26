@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react-native";
 
+import { mockCatalog, resetCatalog } from "@/components/catalog/catalog-ready-mock";
 import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { SearchScreen } from "./search-screen";
@@ -9,10 +10,7 @@ const mockArgs = jest.fn();
 const mockRefresh = jest.fn();
 const mockMutation = jest.fn();
 const mockSettings = new Map<string, string>();
-let mockOffline = false;
 let mockFocused = true;
-let mockDeviceError: Error | undefined;
-const mockRetryDevice = jest.fn();
 let mockSession: { status: string; key: string; profileId?: string; token?: string; scope?: string };
 let mockResults: Record<string, unknown>;
 let mockSaved = new Map<string, { localId: string; cropPath?: string }>();
@@ -42,21 +40,13 @@ jest.mock("@/db/repos/settings", () => ({
   setSetting: async (key: string, value: string) => void mockSettings.set(key, value),
 }));
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ ...mockSession, offline: mockOffline }),
+  useSocialSession: () => ({ ...mockSession, offline: mockCatalog.offline }),
 }));
-jest.mock("@/lib/catalog/use-catalog-ready", () => ({
-  useCatalogReady: () => ({
-    ready: !mockDeviceError,
-    offline: mockOffline,
-    error: mockDeviceError,
-    retry: mockRetryDevice,
-    scope: "catalog",
-  }),
-}));
+jest.mock("@/lib/catalog/use-catalog-ready", () => jest.requireActual("@/components/catalog/catalog-ready-mock"));
 jest.mock("@/lib/venue/search-venues", () => ({
   searchVenues: (query: string) => mockSearchVenues(query),
 }));
-jest.mock("@/lib/files/photos", () => ({ captureFileUri: (path: string) => `file:///documents/${path}` }));
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/catalog/use-saved-catalog-works", () => ({
   useSavedCatalogWorks: () => mockSaved,
 }));
@@ -93,10 +83,8 @@ beforeEach(() => {
   mockSettings.clear();
   mockSaved = new Map();
   mockSearchVenues.mockReset().mockResolvedValue([]);
-  mockOffline = false;
+  resetCatalog();
   mockFocused = true;
-  mockDeviceError = undefined;
-  mockRetryDevice.mockClear();
   mockSession = { status: "signed-out", key: "guest" };
   mockResults = {
     "tags:popular": [
@@ -452,7 +440,7 @@ it("offers a retry when the catalog search fails", async () => {
 });
 
 it("offers a retry instead of searching forever when the device check fails", async () => {
-  mockDeviceError = new Error("device_banned");
+  mockCatalog.error = new Error("device_banned");
   mockResults["tags:search"] = [];
   mockResults["profiles:search"] = { page: [], cursor: null, isDone: true };
   await render(<SearchScreen />);
@@ -460,7 +448,7 @@ it("offers a retry instead of searching forever when the device check fails", as
   expect(screen.queryByRole("progressbar", { name: "Searching…" })).toBeNull();
   expect(screen.queryByText("No results found.")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry artists and artworks" }));
-  expect(mockRetryDevice).toHaveBeenCalledTimes(1);
+  expect(mockCatalog.retry).toHaveBeenCalledTimes(1);
   expect(mockRefresh).not.toHaveBeenCalled();
 });
 
@@ -470,7 +458,7 @@ it("says when nothing matches and when the phone is offline", async () => {
   const view = await render(<SearchScreen />);
   await type("zzz");
   expect(screen.getByText("No results found.")).toBeOnTheScreen();
-  mockOffline = true;
+  mockCatalog.offline = true;
   await view.rerender(<SearchScreen />);
   expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
 });

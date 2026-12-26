@@ -7,7 +7,6 @@ import { ThemedText } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
 import { reportError } from "@/lib/observability";
 
-/** A tappable citation that opens the source's page in the in-app browser. */
 export function SourceLink({
   label,
   url,
@@ -50,7 +49,6 @@ export function SourceLink({
   );
 }
 
-/** A citation shown as the source's label. */
 export function SourceChip({ label, url }: { label: string; url: string }) {
   return (
     <SourceLink label={label} url={url} style={styles.chip}>

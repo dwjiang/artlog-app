@@ -1,13 +1,14 @@
 import { createVisitSharingTransport } from "./visit-sharing-transport";
 
-jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
+const mockFetch = jest.fn();
+jest.mock("expo/fetch", () => ({ fetch: (...args: unknown[]) => mockFetch(...args) }));
 
 it("uses the captured token and abort signal for every sharing operation", async () => {
-  const fetcher = jest.fn().mockResolvedValue({
+  mockFetch.mockResolvedValue({
     ok: true,
     json: async () => ({ status: "success", value: null }),
   });
-  const transport = createVisitSharingTransport("https://example.convex.cloud", fetcher);
+  const transport = createVisitSharingTransport();
   const context = {
     token: "captured-token",
     signal: new AbortController().signal,
@@ -23,11 +24,11 @@ it("uses the captured token and abort signal for every sharing operation", async
   };
   await transport.getState({ visitLocalId: "visit" }, context);
   await transport.publish(args, context);
-  expect(fetcher.mock.calls.map(([, options]) => JSON.parse(options.body).path)).toEqual([
+  expect(mockFetch.mock.calls.map(([, options]) => JSON.parse(options.body).path)).toEqual([
     "sharedVisits:getState",
     "sharedVisits:publish",
   ]);
-  for (const [, options] of fetcher.mock.calls) {
+  for (const [, options] of mockFetch.mock.calls) {
     expect(options).toMatchObject({
       signal: context.signal,
       headers: { Authorization: "Bearer captured-token" },

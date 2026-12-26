@@ -62,7 +62,6 @@ export type SaveResultOutcome = {
 };
 
 const ACTIONABLE = new Set(["Review your added photos before saving.", "Choose an available visit before saving."]);
-/** Failures the person can resolve keep their message; anything else is a retry prompt. */
 export function saveErrorMessage(cause: unknown): string {
   return cause instanceof Error && ACTIONABLE.has(cause.message) ? cause.message : "Couldn’t save. Try again.";
 }
@@ -79,18 +78,11 @@ export function savedCopyOf(
   const primary = view?.primary;
   if (view?.kind !== "confident" || !primary?.objectId) return undefined;
   return works.find(
-    (work) =>
-      work.deletedAt === null
-      && work.objectId === primary.objectId
-      && work.title === snapshot.title
-      && work.artist === snapshot.artist,
+    (work) => work.objectId === primary.objectId && work.title === snapshot.title && work.artist === snapshot.artist,
   );
 }
 
-type LinkedVisit = Pick<
-  Visit,
-  "localId" | "venueId" | "venueName" | "visitedOn" | "timeZone" | "startedAt" | "remoteVisitId"
->;
+type LinkedVisit = Pick<Visit, "localId" | "venueId" | "venueName" | "remoteVisitId">;
 
 type SaveContext = { venueId?: Id<"museums">; visitLocalId?: string };
 
@@ -226,7 +218,7 @@ export async function saveResult(
       localId: captured ? randomUUID() : capture.localId,
       savedLocalId: localId,
       path: capture.photoPath,
-      kind: session.primaryKind ?? captured?.kind ?? "full",
+      kind: captured?.kind ?? "full",
       capturedAt: capture.capturedAt,
       visitLocalId: visit?.localId,
     });

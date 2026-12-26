@@ -13,22 +13,18 @@ import { forgetMuseumPhotos } from "@/lib/venue/use-museum-photo";
 
 import { cardHeight } from "./__fixtures__/card-height";
 import { bayArea, centralCalifornia, regions, SAN_JOSE, SF_MOMA } from "./__fixtures__/catalog";
-import { EXHIBITION_CARD_WIDTH } from "./exhibition-card";
 import { ExhibitionListScreen } from "./exhibition-list-screen";
 import { ExhibitionScreen } from "./exhibition-screen";
 import { ExploreScreen } from "./explore-screen";
-import { shelfSnapProps } from "./explore-section";
 import { FriendPicksScreen } from "./friend-picks-screen";
 import { MuseumListScreen } from "./museum-list-screen";
 import { MuseumScreen } from "./museum-screen";
-import { MUSEUM_TILE_WIDTH } from "./museum-tile";
 import { WantToSeeScreen } from "./want-to-see-screen";
 
 const mockPush = jest.fn();
 const mockRefresh = jest.fn();
 const mockSavedRefresh = jest.fn();
 const mockOpenBrowser = jest.fn(async (_url: string) => undefined);
-const mockRequestRegion = jest.fn(async (_args: { region: string }) => null);
 const mockSetWantToSee = jest.fn(async (_args: { exhibitionId: string; saved: boolean }) => null);
 const mockSetMuseum = jest.fn(async (_args: { museumId: string; saved: boolean }) => null);
 let mockSaved: string[] | Error | undefined;
@@ -115,7 +111,6 @@ jest.mock("@/lib/social/use-query-refresh", () => ({
       : mockRefresh,
   }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("../../../modules/look-around/src", () => ({
   ...jest.requireActual("../../../modules/look-around/src"),
@@ -141,7 +136,7 @@ jest.mock("convex/react", () => ({
     const name = jest.requireActual("convex/server").getFunctionName(mutation);
     if (name === "wantToSee:set") return { withOptimisticUpdate: () => mockSetWantToSee };
     if (name === "wantToSee:setMuseum") return { withOptimisticUpdate: () => mockSetMuseum };
-    return mockRequestRegion;
+    return jest.fn(async () => null);
   },
   useQueries: (
     requests: Record<
@@ -260,15 +255,14 @@ const permission = (status: number) => ({ status: "", granted: status === 2, ios
 const orchard = bayArea.exhibitions.find((show) => show.exhibitionId === "orchard")!.viewingPeriods[0];
 const tides = bayArea.exhibitions.find((show) => show.exhibitionId === "tides")!.viewingPeriods[0];
 /** 9 AM on a fixture date, `back` days earlier, as a reminder names it. */
-function reminderDay(date: string, back = 0, options: Intl.DateTimeFormatOptions = { weekday: "long" }) {
+function reminderDay(date: string, back = 0) {
   const [year, month, day] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { ...options, month: "short", day: "numeric" }).format(
+  return new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric" }).format(
     new Date(year, month - 1, day - back, 9),
   );
 }
 
 const card = (title: string) => screen.queryByRole("button", { name: new RegExp(`^${title}, .*(Museum|Tate)`) });
-/** The shows on view, by title, in the order the screen lists them. */
 const onViewOrder = () =>
   screen
     .getAllByRole("button", { name: /^(Tides of Memory|Fog Studies|Signal and Noise|Collection in Focus), / })
@@ -310,13 +304,13 @@ beforeEach(() => {
   mockRefresh.mockClear();
   mockSavedRefresh.mockClear();
   mockOpenBrowser.mockClear();
-  mockRequestRegion.mockClear();
   mockSetWantToSee.mockClear();
   mockSetMuseum.mockClear();
   jest.mocked(offerNotifications).mockClear();
   jest.mocked(playToggleHaptic).mockClear();
-  // Already a mock in React Native's preset, so `restoreAllMocks` leaves its calls from earlier tests.
+  // Already mocks in React Native's preset, so `restoreAllMocks` leaves their calls from earlier tests.
   jest.mocked(Linking.openSettings).mockClear();
+  jest.mocked(AppState.addEventListener).mockClear();
   mockSaved = [];
   mockSavedMuseums = [];
   mockFriendSaves = [];
@@ -329,7 +323,6 @@ beforeEach(() => {
   mockOffline = false;
   mockFocused = true;
   mockDeviceStatus = "ready";
-  AppState.currentState = "active";
   mockFailure = undefined;
   mockRegions = regions;
   mockHome = undefined;
@@ -402,7 +395,6 @@ describe("Explore", () => {
     expect(card("Orchard Light")).toBeOnTheScreen();
     expect(card("The Returning Room")).toBeOnTheScreen();
     expect(card("Tides of Memory")).toBeNull();
-    // The museums keep their content.
     expect(
       screen.getByRole("button", { name: "Oakland Museum of California, 1 exhibition, 1 ending soon" }),
     ).toBeOnTheScreen();
@@ -530,14 +522,12 @@ describe("Explore", () => {
   it("snaps each shelf to the width of its own cards", async () => {
     await render(<ExploreScreen />);
 
-    expect(screen.getByTestId("exhibition-shelf")).toHaveProp(
-      "snapToInterval",
-      shelfSnapProps(EXHIBITION_CARD_WIDTH).snapToInterval,
-    );
-    expect(await screen.findByTestId("museum-row")).toHaveProp(
-      "snapToInterval",
-      shelfSnapProps(MUSEUM_TILE_WIDTH).snapToInterval,
-    );
+    const shelf = screen.getByTestId("exhibition-shelf");
+    expect(shelf).toHaveProp("horizontal", true);
+    expect(shelf).toHaveProp("snapToInterval", 228);
+    expect(shelf).toHaveProp("snapToAlignment", "start");
+    expect(shelf).toHaveProp("decelerationRate", "fast");
+    expect(await screen.findByTestId("museum-row")).toHaveProp("snapToInterval", 276);
   });
 
   it("explains an offline phone, a failed load and a catalog with no shows", async () => {
@@ -546,8 +536,6 @@ describe("Explore", () => {
     expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
 
     mockOffline = false;
-    mockFocused = true;
-    AppState.currentState = "active";
     mockFailure = new Error("Network request failed");
     await render(<ExploreScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
@@ -587,7 +575,6 @@ describe("Explore", () => {
     expect(await screen.findByLabelText("City, United Kingdom, My Location")).toBeOnTheScreen();
     expect(screen.getByText("Nothing listed in Paris yet. Showing United Kingdom, 363 mi away.")).toBeOnTheScreen();
     expect(screen.getByRole("header", { name: "Museums" })).toBeOnTheScreen();
-    expect(mockRequestRegion).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByRole("checkbox", { name: "San Francisco Bay Area" }));
     expect(screen.getByLabelText("City, San Francisco Bay Area")).toBeOnTheScreen();

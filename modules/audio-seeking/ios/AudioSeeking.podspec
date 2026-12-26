@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description    = 'Reads the AVPlayer seekable range through the Expo Audio shared reference.'
   s.author         = 'artlog'
   s.homepage       = 'https://github.com/dwjiang/artlog-app'
-  s.license        = 'UNLICENSED'
+  s.license        = 'MIT'
   s.platforms      = { :ios => '17.0' }
   s.source         = { git: 'https://github.com/dwjiang/artlog-app.git' }
   s.static_framework = true

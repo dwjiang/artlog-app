@@ -8,6 +8,14 @@ export function tagFailure(error: unknown, details: FailureDetails): void {
   if (error && typeof error === "object" && !failures.has(error)) failures.set(error, details);
 }
 
+/** A rejection handler that tags the error and rethrows it. */
+export function rethrowTagged(details: FailureDetails) {
+  return (error: unknown): never => {
+    tagFailure(error, details);
+    throw error;
+  };
+}
+
 export function failureDetails(error: unknown): FailureDetails | undefined {
   return error && typeof error === "object" ? failures.get(error) : undefined;
 }

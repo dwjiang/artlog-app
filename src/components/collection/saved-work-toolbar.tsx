@@ -6,10 +6,7 @@ import type { ArtworkPhoto, SavedWork } from "@/db/schema";
 import { adjustCropMenuItem, openPhotoDetails } from "./photo-actions";
 import { savedWorkActions } from "./saved-work-actions";
 
-/**
- * Header actions for an owned artwork: share the photo, and the overflow menu with editing and removal. They show,
- * disabled, before the artwork has loaded, so the header is complete from the push's first frame.
- */
+/** Shows its actions, disabled, before the artwork has loaded, so the header is complete from the push's first frame. */
 export function SavedWorkToolbar({
   work,
   visitId,

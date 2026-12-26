@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { findCapturePhoto } from "@/db/repos/artwork-album";
+import { readSetting, writeSetting } from "@/db/repos/settings";
 import { settings } from "@/db/schema";
 import { reportError } from "@/lib/observability";
 import type { SaveResultInput } from "@/lib/result/save";
@@ -30,7 +31,6 @@ export type CaptureVisitChoice =
   | { kind: "venue"; venueId: Id<"museums"> };
 export type PhotoSessionDraft = {
   photos: DraftPhoto[];
-  primaryKind?: PhotoKind;
   visit?: CaptureVisitChoice;
   saveInput?: SaveResultInput;
 };
@@ -61,28 +61,14 @@ function key(owner: string, draftId: string) {
   return `photoDraft:${owner}:${draftId}`;
 }
 export function readPhotoSession(owner: string, draftId: string): PhotoSessionDraft {
-  const value = db
-    .select()
-    .from(settings)
-    .where(eq(settings.key, key(owner, draftId)))
-    .get()?.value;
+  const value = readSetting(key(owner, draftId));
   if (!value) return { photos: [] };
   try {
     const parsed = JSON.parse(value) as PhotoSessionDraft;
     return {
       ...parsed,
-      photos: Array.isArray(parsed.photos)
-        ? parsed.photos
-            .filter(
-              (photo) =>
-                typeof photo?.localId === "string"
-                && typeof photo?.path === "string"
-                && ["full", "detail", "label"].includes(photo?.kind)
-                && Number.isFinite(photo?.capturedAt),
-            )
-            // Only a full view carries a review, and no check outlives the operation that started it.
-            .map((photo) => (photo.kind === "full" ? settleInterruptedCheck(photo) : keepPhoto(photo)))
-        : [],
+      // Only a full view carries a review, and no check outlives the operation that started it.
+      photos: parsed.photos.map((photo) => (photo.kind === "full" ? settleInterruptedCheck(photo) : keepPhoto(photo))),
     };
   } catch (error) {
     reportError(error, "capture.restore_photo_draft");
@@ -93,14 +79,7 @@ export function readPhotoDraft(owner: string, draftId: string): DraftPhoto[] {
   return readPhotoSession(owner, draftId).photos;
 }
 export function updatePhotoSession(owner: string, draftId: string, patch: Partial<PhotoSessionDraft>) {
-  const value = JSON.stringify({
-    ...readPhotoSession(owner, draftId),
-    ...patch,
-  });
-  db.insert(settings)
-    .values({ key: key(owner, draftId), value })
-    .onConflictDoUpdate({ target: settings.key, set: { value } })
-    .run();
+  writeSetting(key(owner, draftId), JSON.stringify({ ...readPhotoSession(owner, draftId), ...patch }));
 }
 export function writePhotoDraft(owner: string, draftId: string, photos: DraftPhoto[]) {
   updatePhotoSession(owner, draftId, { photos });
@@ -130,9 +109,6 @@ export function clearPhotoDraft(owner: string, draftId: string) {
     .run();
 }
 
-export function isLabelCapture(capture: { localId: string; owner: string; photoPath: string }) {
-  return (
-    readPhotoSession(capture.owner, capture.photoPath).primaryKind === "label"
-    || findCapturePhoto(capture.localId, capture.owner)?.kind === "label"
-  );
+export function isLabelCapture(capture: { localId: string; owner: string }) {
+  return findCapturePhoto(capture.localId, capture.owner)?.kind === "label";
 }

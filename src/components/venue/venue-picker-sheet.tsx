@@ -26,12 +26,12 @@ import { shownVenueSearch, useVenueSearch, type VenueSearchAnswer } from "@/lib/
 import { venueOptionKey, type VenueOption } from "@/lib/venue/venue-reducer";
 import { socialErrorMessage } from "@/shared/social/errors";
 
-import { MuseumMap, useOptionCoordinates } from "./museum-map";
+import { MuseumMap } from "./museum-map";
 import { MuseumSearchField } from "./museum-search-field";
 import { MuseumSearchResults, museumSearchEmptyDetail, museumSearchFailure } from "./museum-search-results";
 
 function optionDistance(option: VenueOption, units: MeasurementUnits | undefined): string | undefined {
-  return (units && formatDistance(option.distanceM ?? Number.NaN, units)) || undefined;
+  return units && option.distanceM !== undefined ? formatDistance(option.distanceM, units) : undefined;
 }
 
 function optionCategory(option: VenueOption): string | undefined {
@@ -54,7 +54,7 @@ function nearbyEmptyTitle({ status, failure }: Pick<VenueView, "status" | "failu
 /**
  * One sheet for the venue pill, the open visit's Change Museum, Start visit and the location prompt. `mode=change` offers
  * to keep the open visit rather than leave the museum; a museum chosen from the prompt (`mode=choose`) or after Start
- * visit (`mode=start`) starts a visit there, ending one paused elsewhere. Only the prompt takes a swipe away as "Not here".
+ * visit (`mode=start`) starts a visit there, ending one paused elsewhere. Only the prompt counts a swipe as a decline.
  */
 export function VenuePickerSheet() {
   const router = useRouter();
@@ -92,7 +92,6 @@ function ChooserSheet({
   const [selectedKey, setSelectedKey] = useState<string | undefined>(
     () => view.options[0] && venueOptionKey(view.options[0]),
   );
-  const coordinates = useOptionCoordinates(picking ? options : []);
   const [location, requestLocation] = Location.useForegroundPermissions();
   const [query, setQuery] = useState("");
   // The fitted sheet resizes to its content, so the last matches, or the nearby list (or map) before the first answer,
@@ -245,9 +244,8 @@ function ChooserSheet({
     const selected = options.find((option) => venueOptionKey(option) === selectedKey) ?? options[0];
     const selectedOptionKey = selected && venueOptionKey(selected);
     const pins = options.flatMap((option) => {
-      const key = venueOptionKey(option);
-      const coordinate = coordinates.get(key);
-      return coordinate ? [{ key, name: option.name, ...coordinate }] : [];
+      const { name, lat, lng } = option;
+      return lat === undefined || lng === undefined ? [] : [{ key: venueOptionKey(option), name, lat, lng }];
     });
     const center = fix ?? pins[0];
     const nearness =
@@ -423,7 +421,14 @@ function SearchMatches({
       busyKey={busy}
       disabled={!!busy}
       onChooseVenue={(row) =>
-        onChoose({ kind: "seeded", venueId: row.id, name: row.name, manual: museumDay(row, Date.now()) })
+        onChoose({
+          kind: "seeded",
+          venueId: row.id,
+          name: row.name,
+          lat: row.lat,
+          lng: row.lng,
+          manual: museumDay(row, Date.now()),
+        })
       }
       onChoosePlace={onChoose}
     />

@@ -10,14 +10,11 @@ import { CURSOR_PAGE_SIZE } from "./cursor-pages";
 import { useCursorPages } from "./use-social-query";
 import { useSocialSession } from "./use-social-session";
 
-type UnseenPage = FunctionReturnType<typeof api.notifications.unseen>;
-const unseenPage = (result: UnseenPage) => result;
-const notificationId = (item: UnseenPage["page"][number]) => item.id;
+const notificationId = (item: FunctionReturnType<typeof api.notifications.unseen>["page"][number]) => item.id;
 const BADGE_CAP = 99;
 // The pages a push badge reads, so the app counts the same rows and keeps that many live pages at most.
 const BADGE_PAGES = BADGE_SCAN / CURSOR_PAGE_SIZE;
 
-/** The unseen notification count from `useWatchUnseenNotifications`, provided by the tabs layout. */
 export const UnseenNotificationCount = createContext(0);
 
 /**
@@ -30,7 +27,6 @@ export function useWatchUnseenNotifications() {
     api.notifications.unseen,
     session.status === "ready" ? {} : "skip",
     session.key,
-    unseenPage,
     notificationId,
   );
   const unseen = groupNotifications(items).length;
@@ -57,7 +53,6 @@ export function useWatchUnseenNotifications() {
   return unseen;
 }
 
-/** The text of a count badge, which is absent at zero. */
 export function countBadge(count: number) {
   if (count <= 0) return undefined;
   return count > BADGE_CAP ? `${BADGE_CAP}+` : String(count);

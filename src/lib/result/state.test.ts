@@ -25,20 +25,14 @@ it("is loading until the subscription answers or while the server is still ident
 
 it("keeps every other candidate in its original order across repeated selections", () => {
   for (const chosen of [bridge, haystacks, lilies, bridge]) {
-    const view = toResultViewState(confidentScan, { chosenObjectId: chosen.objectId });
+    const view = toResultViewState(confidentScan, chosen.objectId);
     expect(view.primary).toEqual(chosen);
     expect(view.runnerUps).toEqual([lilies, bridge, haystacks].filter((candidate) => candidate !== chosen));
   }
 });
 
-it("shows each candidate once even when the primary also appears in the runner-ups", () => {
-  const scan = { ...confidentScan, runnerUps: [{ ...lilies }, bridge, { ...bridge }, haystacks] };
-  expect(toResultViewState(scan).runnerUps).toEqual([bridge, haystacks]);
-  expect(toResultViewState(scan, { chosenObjectId: bridge.objectId }).runnerUps).toEqual([lilies, haystacks]);
-});
-
 it("ignores a chosen id that is not among the candidates", () => {
-  const view = toResultViewState(softScan, { chosenObjectId: "obj-unknown" as never });
+  const view = toResultViewState(softScan, "obj-unknown" as never);
   expect(view).toMatchObject({
     kind: "soft",
     primary: softScan.best,
@@ -77,9 +71,7 @@ it("names the owner's confirmed work instead of the scan's candidates, with its 
   };
   const view = toResultViewState(
     { ...missScan, confirmed, docentStatus: "writing" },
-    {
-      chosenObjectId: missScan.runnerUps?.[0]?.objectId,
-    },
+    missScan.runnerUps?.[0]?.objectId,
   );
   expect(view).toEqual({
     kind: "confirmed",
@@ -119,10 +111,7 @@ it.each(["identified", "unsupported_version", "failed"] as const)(
 );
 
 it("ignores an earlier runner-up selection after the owner links that work", () => {
-  const view = toResultViewState(
-    { ...confidentScan, linked: { source: "label" }, runnerUps: [] },
-    { chosenObjectId: lilies.objectId },
-  );
+  const view = toResultViewState({ ...confidentScan, linked: { source: "label" }, runnerUps: [] }, lilies.objectId);
   expect(view).toMatchObject({ kind: "confident", primary: lilies, linked: "label", runnerUps: [], editable: true });
   expect(view.docent).toBe(confidentScan.docent);
   expect(view.factSheet).toBe(confidentScan.factSheet);

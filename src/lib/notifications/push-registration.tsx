@@ -1,13 +1,13 @@
 import { useMutation } from "convex/react";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
-import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
+import { getNetworkStateAsync } from "expo-network";
 import * as Notifications from "expo-notifications";
 import { useEffect, useState } from "react";
-import { AppState } from "react-native";
 
+import { onForeground, onForegroundOrReconnect } from "@/lib/foreground";
 import { isTransientError } from "@/lib/network-error";
-import { hasInternetSignal, isOffline } from "@/lib/network-state";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
 import { useDeviceReady } from "@/lib/use-device-ready";
@@ -41,18 +41,7 @@ export function PushRegistration() {
       setFailed(undefined);
       setAttempt((count) => count + 1);
     };
-    const appState = AppState.addEventListener("change", (state) => {
-      if (state === "active") retry();
-    });
-    const network = failed.offline
-      ? addNetworkStateListener((state) => {
-          if (hasInternetSignal(state)) retry();
-        })
-      : undefined;
-    return () => {
-      appState.remove();
-      network?.remove();
-    };
+    return failed.offline ? onForegroundOrReconnect(retry) : onForeground(retry);
   }, [failed]);
   useEffect(() => {
     if (

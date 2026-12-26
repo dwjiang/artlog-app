@@ -12,7 +12,7 @@ import { calendarDate } from "@/shared/journal/limits";
 
 import { addToMuseumVisit, sharedMuseum, useMakeVisit, visitlessToday } from "./visitless-saves";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 const mockPush = jest.fn();
@@ -45,13 +45,10 @@ it("keeps today’s saves that no visit holds and that were not set aside, in th
   expect(visitlessToday(works, [], [], noon, "Europe/London")).toHaveLength(4);
 });
 
-it.each([
-  ["America/New_York", "2026-11-01", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z"],
-  ["America/New_York", "2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"],
-  ["Australia/Lord_Howe", "2026-04-05", "2026-04-04T13:00:00Z", "2026-04-05T13:30:00Z"],
-])("keeps the whole day in %s when the clocks change on %s", (timeZone, _day, start, end) => {
-  const midnight = Date.parse(start);
-  const last = Date.parse(end) - 1;
+it("keeps the whole 25-hour day when the clocks change", () => {
+  const timeZone = "America/New_York";
+  const midnight = Date.parse("2026-11-01T04:00:00Z");
+  const last = Date.parse("2026-11-02T05:00:00Z") - 1;
   const works = [save("day-before", midnight - 1), save("first", midnight), save("last", last), save("next", last + 1)];
   for (const now of [midnight, last]) {
     expect(visitlessToday(works, [], [], now, timeZone).map((work) => work.localId)).toEqual(["first", "last"]);

@@ -1,6 +1,5 @@
 import type { ExploreCatalog } from "./types";
 
-/** A live read behind an Explore page. */
 export type ExploreRead = { error?: Error; refresh: () => void };
 
 export type ExploreView<T = ExploreCatalog> = (

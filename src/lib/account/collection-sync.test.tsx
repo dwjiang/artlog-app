@@ -93,6 +93,7 @@ jest.mock("@/lib/observability", () => ({
 
 beforeEach(() => {
   jest.useFakeTimers();
+  jest.spyOn(console, "warn").mockImplementation(() => {});
   mockAvailableDiskSpace.mockReset();
   mockSync.mockReset().mockResolvedValue(undefined);
   mockRecognition.mockReset().mockResolvedValue(undefined);
@@ -123,6 +124,12 @@ afterEach(() => {
 const tick = async () => {
   await act(() => jest.advanceTimersByTimeAsync(500));
 };
+/** The first tick syncs the journal; the media queues it starts run in the second. */
+const launchThroughMedia = async () => {
+  await render(<CollectionSync />);
+  await tick();
+  await tick();
+};
 
 it("syncs on launch, local changes, foreground and reconnect", async () => {
   await render(<CollectionSync />);
@@ -140,17 +147,9 @@ it("syncs on launch, local changes, foreground and reconnect", async () => {
 });
 
 it("keeps syncing notes while a photo transfer runs and retries a failed transfer on its own", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  let finishTransfer!: () => void;
-  mockPhotos.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finishTransfer = resolve;
-      }),
-  );
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  const { promise, resolve: finishTransfer } = Promise.withResolvers<void>();
+  mockPhotos.mockReturnValueOnce(promise);
+  await launchThroughMedia();
   expect(mockPhotos).toHaveBeenCalledTimes(1);
   requestCollectionSync();
   await tick();
@@ -168,15 +167,12 @@ it("keeps syncing notes while a photo transfer runs and retries a failed transfe
 it.each([false, true])(
   "transfers crops after an album failure and retains retries (crop failure: %s)",
   async (cropFails) => {
-    jest.spyOn(console, "warn").mockImplementation(() => {});
     const failure = new Error("Photo download failed with HTTP 404");
     const cropFailure = new Error("Crop download failed with HTTP 500");
     mockAlbums.mockRejectedValueOnce(failure);
     if (cropFails) mockPhotos.mockRejectedValueOnce(cropFailure);
 
-    await render(<CollectionSync />);
-    await tick();
-    await tick();
+    await launchThroughMedia();
 
     expect(mockPhotos).toHaveBeenCalledTimes(1);
     expect(mockReportError.mock.calls).toEqual(
@@ -200,7 +196,6 @@ it.each([
 ])(
   "reports bounded storage for album SQLite open failures (crop failure: %s, space: %s)",
   async (cropFails, space, bucket) => {
-    jest.spyOn(console, "warn").mockImplementation(() => {});
     mockAvailableDiskSpace.mockImplementation(() => {
       if (space === "throws") throw new Error("private diagnostic failure");
       return space;
@@ -211,9 +206,7 @@ it.each([
     const failure = new Error("private query and parameters", { cause: nativeError });
     mockAlbums.mockRejectedValueOnce(failure);
     if (cropFails) mockPhotos.mockRejectedValueOnce(new Error("crop failure"));
-    await render(<CollectionSync />);
-    await tick();
-    await tick();
+    await launchThroughMedia();
     const albumReport = mockReportError.mock.calls.find(([error]) => error === failure);
     expect(albumReport).toEqual([
       failure,
@@ -231,12 +224,9 @@ it.each([
 );
 
 it("does not probe storage for album failures with another error code", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   const failure = Object.assign(new Error("Error code 14: unable to open database file"), { code: "OTHER" });
   mockAlbums.mockRejectedValueOnce(failure);
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   expect(mockReportError).toHaveBeenCalledWith(failure, "sync.photos", {
     data: { stage: "albums", failures: 1 },
     alwaysReport: ["album_full"],
@@ -245,16 +235,9 @@ it("does not probe storage for album failures with another error code", async ()
 });
 
 it("does not start crop transfers after the album request outlives its owner scope", async () => {
-  let failAlbum!: (error: Error) => void;
-  mockAlbums.mockImplementationOnce(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        failAlbum = reject;
-      }),
-  );
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  const { promise, reject: failAlbum } = Promise.withResolvers<void>();
+  mockAlbums.mockReturnValueOnce(promise);
+  await launchThroughMedia();
 
   pauseCollectionSync();
   await act(async () => failAlbum(new Error("Photo download failed")));
@@ -265,11 +248,8 @@ it("does not start crop transfers after the album request outlives its owner sco
 it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
   "defers crop backups after %s until the transfer queue retries",
   async (message) => {
-    jest.spyOn(console, "warn").mockImplementation(() => {});
     mockAlbums.mockRejectedValueOnce(new Error(message));
-    await render(<CollectionSync />);
-    await tick();
-    await tick();
+    await launchThroughMedia();
     expect(mockAlbums).toHaveBeenCalledTimes(1);
     expect(mockPhotos).not.toHaveBeenCalled();
     await act(() => jest.advanceTimersByTimeAsync(29_000));
@@ -282,10 +262,7 @@ it.each(["Network request failed", "Photo upload failed with HTTP 429"])(
 );
 
 it("doubles a failing transfer's wait up to 15 minutes, ignores local changes meanwhile, and retries on reconnect", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   mockPending = false;
   mockJournalPending = true;
   mockPhotos.mockRejectedValue(new Error("Photo upload failed with HTTP 500"));
@@ -324,10 +301,7 @@ it("doubles a failing transfer's wait up to 15 minutes, ignores local changes me
 });
 
 it("retries when the server's rate limit allows it, and reports only a queue that gets nothing through", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   const limited = (retryAfter: number) => new ConvexError({ code: "rate_limited", name: "sync", retryAfter });
   mockAlbums.mockRejectedValue(limited(12_000));
   requestCollectionSync();
@@ -375,9 +349,7 @@ it("retries when the server's rate limit allows it, and reports only a queue tha
 it("backs up new photos and lets a visit post while a large collection is still downloading", async () => {
   let finish!: () => void;
   mockRestore.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   expect(mockRestore).toHaveBeenCalledTimes(1);
   const uploads = mockPhotos.mock.calls.length;
   requestCollectionSync();
@@ -396,15 +368,12 @@ it("backs up new photos and lets a visit post while a large collection is still 
 });
 
 it("asks again every 30 seconds while a failing server still sends some pictures, and less often once it sends none", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   const failure = new Error("Unable to download a file: response has status 429");
   mockRestore.mockImplementation(async (...args: unknown[]) => {
     (args[3] as () => void)();
     throw failure;
   });
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   let attempts = mockRestore.mock.calls.length;
   const expectRetryAfter = async (wait: number) => {
     await act(() => jest.advanceTimersByTimeAsync(wait - 1_000));
@@ -420,9 +389,7 @@ it("asks again every 30 seconds while a failing server still sends some pictures
 });
 
 it("starts downloading as soon as the first album rows arrive", async () => {
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   let onRows!: () => void;
   let finish!: () => void;
   mockAlbums.mockImplementation((...args: unknown[]) => {
@@ -460,13 +427,8 @@ it("backs up the registered device before Apple sign-in and switches scope after
 it("suspends capture scope until the account claim finishes and invalidates it on sign-out", async () => {
   switchOwner("device:test-installation", "anonymous-scope");
   const before = captureOwner();
-  let finish!: (value: { claimId: null; complete: boolean }) => void;
-  mockClaim.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<{ claimId: null; complete: boolean }>();
+  mockClaim.mockReturnValueOnce(promise);
   const screen = await render(<CollectionSync />);
   await tick();
   expect(before.isCurrent()).toBe(false);
@@ -507,7 +469,6 @@ it.each([undefined, "scope-a"])("invalidates pending account work when auth paus
 const journalReports = () => mockReportError.mock.calls.filter(([, operation]) => operation === "sync.journal");
 
 it("reports a batch the server rejects on its first failure and a few repeats, not on every retry", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   const rejected = new ConvexError({ code: "invalid_venue" });
   mockSync.mockRejectedValue(rejected);
   await render(<CollectionSync />);
@@ -523,7 +484,6 @@ it("reports a batch the server rejects on its first failure and a few repeats, n
 });
 
 it("keeps a failing batch's backoff and reports across token refreshes and account operations that keep the account", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   const rejected = new ConvexError({ code: "invalid_venue" });
   mockSync.mockRejectedValue(rejected);
   const screen = await render(<CollectionSync />);
@@ -541,13 +501,8 @@ it("keeps a failing batch's backoff and reports across token refreshes and accou
 });
 
 it("restarts an in-flight sync with a refreshed token", async () => {
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockSync.mockReturnValueOnce(promise);
   const screen = await render(<CollectionSync />);
   await tick();
   const isCurrent = mockSync.mock.calls[0][2] as () => boolean;
@@ -562,7 +517,6 @@ it("restarts an in-flight sync with a refreshed token", async () => {
 });
 
 it("reports persistent server failures after transport failures, once until recovery", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   const stuckReports = () => mockReportError.mock.calls.filter(([, operation]) => operation === "sync.journal.stuck");
   const retry = async (times: number) => {
     for (let i = 0; i < times; i++) await flushJournal().catch(() => {});
@@ -612,7 +566,6 @@ it.each([
   [NaN, "unavailable"],
   [-1, "unavailable"],
 ])("adds only a storage bucket to the existing SQLite open-failure report (%s)", async (space, bucket) => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   mockAvailableDiskSpace.mockReturnValue(space);
   const nativeError = Object.assign(new Error("Error code 14: unable to open database file"), {
     code: "ERR_INTERNAL_SQLITE_ERROR",
@@ -638,7 +591,6 @@ it.each([
 });
 
 it("does not probe storage for another SQLite error number", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   const failure = Object.assign(new Error("Error code 140: unable to open database file"), {
     code: "ERR_INTERNAL_SQLITE_ERROR",
   });
@@ -668,9 +620,7 @@ it.each([
     },
   ],
 ])("syncs once when %s both schedules a sync and flushes it", async (_case, trigger) => {
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   const requests = [mockClaim, mockSync, mockAlbums, mockPhotos];
   for (const request of requests) request.mockClear();
   await trigger();
@@ -681,13 +631,8 @@ it.each([
 it.each([0, 600])("syncs again for a change made during a flush that finishes %s ms later", async (remaining) => {
   await render(<CollectionSync />);
   await tick();
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockSync.mockReturnValueOnce(promise);
   requestCollectionSync();
   const flushed = flushJournal();
   await act(async () => {});
@@ -701,7 +646,6 @@ it.each([0, 600])("syncs again for a change made during a flush that finishes %s
 });
 
 it("rejects flushJournal with the sync failure, keeps the scheduled retry, and reports a paused or backgrounded queue", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);
   await tick();
   const failure = new Error("Network request failed");
@@ -731,7 +675,6 @@ it("rejects flushJournal with the sync failure, keeps the scheduled retry, and r
 });
 
 it("allows posting with an unreadable crop only for the pass that failed to decode it", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);
   await tick();
   const media = { cropSaveLocalIds: ["save"] };
@@ -752,7 +695,6 @@ it("allows posting with an unreadable crop only for the pass that failed to deco
 });
 
 it("lets flushCollectionMedia through a transfer failure unless the caller depends on the missing media", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   await render(<CollectionSync />);
   await tick();
   const failure = new Error("Photo exceeds the upload limit");
@@ -794,33 +736,24 @@ it.each([
   ["a rejected batch", new ConvexError({ code: "invalid_save" }), 1],
   ["an offline sync", new Error("Network request failed"), 0],
 ])("keeps backing up media after %s only when the request reached the server", async (_case, failure, runs) => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   mockSync.mockRejectedValue(failure);
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   expect(mockSync).toHaveBeenCalledTimes(1);
   expect(mockPhotos).toHaveBeenCalledTimes(runs);
   expect(mockRecognition).toHaveBeenCalledTimes(runs);
 });
 
 it("waits to back up an account's media until its claim finishes", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
   switchOwner("device:test-installation", "anonymous-scope");
   mockClaim.mockRejectedValue(new ConvexError({ code: "claim_conflict" }));
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   expect(mockClaim).toHaveBeenCalledTimes(1);
   expect(mockPhotos).not.toHaveBeenCalled();
   expect(mockRecognition).not.toHaveBeenCalled();
 });
 
 it("fails a publish with its rejected journal batch while the media queues keep backing up", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  await launchThroughMedia();
   const before = { photos: mockPhotos.mock.calls.length, recognition: mockRecognition.mock.calls.length };
   const rejected = new ConvexError({ code: "invalid_save" });
   mockSync.mockRejectedValue(rejected);
@@ -844,17 +777,9 @@ it("reports a failed owner persistence without exposing the owner or stopping th
 });
 
 it("uploads saved scans on their own queue, so media flushes never wait for them and failures retry alone", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  let failUpload!: (error: Error) => void;
-  mockRecognition.mockImplementationOnce(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        failUpload = reject;
-      }),
-  );
-  await render(<CollectionSync />);
-  await tick();
-  await tick();
+  const { promise, reject: failUpload } = Promise.withResolvers<never>();
+  mockRecognition.mockReturnValueOnce(promise);
+  await launchThroughMedia();
   expect(mockRecognition).toHaveBeenCalledTimes(1);
   expect(mockPhotos).toHaveBeenCalledTimes(1);
   mockPending = true;
@@ -890,9 +815,7 @@ it.each([false, true])(
         await deps.upload("artwork", "crop", "crop.jpg");
       },
     );
-    await render(<CollectionSync />);
-    await tick();
-    await tick();
+    await launchThroughMedia();
     expect(mockUploadPhoto).toHaveBeenCalledWith(
       "token",
       "account:a,b",
@@ -906,14 +829,8 @@ it.each([false, true])(
 );
 
 it("does not carry an old account's failed request backoff into the next account", async () => {
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  let fail!: (error: Error) => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockSync.mockReturnValueOnce(promise);
   const screen = await render(<CollectionSync />);
   await tick();
   mockAccount = { scope: "account:next", accountId: "next" };
@@ -930,13 +847,8 @@ it("does not carry an old account's failed request backoff into the next account
 it("rejects a direct journal flush if its account changes while the request runs", async () => {
   const screen = await render(<CollectionSync />);
   await tick();
-  let finish!: () => void;
-  mockSync.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockSync.mockReturnValueOnce(promise);
   const outcome = flushJournal().then(
     () => null,
     (error: unknown) => error,
@@ -953,13 +865,8 @@ it("rejects a media flush if its account changes during a transfer", async () =>
   await tick();
   await tick();
   mockPending = true;
-  let finish!: () => void;
-  mockPhotos.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockPhotos.mockReturnValueOnce(promise);
   const outcome = flushCollectionMedia({ photoLocalIds: ["photo"] }).then(
     () => null,
     (error: unknown) => error,

@@ -24,7 +24,6 @@ export function EnterDetailsScreen({ scanId }: { scanId: Id<"scans"> }) {
   return <EnterDetails key={`${owner}:${scanId}`} scanId={scanId} />;
 }
 
-/** Starts from details already confirmed, else the work the scan suggested, else blank. */
 function initialForm(scan: NonNullable<ScanResult>): LabelFormState {
   if (scan.confirmed) return formStateFromValues(scan.confirmed.fields);
   const { primary } = selectResultCandidates(scan);

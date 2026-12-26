@@ -1,5 +1,4 @@
-import { useEffect, useRef } from "react";
-
+import { useMounted } from "@/hooks/use-mounted";
 import { captureOwner } from "@/lib/account/owner-store";
 import { failureDetails } from "@/lib/failure-step";
 import { convexErrorCode } from "@/lib/network-error";
@@ -17,13 +16,7 @@ export function useWallSave({
   repository,
   setError,
 }: Pick<ReturnType<typeof useCollectionWall>, "repository" | "setError">) {
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
 
   const save = async () => {
     const session = captureOwner();

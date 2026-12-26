@@ -534,17 +534,7 @@ it("rejects an invalid bundle without marking it installed and retries after it 
 
 it("round-trips canonical geography and clears missing metadata", async () => {
   const db = await venueDb.openVenueDb();
-  const venue = {
-    id: "museum-1" as never,
-    key: "wikidata:Q1",
-    name: "Museum",
-    lat: 40,
-    lng: -73,
-    region: "US",
-    city: "New York",
-    cityKey: "wikidata:Q60",
-    country: "US",
-  };
+  const venue = { ...gallery, id: renamed.id, key: "wikidata:Q1", name: "Museum" };
   await venueDb.applyVenueMetadata(db, [venue]);
   expect((await venueDb.venueMetadataForIds([venue.id]))[0]).toMatchObject({
     name: "Museum",
@@ -563,35 +553,14 @@ it("round-trips canonical geography and clears missing metadata", async () => {
 it("carries journal venues across a new bundled asset and lets published rows supersede them", async () => {
   const live = await venueDb.openVenueDb();
   await venueDb.applyVenueMetadata(live, [
-    {
-      id: "poi-1" as never,
-      key: "poi:1",
-      region: "US",
-      name: "Gallery",
-      lat: 40,
-      lng: -73,
-      city: "New York",
-      cityKey: "wikidata:Q60",
-      country: "US",
-      excludedFromDiscovery: true,
-    },
-    {
-      id: "museum-1" as never,
-      key: "key-1",
-      region: "seeded",
-      name: "Renamed",
-      lat: 40,
-      lng: -73,
-      city: "Paris",
-      cityKey: "wikidata:Q90",
-      country: "FR",
-    },
+    { ...gallery, excludedFromDiscovery: true },
+    { ...renamed, city: "Paris", cityKey: "wikidata:Q90", country: "FR" },
   ]);
   await live.closeAsync();
   mockSettings.set("venueTableAssetHash", "previous-bundle");
   loadModules();
   await venueDb.openVenueDb();
-  expect(await venueDb.venueMetadataForIds(["poi-1", "museum-1"])).toEqual([
+  expect(await venueDb.venueMetadataForIds([gallery.id, renamed.id])).toEqual([
     expect.objectContaining({
       id: "museum-1",
       name: "Museum",
@@ -599,8 +568,8 @@ it("carries journal venues across a new bundled asset and lets published rows su
       cityKey: null,
     }),
     expect.objectContaining({
-      id: "poi-1",
-      name: "Gallery",
+      id: gallery.id,
+      name: gallery.name,
       city: "New York",
       cityKey: "wikidata:Q60",
       country: "US",

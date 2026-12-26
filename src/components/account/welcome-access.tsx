@@ -7,17 +7,15 @@ import type { PermissionKind } from "@/components/permissions/permission-ask";
 import { reportError } from "@/lib/observability";
 
 export type AccessKey = Exclude<PermissionKind, "notifications">;
-type Answer = "granted" | "declined" | "unanswered";
 type Permission = { granted: boolean; canAskAgain: boolean } | null;
 export type AccessStep = {
   key: AccessKey;
-  answer: Answer;
+  answered: boolean;
   request: () => Promise<unknown>;
 };
 
-function answerOf(permission: Permission): Answer {
-  if (permission?.granted) return "granted";
-  return permission?.canAskAgain === false ? "declined" : "unanswered";
+function isAnswered(permission: Permission): boolean {
+  return !!permission?.granted || permission?.canAskAgain === false;
 }
 
 /** The welcome's optional permissions, one page each; `answer` resolves once the iPhone prompt is dismissed. */
@@ -30,24 +28,24 @@ export function useWelcomeAccess() {
   const steps: AccessStep[] = [
     {
       key: "camera",
-      answer: answerOf({ granted: camera.hasPermission, canAskAgain: camera.canRequestPermission }),
+      answered: isAnswered({ granted: camera.hasPermission, canAskAgain: camera.canRequestPermission }),
       request: camera.requestPermission,
     },
     {
       key: "photos",
-      answer: answerOf(photos),
+      answered: isAnswered(photos),
       request: requestPhotos,
     },
     {
       key: "location",
-      answer: answerOf(location),
+      answered: isAnswered(location),
       request: requestLocation,
     },
   ];
 
   // iOS asks only once; an answered permission is left as it is and changes in Settings.
   const answer = async (step: AccessStep) => {
-    if (asking || step.answer !== "unanswered") return;
+    if (asking || step.answered) return;
     setAsking(step.key);
     try {
       await step.request();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { CommonResolutions, useFrameOutput, type CameraOrientation, type Frame } from "react-native-vision-camera";
 import { scheduleOnRN } from "react-native-worklets";
 
@@ -19,7 +19,7 @@ export function useRectDetector(
   onDetection: (detection: RectDetection, at: number) => void,
   onReset: () => void,
 ) {
-  const detector = useMemo(() => getVisionRect(), []);
+  const detector = getVisionRect();
   const callbacks = useRef({ onDetection, onReset });
   const enabled = useRef(false);
   const enabledSince = useRef(Infinity);

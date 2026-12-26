@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 import { withTimeout } from "@/lib/with-timeout";
 
@@ -24,18 +25,11 @@ type Job = { key: string; lat: number; lng: number; size: LookAroundStillSize; o
 
 // A file URI, or null where Apple has no imagery, by place and size.
 const stills = new Map<string, string | null>();
-const listeners = new Set<() => void>();
+const listeners = createListeners();
 const waiting: Job[] = [];
 const pending = new Map<string, Job>();
 let active = 0;
 let storageRetryAt = 0;
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
 
 function fail(job: Job) {
   pending.delete(job.key);
@@ -63,7 +57,7 @@ function takeNext() {
         (uri) => {
           pending.delete(job.key);
           stills.set(job.key, uri);
-          for (const listener of listeners) listener();
+          listeners.emit();
         },
         (cause: unknown) => {
           if (isLookAroundStorageError(cause)) {
@@ -101,7 +95,7 @@ export function useLookAroundStill(
   const lng = place?.lng;
   const key = id === undefined ? undefined : `${id}:${size}`;
   const available = getLookAround() !== undefined;
-  const still = useSyncExternalStore(subscribe, () => (key === undefined ? undefined : stills.get(key)));
+  const still = useSyncExternalStore(listeners.subscribe, () => (key === undefined ? undefined : stills.get(key)));
   const [failedKey, setFailedKey] = useState<string>();
   useEffect(() => {
     if (key === undefined || lat === undefined || lng === undefined || !available || stills.has(key)) return;

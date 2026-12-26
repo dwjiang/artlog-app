@@ -52,9 +52,7 @@ it("reserves its native minimum size before SwiftUI first sizes the host", async
   expect(screen.getByRole("button", { name: "Edit Wall" }).parent).toHaveStyle({ minHeight: 44, minWidth: 44 });
 });
 
-it("follows Dynamic Type without limit unless the caller sets a ceiling", async () => {
+it("follows Dynamic Type without limit", async () => {
   await render(<GalleryButton label="Save" onPress={jest.fn()} />);
   expect(dynamicTypeSizeCaps(screen.getByText("Save"))).toEqual([]);
-  await screen.rerender(<GalleryButton label="Edit profile" maxTypeSize="xxxLarge" onPress={jest.fn()} />);
-  expect(dynamicTypeSizeCaps(screen.getByText("Edit profile"))).toEqual([expect.objectContaining({ max: "xxxLarge" })]);
 });

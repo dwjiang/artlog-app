@@ -1,18 +1,17 @@
-import { activeMention, completeMention, extractMentions, MAX_MENTIONS, mentionSegments } from "./mentions";
+import { activeMention, completeMention, extractMentions, MAX_MENTIONS } from "./mentions";
 import { richTextSegments } from "./rich-text";
 
-const handles = (text: string) => mentionSegments(text).flatMap((segment) => (segment.mention ? [segment.text] : []));
+const handles = (text: string) => richTextSegments(text).flatMap((segment) => (segment.mention ? [segment.text] : []));
 
 it("finds handles anywhere in the text and keeps the rest as plain text", () => {
-  expect(mentionSegments("Saw it with @maya and @jonahp.")).toEqual([
+  expect(richTextSegments("Saw it with @maya and @jonahp.")).toEqual([
     { text: "Saw it with " },
     { text: "@maya", mention: "maya" },
     { text: " and " },
     { text: "@jonahp", mention: "jonahp" },
     { text: "." },
   ]);
-  expect(mentionSegments("No one here.")).toEqual([{ text: "No one here." }]);
-  expect(mentionSegments("")).toEqual([]);
+  expect(richTextSegments("No one here.")).toEqual([{ text: "No one here." }]);
 });
 
 it("ends a handle at punctuation and starts one after punctuation or a line break", () => {

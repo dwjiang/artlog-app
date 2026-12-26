@@ -1,4 +1,4 @@
-import { compareDescriptors, decodeBase64 } from "./parity";
+import { compareDescriptors } from "./parity";
 
 function rows(...values: number[]): ArrayBuffer {
   const bytes = new Uint8Array(values.length * 32);
@@ -39,8 +39,4 @@ it("treats rows differing in a single byte as different", () => {
     rowsInOrder: 0,
     rowsAnywhere: 0,
   });
-});
-
-it("decodes base64 into the fixture bytes", () => {
-  expect(Array.from(new Uint8Array(decodeBase64("AAEC/w==")))).toEqual([0, 1, 2, 255]);
 });

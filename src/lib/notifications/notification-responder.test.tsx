@@ -6,8 +6,7 @@ import { NotificationResponder } from "./notification-responder";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 
-const tap = (url: unknown, actionIdentifier = Notifications.DEFAULT_ACTION_IDENTIFIER) =>
-  ({ actionIdentifier, notification: { request: { content: { data: { url } } } } }) as never;
+const tap = (url: unknown) => ({ notification: { request: { content: { data: { url } } } } }) as never;
 
 afterEach(() => jest.clearAllMocks());
 
@@ -21,7 +20,7 @@ it("opens the screen a tapped notification points at, once", async () => {
 });
 
 it("ignores taps without an in-app path", async () => {
-  for (const response of [tap("https://example.com"), tap("//example.com/x"), tap(42), tap("/profile/a", "reply")]) {
+  for (const response of [tap("https://example.com"), tap("//example.com/x"), tap(42)]) {
     jest.mocked(Notifications.useLastNotificationResponse).mockReturnValue(response);
     await render(<NotificationResponder />);
   }

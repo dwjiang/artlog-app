@@ -3,7 +3,9 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import { useState } from "react";
-import { Alert, Pressable, Text, type AlertButton } from "react-native";
+import { Alert, Pressable, Text } from "react-native";
+
+import { alertButton } from "@/components/alert-button.testing";
 
 import { useDiscardEditsGuard } from "./use-discard-edits-guard";
 
@@ -40,8 +42,6 @@ const open = async () => {
   await act(() => router.push("/edit-profile"));
   return view;
 };
-const alertButton = (alert: jest.SpyInstance, text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 let alert: jest.SpyInstance;
 beforeEach(() => {
@@ -56,12 +56,12 @@ it("asks before discarding edits and stays open to keep editing", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
   expect(view.getPathname()).toBe("/edit-profile");
-  expect(alertButton(alert, "Keep Editing").style).toBe("cancel");
-  await act(() => alertButton(alert, "Keep Editing").onPress?.());
+  expect(alertButton("Keep Editing").style).toBe("cancel");
+  await act(() => alertButton("Keep Editing").onPress?.());
   expect(view.getPathname()).toBe("/edit-profile");
 
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-  const discard = alertButton(alert, "Discard Edits");
+  const discard = alertButton("Discard Edits");
   expect(discard.style).toBe("destructive");
   await act(() => discard.onPress?.());
   expect(view.getPathname()).toBe("/");

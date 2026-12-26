@@ -57,9 +57,7 @@ export function MuseumSearch({
     } catch (cause) {
       if (!wanted()) return;
       reportError(cause, "visit.venue.confirm");
-      if (session.isOwnerCurrent()) {
-        showErrorToast(socialErrorMessage(cause) ?? "Couldn’t add this museum.", () => void choosePlace(place));
-      }
+      showErrorToast(socialErrorMessage(cause) ?? "Couldn’t add this museum.", () => void choosePlace(place));
     } finally {
       selection.current = null;
       setAdding(undefined);

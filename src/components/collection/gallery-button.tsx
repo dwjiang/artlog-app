@@ -4,8 +4,6 @@ import {
   accessibilityValue,
   buttonStyle,
   contentShape,
-  type DynamicTypeSizeValue,
-  dynamicTypeSize,
   fixedSize,
   font,
   frame,
@@ -39,10 +37,8 @@ export function GalleryButton({
   size = "regular",
   minHeight: minHeightOverride,
   iconOnly = false,
-  cornerRadius = Radius.full,
   maskInReplay = false,
   iconModifiers = [],
-  maxTypeSize,
 }: {
   label: string;
   accessibilityLabel?: string;
@@ -63,11 +59,8 @@ export function GalleryButton({
   minHeight?: number;
   /** Draws only `icon`; `label` remains the accessible name. */
   iconOnly?: boolean;
-  cornerRadius?: number;
   maskInReplay?: boolean;
   iconModifiers?: ComponentProps<typeof Icon>["modifiers"];
-  /** The Dynamic Type size the label stops growing at, as `maxFontSizeMultiplier` caps React Native text. */
-  maxTypeSize?: DynamicTypeSizeValue;
 }) {
   const { fontScale } = useWindowDimensions();
   const expand = fullWidth ?? fontScale >= 1.5;
@@ -114,7 +107,7 @@ export function GalleryButton({
             minHeight,
             minWidth: 44,
             maxWidth: "100%",
-            borderRadius: cornerRadius,
+            borderRadius: Radius.full,
             backgroundColor: background ?? "transparent",
             borderWidth: variant === "outlined" ? 1 : 0,
             borderColor: destructive ? Gallery.destructive : Gallery.accentBorder,
@@ -149,7 +142,6 @@ export function GalleryButton({
                 }),
                 contentShape(shapes.rectangle()),
                 opacity(busy ? 0 : 1),
-                ...(maxTypeSize ? [dynamicTypeSize({ max: maxTypeSize })] : []),
               ]}
             >
               {icon && iconPosition === "leading" && (
@@ -189,7 +181,7 @@ export function GalleryButton({
                 justifyContent: "center",
                 gap: Spacing.two,
                 paddingHorizontal: Spacing.two,
-                borderRadius: cornerRadius,
+                borderRadius: Radius.full,
                 backgroundColor: background,
               },
             ]}

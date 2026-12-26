@@ -20,7 +20,6 @@ jest.mock("./observability", () => ({ reportError: jest.fn() }));
 
 const policy = { minimum: "42", modelSupported: true };
 const getItem = jest.mocked(installationStorage.getItem);
-const setItem = jest.mocked(installationStorage.setItem);
 const info = jest.mocked(getInfoAsync);
 const read = jest.mocked(readAsStringAsync);
 const write = jest.mocked(writeAsStringAsync);
@@ -29,7 +28,6 @@ const cacheUri = "file:///documents/app-compatibility.json";
 beforeEach(() => {
   jest.clearAllMocks();
   getItem.mockResolvedValue(null);
-  setItem.mockResolvedValue();
   info.mockResolvedValue({ exists: false, uri: cacheUri, isDirectory: false });
   read.mockResolvedValue("");
   write.mockResolvedValue();
@@ -87,6 +85,7 @@ it("persists requirements, rollbacks and switched-off features for the next offl
     read.mockResolvedValue(write.mock.calls.at(-1)![1]);
     expect(await readCachedPolicy()).toEqual(answer);
   }
+  expect(installationStorage.setItem).not.toHaveBeenCalled();
 });
 
 it("has no saved answer before the first check or for a different deployment", async () => {

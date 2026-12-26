@@ -2,7 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { ConvexError } from "convex/values";
 import { Dimensions, Image } from "react-native";
 
-import { Gallery } from "@/constants/theme";
+import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
 import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { getSetting, setSetting } from "@/db/repos/settings";
@@ -23,12 +23,8 @@ jest.mock("@/lib/wall/use-collection-wall", () => ({
 }));
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
 jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: async () => {} }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 jest.mock("./photo-visibility", () => ({ PhotoVisibility: () => null }));
 const mockSetOptions = jest.fn();
 const mockDismissTo = jest.fn();
@@ -205,24 +201,18 @@ it("previews the selected artwork and offers the approved frames", async () => {
 it("names the artwork in the bar only while its heading is scrolled under the bar", async () => {
   mockWall = {
     signedIn: true,
-    pieces: [],
+    pieces: [lilies],
     draft: {
       color: "#FCFCF9",
       items: [{ placementId: "p", saveLocalId: "lilies", layout }],
     },
     setError: jest.fn(),
   };
-  await render(<WallDisplayScreen savedId="lilies" />);
-  const heading = await screen.findByRole("header", { name: "Water Lilies" });
-  await fireEvent(heading, "layout", { nativeEvent: { layout: { x: 20, y: 240, width: 362, height: 40 } } });
-  const scrollTo = (y: number) => fireEvent.scroll(heading, { nativeEvent: { contentOffset: { x: 0, y } } });
-  await scrollTo(-116);
-  await scrollTo(163);
-  expect(mockSetOptions).toHaveBeenCalledWith({ title: "Water Lilies" });
-  expect(mockSetOptions).not.toHaveBeenCalledWith({ headerTitleStyle: expect.anything() });
-  await scrollTo(164);
-  expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: Gallery.ink } });
-  await scrollTo(0);
+  await scrollTitleUnderBar(<WallDisplayScreen savedId="lilies" />, mockSetOptions, {
+    title: "Water Lilies",
+    top: 240,
+    nested: false,
+  });
   expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
 });
 
@@ -251,6 +241,7 @@ async function failFrameSave(cause: Error) {
     color: "#FCFCF9",
     items: [{ placementId: "p", saveLocalId: "lilies", layout }],
   };
+  const publishLayout = jest.fn().mockRejectedValue(cause);
   const discardDrafts = jest.fn();
   const setError = jest.fn((error: unknown) => {
     mockWall = { ...mockWall, error: error as string | undefined };
@@ -260,13 +251,13 @@ async function failFrameSave(cause: Error) {
     pieces: [lilies],
     draft,
     layoutDraft: draft,
-    repository: savingRepository({ publishLayout: jest.fn().mockRejectedValue(cause), discardDrafts }),
+    repository: savingRepository({ publishLayout, discardDrafts }),
     setError,
   };
   const view = await render(<WallDisplayScreen savedId="lilies" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Aged Silver" }));
   await view.rerender(<WallDisplayScreen savedId="lilies" />);
-  return { discardDrafts, setError };
+  return { publishLayout, discardDrafts, setError };
 }
 
 it("names a wall changed on another device and offers to discard the unsaved change", async () => {
@@ -280,13 +271,14 @@ it("names a wall changed on another device and offers to discard the unsaved cha
   expect(setError).toHaveBeenLastCalledWith(undefined);
 });
 
-it("offers only Retry when a frame change fails to save for another reason", async () => {
-  await failFrameSave(new Error("Network request failed"));
+it("offers only Retry, which saves again, when a frame change fails to save for another reason", async () => {
+  const { publishLayout } = await failFrameSave(new Error("Network request failed"));
   expect(screen.getByRole("alert")).toHaveTextContent(
     "Your wall change was not saved. Tap Retry to save these changes.",
   );
-  expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Discard unsaved change" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  expect(publishLayout).toHaveBeenCalledTimes(2);
 });
 
 it.each([

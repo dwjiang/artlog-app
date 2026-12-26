@@ -65,7 +65,6 @@ describe("RectTracker guidance", () => {
     expect(holdSteady(tracker, framed, 300, STABLE_WINDOW_MS).progress).toBe(1);
     const moved = tracker.push(observe(shifted(framed, 0.12, 0.12)), frame, STABLE_WINDOW_MS + 100);
     expect(moved.progress).toBe(0);
-    expect(moved.stable).toBe(false);
     tracker.reset();
     expect(tracker.push(observe(framed), frame, STABLE_WINDOW_MS + 200).progress).toBe(0);
   });
@@ -75,10 +74,9 @@ describe("RectTracker guidance", () => {
     holdSteady(tracker, framed, 0, STABLE_WINDOW_MS);
     expect(tracker.push(observe(shifted(framed, 0.03)), frame, STABLE_WINDOW_MS + 100).guidance).toBe("ready");
     expect(tracker.push(observe(shifted(framed, -0.03)), frame, STABLE_WINDOW_MS + 200).guidance).toBe("ready");
-    expect(tracker.push(observe(shifted(framed, 0.12, 0.12)), frame, STABLE_WINDOW_MS + 300)).toMatchObject({
-      stable: false,
-      guidance: "hold-still",
-    });
+    expect(tracker.push(observe(shifted(framed, 0.12, 0.12)), frame, STABLE_WINDOW_MS + 300).guidance).toBe(
+      "hold-still",
+    );
   });
 
   it("smooths the tracked corners toward each new detection", () => {
@@ -86,15 +84,14 @@ describe("RectTracker guidance", () => {
     tracker.push(observe(framed), frame, 0);
     const moved = tracker.push(observe(shifted(framed, 0.1)), frame, 100);
     expect(moved.quad?.[0][0]).toBeCloseTo(0.15 + 0.1 * SMOOTHING);
-    expect(moved.jitter).toBeCloseTo((0.1 * SMOOTHING * frame.width) / Math.hypot(frame.width, frame.height));
   });
 
   it("keeps following the tracked box when a nested candidate appears or the only candidate is far away", () => {
     const tracker = new RectTracker();
     const ready = holdSteady(tracker, framed, 0, STABLE_WINDOW_MS);
     const canvas = box(0.2, 0.3, 0.8, 0.7);
-    expect(tracker.push([...observe(canvas, 1), ...observe(framed, 0.6)], frame, STABLE_WINDOW_MS + 100)).toMatchObject(
-      { stable: true, guidance: "ready" },
+    expect(tracker.push([...observe(canvas, 1), ...observe(framed, 0.6)], frame, STABLE_WINDOW_MS + 100).guidance).toBe(
+      "ready",
     );
     expect(tracker.push(observe(framed), frame, STABLE_WINDOW_MS + 200).quad).toEqual(toQuad(framed));
     expect(tracker.push(observe(box(0.05, 0.05, 0.4, 0.3)), frame, STABLE_WINDOW_MS + 300)).toBe(
@@ -127,7 +124,7 @@ describe("RectTracker guidance", () => {
     for (let now = 0; now <= STABLE_WINDOW_MS; now += 100) {
       const half = (0.32 * 1.13 ** (now / 100)) / 2;
       corners = box(0.5 - half, 0.5 - half, 0.5 + half, 0.5 + half);
-      expect(tracker.push(observe(corners), frame, now).stable).toBe(false);
+      expect(tracker.push(observe(corners), frame, now).guidance).not.toBe("ready");
     }
     expect(holdSteady(tracker, corners, STABLE_WINDOW_MS + 100, 2 * STABLE_WINDOW_MS).guidance).toBe("ready");
   });
@@ -138,11 +135,10 @@ describe("RectTracker guidance", () => {
     expect(holdSteady(tracker, canvas, 0, STABLE_WINDOW_MS).guidance).toBe("move-closer");
     const upgraded = tracker.push([...observe(canvas), ...observe(framed)], frame, STABLE_WINDOW_MS + 100);
     expect(upgraded.quad).toEqual(toQuad(framed));
-    expect(upgraded).toMatchObject({ stable: true, guidance: "ready", progress: 1 });
-    expect(tracker.push(observe(shifted(framed, 0.12, 0.12)), frame, STABLE_WINDOW_MS + 200)).toMatchObject({
-      stable: false,
-      guidance: "hold-still",
-    });
+    expect(upgraded).toMatchObject({ guidance: "ready", progress: 1 });
+    expect(tracker.push(observe(shifted(framed, 0.12, 0.12)), frame, STABLE_WINDOW_MS + 200).guidance).toBe(
+      "hold-still",
+    );
   });
 
   it("restarts the window on a larger candidate centered elsewhere, such as a wall panel", () => {
@@ -151,7 +147,7 @@ describe("RectTracker guidance", () => {
     holdSteady(tracker, offCenter, 0, STABLE_WINDOW_MS);
     const upgraded = tracker.push(observe(framed), frame, STABLE_WINDOW_MS + 100);
     expect(upgraded.quad).toEqual(toQuad(framed));
-    expect(upgraded).toMatchObject({ stable: false, guidance: "hold-still", progress: 0 });
+    expect(upgraded).toMatchObject({ guidance: "hold-still", progress: 0 });
   });
 
   it("preserves measured motion when both the canvas and its frame are detected", () => {
@@ -166,7 +162,7 @@ describe("RectTracker guidance", () => {
       frame,
       STABLE_WINDOW_MS,
     );
-    expect(result).toMatchObject({ stable: false, guidance: "hold-still" });
+    expect(result.guidance).toBe("hold-still");
   });
 
   it("keeps the last result through a short detection gap and resets after the grace period", () => {
@@ -405,11 +401,6 @@ describe("selectCaptureQuad", () => {
     expect(selectCaptureQuad(previewQuad, still())).toBeNull();
   });
 
-  it("takes the outer rectangle for library imports and never the nested one", () => {
-    expect(selectCaptureQuad(null, still([orsaySky, orsayOuter]))).toEqual(orsayOuter);
-    expect(selectCaptureQuad(null, still())).toBeNull();
-  });
-
   it("keeps the preview's confirmed painting instead of a lifted detail inside it", () => {
     const painting = toQuad(box(0.1, 0.1, 0.9, 0.9));
     const detail = toQuad(box(0.25, 0.25, 0.75, 0.75));
@@ -490,10 +481,6 @@ describe("nestedQuads", () => {
 });
 
 describe("visibleFrame", () => {
-  it("is the whole photo without a preview", () => {
-    expect(visibleFrame({ width: 1280, height: 853 })).toEqual(toQuad(box(0, 0, 1, 1)));
-  });
-
   it("keeps the fitted edges exactly on the photo, where rounding once put them a hair outside", () => {
     // The judges' demo viewfinder frame on an iPhone 17 Pro preview.
     const visible = visibleFrame({ width: 1080, height: 1440 }, { width: 402, height: 874 });

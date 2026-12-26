@@ -1,6 +1,6 @@
-import { ConvexHttpClient } from "convex/browser";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { fetch as expoFetch } from "expo/fetch";
+
+import { convexHttpClient } from "@/lib/convex-http-client";
 
 import { api } from "../../../convex/_generated/api";
 
@@ -8,18 +8,11 @@ export type OwnerWall = FunctionReturnType<typeof api.walls.getMine>;
 export type LayoutInput = FunctionArgs<typeof api.walls.setLayout>;
 export type RequestContext = { token: string; signal: AbortSignal };
 
-export function createWallTransport(url: string, fetcher: typeof globalThis.fetch = expoFetch) {
-  function client({ token, signal }: RequestContext) {
-    return new ConvexHttpClient(url, {
-      auth: token,
-      logger: false,
-      fetch: (input, options) => fetcher(input, { ...options, signal }),
-    });
-  }
+export function createWallTransport() {
   return {
-    getMine: (context: RequestContext) => client(context).query(api.walls.getMine, {}),
-    setLayout: (args: LayoutInput, context: RequestContext) =>
-      client(context).mutation(api.walls.setLayout, args, { skipQueue: true }),
+    getMine: ({ token, signal }: RequestContext) => convexHttpClient(token, signal).query(api.walls.getMine, {}),
+    setLayout: (args: LayoutInput, { token, signal }: RequestContext) =>
+      convexHttpClient(token, signal).mutation(api.walls.setLayout, args, { skipQueue: true }),
   };
 }
 export type WallTransport = ReturnType<typeof createWallTransport>;

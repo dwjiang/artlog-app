@@ -1,10 +1,9 @@
 import { type ComponentPropsWithRef, createContext, type ReactNode, use } from "react";
 import { StyleSheet, Text, type TextStyle, useWindowDimensions } from "react-native";
 
-import { DisplayMaxFontSize, Fonts, Gallery, type TextRole, type ThemeColor, Typography } from "@/constants/theme";
-import { useTheme } from "@/hooks/use-theme";
+import { Colors, DisplayMaxFontSize, Fonts, type TextRole, type ThemeColor, Typography } from "@/constants/theme";
 
-type TextType = "default" | "title" | "small" | "smallBold" | "subtitle" | "link" | "linkPrimary" | "code";
+type TextType = "title" | "small" | "smallBold" | "subtitle" | "code";
 export type ThemedTextProps = ComponentPropsWithRef<typeof Text> & {
   variant?: TextRole;
   type?: TextType;
@@ -12,17 +11,10 @@ export type ThemedTextProps = ComponentPropsWithRef<typeof Text> & {
 };
 
 const typeStyles: Record<TextType, TextStyle> = {
-  default: Typography.body,
   title: Typography.display,
   small: Typography.metadata,
   smallBold: { ...Typography.metadata, fontWeight: "600" },
   subtitle: Typography.section,
-  link: { ...Typography.secondary, fontWeight: "500", color: Gallery.accent },
-  linkPrimary: {
-    ...Typography.secondary,
-    fontWeight: "500",
-    color: Gallery.accent,
-  },
   code: { ...Typography.metadata, fontFamily: Fonts.mono },
 };
 
@@ -42,7 +34,6 @@ export function useTextScale(max = Infinity) {
 }
 
 export function ThemedText({ style, variant, type, themeColor, maxFontSizeMultiplier, ...rest }: ThemedTextProps) {
-  const theme = useTheme();
   const { fontScale } = useWindowDimensions();
   const nested = use(TextContext);
   const limit = use(TextScaleLimitContext);
@@ -50,9 +41,9 @@ export function ThemedText({ style, variant, type, themeColor, maxFontSizeMultip
   // A caller's own fontSize keeps its natural line height; the body role is only a fallback for unsized text.
   const sized = StyleSheet.flatten(style)?.fontSize !== undefined;
   const textStyle = StyleSheet.flatten([
-    !nested && { color: theme.text },
+    !nested && { color: Colors.light.text },
     variant ? Typography[variant] : type ? typeStyles[type] : !nested && !sized && Typography.body,
-    themeColor && { color: theme[themeColor] },
+    themeColor && { color: Colors.light[themeColor] },
     style,
   ]);
   const { fontFamily, fontSize }: TextStyle = textStyle ?? {};

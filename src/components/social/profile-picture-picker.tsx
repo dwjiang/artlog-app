@@ -11,12 +11,13 @@ import { EditBar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
 import { confirmDiscardEdits } from "@/hooks/use-discard-edits-guard";
+import { useMounted } from "@/hooks/use-mounted";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { reportError } from "@/lib/observability";
 import { AVATAR_IMAGES } from "@/lib/social/avatar-images";
 import { chooseProfilePhoto, removeProfilePhotoDraft } from "@/lib/social/profile-photo";
-import type { ProfilePicture } from "@/lib/social/profile-picture";
+import { type ProfilePicture, shownPicture } from "@/lib/social/profile-picture";
 import { useHorizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { AVATAR_GROUPS, AVATARS, type AvatarId, findAvatar } from "@/shared/social/avatars";
 
@@ -27,45 +28,30 @@ const GAP = Spacing.compact;
 
 type Shown = { photoUrl?: string; avatar?: AvatarId };
 
-export function ProfilePicturePicker({
-  visible,
-  name,
-  shown,
-  onCancel,
-  onSave,
-}: {
-  visible: boolean;
+type SheetProps = {
   name?: string;
   /** The picture on screen now; a photo takes precedence over the painting. */
   shown: Shown;
   onCancel: () => void;
   /** Called only for a changed picture, and takes over a chosen photo's draft file. */
   onSave: (picture: ProfilePicture) => void;
-}) {
+};
+
+export function ProfilePicturePicker({ visible, ...sheet }: SheetProps & { visible: boolean }) {
   const reduced = useReducedMotion();
   return (
     <Modal
       visible={visible}
       animationType={reduced ? "fade" : "slide"}
       presentationStyle="pageSheet"
-      onRequestClose={onCancel}
+      onRequestClose={sheet.onCancel}
     >
-      <PickerSheet name={name} shown={shown} onCancel={onCancel} onSave={onSave} />
+      <PickerSheet {...sheet} />
     </Modal>
   );
 }
 
-function PickerSheet({
-  name,
-  shown,
-  onCancel,
-  onSave,
-}: {
-  name?: string;
-  shown: Shown;
-  onCancel: () => void;
-  onSave: (picture: ProfilePicture) => void;
-}) {
+function PickerSheet({ name, shown, onCancel, onSave }: SheetProps) {
   const width = useSafeAreaWidth();
   const { bottom } = useSafeAreaInsets();
   const barPadding = useHorizontalSafeAreaPadding(styles.bar);
@@ -77,14 +63,8 @@ function PickerSheet({
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState<string>();
   const draft = useRef<string>(undefined);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      removeProfilePhotoDraft(draft.current);
-    };
-  }, []);
+  const mounted = useMounted();
+  useEffect(() => () => removeProfilePhotoDraft(draft.current), []);
   async function choosePhoto() {
     setChoosing(true);
     setError(undefined);
@@ -115,12 +95,7 @@ function PickerSheet({
     if (selection.kind === "photo") draft.current = undefined;
     onSave(selection);
   }
-  const preview =
-    selection === undefined
-      ? shown
-      : selection.kind === "photo"
-        ? { photoUrl: selection.uri, avatar: shown.avatar }
-        : { avatar: selection.avatar };
+  const preview = shownPicture(shown, selection);
   const work = selection?.kind === "avatar" ? findAvatar(selection.avatar) : undefined;
   const tile = Math.min(84, Math.floor((width - Spacing.content * 2 - GAP * (COLUMNS - 1)) / COLUMNS));
   return (
@@ -212,14 +187,7 @@ const styles = StyleSheet.create({
   creditByline: { ...Typography.secondary, color: Gallery.muted, textAlign: "center" },
   error: { color: Gallery.destructive, textAlign: "center" },
   group: { gap: Spacing.compact },
-  groupLabel: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "500",
-    letterSpacing: 1.1,
-    textTransform: "uppercase",
-    color: Gallery.muted,
-  },
+  groupLabel: { ...Typography.eyebrow, color: Gallery.muted },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
   tile: { alignItems: "center", justifyContent: "center", borderWidth: 2.5, borderColor: "transparent" },
   selected: { borderColor: Gallery.accent },

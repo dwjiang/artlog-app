@@ -14,31 +14,27 @@ import { syncArtworkAlbums } from "./album-sync";
 import { restorePhotos } from "./photo-restore";
 import { syncCollectionPhotos } from "./photo-sync";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const mockFiles = new Set<string>();
 const mockMutation = jest.fn();
 const mockUpload = jest.fn();
 const mockDownload = jest.fn();
 const mockRemove = jest.fn();
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
-    }
-    get exists() {
-      return mockFiles.has(this.uri);
-    }
-    async move(target: { uri: string }) {
-      if (!mockFiles.delete(this.uri)) throw new Error("missing original");
-      mockFiles.add(target.uri);
-    }
-  },
-}));
+jest.mock("expo-file-system", () => {
+  const { Paths, File } = jest
+    .requireActual<typeof import("@/lib/files/file-system-mock")>("@/lib/files/file-system-mock")
+    .mockFileSystem((uri) => mockFiles.has(uri));
+  return {
+    Paths,
+    File: class extends File {
+      async move(target: { uri: string }) {
+        if (!mockFiles.delete(this.uri)) throw new Error("missing original");
+        mockFiles.add(target.uri);
+      }
+    },
+  };
+});
 jest.mock("@/lib/convex-client", () => ({
   convex: { mutation: (...args: unknown[]) => mockMutation(...args) },
 }));
@@ -51,6 +47,18 @@ jest.mock("./photo-transfer", () => ({
 const owner = "device:test-installation";
 const context = { owner, scope: "scope", deviceId: "device" as Id<"devices">, accountId: null };
 const deps = { ...saved, upload: mockUpload, download: mockDownload, removeFile: mockRemove };
+const emptyPage = { photos: [], encounters: [], saves: [], visits: [], checkpoint: 0, hasMore: false };
+const remotePhoto = {
+  _id: "remote-photo",
+  _creationTime: 100,
+  owner: { kind: "device", deviceId: "device" },
+  savedLocalId: "water-lilies",
+  saveId: "remote-save",
+  kind: "full",
+  capturedAt: 100,
+  updatedAt: 200,
+  changeVersion: 1,
+};
 
 beforeEach(() => {
   db.delete(artworkPhotos).run();
@@ -58,14 +66,7 @@ beforeEach(() => {
   db.delete(settings).run();
   jest.clearAllMocks();
   mockFiles.clear();
-  mockMutation.mockResolvedValue({
-    photos: [],
-    encounters: [],
-    saves: [],
-    visits: [],
-    checkpoint: 0,
-    hasMore: false,
-  });
+  mockMutation.mockResolvedValue(emptyPage);
   mockDownload.mockImplementation(async () => {
     const path = "collection-photos/recovered.jpg";
     mockFiles.add(`file:///documents/${path}`);
@@ -84,6 +85,15 @@ function savedWork(fields: Partial<typeof savedWorks.$inferInsert> = {}) {
       syncedAt: 124,
       ...fields,
     })
+    .run();
+}
+
+function albumPhoto(
+  localId: string,
+  fields: Omit<typeof artworkPhotos.$inferInsert, "owner" | "localId" | "savedLocalId" | "capturedAt">,
+) {
+  db.insert(artworkPhotos)
+    .values({ owner, localId, savedLocalId: "water-lilies", capturedAt: 100, ...fields })
     .run();
 }
 
@@ -110,17 +120,7 @@ it("allows an uploaded original to post after a crop decode failure but still wa
   const id = "water-lilies";
   savedWork({ cropPath: "bad.jpg", cropPhotoLocalId: "full" });
   mockFiles.add("file:///documents/bad.jpg");
-  db.insert(artworkPhotos)
-    .values({
-      owner,
-      localId: "full",
-      savedLocalId: id,
-      kind: "full",
-      capturedAt: 100,
-      storageId: "uploaded",
-      syncedAt: 200,
-    })
-    .run();
+  albumPhoto("full", { kind: "full", storageId: "uploaded", syncedAt: 200 });
   const media = { saveLocalIds: [id], photoLocalIds: ["full"], cropSaveLocalIds: [id] };
   const unreadable = new Set<string>();
   const photos = { ...deps, onUnreadableCrop: (path: string) => unreadable.add(path) };
@@ -143,17 +143,7 @@ it("keeps a selected photo pending and restores its interrupted resize before up
   const path = "artwork-photos/detail.jpg";
   const uri = `file:///documents/${path}`;
   mockFiles.add(`${uri}.original`);
-  db.insert(artworkPhotos)
-    .values({
-      owner,
-      localId: "detail",
-      savedLocalId: "water-lilies",
-      kind: "detail",
-      capturedAt: 100,
-      path,
-      syncedAt: 200,
-    })
-    .run();
+  albumPhoto("detail", { kind: "detail", path, syncedAt: 200 });
   const selection = { saveLocalId: "water-lilies", photoLocalIds: ["detail"] };
   const placement = { placementId: "a", photoLocalId: "detail" };
   expect(publishablePhotoSelections(owner, [selection])).toEqual([selection]);
@@ -170,20 +160,14 @@ it("keeps a selected photo pending and restores its interrupted resize before up
 
 it("downloads a backed-up album photo after its file disappears and leaves its identity and caption intact", async () => {
   savedWork();
-  db.insert(artworkPhotos)
-    .values({
-      owner,
-      localId: "gallery-detail",
-      savedLocalId: "water-lilies",
-      kind: "detail",
-      capturedAt: 100,
-      caption: "Brushwork in the lower corner",
-      path: "artwork-photos/missing.jpg",
-      storageId: "cloud-detail",
-      syncedAt: 200,
-      revision: 3,
-    })
-    .run();
+  albumPhoto("gallery-detail", {
+    kind: "detail",
+    caption: "Brushwork in the lower corner",
+    path: "artwork-photos/missing.jpg",
+    storageId: "cloud-detail",
+    syncedAt: 200,
+    revision: 3,
+  });
 
   await syncArtworkAlbums(context, "token", () => true);
   await syncArtworkAlbums(context, "token", () => true);
@@ -207,17 +191,7 @@ it("downloads a backed-up album photo after its file disappears and leaves its i
 
 it("skips crops and album photos whose only copy is gone without failing the sweep, and uploads them if they return", async () => {
   savedWork({ cropPath: "crops/gone.jpg" });
-  db.insert(artworkPhotos)
-    .values({
-      owner,
-      localId: "gone-detail",
-      savedLocalId: "water-lilies",
-      kind: "detail",
-      capturedAt: 100,
-      path: "artwork-photos/gone.jpg",
-      syncedAt: 200,
-    })
-    .run();
+  albumPhoto("gone-detail", { kind: "detail", path: "artwork-photos/gone.jpg", syncedAt: 200 });
   mockUpload.mockResolvedValue({ storageId: "uploaded", photoUpdatedAt: 50 });
 
   await expect(syncCollectionPhotos(deps)).resolves.toBeUndefined();
@@ -234,36 +208,9 @@ it("skips crops and album photos whose only copy is gone without failing the swe
 
 it("retains an unconfirmed cloud original without requesting an empty album, then recovers when confirmed", async () => {
   savedWork();
-  db.insert(artworkPhotos)
-    .values({
-      owner,
-      localId: "legacy-photo",
-      savedLocalId: "water-lilies",
-      kind: "full",
-      capturedAt: 100,
-      storageId: "legacy-cloud-original",
-    })
-    .run();
-  const remote = {
-    _id: "remote-photo",
-    _creationTime: 100,
-    owner: { kind: "device", deviceId: "device" },
-    localId: "legacy-photo",
-    savedLocalId: "water-lilies",
-    saveId: "remote-save",
-    kind: "full",
-    capturedAt: 100,
-    updatedAt: 200,
-    changeVersion: 1,
-  };
-  mockMutation.mockResolvedValue({
-    photos: [remote],
-    encounters: [],
-    saves: [],
-    visits: [],
-    checkpoint: 1,
-    hasMore: false,
-  });
+  albumPhoto("legacy-photo", { kind: "full", storageId: "legacy-cloud-original" });
+  const remote = { ...remotePhoto, localId: "legacy-photo" };
+  mockMutation.mockResolvedValue({ ...emptyPage, photos: [remote], checkpoint: 1 });
   await syncArtworkAlbums(context, "token", () => true);
   await syncArtworkAlbums(context, "token", () => true);
   expect(mockDownload).not.toHaveBeenCalled();
@@ -274,12 +221,9 @@ it("retains an unconfirmed cloud original without requesting an empty album, the
   });
 
   mockMutation.mockResolvedValue({
+    ...emptyPage,
     photos: [{ ...remote, storageId: "confirmed-cloud-original", changeVersion: 2 }],
-    encounters: [],
-    saves: [],
-    visits: [],
     checkpoint: 2,
-    hasMore: false,
   });
   await syncArtworkAlbums(context, "token", () => true);
   await restorePhotos(context, "token", () => true, jest.fn());
@@ -343,39 +287,12 @@ it.each(["local-original", "cloud-crop"])(
     const localPath = source === "local-original" ? "photos/original.jpg" : null;
     savedWork({ cropStorageId: source === "cloud-crop" ? "legacy-cloud" : null });
     if (localPath) mockFiles.add(`file:///documents/${localPath}`);
-    db.insert(artworkPhotos)
-      .values({
-        owner,
-        localId: "legacy",
-        savedLocalId: "water-lilies",
-        kind: "full",
-        capturedAt: 100,
-        path: localPath,
-        storageId: "legacy-cloud",
-      })
-      .run();
+    albumPhoto("legacy", { kind: "full", path: localPath, storageId: "legacy-cloud" });
     let storageId: string | undefined;
     mockMutation.mockImplementation(async () => ({
-      photos: [
-        {
-          _id: "remote-photo",
-          _creationTime: 100,
-          owner: { kind: "device", deviceId: "device" },
-          localId: "legacy",
-          savedLocalId: "water-lilies",
-          saveId: "remote-save",
-          kind: "full",
-          capturedAt: 100,
-          updatedAt: 200,
-          changeVersion: 1,
-          storageId,
-        },
-      ],
-      encounters: [],
-      saves: [],
-      visits: [],
+      ...emptyPage,
+      photos: [{ ...remotePhoto, localId: "legacy", storageId }],
       checkpoint: 1,
-      hasMore: false,
     }));
     mockUpload.mockImplementation(async () => {
       storageId = "confirmed-album-file";

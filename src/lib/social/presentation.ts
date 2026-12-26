@@ -1,5 +1,5 @@
 import { matchesSearch } from "@/lib/journal/query";
-import { LIMITS, normalizeSearch } from "@/shared/journal/limits";
+import { normalizeSearch } from "@/shared/journal/limits";
 
 import type { FriendshipAction, PublicProfile, Relationship, SuggestionReason } from "./types";
 
@@ -31,16 +31,6 @@ export function initials(name: string): string {
       .join("")
       .toLocaleUpperCase() || "?"
   );
-}
-
-export function peopleSearch(value: string): string | undefined {
-  const normalized = normalizeSearch(value);
-  return value.length <= LIMITS.searchMax
-    && !!normalized
-    && normalized.length <= LIMITS.searchMax
-    && normalized.split(" ").length <= 16
-    ? normalized
-    : undefined;
 }
 
 /** Rows show usernames with an @, so a search may start with one. */

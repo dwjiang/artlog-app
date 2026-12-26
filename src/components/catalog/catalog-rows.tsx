@@ -1,13 +1,12 @@
 import type { FunctionReturnType } from "convex/server";
-import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { StyleSheet } from "react-native";
 
-import { ImagePlaceholder, type PlaceholderSubject } from "@/components/image-placeholder";
+import { ArtworkThumbnail } from "@/components/audio/artwork-thumbnail";
 import { ListRow } from "@/components/list-row";
 import { ProfileAvatar } from "@/components/social/profile-avatar";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, Radius, Typography } from "@/constants/theme";
+import { Gallery, Typography } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
@@ -21,7 +20,6 @@ const THUMBNAIL = 40;
 
 export const workCount = (count: number) => `${count} ${count === 1 ? "work" : "works"}`;
 
-/** Opens your saved copy of a work you have saved, and its catalog page otherwise. */
 export function useOpenCatalogArtwork() {
   const router = useRouter();
   return (artworkId: string, saved?: SavedWork) =>
@@ -35,29 +33,6 @@ export function catalogArtworkImage(thumbnailUrl: string | undefined, saved: Sav
   return saved?.cropPath ? captureFileUri(saved.cropPath) : thumbnailUrl;
 }
 
-export function CatalogThumbnail({
-  uri,
-  title,
-  subject = "artwork",
-}: {
-  uri?: string;
-  title: string;
-  subject?: PlaceholderSubject;
-}) {
-  return uri ? (
-    <Image
-      source={uri}
-      cachePolicy={uri.startsWith("file:") ? "memory" : "disk"}
-      contentFit="cover"
-      accessible={false}
-      style={styles.thumbnail}
-    />
-  ) : (
-    <ImagePlaceholder subject={subject} seed={title} style={styles.thumbnail} />
-  );
-}
-
-/** A catalog work in a grouped list: your saved works say so and open your copy. */
 export function CatalogArtworkRow({
   artwork,
   saved,
@@ -71,7 +46,7 @@ export function CatalogArtworkRow({
   query?: string;
   first: boolean;
   last: boolean;
-  onOpen?: () => void;
+  onOpen: () => void;
 }) {
   const open = useOpenCatalogArtwork();
   const details = artistLine(artwork.artist, artwork.date);
@@ -85,13 +60,13 @@ export function CatalogArtworkRow({
           {saved ? artwork.date || artwork.artist : details}
         </Text>
       }
-      leading={<CatalogThumbnail uri={catalogArtworkImage(artwork.thumbnailUrl, saved)} title={artwork.title} />}
+      leading={<ArtworkThumbnail uri={catalogArtworkImage(artwork.thumbnailUrl, saved)} title={artwork.title} />}
       accessory="chevron"
       accessibilityLabel={[artwork.title, details, saved && "Saved"].filter(Boolean).join(", ")}
       first={first}
       last={last}
       onPress={() => {
-        onOpen?.();
+        onOpen();
         open(artwork.artworkId, saved);
       }}
     />
@@ -110,7 +85,7 @@ export function ArtistRow({
   query?: string;
   first: boolean;
   last: boolean;
-  onOpen?: () => void;
+  onOpen: () => void;
 }) {
   const router = useRouter();
   return (
@@ -124,7 +99,7 @@ export function ArtistRow({
       first={first}
       last={last}
       onPress={() => {
-        onOpen?.();
+        onOpen();
         router.push({ pathname: "/artist/[artistId]", params: { artistId: artist.artistId } });
       }}
     />
@@ -132,7 +107,6 @@ export function ArtistRow({
 }
 
 const styles = StyleSheet.create({
-  thumbnail: { width: THUMBNAIL, height: THUMBNAIL, borderRadius: Radius.thumbnail },
   subtitle: { ...Typography.secondary, color: Gallery.muted },
   saved: { color: Gallery.accent, fontWeight: "600" },
 });

@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/react-native";
 import { AppleMaps, type CameraPosition } from "expo-maps";
 import { Stack } from "expo-router";
 import { useRef, useState, type RefObject } from "react";
-import { FlatList, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { FlatList, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText as Text } from "@/components/themed-text";
@@ -70,7 +70,6 @@ export function ExploreMapScreen() {
   const nearby = all.slice(0, shown.loaded);
   // A tapped pin's museum leads the list; Expo Maps reports marker taps from iOS 18.
   const museums = [...nearby].sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
-  const canSelect = Number.parseInt(String(Platform.Version), 10) >= 18;
   // Framed on the first page alone, so pins added as the list scrolls never move the map.
   const framing = museumMapCamera(all.slice(0, PAGE), mapHeight / height, width / mapHeight);
   const camera = shown.camera.owner === "framing" ? framing : shown.camera.position;
@@ -123,16 +122,12 @@ export function ExploreMapScreen() {
             scaleBarEnabled: false,
             togglePitchEnabled: false,
           }}
-          onMarkerClick={
-            canSelect
-              ? (marker) => {
-                  if (marker.id) {
-                    setSelected(marker.id);
-                    list.current?.scrollToOffset({ offset: 0, animated: false });
-                  }
-                }
-              : undefined
-          }
+          onMarkerClick={(marker) => {
+            if (marker.id) {
+              setSelected(marker.id);
+              list.current?.scrollToOffset({ offset: 0, animated: false });
+            }
+          }}
         />
         <View collapsable={false} style={styles.backSwipeEdge} />
       </Sentry.Mask>

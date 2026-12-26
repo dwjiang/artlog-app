@@ -143,7 +143,6 @@ export function ExploreScreen() {
   );
 }
 
-/** Says why Explore opened a city other than the phone's own. */
 function ElsewhereNote({ home, city, distance }: { home: string; city: string; distance?: string }) {
   const { fontScale } = useWindowDimensions();
   return (

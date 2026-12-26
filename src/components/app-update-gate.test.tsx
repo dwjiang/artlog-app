@@ -58,13 +58,8 @@ it("shows the approved screen with one action and opens the store", async () => 
 });
 
 it("prevents duplicate opening and provides a retry after failure", async () => {
-  let reject!: (error: Error) => void;
-  jest.mocked(Linking.openURL).mockImplementationOnce(
-    () =>
-      new Promise((_resolve, rejectRequest) => {
-        reject = rejectRequest;
-      }),
-  );
+  const { promise, reject } = Promise.withResolvers<never>();
+  jest.mocked(Linking.openURL).mockReturnValueOnce(promise);
   await render(gate());
   await fireEvent.press(screen.getByRole("button", { name: "Update Artlog" }));
   await fireEvent.press(screen.getByRole("button", { name: "Update Artlog", disabled: true }));

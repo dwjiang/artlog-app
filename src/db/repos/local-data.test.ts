@@ -12,9 +12,7 @@ import type { OfflineResult } from "@/shared/offline/types";
 
 import { deleteAllLocalData } from "./local-data";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const tables = [visits, savedWorks, artworkPhotos, artworkEncounters, pendingScans, offlineScanResults, settings];
 

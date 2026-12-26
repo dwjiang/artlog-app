@@ -6,9 +6,7 @@ import type { Quad } from "@/lib/capture/stages";
 import { DetectionLog, DevTimings } from "./dev-timings";
 
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => true }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 it("shows the detector's hit rate over the last second and what the controller made of it", async () => {
   const now = jest.spyOn(performance, "now");

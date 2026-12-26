@@ -6,7 +6,6 @@ import { api } from "../../../convex/_generated/api";
 import { useCursorPages, useSocialQuery } from "./use-social-query";
 
 jest.mock("./use-query-refresh", () => ({
-  useQueryRefresh: () => ({ refreshing: false, refresh: jest.fn() }),
   useQueryBatchRefresh: () => ({ refreshing: false, refresh: jest.fn() }),
 }));
 const client = {
@@ -54,14 +53,7 @@ it("keeps a feed started while the session loads subscribed, with its answer, wh
     },
   } as unknown as ConvexReactClient;
   const view = await renderHook(
-    ({ scope }: { scope: string }) =>
-      useCursorPages(
-        api.sharedVisits.listFeed,
-        {},
-        scope,
-        (value) => value,
-        (value) => value.postId,
-      ),
+    ({ scope }: { scope: string }) => useCursorPages(api.sharedVisits.listFeed, {}, scope, (value) => value.postId),
     {
       initialProps: { scope: "1:online:true:" },
       wrapper: ({ children }) => <ConvexProvider client={counting}>{children}</ConvexProvider>,

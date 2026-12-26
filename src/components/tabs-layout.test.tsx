@@ -5,10 +5,10 @@ import TabsLayout from "@/app/(tabs)/_layout";
 import { useHideTabBar } from "@/components/tab-bar-visibility";
 import { addBreadcrumb } from "@/lib/observability";
 
-let mockUnseen = 0;
-let mockListening = false;
-let mockHidden = false;
-let mockTab = "(home)";
+let mockUnseen: number;
+let mockListening: boolean;
+let mockHiding: { wall: boolean; other: boolean };
+let mockTab: string;
 const mockTransitionEnd = new Set<(event: { data: { closing: boolean } }) => void>();
 const mockNavigation = {
   addListener: (_event: "transitionEnd", listener: (event: { data: { closing: boolean } }) => void) => {
@@ -17,8 +17,8 @@ const mockNavigation = {
   },
 };
 
-function MockTabScreen() {
-  useHideTabBar(mockHidden);
+function MockScreen({ name }: { name: keyof typeof mockHiding }) {
+  useHideTabBar(mockHiding[name]);
   return null;
 }
 
@@ -44,9 +44,11 @@ jest.mock("expo-router/native-tabs", () => {
   );
   return {
     NativeTabs: Object.assign(
-      ({ children }: { children: ReactNode }) => (
+      ({ hidden, children }: { hidden: boolean; children: ReactNode }) => (
         <View>
-          <MockTabScreen />
+          <MockScreen name="wall" />
+          <MockScreen name="other" />
+          {!hidden && <Text>Tab bar</Text>}
           {children}
         </View>
       ),
@@ -67,6 +69,14 @@ jest.mock("@/components/audio/mini-player", () => {
   return { MiniPlayer: () => <Text>Mini player</Text> };
 });
 
+beforeEach(() => {
+  jest.mocked(addBreadcrumb).mockClear();
+  mockUnseen = 0;
+  mockListening = false;
+  mockHiding = { wall: false, other: false };
+  mockTab = "(home)";
+});
+
 it("badges only the Home tab with the unseen notification count, capped, and drops the badge at zero", async () => {
   mockUnseen = 12;
   await render(<TabsLayout />);
@@ -84,20 +94,16 @@ it("badges only the Home tab with the unseen notification count, capped, and dro
 });
 
 it("records only changes to committed tab-bar and accessory configuration", async () => {
-  jest.mocked(addBreadcrumb).mockClear();
-  mockUnseen = 0;
-  mockListening = false;
-  mockHidden = false;
   await render(<TabsLayout />);
   mockUnseen = 12;
   await screen.rerender(<TabsLayout />);
   mockListening = true;
   await screen.rerender(<TabsLayout />);
-  mockHidden = true;
+  mockHiding.wall = true;
   await screen.rerender(<TabsLayout />);
   mockListening = false;
   await screen.rerender(<TabsLayout />);
-  mockHidden = false;
+  mockHiding.wall = false;
   await screen.rerender(<TabsLayout />);
 
   expect(jest.mocked(addBreadcrumb).mock.calls).toEqual([
@@ -109,8 +115,6 @@ it("records only changes to committed tab-bar and accessory configuration", asyn
 });
 
 it("adds and removes the mini player under a page over Search only once the page is gone", async () => {
-  mockHidden = false;
-  mockListening = false;
   mockTab = "(search)";
   const pageAbove = (closing: boolean) =>
     act(() => mockTransitionEnd.forEach((listener) => listener({ data: { closing } })));
@@ -129,4 +133,23 @@ it("adds and removes the mini player under a page over Search only once the page
   mockListening = true;
   await screen.rerender(<TabsLayout />);
   expect(screen.getByText("Mini player")).toBeOnTheScreen();
+});
+
+it("keeps the tab bar hidden until every screen hiding it lets go", async () => {
+  await render(<TabsLayout />);
+  expect(screen.getByText("Tab bar")).toBeOnTheScreen();
+
+  mockHiding.wall = true;
+  await screen.rerender(<TabsLayout />);
+  expect(screen.queryByText("Tab bar")).toBeNull();
+
+  mockHiding.other = true;
+  await screen.rerender(<TabsLayout />);
+  mockHiding.wall = false;
+  await screen.rerender(<TabsLayout />);
+  expect(screen.queryByText("Tab bar")).toBeNull();
+
+  mockHiding.other = false;
+  await screen.rerender(<TabsLayout />);
+  expect(screen.getByText("Tab bar")).toBeOnTheScreen();
 });

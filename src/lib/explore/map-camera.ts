@@ -1,6 +1,6 @@
 import type { CameraPosition } from "expo-maps";
 
-import { haversineMeters } from "@/lib/venue/resolve";
+import { haversineMeters } from "@/shared/haversine";
 
 import type { ExploreMuseum } from "./types";
 

@@ -4,8 +4,10 @@ import { File, Paths } from "expo-file-system";
 import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
 
 import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 import { bundledVenueAsset } from "@/lib/venue-asset";
+import { haversineMeters } from "@/shared/haversine";
 import { normalizeVenueName } from "@/shared/venue-name";
 
 import type { api } from "../../../convex/_generated/api";
@@ -13,12 +15,10 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import {
   boundingBox,
   CHOOSE_RADIUS_M,
-  haversineMeters,
   pickVenue,
   rankCandidates,
   type Coordinate,
   type VenueCandidate,
-  type VenueResolution,
   type VenueRow,
 } from "./resolve";
 
@@ -117,7 +117,6 @@ async function missingVenueColumn(db: SQLiteDatabase): Promise<string | undefine
   }
 }
 
-/** The writable venue table, installed from the app's bundled asset when that changes. */
 export function openVenueDb(): Promise<SQLiteDatabase> {
   opening ??= (async () => {
     const target = new File(Paths.document, "SQLite", VENUE_DB_NAME);
@@ -163,7 +162,7 @@ export async function readVenueTableMeta(db: SQLiteDatabase): Promise<VenueTable
   return meta;
 }
 
-/** Seeded venues within `radiusM`, nearest first (a bounding-box scan of the 42k-row table takes a few ms). */
+/** Seeded venues within `radiusM`, nearest first (a bounding-box scan of the whole table takes a few ms). */
 export async function nearest(db: SQLiteDatabase, origin: Coordinate, radiusM: number): Promise<VenueCandidate[]> {
   const box = boundingBox(origin, radiusM);
   const rows = await db.getAllAsync<VenueRow>(
@@ -228,25 +227,16 @@ export async function museumsInRegion(region: string): Promise<RegionMuseum[]> {
   );
 }
 
-export async function resolveVenueAt(origin: Coordinate): Promise<VenueResolution> {
-  return pickVenue(await nearest(await openVenueDb(), origin, CHOOSE_RADIUS_M));
-}
-
 /** The venue an imported photo was taken at, when its EXIF position is unambiguous. */
 export async function venueIdAt(origin: Coordinate): Promise<Id<"museums"> | undefined> {
-  const resolution = await resolveVenueAt(origin);
+  const resolution = pickVenue(await nearest(await openVenueDb(), origin, CHOOSE_RADIUS_M));
   return resolution.kind === "auto" ? resolution.venue.id : undefined;
 }
 
 type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
-const metadataListeners = new Set<(more: boolean) => void>();
+const metadataListeners = createListeners<[more: boolean]>();
 /** `more` says that further pages of the same table refresh are on their way. */
-export function onVenueMetadataChange(listener: (more: boolean) => void): () => void {
-  metadataListeners.add(listener);
-  return () => {
-    metadataListeners.delete(listener);
-  };
-}
+export const onVenueMetadataChange = metadataListeners.subscribe;
 const VENUE_PLACEHOLDERS = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 function venueValues(venue: VenueMetadata | VenueRow) {
   return [
@@ -279,7 +269,7 @@ async function writeVenue(
 }
 export async function applyVenueMetadata(db: SQLiteDatabase, rows: VenueMetadata[]): Promise<void> {
   for (const venue of rows) await writeVenue(db, venue, "REPLACE");
-  if (rows.length > 0) for (const listener of metadataListeners) listener(false);
+  if (rows.length > 0) metadataListeners.emit(false);
 }
 export type VenueChanges = FunctionReturnType<typeof api.venueChanges.list>;
 export type VenueSnapshot = FunctionReturnType<typeof api.venueChanges.snapshot>;
@@ -296,26 +286,18 @@ export async function applyVenueChanges(
   }
   await db.runAsync("UPDATE meta SET changeVersion = max(changeVersion, ?)", checkpoint);
   // The last page can be empty, and whoever waited for it still has the earlier ones to read.
-  if (venues.length > 0 || !hasMore) for (const listener of metadataListeners) listener(hasMore);
+  if (venues.length > 0 || !hasMore) metadataListeners.emit(hasMore);
 }
 export async function venueMetadataForIds(ids: string[]): Promise<VenueRow[]> {
   if (ids.length === 0) return [];
   const db = await openVenueDb();
   const unique = [...new Set(ids)];
-  const rows: VenueRow[] = [];
-  for (let start = 0; start < unique.length; start += 50) {
-    const batch = unique.slice(start, start + 50);
-    rows.push(
-      ...(await db.getAllAsync<VenueRow>(
-        `SELECT ${VENUE_COLUMNS} FROM venues WHERE id IN (${batch.map(() => "?").join(",")})`,
-        ...batch,
-      )),
-    );
-  }
-  return rows;
+  return db.getAllAsync<VenueRow>(
+    `SELECT ${VENUE_COLUMNS} FROM venues WHERE id IN (${unique.map(() => "?").join(",")})`,
+    ...unique,
+  );
 }
 
-/** The display name of a venue from the local table; a saved work keeps it as text. */
 export async function venueNameById(id: Id<"museums">): Promise<string | undefined> {
   const row = await (await openVenueDb()).getFirstAsync<{ name: string }>("SELECT name FROM venues WHERE id = ?", id);
   return row?.name;

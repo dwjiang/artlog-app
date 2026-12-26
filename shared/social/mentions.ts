@@ -1,4 +1,4 @@
-import { completeWord, type TagRange } from "./hashtags";
+import { completeWord, findWords, type TagRange } from "./hashtags";
 import { isUsername } from "./username";
 
 /** Distinct handles past this many in one text stay plain. */
@@ -12,34 +12,17 @@ const HANDLE_CHAR = /[A-Za-z0-9_]/;
 const MENTION = /(^|[^\p{L}\p{M}\p{N}_/&#@.])@([A-Za-z0-9_]+)(?![\p{L}\p{M}\p{N}_])/gu;
 const startsMention = (before: string) => !/[\p{L}\p{M}\p{N}_/&#@.]$/u.test(before);
 
-export type MentionSegment = { text: string; mention?: string };
-
 /** The username a typed handle names, so @Maya and @maya match; null when no username can look like it. */
 export function normalizeMention(handle: string): string | null {
   const username = handle.toLowerCase();
   return isUsername(username) ? username : null;
 }
 
-/** Splits text into plain runs and @handles; each handle keeps its typed text and carries its username. */
-export function mentionSegments(text: string): MentionSegment[] {
-  const segments: MentionSegment[] = [];
-  let last = 0;
-  for (const match of text.matchAll(MENTION)) {
-    const mention = normalizeMention(match[2]);
-    if (!mention) continue;
-    const start = match.index + match[1].length;
-    const end = start + 1 + match[2].length;
-    if (start > last) segments.push({ text: text.slice(last, start) });
-    segments.push({ text: text.slice(start, end), mention });
-    last = end;
-  }
-  if (last < text.length) segments.push({ text: text.slice(last) });
-  return segments;
-}
+export const findMentions = (text: string) => findWords(text, MENTION, normalizeMention);
 
 /** The distinct usernames a text names, in order of first use. */
 export function extractMentions(text: string): string[] {
-  const usernames = new Set(mentionSegments(text).flatMap((segment) => (segment.mention ? [segment.mention] : [])));
+  const usernames = new Set(findMentions(text).map(({ word }) => word));
   return [...usernames].slice(0, MAX_MENTIONS);
 }
 

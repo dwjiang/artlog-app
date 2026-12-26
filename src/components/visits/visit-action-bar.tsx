@@ -8,7 +8,6 @@ import { GalleryButton } from "@/components/collection/gallery-button";
 import { Gallery, PanelLayout, PinnedFooterBorder, Spacing } from "@/constants/theme";
 import { useLiftToasts } from "@/lib/ui/toast";
 
-/** The open visit's Save & end visit, with Discard beneath; it steps aside while the keyboard covers it. */
 export function VisitActionBar({
   saving,
   disabled,

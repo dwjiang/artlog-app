@@ -1,8 +1,8 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { StyleSheet, View } from "react-native";
 
 import { DisplayMedia } from "@/components/artwork/display-media";
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -12,6 +12,7 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaSectionList } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelCorners, Radius, Spacing, Typography } from "@/constants/theme";
+import { useScreenActive } from "@/hooks/use-screen-active";
 import { reportError } from "@/lib/observability";
 import { notificationAge } from "@/lib/social/presentation";
 import { useCursorPages } from "@/lib/social/use-social-query";
@@ -26,9 +27,7 @@ import { PageFooter, SocialGate } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { profileHref, TextLink } from "./tagged-text";
 
-type NotificationPage = FunctionReturnType<typeof api.notifications.list>;
-type Item = NotificationPage["page"][number];
-const notificationPage = (result: NotificationPage) => result;
+type Item = FunctionReturnType<typeof api.notifications.list>["page"][number];
 const notificationId = (item: Item) => item.id;
 type Media = NonNullable<Extract<Item, { kind: "visitLike" }>["media"]>;
 
@@ -37,45 +36,33 @@ const LEAD = 44;
 export function NotificationsScreen() {
   const session = useSocialSession();
   const router = useRouter();
-  const focused = useIsFocused();
-  const [appState, setAppState] = useState(AppState.currentState);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", setAppState);
-    return () => subscription.remove();
-  }, []);
+  const active = useScreenActive();
   const ready = session.status === "ready";
-  const list = useCursorPages(
-    api.notifications.list,
-    ready ? {} : "skip",
-    session.key,
-    notificationPage,
-    notificationId,
-  );
+  const list = useCursorPages(api.notifications.list, ready ? {} : "skip", session.key, notificationId);
   const markSeen = useMutation(api.notifications.markSeen);
   const [now, setNow] = useState(Date.now);
-  useFocusEffect(
-    useCallback(() => {
-      if (appState !== "active") return;
-      setNow(Date.now());
-      const timer = setInterval(() => setNow(Date.now()), 60_000);
-      return () => clearInterval(timer);
-    }, [appState]),
-  );
+  useEffect(() => {
+    if (!active) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, 60_000);
+    return () => clearInterval(timer);
+  }, [active]);
   // "New" keeps what was unseen when the page opened, so marking it seen doesn't empty the section being read.
   const [opened, setOpened] = useState<{ key: string; seenAt: number }>();
   if (list.first && opened?.key !== session.key) setOpened({ key: session.key, seenAt: list.first.seenAt });
   const boundary = opened?.seenAt ?? 0;
   const { items, canLoadMore, loadMore } = list;
   useEffect(() => {
-    if (ready && focused && appState === "active" && items.length === 0 && canLoadMore) loadMore();
-  }, [ready, focused, appState, items.length, canLoadMore, loadMore]);
+    if (ready && active && items.length === 0 && canLoadMore) loadMore();
+  }, [ready, active, items.length, canLoadMore, loadMore]);
   const newest = items[0]?.createdAt ?? 0;
   const unseen = !!list.first && newest > list.first.seenAt;
   useEffect(() => {
-    if (ready && focused && appState === "active" && unseen) {
+    if (ready && active && unseen) {
       markSeen({ through: newest }).catch((cause: unknown) => reportError(cause, "notifications.markSeen"));
     }
-  }, [ready, focused, appState, unseen, newest, markSeen]);
+  }, [ready, active, unseen, newest, markSeen]);
   const sections = [
     { title: "New", data: groupNotifications(items.filter((item) => item.createdAt > boundary)) },
     { title: "Earlier", data: groupNotifications(items.filter((item) => item.createdAt <= boundary)) },

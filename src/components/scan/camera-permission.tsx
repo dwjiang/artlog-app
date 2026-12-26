@@ -38,7 +38,7 @@ export function CameraPermission({
 }: {
   children: ReactNode;
   subject?: keyof typeof cameraDetails;
-  onImport?: () => void;
+  onImport: () => void;
   importDisabled?: boolean;
   importBusy?: boolean;
   importBusyLabel?: string;
@@ -63,7 +63,7 @@ export function CameraPermission({
       setBusy(false);
     }
   }
-  const importAction = onImport && (
+  const importAction = (
     <GalleryButton
       label="Import a photo"
       fullWidth

@@ -5,7 +5,8 @@ import { reportError } from "@/lib/observability";
 
 import type { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import type { ImageCheck, LabelFields, LabelFlowDisplay } from "../../../convex/lib/validators";
+import type { ImageCheck, LabelFlowDisplay } from "../../../convex/lib/validators";
+import { toVerifyInput } from "./fields";
 
 export type LabelStage = "qr" | "read" | "verify" | "image-check" | "done";
 export type LabelInput = FunctionArgs<typeof api.label.verifyLabel>["fields"];
@@ -75,15 +76,6 @@ export function toLabelFlowError(error: unknown): LabelFlowError {
   });
 }
 
-export function toLabelInput(fields: LabelFields): LabelInput {
-  const input: LabelInput = {};
-  for (const name of ["title", "artist", "date", "accession", "medium", "creditLine"] as const) {
-    const value = fields[name]?.value;
-    if (value) input[name] = value;
-  }
-  return input;
-}
-
 /**
  * The label flow on the phone: a QR code fetches the museum's page, otherwise the photo is read on the
  * phone and its lines sorted into fields; the fields are verified, and a museum image the phone confirms
@@ -105,7 +97,7 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
       throw new LabelFlowError("nothing_read");
     }
     if (flow.moderation === "flagged") throw new LabelFlowError("label_flagged");
-    const fields = toLabelInput(flow.fields);
+    const fields = toVerifyInput(flow.fields);
     if (Object.keys(fields).length === 0) {
       throw new LabelFlowError("nothing_read");
     }
@@ -125,7 +117,7 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
       if (check?.homographyValid) {
         const textVerified = verified;
         verified = await api
-          .verifyLabel({ scanId, fields: toLabelInput(verified.fields), imageCheck: check })
+          .verifyLabel({ scanId, fields: toVerifyInput(verified.fields), imageCheck: check })
           .catch((error: unknown) => {
             if (!isTransientError(error)) throw error;
             return textVerified;
@@ -134,9 +126,6 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
     }
     if (verified.moderation !== "clear") {
       throw new LabelFlowError("label_flagged");
-    }
-    if (Object.keys(toLabelInput(verified.fields)).length === 0) {
-      throw new LabelFlowError("nothing_read");
     }
     onStage?.("done");
     return verified;

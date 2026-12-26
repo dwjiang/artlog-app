@@ -1,23 +1,17 @@
-import {
-  activeHashtag,
-  completeHashtag,
-  extractHashtags,
-  hashtagSegments,
-  MAX_POST_TAGS,
-  normalizeHashtag,
-} from "./hashtags";
+import { activeHashtag, completeHashtag, extractHashtags, MAX_POST_TAGS, normalizeHashtag } from "./hashtags";
+import { richTextSegments } from "./rich-text";
 
-const tags = (text: string) => hashtagSegments(text).flatMap((segment) => (segment.tag ? [segment.text] : []));
+const tags = (text: string) => richTextSegments(text).flatMap((segment) => (segment.tag ? [segment.text] : []));
 
 it("links tags anywhere in the text and keeps the rest as plain text", () => {
-  expect(hashtagSegments("First #sketchsunday of the fall. #monet")).toEqual([
+  expect(richTextSegments("First #sketchsunday of the fall. #monet")).toEqual([
     { text: "First " },
     { text: "#sketchsunday", tag: "sketchsunday" },
     { text: " of the fall. " },
     { text: "#monet", tag: "monet" },
   ]);
-  expect(hashtagSegments("No tags here.")).toEqual([{ text: "No tags here." }]);
-  expect(hashtagSegments("")).toEqual([]);
+  expect(richTextSegments("No tags here.")).toEqual([{ text: "No tags here." }]);
+  expect(richTextSegments("")).toEqual([]);
 });
 
 it("ends a tag at punctuation and starts one after punctuation or a line break", () => {
@@ -40,7 +34,7 @@ it("leaves overlong words unlinked", () => {
 });
 
 it("matches tags regardless of case and Unicode form but shows them as typed", () => {
-  expect(hashtagSegments("#Monet")).toEqual([{ text: "#Monet", tag: "monet" }]);
+  expect(richTextSegments("#Monet")).toEqual([{ text: "#Monet", tag: "monet" }]);
   expect(normalizeHashtag("Café")).toBe("café");
   expect(normalizeHashtag("CAFÉ")).toBe("café");
   for (const invalid of ["", "123", "a b", "#monet", "a".repeat(51)]) expect(normalizeHashtag(invalid)).toBeNull();

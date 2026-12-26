@@ -21,18 +21,11 @@ import { calendarDate } from "@/shared/journal/limits";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 
-function dayLabel(visitedOn: string, today: boolean): string {
-  return today ? "Today" : formatVisitDate(visitedOn);
+function dayLabel(visit: Pick<Visit, "visitedOn" | "timeZone">): string {
+  return isVisitToday(visit, Date.now()) ? "Today" : formatVisitDate(visit.visitedOn);
 }
 
 type VisitSummary = { name: string; day: string } | "none" | "unavailable";
-
-function visitSummary(visit: Pick<Visit, "venueName" | "visitedOn" | "timeZone">, now = Date.now()): VisitSummary {
-  return {
-    name: visit.venueName,
-    day: dayLabel(visit.visitedOn, isVisitToday(visit, now)),
-  };
-}
 
 function formatVisit(summary: VisitSummary, variant: "chip" | "row"): string {
   if (summary === "none") return variant === "chip" ? "No visit" : "None";
@@ -43,23 +36,12 @@ function formatVisit(summary: VisitSummary, variant: "chip" | "row"): string {
 }
 
 /** The museum a save starts or joins a visit at, with the visit's day taken from the capture in the museum's time zone. */
-export async function venueVisitLabel(
-  venueId: Id<"museums">,
-  capturedAt: number,
-  now = Date.now(),
-): Promise<{ name: string; visitedOn: string; timeZone: string; today: boolean; day: string } | undefined> {
+export async function venueVisitLabel(venueId: Id<"museums">, capturedAt: number) {
   const [venue] = await venueMetadataForIds([venueId]);
   if (!venue) return undefined;
   const timeZone = tzLookup(venue.lat, venue.lng);
-  const visitedOn = calendarDate(capturedAt, timeZone);
-  const today = isVisitToday({ visitedOn, timeZone }, now);
-  return {
-    name: venue.name,
-    visitedOn,
-    timeZone,
-    today,
-    day: dayLabel(visitedOn, today),
-  };
+  const visit = { visitedOn: calendarDate(capturedAt, timeZone), timeZone };
+  return { name: venue.name, ...visit, day: dayLabel(visit) };
 }
 
 export type CaptureContextCapture = {
@@ -90,7 +72,7 @@ export function CaptureContextButton({
         let next: VisitSummary = "none";
         if (choice.kind === "visit") {
           const visit = await getVisit(choice.localId, owner);
-          next = visit ? visitSummary(visit) : "unavailable";
+          next = visit ? { name: visit.venueName, day: dayLabel(visit) } : "unavailable";
         } else if (choice.kind === "venue") {
           const venue = await venueVisitLabel(choice.venueId, capturedAt ?? Date.now());
           next = venue ? { name: venue.name, day: venue.day } : "unavailable";

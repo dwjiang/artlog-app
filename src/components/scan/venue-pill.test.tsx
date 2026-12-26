@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
+import { venueView } from "@/components/venue/venue-view.testing";
 import type { VenueView } from "@/lib/venue/use-venue";
 
 import { VenuePill } from "./venue-pill";
@@ -39,23 +40,7 @@ const visit = {
 };
 
 function view(status: VenueView["status"], venue?: VenueView["venue"], current?: VenueView["visit"]): VenueView {
-  return {
-    hydrated: true,
-    status,
-    venue,
-    visit: current,
-    options: [],
-    resolve: jest.fn(),
-    confirm: jest.fn(),
-    dismiss: jest.fn(),
-    declinePrompt: jest.fn(),
-    promptChooser: jest.fn(),
-    keepLocated: jest.fn(),
-    end: jest.fn(),
-    discard: jest.fn(),
-    startVisit: jest.fn(),
-    move: jest.fn(),
-  };
+  return venueView({ status, venue, visit: current });
 }
 
 beforeEach(() => {

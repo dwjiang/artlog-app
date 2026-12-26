@@ -6,10 +6,9 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { type WallFrame as Frame } from "@/lib/wall/wall-layout";
 import { wallAspect } from "@/shared/wall/arrangement";
-import { fitWallFrame, wallFrameInset, WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
+import { fitWallFrame, WALL_FRAMES as wallFrames } from "@/shared/wall/frames";
 
 import { type FramedPicture, WallArtwork } from "./wall-artwork";
-import { WallFrame } from "./wall-frame";
 
 function WallChoice({
   label,
@@ -59,7 +58,7 @@ export function WallFramePicker({
   value: Frame;
   onChange: (value: Frame) => void;
   disabled?: boolean;
-  piece?: FramedPicture;
+  piece: FramedPicture;
   /** Lays the frames out in a grid this wide, with larger previews, instead of one row that scrolls sideways. */
   gridWidth?: number;
 }) {
@@ -78,22 +77,10 @@ export function WallFramePicker({
       onPress={() => onChange(finish.value)}
       previewSize={room}
     >
-      {piece ? (
-        <WallArtwork
-          piece={{ ...piece, layout: { frame: finish.value } }}
-          width={fitWallFrame(finish.value, wallAspect(piece), room).width}
-        />
-      ) : (
-        <WallFrame frame={finish.value} width={38} height={28}>
-          <View
-            style={{
-              width: 38 - wallFrameInset(finish.value, 38) * 2,
-              height: 28 - wallFrameInset(finish.value, 38) * 2,
-              backgroundColor: Gallery.fill,
-            }}
-          />
-        </WallFrame>
-      )}
+      <WallArtwork
+        piece={{ ...piece, layout: { frame: finish.value } }}
+        width={fitWallFrame(finish.value, wallAspect(piece), room).width}
+      />
     </WallChoice>
   ));
   return gridWidth ? (

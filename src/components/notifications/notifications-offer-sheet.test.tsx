@@ -9,7 +9,7 @@ import { settings } from "@/db/schema";
 import { NotificationsOfferSheet } from "./notifications-offer-sheet";
 
 let mockParams: { ask?: string };
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({ router: { back: jest.fn() }, useLocalSearchParams: () => mockParams }));
 
 beforeEach(async () => {

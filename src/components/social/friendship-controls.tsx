@@ -10,7 +10,7 @@ import {
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
 import { router } from "expo-router";
-import { type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { type ComponentProps, type ReactNode } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -37,19 +37,7 @@ const labels: Record<FriendshipAction, string> = {
   remove: "Remove Friend",
 };
 
-/**
- * A row the caller already knows is a friend renders without its own
- * relationship subscription, so the Friends list does not open one query per person.
- */
-export function CompactFriendshipControls({
-  profileId,
-  session,
-  friend = false,
-  relationship,
-  onChanged,
-  fullWidth = false,
-  declinable = false,
-}: {
+type CompactFriendshipProps = {
   onChanged?: () => void;
   profileId: PublicProfile["profileId"];
   session: SocialSession;
@@ -59,7 +47,14 @@ export function CompactFriendshipControls({
   fullWidth?: boolean;
   /** Offers Ignore beside Accept on an incoming request. */
   declinable?: boolean;
-}) {
+};
+
+/**
+ * A row the caller already knows is a friend renders without its own
+ * relationship subscription, so the Friends list does not open one query per person.
+ */
+export function CompactFriendshipControls({ friend = false, ...props }: CompactFriendshipProps) {
+  const { profileId, session, fullWidth } = props;
   if (profileId === session.profileId) return <Text style={styles.friends}>You</Text>;
   if (friend) return <Text style={styles.friends}>Friends</Text>;
   if (needsToJoin(session.status)) {
@@ -73,16 +68,7 @@ export function CompactFriendshipControls({
     );
   }
   if (session.status !== "ready") return null;
-  return (
-    <CompactFriendshipAction
-      profileId={profileId}
-      session={session}
-      relationship={relationship}
-      onChanged={onChanged}
-      fullWidth={fullWidth}
-      declinable={declinable}
-    />
-  );
+  return <CompactFriendshipAction {...props} />;
 }
 
 function CompactFriendshipAction({
@@ -90,16 +76,9 @@ function CompactFriendshipAction({
   session,
   relationship,
   onChanged,
-  fullWidth,
-  declinable,
-}: {
-  onChanged?: () => void;
-  profileId: PublicProfile["profileId"];
-  session: SocialSession;
-  relationship?: RelationshipSource;
-  fullWidth: boolean;
-  declinable: boolean;
-}) {
+  fullWidth = false,
+  declinable = false,
+}: Omit<CompactFriendshipProps, "friend">) {
   const { state, pending, confirmations, error, act, refresh } = useFriendship(profileId, session, relationship);
   const bounce = useSymbolBounce(confirmations);
   const { fontScale } = useWindowDimensions();
@@ -147,18 +126,14 @@ function CompactFriendshipAction({
 }
 
 /**
- * One row of profile actions that stacks at large text sizes. `secondary` takes a smaller share than each action,
+ * One row of profile actions that stacks at large text sizes. `secondary` takes a smaller share than the action,
  * so "Accept Friend" stays on one line beside it through XXXL text.
  */
-function ProfileActionRow({ actions, secondary }: { actions: ReactElement[]; secondary?: ReactNode }) {
+function ProfileActionRow({ action, secondary }: { action: ReactNode; secondary?: ReactNode }) {
   const stacked = useWindowDimensions().fontScale >= 1.5;
   return (
     <View style={{ flexDirection: stacked ? "column" : "row", gap: Spacing.two }}>
-      {actions.map((action) => (
-        <View key={action.key} style={stacked ? undefined : { flex: 1 }}>
-          {action}
-        </View>
-      ))}
+      {action && <View style={stacked ? undefined : { flex: 1 }}>{action}</View>}
       {secondary && <View style={stacked ? undefined : { flex: 0.6 }}>{secondary}</View>}
     </View>
   );
@@ -223,10 +198,9 @@ export function FriendshipControls({
 }) {
   const { state, pending, confirmations, error, act, refresh } = useFriendship(profileId, session);
   const bounce = useSymbolBounce(confirmations);
-  if (profileId === session.profileId) return null;
   const busy = pending !== undefined;
   const ready = session.status === "ready";
-  const actionButton = (action: FriendshipAction) => {
+  const actionButton = (action: FriendshipAction, onPress?: () => void) => {
     const primary = action === "request" || action === "accept";
     return (
       <GalleryButton
@@ -240,83 +214,65 @@ export function FriendshipControls({
         disabled={busy}
         variant={primary ? "filled" : "outlined"}
         tone={action === "request" ? "highlight" : primary ? "accent" : "ink"}
-        onPress={() => {
-          void act(action);
-        }}
+        onPress={onPress ?? (() => void act(action))}
       />
     );
   };
   const available = ready && state ? friendshipActions(state, session.profileId!) : [];
   const loading = (
-    <LoadingSkeleton key="loading" label="Loading friendship…">
+    <LoadingSkeleton label="Loading friendship…">
       <ButtonGhost />
     </LoadingSkeleton>
   );
-  const actions =
-    session.status === "signed-out" || session.status === "profile-required"
-      ? [
-          <GalleryButton
-            key="add"
-            label="Add Friend"
-            icon="plus"
-            variant="filled"
-            minHeight={48}
-            tone="highlight"
-            fullWidth
-            onPress={() => router.push(session.status === "signed-out" ? signInRoute("friends") : "/create-profile")}
-          />,
-        ]
-      : !ready
-        ? session.status === "loading"
-          ? [loading]
-          : []
-        : state?.blocked
-          ? [
-              <GalleryButton
-                key="unblock"
-                label="Unblock"
-                variant="outlined"
-                tone="ink"
-                fullWidth
-                minHeight={44}
-                busy={unblocking}
-                onPress={() => onUnblock(state.blockRevision)}
-              />,
-            ]
-          : state?.state === "accepted"
-            ? [
-                <FriendsMenu
-                  key="friends"
-                  checkmark={bounce}
-                  removing={pending === "remove"}
-                  onRemove={() => {
-                    if (!busy) {
-                      Alert.alert(
-                        "Remove this friend?",
-                        "You will no longer see each other’s friends-only activity. Public walls remain visible.",
-                        [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Remove Friend",
-                            style: "destructive",
-                            onPress: () => {
-                              void act("remove");
-                            },
-                          },
-                        ],
-                      );
-                    }
-                  }}
-                />,
-              ]
-            : state
-              ? available.filter((action) => action !== "decline").map(actionButton)
-              : error
-                ? []
-                : [loading];
+  const action =
+    session.status === "signed-out" || session.status === "profile-required" ? (
+      actionButton("request", () =>
+        router.push(session.status === "signed-out" ? signInRoute("friends") : "/create-profile"),
+      )
+    ) : !ready ? (
+      session.status === "loading" && loading
+    ) : state?.blocked ? (
+      <GalleryButton
+        key="unblock"
+        label="Unblock"
+        variant="outlined"
+        tone="ink"
+        fullWidth
+        minHeight={44}
+        busy={unblocking}
+        onPress={() => onUnblock(state.blockRevision)}
+      />
+    ) : state?.state === "accepted" ? (
+      <FriendsMenu
+        checkmark={bounce}
+        removing={pending === "remove"}
+        onRemove={() => {
+          if (!busy) {
+            Alert.alert(
+              "Remove this friend?",
+              "You will no longer see each other’s friends-only activity. Public walls remain visible.",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Remove Friend",
+                  style: "destructive",
+                  onPress: () => {
+                    void act("remove");
+                  },
+                },
+              ],
+            );
+          }
+        }}
+      />
+    ) : state ? (
+      actionButton(available[0])
+    ) : (
+      !error && loading
+    );
   return (
     <View style={{ gap: Spacing.two }}>
-      <ProfileActionRow actions={actions} secondary={available.includes("decline") && actionButton("decline")} />
+      <ProfileActionRow action={action} secondary={available.includes("decline") && actionButton("decline")} />
       {error && (
         <>
           <Text selectable accessibilityRole="alert" style={socialStyles.body}>

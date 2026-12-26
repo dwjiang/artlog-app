@@ -13,14 +13,16 @@ Toolbar.Button = function ToolbarButton({
   children,
   onPress,
   disabled,
+  hidden,
   accessibilityLabel,
 }: {
   children: string;
   onPress: () => void;
   disabled?: boolean;
+  hidden?: boolean;
   accessibilityLabel?: string;
 }) {
-  return (
+  return hidden ? null : (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
@@ -41,7 +43,7 @@ Toolbar.Badge = function ToolbarBadge({ children }: { children: string }) {
 Toolbar.Menu = function ToolbarMenu({
   children,
   hidden,
-  accessibilityLabel,
+  accessibilityLabel = "Menu section",
 }: {
   children: ReactNode;
   hidden?: boolean;
@@ -55,11 +57,13 @@ Toolbar.Label = function ToolbarLabel({ children }: { children: string }) {
 Toolbar.MenuAction = function ToolbarMenuAction({
   children,
   onPress,
+  disabled,
   isOn,
   subtitle,
 }: {
   children: string;
   onPress: () => void;
+  disabled?: boolean;
   isOn?: boolean;
   subtitle?: string;
 }) {
@@ -68,6 +72,7 @@ Toolbar.MenuAction = function ToolbarMenuAction({
       accessibilityRole="button"
       accessibilityState={{ selected: !!isOn }}
       accessibilityHint={subtitle}
+      disabled={disabled}
       onPress={onPress}
     >
       <Text>{children}</Text>

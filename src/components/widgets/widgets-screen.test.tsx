@@ -43,7 +43,7 @@ jest.mock("@/lib/widgets/widget-provider", () => ({
           visitedOn: "2026-06-14",
         },
       ],
-      encounters: [{ savedLocalId: "monet", visitLocalId: "paris", deletedAt: null }],
+      encounters: [{ savedLocalId: "monet", visitLocalId: "paris" }],
       loading: false,
       syncing: false,
       error: mockError,

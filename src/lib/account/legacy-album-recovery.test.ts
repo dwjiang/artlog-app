@@ -26,18 +26,9 @@ jest.mock("./photo-transfer", () => ({
   uploadCollectionPhoto: (...args: unknown[]) => mockUpload(...args),
   removePhotoFile: jest.fn(),
 }));
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
-    }
-    get exists() {
-      return mockFiles.has(this.uri);
-    }
-  },
-}));
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => mockFiles.has(uri)),
+);
 
 const owner = "account:person";
 const context = { owner, scope: "scope", accountId: "person" as Id<"accounts">, deviceId: "device" as Id<"devices"> };

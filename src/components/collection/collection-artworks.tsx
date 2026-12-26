@@ -202,7 +202,6 @@ export function CollectionArtworks({
   );
 }
 
-/** A saved work in a grid: your photo, title and artist, opening the saved page. */
 export function ArtworkTile({
   work,
   width,

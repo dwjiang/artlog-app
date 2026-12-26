@@ -15,6 +15,7 @@ import { patchVisit } from "@/db/repos/visits";
 import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
@@ -80,7 +81,7 @@ export function VisitDetailScreen() {
   if (!visit) {
     const opening = loading && !error;
     return (
-      <VisitPage style={detail.page} scrollEnabled={!opening} bounces={false}>
+      <VisitPage scrollEnabled={!opening} bounces={false}>
         {opening ? (
           <VisitMessage loading skeleton="visit">
             Loading visit…
@@ -152,9 +153,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const columns = gridColumns(2, width, fontScale);
   const artworkWidth = (galleryWidth - Spacing.compact * (columns - 1)) / columns;
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.photos.load");
-  }, [photos.error]);
+  useReportError(photos.error, "visit.photos.load");
   const matches = useMemo(() => {
     const term = normalizeSearch(search);
     return visit.works.filter((work) => matchesSearch([work.title, work.artist], term));
@@ -346,9 +345,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   }
   async function copyLink(id: string) {
     try {
-      const copied = await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
-      if (copied) showToast("Visit link copied.");
-      else showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
+      await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
+      showToast("Visit link copied.");
     } catch (cause) {
       reportError(cause, "visit.share.copy-link", { level: "warning" });
       showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
@@ -385,7 +383,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     }
   }
   const count = visit.works.length;
-  /** The open visit is discarded like a draft; a saved one is deleted. Either way its artworks stay. */
   function confirmDiscard() {
     const message = [
       count > 0 && "Its artworks and photos stay in your collection.",
@@ -430,7 +427,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   return (
     <>
       {/* Native large-title collapse follows the first descendant; keep the scroll wrappers in the native tree. */}
-      <View collapsable={false} style={[styles.page, detail.page]}>
+      <View collapsable={false} style={styles.page}>
         <View collapsable={false} style={{ flex: 1 }}>
           <VisitPage ref={scrollRef} onScroll={onScroll}>
             {saveError && (
@@ -617,7 +614,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
 }
 
 const detail = StyleSheet.create({
-  page: { backgroundColor: Gallery.groupedBackground },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",

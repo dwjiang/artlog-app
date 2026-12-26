@@ -42,7 +42,6 @@ function stepsFor(qr: boolean): { stage: LabelStage; label: string }[] {
   ];
 }
 
-/** The label flow's stages as a vertical stepper: ticks behind, a spinner on the current group, grey ahead. */
 export function ProgressSteps({ stage, qr }: { stage: LabelStage; qr: boolean }) {
   const current = ORDER[stage];
   const steps = stepsFor(qr);

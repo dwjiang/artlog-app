@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import { AccessibilityInfo, Alert, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
 import { getSetting, removeSetting } from "@/db/repos/settings";
 import { getLocalProfileName, setLocalProfileName } from "@/lib/account/local-profile";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
@@ -10,9 +12,7 @@ import { chooseProfilePhoto, profilePhotoBytes, removeProfilePhotoDraft } from "
 import { EditProfileForm, EditProfileScreen } from "./edit-profile-screen";
 
 const mockSave = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockBack = jest.fn();
 const mockAvailable = jest.fn();
 const mockMine = jest.fn();
@@ -22,17 +22,10 @@ jest.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true }),
   useAction: () => mockSave,
 }));
-// Like Expo Router's removal prevention: a blocked back goes to the screen's callback, whose `repeat` goes back.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
 jest.mock("expo-router", () => ({
-  router: { back: () => (mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: mockBack }) : mockBack()) },
+  router: { back: () => mockRemove(mockBack) },
   useRouter: () => ({ dismissTo: jest.fn() }),
-  usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-    mockGuard = { prevented, onPrevented };
-    return () => {
-      mockGuard.prevented = false;
-    };
-  },
+  usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
 }));
 const mockTagSearch = jest.fn();
@@ -87,19 +80,14 @@ beforeEach(() => {
   mockMine.mockReturnValue(profile);
   mockNetwork = { isConnected: true };
   mockAccountLoaded = true;
-  mockGuard = { prevented: false };
+  mockGuard.prevented = false;
   switchOwner("account:a", "scope-a");
 });
 
 it("keeps a profile draft and its pending save when startup sync restores the same account's scope", async () => {
   switchOwner("account:a");
-  let finish!: (saved: typeof profile) => void;
-  mockSave.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<typeof profile>();
+  mockSave.mockReturnValue(promise);
   await render(<EditProfileScreen />);
   await fireEvent.changeText(screen.getByLabelText("Name"), "Alex Chen");
   await fireEvent.changeText(screen.getByLabelText("Bio"), "Art in the city.");
@@ -107,6 +95,7 @@ it("keeps a profile draft and its pending save when startup sync restores the sa
   await act(() => switchOwner("account:a", "scope-a"));
   expect(screen.getByLabelText("Name")).toHaveDisplayValue("Alex Chen");
   expect(screen.getByLabelText("Bio")).toHaveTextContent("Art in the city.");
+  expect(mockBack).not.toHaveBeenCalled();
   await act(() => finish(profile));
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
@@ -152,13 +141,8 @@ it("keeps the typed bio and picked photo through a connection drop and saves the
 });
 
 it("reports a save the connection dropped under and retries it even if the new username was already saved", async () => {
-  let fail!: (cause: Error) => void;
-  mockSave.mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockSave.mockReturnValueOnce(promise);
   const view = await render(<EditProfileScreen />);
   await fireEvent.changeText(screen.getByLabelText("Username"), "alex_chen");
   await screen.findByText("Username available");
@@ -355,8 +339,8 @@ describe("speaking a username's result", () => {
     { save: "after hearing the result", heard: ["Username available"] },
     { save: "before the result is spoken", heard: [] },
   ])("does not follow a save that fails $save with that result", async ({ heard }) => {
-    let fail!: (cause: Error) => void;
-    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const { promise, reject: fail } = Promise.withResolvers<never>();
+    mockSave.mockReturnValue(promise);
     await render(<EditProfileForm profile={profile} scope="account:a" />);
     await type("monet");
     await wait(300);
@@ -370,8 +354,8 @@ describe("speaking a username's result", () => {
   });
 
   it("speaks up when someone else takes the username during a save that then fails", async () => {
-    let fail!: (cause: Error) => void;
-    mockSave.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const { promise, reject: fail } = Promise.withResolvers<never>();
+    mockSave.mockReturnValue(promise);
     await render(<EditProfileForm profile={profile} scope="account:a" />);
     await type("monet");
     await pause();
@@ -383,8 +367,8 @@ describe("speaking a username's result", () => {
   });
 
   it("does not call a new username taken once this profile's own save claims it", async () => {
-    let finish!: (saved: typeof profile) => void;
-    mockSave.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { promise, resolve: finish } = Promise.withResolvers<typeof profile>();
+    mockSave.mockReturnValue(promise);
     const view = await render(<EditProfileForm profile={profile} scope="account:a" />);
     await type("monet_fan");
     await pause();
@@ -425,13 +409,8 @@ it("swaps the photo for a painting and keeps the choice after a save failure", a
 
 it("does not upload a selected photo into a different account after preparation", async () => {
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///draft.jpg");
-  let finish!: (bytes: ArrayBuffer) => void;
-  jest.mocked(profilePhotoBytes).mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<ArrayBuffer>();
+  jest.mocked(profilePhotoBytes).mockReturnValue(promise);
   await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.press(screen.getByRole("button", { name: "Change picture" }));
   await fireEvent.press(screen.getByRole("button", { name: "Choose photo" }));
@@ -443,13 +422,8 @@ it("does not upload a selected photo into a different account after preparation"
 });
 
 it("blocks picture changes while a save is in flight", async () => {
-  let finish!: (saved: typeof profile) => void;
-  mockSave.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<typeof profile>();
+  mockSave.mockReturnValue(promise);
   await render(<EditProfileForm profile={profile} scope="account:a" />);
   await fireEvent.press(screen.getByRole("button", { name: "Save" }));
   expect(screen.getByRole("button", { name: "Change picture" })).toBeDisabled();
@@ -459,8 +433,6 @@ it("blocks picture changes while a save is in flight", async () => {
 
 describe("with unsaved edits", () => {
   let alert: jest.SpyInstance;
-  const alertButton = (text: string) =>
-    (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
   beforeEach(() => {
     alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });

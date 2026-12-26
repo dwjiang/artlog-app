@@ -143,6 +143,7 @@ afterEach(() => {
 });
 
 it("persists both files before inserting the row with its crop corners and the requested status", async () => {
+  await startWorker();
   await captureStore.enqueue(payload, "identifying");
   expect(mockPersist).toHaveBeenCalledWith({
     localId: "cap-1",

@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { getFunctionName as mockGetFunctionName } from "convex/server";
-import { ActionSheetIOS, type HostInstance, ScrollView, Text, type TextInstance } from "react-native";
+import { ActionSheetIOS } from "react-native";
 
 import { lastRefreshControl } from "@/components/pull-to-refresh.testing";
+import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
 import { scrollViewHolding } from "@/components/scroll-view.testing";
 import { Gallery } from "@/constants/theme";
 import type { BrowsedProfile, InCommon, SharedVisit } from "@/lib/social/types";
@@ -367,7 +368,6 @@ it("puts Share and Edit in your own profile’s bar, with nothing to report", as
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/share-profile", params: { profileId: "owner" } });
   await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
   expect(mockPush).toHaveBeenLastCalledWith("/edit-profile");
-  expect(screen.queryByRole("button", { name: "Edit Profile" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Report Profile…" })).toBeNull();
 });
 
@@ -382,30 +382,12 @@ it("shares and reports someone else’s profile from the header menu, not the bo
 });
 
 it("names the person in the bar only while their name is scrolled under it", async () => {
-  const nativeScroll = {} as HostInstance;
-  const scrollRef = jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
-  const measure = jest
-    .spyOn(Text.prototype as TextInstance, "measureLayout")
-    .mockImplementation((relativeTo, onSuccess) => {
-      if (relativeTo === nativeScroll) onSuccess(20, 130, 362, 39);
-    });
-  try {
-    await render(<ProfileScreen profileId="friend" />);
-    const name = screen.getByRole("header", { name: "Jamie Chen" });
-    await fireEvent(name, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 362, height: 39 } } });
-    const scrollTo = (y: number) => fireEvent.scroll(name, { nativeEvent: { contentOffset: { x: 0, y } } });
-    await scrollTo(-116);
-    await scrollTo(52);
-    expect(mockSetOptions).toHaveBeenCalledWith({ title: "Jamie Chen" });
-    expect(mockSetOptions).not.toHaveBeenCalledWith({ headerTitleStyle: expect.anything() });
-    await scrollTo(53);
-    expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: Gallery.ink } });
-    await scrollTo(-116);
-    expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
-  } finally {
-    scrollRef.mockRestore();
-    measure.mockRestore();
-  }
+  await scrollTitleUnderBar(<ProfileScreen profileId="friend" />, mockSetOptions, {
+    title: "Jamie Chen",
+    top: 130,
+    height: 39,
+  });
+  expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
 });
 
 it("blocks from the header menu, then hides the wall, visits, and In common until unblocked", async () => {

@@ -109,7 +109,7 @@ describe("ransacHomography", () => {
   it("recovers the homography under 30% outliers and 1 px noise", () => {
     const { ref, query, matches, truth, trueCount } = matchesWithOutliers(5, 0.3);
 
-    const result = ransacHomography(matches, query, ref, { seed: 1 });
+    const result = ransacHomography(matches, query, ref);
 
     expect(result.H).not.toBeNull();
     expect(result.inlierCount).toBeGreaterThanOrEqual(0.9 * trueCount);
@@ -126,11 +126,11 @@ describe("ransacHomography", () => {
     expect(totalError / result.inlierCount).toBeLessThan(2);
   });
 
-  it("is byte-identical across runs with the same seed", () => {
+  it("is byte-identical across runs", () => {
     const { ref, query, matches } = matchesWithOutliers(6, 0.3);
 
-    const first = ransacHomography(matches, query, ref, { seed: 21 });
-    const second = ransacHomography(matches, query, ref, { seed: 21 });
+    const first = ransacHomography(matches, query, ref);
+    const second = ransacHomography(matches, query, ref);
 
     expect(Array.from(first.H!)).toEqual(Array.from(second.H!));
     expect(Array.from(first.inlierMask)).toEqual(Array.from(second.inlierMask));

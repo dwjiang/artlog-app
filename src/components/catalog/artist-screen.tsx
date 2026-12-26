@@ -1,13 +1,14 @@
 import { Image } from "expo-image";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
+import { artworkGridGap, useArtworkPhoto } from "@/components/collection/artwork-grid";
 import { ArtworkTile } from "@/components/collection/collection-artworks";
 import { ImagePlaceholder } from "@/components/image-placeholder";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ProfileHeader } from "@/components/social/profile-header";
-import { loadingFirstPage, PageFooter, SocialState, StateScreen } from "@/components/social/social-state";
+import { loadingFirstPage, PageFooter, SocialStateScreen } from "@/components/social/social-state";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Radius, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
@@ -24,11 +25,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { type CatalogArtwork, useOpenCatalogArtwork } from "./catalog-rows";
 
-const worksPage = (result: { page: CatalogArtwork[]; cursor: string | null; isDone: boolean }) => result;
 const workId = (work: CatalogArtwork) => work.artworkId;
-const GAP = 14;
-// Tall pictures stop at this height-to-width ratio so one portrait doesn't stretch its row.
-const MAX_TILE_RATIO = 1.18;
 
 /** An artist's page: your saves of their work first, then every catalog work by them. */
 export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
@@ -38,7 +35,6 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
     api.artists.works,
     catalog.ready && artist.data ? { artistId } : "skip",
     catalog.scope,
-    worksPage,
     workId,
   );
   const saved = useSavedCatalogWorks();
@@ -48,16 +44,16 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
   const columns = gridColumns(2, width, fontScale);
   const tileWidth = Math.max(
     1,
-    (width - 2 * (PanelLayout.paddingHorizontal + GroupedPanel.padding) - (columns - 1) * GAP) / columns,
+    (width - 2 * (PanelLayout.paddingHorizontal + GroupedPanel.padding) - (columns - 1) * artworkGridGap) / columns,
   );
   const page = catalogPageState(artist, catalog);
 
   if (page === "offline") {
-    return <State title="You’re offline." detail="Connect to open this artist." icon="wifi.slash" />;
+    return <SocialStateScreen title="You’re offline." detail="Connect to open this artist." icon="wifi.slash" />;
   }
   if (page === "error") {
     return (
-      <State
+      <SocialStateScreen
         title="Couldn’t load this artist."
         detail="Check your connection and try again."
         action="Try again"
@@ -66,7 +62,7 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
     );
   }
   if (page === "unavailable") {
-    return <State title="Artist unavailable." detail="No works by this artist are in the catalog now." />;
+    return <SocialStateScreen title="Artist unavailable." detail="No works by this artist are in the catalog now." />;
   }
   const person = artist.data;
   const key = person?.key;
@@ -90,20 +86,20 @@ export function ArtistScreen({ artistId }: { artistId: Id<"artists"> }) {
       />
       {yourSaves.length > 0 && (
         <Section title="Your saves">
-          <Grid columns={columns}>
+          <View style={styles.grid}>
             {yourSaves.map((work) => (
               <ArtworkTile key={work.localId} work={work} width={tileWidth} />
             ))}
-          </Grid>
+          </View>
         </Section>
       )}
       {(works.items.length > 0 || works.loading) && (
         <Section title="Works">
-          <Grid columns={columns}>
+          <View style={styles.grid}>
             {works.items.map((work) => (
               <CatalogTile key={work.artworkId} work={work} saved={saved.get(work.artworkId)} width={tileWidth} />
             ))}
-          </Grid>
+          </View>
         </Section>
       )}
       <PageFooter {...works} count={works.items.length} noun="works" skeleton="gallery" />
@@ -122,16 +118,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Grid({ columns, children }: { columns: number; children: ReactNode }) {
-  return <View style={[styles.grid, columns === 1 && styles.single]}>{children}</View>;
-}
-
-/** A catalog work in the artist's grid; a work you saved opens your copy. */
 function CatalogTile({ work, saved, width }: { work: CatalogArtwork; saved?: SavedWork; width: number }) {
   const open = useOpenCatalogArtwork();
-  const [shape, setShape] = useState<{ uri: string; aspect: number }>();
-  const aspect = shape && shape.uri === work.thumbnailUrl ? shape.aspect : 1;
-  const height = Math.min(width / aspect, width * MAX_TILE_RATIO);
+  const photo = useArtworkPhoto(work.thumbnailUrl ?? null, width);
   const details = [work.date, work.institution].filter(Boolean).join(" · ");
   return (
     <MotionPressable
@@ -145,11 +134,9 @@ function CatalogTile({ work, saved, width }: { work: CatalogArtwork; saved?: Sav
           source={work.thumbnailUrl}
           contentFit="contain"
           accessible={false}
-          style={{ width: height * aspect, height }}
+          style={photo.style}
           onLoad={({ source }) => {
-            if (source.width > 0 && source.height > 0 && work.thumbnailUrl) {
-              setShape({ uri: work.thumbnailUrl, aspect: source.width / source.height });
-            }
+            if (source.width > 0 && source.height > 0) photo.onLoad(source);
           }}
         />
       ) : (
@@ -175,14 +162,6 @@ function CatalogTile({ work, saved, width }: { work: CatalogArtwork; saved?: Sav
   );
 }
 
-function State(props: Parameters<typeof SocialState>[0]) {
-  return (
-    <StateScreen>
-      <SocialState {...props} />
-    </StateScreen>
-  );
-}
-
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: Gallery.groupedBackground },
   content: { paddingBottom: Spacing.five },
@@ -192,8 +171,7 @@ const styles = StyleSheet.create({
     marginHorizontal: PanelLayout.paddingHorizontal,
     marginBottom: PanelLayout.gap,
   },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP, rowGap: 22 },
-  single: { flexDirection: "column" },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: artworkGridGap, rowGap: 22 },
   placeholder: { borderRadius: Radius.thumbnail },
   caption: { gap: 2 },
   title: { fontWeight: "600" },

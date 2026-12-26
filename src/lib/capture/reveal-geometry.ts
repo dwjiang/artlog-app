@@ -92,10 +92,6 @@ export function revealGeometry(
     ![photo.width, photo.height, view.width, view.height, bounds.width, bounds.height, cropSize].every(
       (n) => Number.isFinite(n) && n > 0,
     )
-    || bounds.x < 0
-    || bounds.y < 0
-    || bounds.x + bounds.width > cropSize
-    || bounds.y + bounds.height > cropSize
   ) {
     return null;
   }

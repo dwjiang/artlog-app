@@ -94,8 +94,7 @@ export function matchingLibraryArtworks(works: SavedWork[], { search, visit, not
   const visitIds = visit && new Set(visit.works.map((work) => work.localId));
   return works.filter(
     (work) =>
-      work.deletedAt === null
-      && (!notOnWall || !hungIds.has(work.localId))
+      (!notOnWall || !hungIds.has(work.localId))
       && (!visit || visitIds!.has(work.localId) || work.visitLocalId === visit.localId)
       && (!term || matchesSearch([work.title, work.artist], term)),
   );
@@ -112,5 +111,5 @@ export function libraryArtworks(works: SavedWork[], { sort, ...filter }: Library
 }
 
 export function canHangArtwork(work: SavedWork, signedIn: boolean) {
-  return work.deletedAt === null && (!signedIn || work.syncedBy !== null);
+  return !signedIn || work.syncedBy !== null;
 }

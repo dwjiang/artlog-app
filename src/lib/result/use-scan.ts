@@ -2,11 +2,11 @@ import { useQueries, type RequestForQueries } from "convex/react";
 import { useNetworkState } from "expo-network";
 import { useEffect, useMemo, useState } from "react";
 
+import { useReportError } from "@/hooks/use-report-error";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { IDENTIFY_STALL_MS, type IdentifyResponse } from "@/lib/capture/stages";
 import { connectionDiagnostics } from "@/lib/convex-connection";
 import { hasInternetSignal } from "@/lib/network-state";
-import { reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
 import { useDeviceReady } from "@/lib/use-device-ready";
 
@@ -25,9 +25,7 @@ export function useScan(scanId: Id<"scans"> | undefined): ScanResult | Error | u
     [ready, scanId],
   );
   const { scan }: { scan?: ScanResult | Error } = useQueries(query);
-  useEffect(() => {
-    if (scan instanceof Error) reportError(scan, "result.load_scan");
-  }, [scan]);
+  useReportError(scan instanceof Error ? scan : undefined, "result.load_scan");
   const online = hasInternetSignal(useNetworkState());
   // A scan the server is still identifying shows the same spinner as one that hasn't arrived.
   const waiting =

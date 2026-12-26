@@ -15,9 +15,7 @@ const mockRunCalibrationExport = jest.fn();
 const mockRunOrbParityCheck = jest.fn();
 
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => true }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("convex/react", () => ({ useMutation: () => mockAssertSmoke }));
 jest.mock("@/lib/app-attest", () => ({
   getAppAttest: () => mockGetAppAttest(),
@@ -123,13 +121,8 @@ it("exports the calibration embeddings, showing progress while it runs and the r
 });
 
 it("runs the ORB parity check and reports the row agreement, timings and triage metrics", async () => {
-  let finish!: (value: unknown) => void;
-  mockRunOrbParityCheck.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<unknown>();
+  mockRunOrbParityCheck.mockReturnValue(promise);
   await render(<DevTools attested />);
   await fireEvent.press(screen.getByRole("button", { name: "Check ORB parity" }));
   expect(screen.getByRole("button", { name: "Check ORB parity" })).toBeDisabled();

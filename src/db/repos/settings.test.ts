@@ -1,8 +1,6 @@
 import * as repo from "./settings";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 it("writes a compared setting only while it still holds the value the caller read", async () => {
   expect(await repo.compareAndSetSetting("avatar", undefined, "klee")).toBe("klee");

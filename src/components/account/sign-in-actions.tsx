@@ -16,7 +16,7 @@ import { ProviderSignInButton, SIGN_IN_BUTTON_HEIGHT } from "./provider-sign-in-
 
 type SignInState = Pick<
   ReturnType<typeof useAccount>,
-  "available" | "googleAvailable" | "busy" | "error" | "ready" | "deviceFailed" | "signInWithApple" | "signInWithGoogle"
+  "googleAvailable" | "busy" | "error" | "ready" | "deviceFailed" | "signInWithApple" | "signInWithGoogle"
 >;
 
 type Provider = "apple" | "google";
@@ -34,11 +34,9 @@ const HAND_OFF_LIMIT_MS = 20_000;
 export function SignInActions({
   state,
   waitingForJournal = false,
-  cornerRadius,
 }: {
   state: SignInState;
   waitingForJournal?: boolean;
-  cornerRadius?: number;
 }) {
   const offline = isOffline(useNetworkState());
   const [buttonHeight, setButtonHeight] = useState(SIGN_IN_BUTTON_HEIGHT);
@@ -68,28 +66,22 @@ export function SignInActions({
   const googleDisabled = disabled || !state.googleAvailable;
   return (
     <View style={styles.root}>
-      {state.available ? (
-        <ProviderSignInButton
-          provider="apple"
-          disabled={disabled}
-          busy={signingIn === "apple"}
-          minHeight={buttonHeight}
-          cornerRadius={cornerRadius}
-          onPress={() => {
-            setProvider("apple");
-            void state.signInWithApple();
-          }}
-        />
-      ) : state.ready ? (
-        <Text style={styles.footnote}>Apple sign-in is unavailable on this device.</Text>
-      ) : null}
+      <ProviderSignInButton
+        provider="apple"
+        disabled={disabled}
+        busy={signingIn === "apple"}
+        minHeight={buttonHeight}
+        onPress={() => {
+          setProvider("apple");
+          void state.signInWithApple();
+        }}
+      />
       {/* Google has the longer label; its wrapped height keeps both buttons aligned. */}
       <View onLayout={({ nativeEvent }) => setButtonHeight(Math.max(SIGN_IN_BUTTON_HEIGHT, nativeEvent.layout.height))}>
         <ProviderSignInButton
           provider="google"
           disabled={googleDisabled}
           busy={signingIn === "google"}
-          cornerRadius={cornerRadius}
           onPress={() => {
             setProvider("google");
             void state.signInWithGoogle();

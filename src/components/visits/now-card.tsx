@@ -1,5 +1,4 @@
 import { useRouter } from "expo-router";
-import { openBrowserAsync } from "expo-web-browser";
 import { createContext, use, useEffect, type ReactNode } from "react";
 import { Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import Animated, { Easing, FadeIn, LayoutAnimationConfig, ReduceMotion } from "react-native-reanimated";
@@ -12,8 +11,7 @@ import { useScrolledUnderBar } from "@/hooks/use-scrolled-under-bar";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { formatVisitStart } from "@/lib/journal/history";
 import { useVisitWorks } from "@/lib/journal/use-visit-works";
-import { reportError } from "@/lib/observability";
-import { showErrorToast } from "@/lib/ui/toast";
+import { openWebPage } from "@/lib/legal-links";
 import { photoCredit, useCurrentMuseumPhoto, type MuseumPhoto } from "@/lib/venue/use-museum-photo";
 import { useStartVisit } from "@/lib/venue/use-start-visit";
 import { useVenue } from "@/lib/venue/use-venue";
@@ -187,21 +185,13 @@ function TopLine({ photo, onPhoto, children }: { photo?: MuseumPhoto; onPhoto: b
 }
 
 function PhotoCredit({ credit, pageUrl }: { credit: string; pageUrl: string }) {
-  async function open() {
-    try {
-      await openBrowserAsync(pageUrl);
-    } catch (cause) {
-      reportError(cause, "venue.photo.open-credit", { level: "warning" });
-      showErrorToast("Couldn’t open the page.", () => void open());
-    }
-  }
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={`Photo: ${credit}`}
       accessibilityHint="Opens the photo’s page on Wikimedia Commons"
       hitSlop={CREDIT_HIT_SLOP}
-      onPress={() => void open()}
+      onPress={() => void openWebPage(pageUrl, "venue.photo.open-credit")}
       style={({ pressed }) => [styles.credit, pressed && styles.pressed]}
     >
       <Text numberOfLines={1} style={styles.creditText}>

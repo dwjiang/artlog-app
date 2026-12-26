@@ -9,7 +9,6 @@ jest.mock("@/lib/venue/venue-db", () => ({
 jest.mock("@/lib/social/use-query-refresh", () => ({
   useQueryBatchRefresh: () => ({ refreshing: false, refresh: jest.fn() }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 let mockName: string;
 jest.mock("convex/react", () => ({
   useQueries: (requests: Record<string, unknown>) =>

@@ -1,4 +1,4 @@
-import { optionalNativeModule } from "../../optional-native-module";
+import { requireOptionalNativeModule } from "expo";
 
 export type LookAround = {
   /**
@@ -31,9 +31,11 @@ export function isLookAroundStorageError(cause: unknown): boolean {
   return errorCode(cause) === "ERR_LOOK_AROUND_STORAGE_FULL";
 }
 
-const lookUp = optionalNativeModule<LookAround>("LookAround");
+// Keeps absence too: every museum row asks on render, and Jest's lookup of a missing module is slow.
+let native: LookAround | null | undefined;
 
 /** Undefined in builds without the native module, such as a dev client older than it. */
 export function getLookAround(): LookAround | undefined {
-  return lookUp() ?? undefined;
+  if (native === undefined) native = requireOptionalNativeModule<LookAround>("LookAround");
+  return native ?? undefined;
 }

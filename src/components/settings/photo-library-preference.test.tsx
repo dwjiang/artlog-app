@@ -7,9 +7,7 @@ import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { PhotoLibraryPreference } from "./photo-library-preference";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 let mockScreenActive = true;
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => mockScreenActive }));
 
