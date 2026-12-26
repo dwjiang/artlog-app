@@ -137,6 +137,19 @@ it("keeps a share queued after a transport failure and drops it after a failure 
   }
 });
 
+it("keeps a share queued when the crop's upload loses its connection on a phone in another language", async () => {
+  await enqueuePendingScan(pendingScan, owner);
+  saveCapture();
+  const lost = "Unable to upload a file: Aufgrund eines TLS-Fehlers ist die sichere Verbindung fehlgeschlagen.";
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error(lost));
+  await shareSavedLabel(input, "saved-1");
+  expect(await queued()).toHaveLength(1);
+  jest.mocked(contributeLabel).mockResolvedValueOnce(outcome);
+  await flushPendingShares();
+  expect(contributeLabel).toHaveBeenCalledTimes(2);
+  expect(await queued()).toEqual([]);
+});
+
 it.each([
   new Error("Crop upload failed with HTTP 429"),
   new Error("Crop upload failed with HTTP 503"),

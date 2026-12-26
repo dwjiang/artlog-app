@@ -6,8 +6,7 @@ import { envList } from "./envList";
 
 export function isSupported(version: string): boolean {
   const allowed: string | undefined = env.SUPPORTED_MODEL_VERSIONS;
-  if (allowed === undefined) return version === model.modelVersion;
-  return envList(allowed).includes(version);
+  return allowed === undefined ? version === model.modelVersion : envList(allowed).includes(version);
 }
 
 export function validateVector(vector: number[]): void {

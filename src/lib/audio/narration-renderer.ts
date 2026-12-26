@@ -192,7 +192,10 @@ async function download(uri: string, guide: ArrivingGuide, cancel: AbortSignal, 
     guide.failure = undefined;
     for (;;) {
       progressed();
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((cause: unknown) => {
+        // Only a lost connection stops the bytes of an accepted answer. iOS words it in the phone's language.
+        throw new Error("Network request failed", { cause });
+      });
       if (cancel.aborted) throw new Error("Narration cancelled.");
       if (done) break;
       const fresh = value.subarray(Math.min(repeated, value.byteLength));
