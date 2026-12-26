@@ -154,6 +154,23 @@ describe("identify action", () => {
     });
   });
 
+  it.each(["put", "get"] as const)(
+    "identifies a capture on the next try after a storage %s timed out",
+    async (call) => {
+      const { t, user, args, work } = await fixture();
+      vi.mocked(r2[call]).mockRejectedValueOnce(
+        Object.assign(new Error("R2 request timed out"), { code: "storage_failed", reason: "timeout" }),
+      );
+      await expect(user.as.action(api.identify.identify, args)).rejects.toThrow("R2 request timed out");
+      expect(await user.as.action(api.identify.identify, args)).toMatchObject({
+        status: "identified",
+        outcome: "confident",
+        best: { objectId: work!.objectId },
+      });
+      expect(await t.run((ctx) => ctx.db.query("scans").collect())).toHaveLength(1);
+    },
+  );
+
   it("scores a candidate without ORB when its reference is released while the identification reads it", async () => {
     const { t, user, args, work } = await fixture();
     const reference = (await t.run((ctx) => readTestOrb(ctx, work!.objectId)))!;

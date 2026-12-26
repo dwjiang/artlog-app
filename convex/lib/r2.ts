@@ -4,11 +4,24 @@ import { env } from "../_generated/server";
 import { captureR2Diagnostics } from "./r2Diagnostics";
 
 export const UPLOAD_LIFETIME_SECONDS = 15 * 60;
+// Enough for the largest file, a 10 MB photo, and short enough for a person who waits for a scan.
+const REQUEST_TIMEOUT_MS = 15_000;
 const DELETE_TIMEOUT_MS = 30_000;
 
 // Error messages never reach Sentry, so the status rides on an allowlisted code and reason instead.
 function storageError(message: string, reason: string): Error {
   return Object.assign(new Error(message), { code: "storage_failed", reason });
+}
+
+/** `run` must also read the body it needs, so that a body that stalls counts too. */
+async function withTimeLimit<T>(limitMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(limitMs);
+  try {
+    return await run(signal);
+  } catch (error) {
+    // Convex ends a timed-out request with an AbortError, which reporting leaves out as a deliberate cancellation.
+    throw signal.aborted ? storageError("R2 request timed out", "timeout") : error;
+  }
 }
 
 async function presign(
@@ -67,7 +80,8 @@ export const r2 = {
     );
   },
   async head(key: string) {
-    const response = await fetch(await presign("HEAD", key, 60), { method: "HEAD" });
+    const url = await presign("HEAD", key, 60);
+    const response = await withTimeLimit(REQUEST_TIMEOUT_MS, (signal) => fetch(url, { method: "HEAD", signal }));
     if (response.status === 404) return null;
     if (!response.ok) throw storageError(`R2 metadata read failed (${response.status})`, `http_${response.status}`);
     return {
@@ -81,27 +95,35 @@ export const r2 = {
     return presign("GET", key, 3600, { "x-id": "GetObject", "x-amz-checksum-mode": "ENABLED" });
   },
   async put(key: string, blob: Blob): Promise<void> {
-    const response = await fetch(await r2.uploadUrl(key, blob.type, blob.size), {
-      method: "PUT",
-      headers: { "Content-Type": blob.type, "Content-Length": String(blob.size), "If-None-Match": "*" },
-      body: blob,
-    });
+    const url = await r2.uploadUrl(key, blob.type, blob.size);
+    const response = await withTimeLimit(REQUEST_TIMEOUT_MS, (signal) =>
+      fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": blob.type, "Content-Length": String(blob.size), "If-None-Match": "*" },
+        body: blob,
+        signal,
+      }),
+    );
     if (!response.ok) throw storageError(`R2 upload failed (${response.status})`, `http_${response.status}`);
   },
   async get(key: string): Promise<Blob | null> {
-    const response = await fetch(await r2.downloadUrl(key));
-    if (response.status === 404) return null;
-    if (!response.ok) {
-      const error = storageError(`R2 download failed (${response.status})`, `http_${response.status}`);
-      await captureR2Diagnostics(error, response);
-      throw error;
-    }
-    return response.blob();
+    const url = await r2.downloadUrl(key);
+    return withTimeLimit(REQUEST_TIMEOUT_MS, async (signal) => {
+      const response = await fetch(url, { signal });
+      if (response.status === 404) return null;
+      if (!response.ok) {
+        const error = storageError(`R2 download failed (${response.status})`, `http_${response.status}`);
+        await captureR2Diagnostics(error, response);
+        throw error;
+      }
+      // Convex's `response.blob()` returns before the body has arrived, which would leave a stall to whoever reads it.
+      return new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") ?? "" });
+    });
   },
   async remove(key: string): Promise<void> {
     const url = await presign("DELETE", key, 60, { "x-id": "DeleteObject" });
     // A sweep waits for its whole batch, so one stalled request must not hold up the rest.
-    const response = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(DELETE_TIMEOUT_MS) });
+    const response = await withTimeLimit(DELETE_TIMEOUT_MS, (signal) => fetch(url, { method: "DELETE", signal }));
     if (!response.ok && response.status !== 404) {
       throw storageError(`R2 deletion failed (${response.status})`, `http_${response.status}`);
     }

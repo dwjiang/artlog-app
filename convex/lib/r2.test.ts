@@ -127,32 +127,78 @@ it("verifies uploaded metadata with HEAD without fetching the file body", async 
     etag: "abc",
     sha256: "hash",
   });
-  expect(fetcher.mock.calls[0][1]).toEqual({ method: "HEAD" });
+  expect(fetcher.mock.calls[0][1]).toMatchObject({ method: "HEAD" });
   fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await expect(r2.head("file-id")).rejects.toThrow("R2 metadata read failed (503)");
 });
 
-it("gives up on a deletion that storage does not answer", async () => {
+/** Sends a request on fake timers and returns a function that lets time pass and tells how the request has ended. */
+async function outcomeOf(call: () => Promise<unknown>, storage: typeof fetch) {
   vi.useFakeTimers();
   configure();
+  const fetcher = vi.fn<typeof fetch>(storage);
+  vi.stubGlobal("fetch", fetcher);
   // Fake timers do not reach the clock behind AbortSignal.timeout.
   vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
     return controller.signal;
   });
-  const fetcher = vi.fn<typeof fetch>(
-    (_url, init) =>
-      new Promise((_, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
-      }),
+  let outcome: unknown = "waiting";
+  void call().then(
+    (value) => (outcome = value),
+    (error: unknown) => (outcome = error),
   );
-  vi.stubGlobal("fetch", fetcher);
-  const outcome = vi.fn<(error?: Error) => void>();
-  void r2.remove("file-id").then(() => outcome(), outcome);
-  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-  await vi.advanceTimersByTimeAsync(29_000);
-  expect(outcome).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ name: "TimeoutError" }));
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalled());
+  return async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    return outcome;
+  };
+}
+
+/** Convex ends an aborted request with this error, whatever the reason of the signal. */
+function onAbort(init: RequestInit | undefined, fail: (error: DOMException) => void) {
+  init?.signal?.addEventListener("abort", () => fail(new DOMException("The signal has been aborted", "AbortError")));
+}
+
+const timedOut = { code: "storage_failed", reason: "timeout" };
+
+it.each([
+  ["an upload", 15_000, () => r2.put("file-id", new Blob(["photo"], { type: "image/jpeg" }))],
+  ["a download", 15_000, () => r2.get("file-id")],
+  ["a metadata read", 15_000, () => r2.head("file-id")],
+  ["a deletion", 30_000, () => r2.remove("file-id")],
+])("gives up on %s that storage does not answer", async (_operation, limit, call) => {
+  const after = await outcomeOf(call, (_url, init) => new Promise((_, reject) => onAbort(init, reject)));
+  expect(await after(limit - 1000)).toBe("waiting");
+  expect(await after(1000)).toMatchObject(timedOut);
+});
+
+it("gives up on a download whose body stops half way", async () => {
+  const after = await outcomeOf(
+    () => r2.get("file-id"),
+    async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(4));
+          onAbort(init, (error) => controller.error(error));
+        },
+      });
+      // Convex hands out the blob as soon as the headers arrive and reads the body when the blob is read.
+      return Object.assign(new Response(body), { blob: async () => new Blob([new Uint8Array(8)]) });
+    },
+  );
+  expect(await after(14_000)).toBe("waiting");
+  expect(await after(1000)).toMatchObject(timedOut);
+});
+
+it("downloads a file with its content type", async () => {
+  configure();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>().mockResolvedValue(new Response("photo", { headers: { "content-type": "image/jpeg" } })),
+  );
+  const file = await r2.get("file-id");
+  expect(file).toMatchObject({ size: 5, type: "image/jpeg" });
+  expect(await file!.text()).toBe("photo");
 });
