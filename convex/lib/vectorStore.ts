@@ -30,9 +30,8 @@ export async function vectorHash(vector: number[]): Promise<string> {
 export async function readVector(ctx: Pick<ActionCtx, "runQuery">, row: EmbeddingArchive): Promise<number[]> {
   const blob = await fileStorage.get(ctx, row.archiveId);
   if (!blob) throw new ConvexError({ code: "vector_archive_missing" });
-  // Convex response blobs are single-use; buffer once for integrity checking and decoding.
   const bytes = await blob.arrayBuffer();
-  if (bytes.byteLength !== model.embeddingDim * 8 || (await fileHash(new Blob([bytes]))) !== row.contentHash) {
+  if (bytes.byteLength !== model.embeddingDim * 8 || (await fileHash(blob)) !== row.contentHash) {
     throw new ConvexError({ code: "vector_archive_invalid" });
   }
   const view = new DataView(bytes);
